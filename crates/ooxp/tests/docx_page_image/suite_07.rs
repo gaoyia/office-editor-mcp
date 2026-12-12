@@ -6,8 +6,8 @@ use super::*;
 pub(super) fn official_latin_tightwrap_shd_tabs_omath_bidivisual_off_noops() {
     // Official Export of these on a short unwrapped 11 pt Latin Hello (and of
     // bidiVisual val=0 on a short one-cell Hello table) is pixel-identical to
-    // omitted. Applied shade fills, custom tabs, oMath on, and bidiVisual on
-    // (official moves that table to the right) are not invented.
+    // omitted. Applied shade fills and custom tabs are not invented. bidiVisual
+    // on packs like jc=right (see demo_word_bidivisual_packs_like_jc_right).
     let base = create_text("tightwrap-shd-base", "Hello");
     let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
     for (tag, child) in [
@@ -68,6 +68,27 @@ pub(super) fn official_latin_tightwrap_shd_tabs_omath_bidivisual_off_noops() {
         table_got, table_rgb,
         "bidiVisual val=0 no-op should match the one-cell Hello table"
     );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_bidivisual_packs_like_jc_right() {
+    // Official (t486u): bidiVisual on on a short one-cell Hello table packs
+    // like tblPr jc=right (right content edge). val=0 == plain table.
+    let base = create_table("bidivisual-on-base", vec![vec!["Hello"]]);
+    let (_, _, plain) = decode_png(&export(&base, "page:1").unwrap());
+    let src = create_table("bidivisual-on-src", vec![vec!["Hello"]]);
+    let on = rewrite_document_xml(&src, "bidivisual-on", |xml| {
+        xml.replacen("</w:tblPr>", r#"<w:bidiVisual/></w:tblPr>"#, 1)
+    });
+    let (_, _, got) = decode_png(&export(&on, "page:1").expect("bidiVisual on"));
+    assert_ne!(got, plain, "bidiVisual on differs from plain table");
+    let right_src = create_table("bidivisual-jc-right-src", vec![vec!["Hello"]]);
+    let right = rewrite_document_xml(&right_src, "bidivisual-jc-right", |xml| {
+        xml.replacen("</w:tblPr>", r#"<w:jc w:val="right"/></w:tblPr>"#, 1)
+    });
+    let (_, _, right_rgb) = decode_png(&export(&right, "page:1").expect("jc=right"));
+    assert_eq!(got, right_rgb, "bidiVisual on == jc=right packing");
 }
 
 #[cfg(windows)]

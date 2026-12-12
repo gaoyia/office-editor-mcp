@@ -400,6 +400,7 @@ pub(super) fn parse_plain_table(
     let mut tbl_w_auto = true;
     let mut width_pct: Option<i64> = None;
     let mut tbl_jc: Option<AlignPara> = None;
+    let mut bidi_visual = false;
     let mut col_widths: Vec<i64> = Vec::new();
     let mut borders = BorderSet::all_off();
     let mut saw_borders = false;
@@ -573,11 +574,12 @@ pub(super) fn parse_plain_table(
                         "tblStyleRowBandSize" | "tblStyleColBandSize" => {}
                         "tblPrChange" => ignore_pr_change(p, "tblPr")?,
                         "bidiVisual" => {
-                            // Official bidiVisual val=0 on a short one-cell Hello table is
-                            // pixel-identical to omitted. On packing moves the table and is
-                            // not invented.
+                            // Official (t486u): bidiVisual val=0 == omitted on a short
+                            // one-cell Hello table. On packs the table like jc=right
+                            // (indent = body_w - table_w) in document twips; multi-column
+                            // reverse order stays NI until measured.
                             if parse_on_off(p, true)? {
-                                return Err(unsupported());
+                                bidi_visual = true;
                             }
                         }
                         "tblpPr" => accept_tblp_pr_noop(p)?,
@@ -698,7 +700,26 @@ pub(super) fn parse_plain_table(
         }
         cell_borders[m.r0][m.c0] = cell.borders;
     }
-    let jc = resolve_table_jc(tbl_jc, &rows)?;
+    let mut jc = resolve_table_jc(tbl_jc, &rows)?;
+    // Official (t486u CLEAN PDF @96/192/300): one-cell Hello with bidiVisual on
+    // mirrors to the right content edge — same shift as tblPr jc=right
+    // (indent = body_w - table_w). Multi-column column-order reverse is not
+    // measured here → NI. Center + bidiVisual stack unmeasured → NI.
+    if bidi_visual {
+        if n_cols != 1 {
+            return Err(unsupported());
+        }
+        match jc {
+            None
+            | Some(AlignPara::Left)
+            | Some(AlignPara::Both)
+            | Some(AlignPara::Distribute) => {
+                jc = Some(AlignPara::Right);
+            }
+            Some(AlignPara::Right) => {}
+            Some(AlignPara::Center) => return Err(unsupported()),
+        }
+    }
     // Official (t579/t604): tcBorders solid|dashed shadow promotes to tblBorders
     // paint. Full four-side shadow ≡ t577 L+left strip. Partial outer shadows
     // (left-only / top-only / …) also export on 1-cell (t580).
