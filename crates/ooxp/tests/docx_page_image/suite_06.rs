@@ -2419,6 +2419,39 @@ pub(super) fn empty_rpr_track_change_marks_paint_like_plain() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn tr_height_auto_without_val_paints_like_plain_table() {
+    // Official t512/t513 CLEAN_PUBLIC: <w:trHeight w:hRule="auto"/> with no
+    // val is pixel-identical to the same table without trHeight.
+    let plain = create_table("trh-auto-plain", vec![vec!["Hello"]]);
+    let (_, _, expect) = decode_png(&export(&plain, "page:1").unwrap());
+    let doc = rewrite_document_xml(&plain, "trh-auto-noval", |xml| {
+        assert!(xml.contains("<w:tr>"), "row");
+        xml.replacen(
+            "<w:tr>",
+            r#"<w:tr><w:trPr><w:trHeight w:hRule="auto"/></w:trPr>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, expect, "trHeight hRule=auto without val should paint like the plain table");
+    for (tag, el) in [
+        ("exact", r#"<w:trHeight w:hRule="exact"/>"#),
+        ("atLeast", r#"<w:trHeight w:hRule="atLeast"/>"#),
+        ("norule", r#"<w:trHeight/>"#),
+    ] {
+        let other = rewrite_document_xml(&plain, &format!("trh-{tag}-noval"), |xml| {
+            xml.replacen("<w:tr>", &format!(r#"<w:tr><w:trPr>{el}</w:trPr>"#), 1)
+        });
+        assert_eq!(
+            export(&other, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "trHeight without val and hRule={tag} is unmeasured and should stay NI"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn bdo_rtl_ellipsis_stays_ni() {
     // Official t381 bdo=rtl ellipsis is not the plain reverse (1 px at 96 dpi).
     let src = create_text("bdo-rtl-ellipsis-src", "Hi…");

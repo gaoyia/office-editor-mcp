@@ -1049,6 +1049,22 @@ pub(super) fn parse_plain_row(
                 for p in child.element_children() {
                     match p.local_name() {
                         "trHeight" => {
+                            // Official (t512/t513 CLEAN_PUBLIC): <w:trHeight w:hRule="auto"/>
+                            // with no val is pixel-identical to the same table without
+                            // trHeight (tbl-plain, 0-px). Auto row height is the default.
+                            if p.attr_local("val").is_none()
+                                && p.attr_local("h").is_none()
+                                && p.attr_local("hRule") == Some("auto")
+                                && p.element_children().next().is_none()
+                                && p.attrs.iter().all(|(name, _)| {
+                                    local_of(name) == "hRule"
+                                        || local_of(name) == "xmlns"
+                                        || name.starts_with("xmlns:")
+                                })
+                            {
+                                height = RowHeight::Auto;
+                                continue;
+                            }
                             let h = p
                                 .attr_local("val")
                                 .or_else(|| p.attr_local("h"))
