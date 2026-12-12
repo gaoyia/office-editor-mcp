@@ -1142,7 +1142,8 @@ pub(super) fn push_resolved_text(
     }
     reject_unmeasured_cs_text(fonts, &text)?;
     if em != EmKind::None
-        && (vanish
+        && (vert_align != VertAlign::Baseline
+            || vanish
             || has_no_break_hyphen
             || has_soft_hyphen
             || text.contains('\t')
@@ -1150,9 +1151,8 @@ pub(super) fn push_resolved_text(
             || text.contains('\u{0c}')
             || text.contains('\u{0e}'))
     {
-        // Official em stacks with strike/ul/highlight/spacing/caps/w:w/smallCaps
-        // and with vertAlign Super/Sub (marks use script paint_sz metrics).
-        // hyphen stacks stay NI.
+        // Official em stacks with strike/ul/highlight/spacing/caps/w:w/smallCaps (measured).
+        // hyphen / Super-Sub stacks stay NI.
         return Err(unsupported());
     }
     // Comma Yu Gothic U+3001 currently paints no ink at 30/32 pt in our face

@@ -2504,7 +2504,7 @@ pub(super) fn shadow_plus_single_strike_exports() {
 #[test]
 pub(super) fn em_plus_small_caps_exports() {
     // Official t398 CLEAN_PUBLIC em-smallcaps: em=comma + smallCaps on left Hello.
-    // Packs as Mixed Baseline+SameBaseline; marks use body run size.
+    // Packs as Mixed Baseline+SameBaseline; marks use body run size. em+Super stays NI.
     let plain = create_text("t398-emsc-plain", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
     let sc = rewrite_document_xml(&plain, "t398-emsc-sc", |xml| {
@@ -2533,46 +2533,11 @@ pub(super) fn em_plus_small_caps_exports() {
             1,
         )
     });
-    let (_, _, em_sup_rgb) = decode_png(&export(&em_sup, "page:1").unwrap());
-    assert_ne!(em_sup_rgb, plain_rgb, "em+superscript should paint");
-}
-
-#[cfg(windows)]
-#[test]
-pub(super) fn em_plus_vert_align_exports() {
-    // Official t406 CLEAN_PUBLIC: em + Super/Sub paints marks at script paint_sz
-    // on the scripted typo top (twip metrics; DPI-native).
-    let plain = create_text("t406-emvert-plain", "Hello");
-    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
-    for (em, vert) in [
-        ("dot", "superscript"),
-        ("dot", "subscript"),
-        ("comma", "superscript"),
-        ("circle", "superscript"),
-    ] {
-        let doc = rewrite_document_xml(&plain, &format!("t406-emvert-{em}-{vert}"), |xml| {
-            xml.replacen(
-                "<w:t>Hello</w:t>",
-                &format!(
-                    r#"<w:rPr><w:em w:val="{em}"/><w:vertAlign w:val="{vert}"/></w:rPr><w:t>Hello</w:t>"#
-                ),
-                1,
-            )
-        });
-        let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
-        assert_ne!(rgb, plain_rgb, "em={em}+{vert} should paint");
-        let script = rewrite_document_xml(&plain, &format!("t406-script-{vert}"), |xml| {
-            xml.replacen(
-                "<w:t>Hello</w:t>",
-                &format!(
-                    r#"<w:rPr><w:vertAlign w:val="{vert}"/></w:rPr><w:t>Hello</w:t>"#
-                ),
-                1,
-            )
-        });
-        let (_, _, script_rgb) = decode_png(&export(&script, "page:1").unwrap());
-        assert_ne!(rgb, script_rgb, "em={em}+{vert} should differ from script alone");
-    }
+    assert_eq!(
+        export(&em_sup, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "em+superscript stays NI"
+    );
 }
 
 #[cfg(windows)]

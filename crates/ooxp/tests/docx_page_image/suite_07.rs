@@ -3531,22 +3531,17 @@ pub(super) fn demo_word_outline_caps_spacing_vert_align_exports() {
         export(&ni, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
-    // em + Super/Sub paints (marks at script paint_sz on scripted top).
+    // em + Super stays NI (mark-size quirk vs paint_sz; invent-blocked).
     let em = replace_document_xml(
         &src,
-        "ocsv-emdot-sup-11",
+        "ocsv-emdot-sup-11-ni",
         "<w:r><w:t>Hello</w:t></w:r>",
         r#"<w:r><w:rPr><w:em w:val="dot"/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
-    let (_, _, em_rgb) = decode_png(&export(&em, "page:1").unwrap());
-    let script_only = replace_document_xml(
-        &src,
-        "ocsv-sup-11-only",
-        "<w:r><w:t>Hello</w:t></w:r>",
-        r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    assert_eq!(
+        export(&em, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
     );
-    let (_, _, script_rgb) = decode_png(&export(&script_only, "page:1").unwrap());
-    assert_ne!(em_rgb, script_rgb, "em+superscript should differ from script alone");
 }
 
 #[cfg(windows)]
