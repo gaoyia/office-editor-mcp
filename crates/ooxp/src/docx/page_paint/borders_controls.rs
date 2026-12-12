@@ -2108,6 +2108,12 @@ pub(super) fn paint_table(
                             } else if !tbl_outer_on && tc_plain_box(sides).is_some() {
                                 // Explicit plain sibling (c12-leftcell/rightcell).
                                 plain_cells.push((ri, ci, tc_plain_box(sides).unwrap()));
+                            } else if tc_diagonal_only(sides) {
+                                // Regression from 351f2fec: a cell whose tcBorders
+                                // carry only tl2br|tr2bl (merge-h/merge-v diagonal,
+                                // diagonal without tblBorders) is not a shadow box.
+                                // Leave it to the generic grid paint; diagonals are
+                                // drawn by paint_table_cell_diagonals afterwards.
                             } else {
                                 other = true;
                             }
@@ -2711,6 +2717,16 @@ fn paint_mixed_tblon_plain_cells(
         }
     }
     Ok(())
+}
+
+/// tcBorders with an on tl2br|tr2bl and no orthogonal side on.
+fn tc_diagonal_only(sides: &CellBorderSides) -> bool {
+    let diag_on = sides.tl2br.map(|e| e.on).unwrap_or(false)
+        || sides.tr2bl.map(|e| e.on).unwrap_or(false);
+    let ortho_on = [sides.top, sides.left, sides.bottom, sides.right]
+        .iter()
+        .any(|e| e.map(|e| e.on).unwrap_or(false));
+    diag_on && !ortho_on
 }
 
 fn paint_table_cell_diagonals(
