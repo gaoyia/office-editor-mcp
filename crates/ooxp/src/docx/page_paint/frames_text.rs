@@ -3983,7 +3983,7 @@ pub(super) fn place_mixed_line(
             paint,
         );
     }
-    for seg in &line.segs {
+    for (seg_i, seg) in line.segs.iter().enumerate() {
         match seg {
             MixedSeg::Text {
                 text,
@@ -4023,25 +4023,64 @@ pub(super) fn place_mixed_line(
                     // Official per-run bdr on mixed packing (e.g. Hi + bdr(Hello)):
                     // one box around that seg only; height = mixed line box
                     // (body advance on a short non-wrap line).
+                    // Official smallCaps + bdr (t420u sc-bdr): consecutive Mixed
+                    // Baseline/SameBaseline parts from one smallCaps run share the
+                    // same bdr — paint one outer spanning box (sum of seg typo
+                    // widths), not per-seg boxes. Skip when the previous Text seg
+                    // already started this same-bdr span.
                     // Official (t577) shadow: shift main+text by +(sz,sz); L in paint.
-                    let tw = typo_width_run(
-                        text,
-                        *sz,
-                        fonts,
-                        dpi,
-                        *bold,
-                        *italic,
-                        *w_scale_pct,
-                        *char_spacing_twip,
-                    )?;
-                    paint_run_bdr(
-                        page,
-                        left_twip.saturating_add(bdr_shadow_shift),
-                        top_twip.saturating_add(bdr_shadow_shift),
-                        tw.max(0),
-                        line.height_twip,
-                        *bdr,
-                    );
+                    let already = seg_i
+                        .checked_sub(1)
+                        .and_then(|j| match &line.segs[j] {
+                            MixedSeg::Text {
+                                run_bdr: Some(prev),
+                                ..
+                            } if prev == bdr => Some(()),
+                            _ => None,
+                        })
+                        .is_some();
+                    if !already {
+                        let mut tw = typo_width_run(
+                            text,
+                            *sz,
+                            fonts,
+                            dpi,
+                            *bold,
+                            *italic,
+                            *w_scale_pct,
+                            *char_spacing_twip,
+                        )?;
+                        let mut k = seg_i + 1;
+                        while k < line.segs.len() {
+                            match &line.segs[k] {
+                                MixedSeg::Text {
+                                    text: t2,
+                                    sz: sz2,
+                                    fonts: f2,
+                                    bold: b2,
+                                    italic: i2,
+                                    w_scale_pct: w2,
+                                    char_spacing_twip: cs2,
+                                    run_bdr: Some(b2bdr),
+                                    ..
+                                } if b2bdr == bdr => {
+                                    tw = tw.saturating_add(typo_width_run(
+                                        t2, *sz2, f2, dpi, *b2, *i2, *w2, *cs2,
+                                    )?);
+                                    k += 1;
+                                }
+                                _ => break,
+                            }
+                        }
+                        paint_run_bdr(
+                            page,
+                            left_twip.saturating_add(bdr_shadow_shift),
+                            top_twip.saturating_add(bdr_shadow_shift),
+                            tw.max(0),
+                            line.height_twip,
+                            *bdr,
+                        );
+                    }
                 }
                 if let Some(fill) = highlight {
                     let tw = typo_width_run(

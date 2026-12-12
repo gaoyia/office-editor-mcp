@@ -4546,18 +4546,13 @@ pub(super) fn demo_word_run_bdr_outset_inset_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
-    // smallCaps spanning Mixed with bdr,
     // non-single val (except measured thick/dash/double/triple/thinThick*|outset|inset|themeColor; wave/doubleWave/threeD*/dashDotStroked stay NI).
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
-    // Mixed text per-run bdr (Hi + bdr Hello) measured; smallCaps spanning stays NI.
+    // Mixed text per-run bdr (Hi + bdr Hello) measured; smallCaps spanning Mixed measured (t420u).
     let src = create_text("run-bdr-ni-src", "Hello");
     let cases = [
-        (
-            "smallcaps",
-            r#"<w:r><w:rPr><w:smallCaps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
-        ),
         (
             "wave",
             r#"<w:r><w:rPr><w:bdr w:val="wave" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
@@ -4582,6 +4577,65 @@ pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
         );
     }
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn smallcaps_run_bdr_exports_spanning_box() {
+    // Official t420u sc-bdr: smallCaps + single bdr on Hello at body 11/14/16/28.
+    // Mixed Baseline(H)+SameBaseline(ELLO) paints one outer spanning box.
+    let src = create_text("sc-bdr-src", "Hello");
+    let plain = replace_document_xml(
+        &src,
+        "sc-bdr-plain",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for sz in [22u32, 28, 32, 56] {
+        let sc = replace_document_xml(
+            &src,
+            &format!("sc-bdr-sc-only-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:smallCaps/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let bdr = replace_document_xml(
+            &src,
+            &format!("sc-bdr-bdr-only-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let stacked = replace_document_xml(
+            &src,
+            &format!("sc-bdr-stack-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:smallCaps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+        let (_, _, bdr_rgb) = decode_png(&export(&bdr, "page:1").unwrap());
+        let (_, _, stacked_rgb) = decode_png(&export(&stacked, "page:1").unwrap());
+        assert_ne!(sc_rgb, plain_rgb, "smallCaps alone body {sz} should paint");
+        assert_ne!(bdr_rgb, plain_rgb, "bdr alone body {sz} should paint");
+        assert_ne!(
+            stacked_rgb, plain_rgb,
+            "smallCaps+bdr body {sz} should paint"
+        );
+        assert_ne!(
+            stacked_rgb, sc_rgb,
+            "smallCaps+bdr body {sz} should differ from smallCaps alone"
+        );
+        assert_ne!(
+            stacked_rgb, bdr_rgb,
+            "smallCaps+bdr body {sz} should differ from bdr alone"
+        );
+    }
+}
+
 
 #[cfg(windows)]
 #[test]

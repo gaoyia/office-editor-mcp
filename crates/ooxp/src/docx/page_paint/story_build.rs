@@ -1314,9 +1314,8 @@ pub(super) fn push_small_caps_parts(
     vert_align: VertAlign,
     em: EmKind,
 ) -> Result<(), Error> {
-    if run_bdr.is_some() {
-        return Err(unsupported());
-    }
+    // Official smallCaps + bdr: parts keep the same run_bdr; Mixed paint draws
+    // one outer spanning box (not per-seg). Measured t420u sc-bdr Hello.
     // Official ExportAsFixedFormat typo at 11/16 pt (letter sizes also measured
     // at 14/15/18/20 pt): already-uppercase letters stay at run_sz (ASCII, ÄÖÜ,
     // CAFÉ, ΑΒΓ); lowercase letters become 1:1 uppercase at

@@ -2619,8 +2619,9 @@ pub(super) fn parse_plain_rpr(
         // typo box + 2*(space+sz), top-left at typo origin (not ink-bbox).
         // bold/italic/caps (+thick sz24) + bdr measured via typo(face).
         // spacing slots -20|40|60|80|99|100|120|160|200 measured with bdr (typo includes spacing).
-        // smallCaps + bdr stay NI (one outer spanning Mixed box; do not invent).
         // Mixed text per-run bdr (Hi + bdr Hello) measured via MixedSeg.
+        // smallCaps + bdr: one outer spanning Mixed box over Baseline+SameBaseline
+        // parts (measured t420u sc-bdr at body 11/14/16/28); do not invent per-seg boxes.
         // vanish+bdr: official omits the whole run (blank), same as vanish alone.
         // Super/Sub + bdr: outer height = body line advance; top-left at body
         // typo origin; width = typo(super_sz(body)) (script shrink), measured.
@@ -2644,12 +2645,11 @@ pub(super) fn parse_plain_rpr(
         ) {
             return Err(unsupported());
         }
-        // smallCaps+bdr stays NI: official one outer box; MixedSeg packing
-        // would need a spanning bdr (not invent per-seg boxes).
+        // smallCaps+bdr measured at listed body sizes (spanning Mixed box).
         if !matches!(
                 *vert_align,
                 VertAlign::Baseline | VertAlign::Super | VertAlign::Sub
-            ) || *small_caps
+            )
             || !matches!(
                 *underline,
                 UnderlineKind::None | UnderlineKind::Single
