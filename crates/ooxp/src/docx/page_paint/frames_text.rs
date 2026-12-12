@@ -2231,8 +2231,7 @@ pub(super) fn place_text_row(
         return Err(unsupported());
     }
     if line.em != EmKind::None
-        && (line.vert_align != VertAlign::Baseline
-            || line.shd_fill.is_some()
+        && (line.shd_fill.is_some()
             || line.pbdr.is_some()
             || line.list_marker.is_some()
             || line.has_no_break_hyphen
@@ -2243,8 +2242,9 @@ pub(super) fn place_text_row(
             || line.text.contains('\u{0c}')
             || line.text.contains('\u{0e}'))
     {
-        // Official em stacks with strike/ul/highlight/spacing/w:w (measured).
-        // para chrome / hyphen stacks stay NI.
+        // Official em stacks with strike/ul/highlight/spacing/w:w and with
+        // vertAlign Super/Sub (measured; marks follow script paint_sz).
+        // para chrome / hyphen / footnote-ref super_script stacks stay NI.
         return Err(unsupported());
     }
     let em_ok = match line.em {
@@ -2401,15 +2401,45 @@ pub(super) fn place_text_row(
     // Official leading ptab center|right + leader (t573): fill [body, text).
     push_ptab_leader_fill(page, line, y, content_w, dpi, typo_left, left_twip, line.ptab_leader)?;
     if line.em != EmKind::None {
-        place_em_marks(page, line, row, left_twip, y, content_w, dpi)?;
+        // Baseline: marks at body sz on body top (same as place_em_marks).
+        // Super/Sub: marks at script paint_sz on the scripted typo top so dy,
+        // face, and advances follow the same half-point metrics as the letters
+        // (twip layout; DPI-native via open_run_face / twip_px).
+        let mark_sz = match line.vert_align {
+            VertAlign::Super | VertAlign::Sub => paint_sz,
+            VertAlign::Baseline | VertAlign::SameBaseline => line.sz,
+        };
+        let mark_top = match line.vert_align {
+            VertAlign::Super | VertAlign::Sub => top_twip,
+            VertAlign::Baseline | VertAlign::SameBaseline => y
+                .saturating_add(bdr_shadow_shift)
+                .saturating_add(bdr_content_inset),
+        };
+        place_em_marks_on_run(
+            page,
+            line.em,
+            row,
+            paint_sz,
+            mark_sz,
+            &line.fonts,
+            line.color,
+            line.bold,
+            line.italic,
+            w_scale_pct,
+            left_twip,
+            mark_top,
+            content_w,
+            dpi,
+        )?;
     }
     Ok(())
 }
 
 
 
-/// Place em marks for one mixed/smallCaps seg. Mark face/dy keyed by body_sz
-/// (official run size); letter advances keyed by paint_sz.
+/// Place em marks for one run/seg. Mark face/dy keyed by body_sz; letter
+/// advances keyed by paint_sz. For smallCaps SameBaseline pass body run size
+/// as body_sz; for vertAlign Super/Sub pass script paint_sz as both.
 pub(super) fn place_em_marks_on_run(
     page: &mut Page,
     em: EmKind,
@@ -4134,12 +4164,18 @@ pub(super) fn place_mixed_line(
                     auto_space: line.auto_space,
                 });
                 if *em != EmKind::None {
+                    // SameBaseline smallCaps: marks at body line_sz.
+                    // Super/Sub: marks at script sz (paint_sz).
+                    let mark_sz = match *vert_align {
+                        VertAlign::Super | VertAlign::Sub => *sz,
+                        VertAlign::Baseline | VertAlign::SameBaseline => *line_sz,
+                    };
                     place_em_marks_on_run(
                         page,
                         *em,
                         text,
                         *sz,
-                        *line_sz,
+                        mark_sz,
                         fonts,
                         *color,
                         *bold,
