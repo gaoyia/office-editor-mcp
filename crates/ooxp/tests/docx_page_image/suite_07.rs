@@ -5861,6 +5861,33 @@ pub(super) fn demo_word_cols_sep_and_chapsep_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn two_column_long_line_wraps_inside_the_first_column() {
+    // Official t474: cols num=2 wraps "Hello world this is a longer line for two"
+    // and continues "columns packing..." on the next line of the same column.
+    // sep=0 and sep=1 are pixel-identical to omitted sep.
+    let text = "Hello world this is a longer line for two columns packing test content here.";
+    let src = create_text("t474-wrap-src", text);
+    let mut images = Vec::new();
+    for (tag, frag) in [
+        ("cols2-wrap", r#"<w:cols w:num="2" w:space="720"/>"#),
+        ("cols2-wrap-sep0", r#"<w:cols w:num="2" w:space="720" w:sep="0"/>"#),
+        ("cols2-wrap-sep1", r#"<w:cols w:num="2" w:space="720" w:sep="1"/>"#),
+    ] {
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], frag, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_text_starts_at(&got, 96, 114, 96);
+        assert_text_starts_at(&got, 114, 132, 96);
+        images.push(got);
+    }
+    assert_eq!(images[1], images[0], "sep=0 should match omitted sep");
+    assert_eq!(images[2], images[0], "sep=1 should match omitted sep");
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_lnnum0_and_endnote_sectend_exports() {
     // Official (t476/t478): empty lnNumType or countBy=0 (+restart/distance) ≡
     // omitted (no line numbers). countBy=1 paints and stays NI.

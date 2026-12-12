@@ -3149,9 +3149,11 @@ pub(super) fn layout_story(
                 }
                 reject_unmeasured_mirror_indents(line, pages.len().saturating_sub(1), n)?;
                 if n_cols > 1
-                    && (n > 1 || line.vert_align != VertAlign::Baseline || line.pbdr.is_some())
+                    && (line.vert_align != VertAlign::Baseline || line.pbdr.is_some())
                 {
-                    // Wrap overflow inside a column, or vertAlign plus columns, was not official-exported.
+                    // Official t474: a two-column paragraph wraps inside the
+                    // column width and continues on the next line of the same
+                    // column. vertAlign or pBdr plus columns stays NI.
                     return Err(unsupported());
                 }
                 if n_cols > 1 && line.pbdr.is_some() {
