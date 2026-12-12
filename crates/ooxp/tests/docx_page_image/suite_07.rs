@@ -93,6 +93,25 @@ pub(super) fn demo_word_bidivisual_packs_like_jc_right() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_eal_vert_latin_hello_exports() {
+    // Official (t471u ea-vert1): eastAsianLayout vert=1 on Latin Hello paints
+    // GDI +90 / advance-up (dir≈(0,-1)); H at bottom, o at top. Char limit 5.
+    // combine+vert and longer Latin stay NI.
+    let src = create_text("eal-vert-latin-src", "Hello");
+    let (_, _, plain) = decode_png(&export(&src, "page:1").unwrap());
+    let vert = rewrite_document_xml(&src, "eal-vert-latin", |xml| {
+        xml.replacen(
+            "<w:r>",
+            r#"<w:r><w:rPr><w:eastAsianLayout w:id="1" w:vert="1"/></w:rPr>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&vert, "page:1").expect("eal vert Latin Hello"));
+    assert_ne!(got, plain, "vert=1 Latin Hello differs from horizontal plain");
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn official_latin_trpr_tcpr_shd_color_auto_noops() {
     // Official Export of clear/nil shd with color=auto on a short Hello, and of
     // these trPr/tcPr marks on a short first/only-page one-cell Hello table, is

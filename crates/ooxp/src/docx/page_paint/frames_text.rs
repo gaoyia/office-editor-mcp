@@ -1766,7 +1766,8 @@ pub(super) fn text_align_dy_twip(line: &PendingText) -> Result<i64, Error> {
 }
 
 
-/// Official (t601): eastAsianLayout vert=1 on short CJK — GDI +90, advance up.
+/// Official (t601): eastAsianLayout vert=1 — GDI +90, advance up.
+/// Measured on short CJK (≤4) and Latin Hello (5) (t471u ea-vert1).
 fn place_ea_vert_row(
     page: &mut Page,
     line: &PendingText,
@@ -1796,7 +1797,7 @@ fn place_ea_vert_row(
         || line.shadow
         || line.bidi
         || !matches!(line.jc.unwrap_or(AlignPara::Left), AlignPara::Left)
-        || row.chars().count() > 4
+        || row.chars().count() > 5
     {
         return Err(unsupported());
     }
