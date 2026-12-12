@@ -2450,6 +2450,55 @@ pub(super) fn tr_height_auto_without_val_paints_like_plain_table() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn shadow_plus_single_strike_exports() {
+    // Official t397 CLEAN_PUBLIC shadow-strike: rPr shadow + strike on left Hello
+    // exports. Glyph shadow residual vs official matches shadow alone (~270@96);
+    // strike adds ~14px. emboss/imprint+strike, shadow+dstrike, emboss+ul stay NI.
+    let plain = create_text("t397-ss-plain", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let shadow = rewrite_document_xml(&plain, "t397-ss-shadow", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:shadow/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, shadow_rgb) = decode_png(&export(&shadow, "page:1").unwrap());
+    assert_ne!(shadow_rgb, plain_rgb, "shadow alone should paint");
+    let stacked = rewrite_document_xml(&plain, "t397-ss-stack", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:shadow/><w:strike/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, stacked_rgb) = decode_png(&export(&stacked, "page:1").unwrap());
+    assert_ne!(stacked_rgb, plain_rgb, "shadow+strike should paint");
+    assert_ne!(stacked_rgb, shadow_rgb, "shadow+strike should differ from shadow alone");
+    for (tag, rpr) in [
+        ("emboss-strike", r#"<w:emboss/><w:strike/>"#),
+        ("imprint-strike", r#"<w:imprint/><w:strike/>"#),
+        ("shadow-dstrike", r#"<w:shadow/><w:dstrike/>"#),
+        ("emboss-ul", r#"<w:emboss/><w:u w:val="single"/>"#),
+    ] {
+        let other = rewrite_document_xml(&plain, &format!("t397-ss-{tag}"), |xml| {
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                &format!(r#"<w:rPr>{rpr}</w:rPr><w:t>Hello</w:t>"#),
+                1,
+            )
+        });
+        assert_eq!(
+            export(&other, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "{tag} is unmeasured and should stay NI"
+        );
+    }
+}
+
 #[cfg(windows)]
 #[test]
 pub(super) fn bdo_rtl_ellipsis_stays_ni() {

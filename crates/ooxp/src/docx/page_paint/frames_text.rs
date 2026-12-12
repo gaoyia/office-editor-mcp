@@ -1906,10 +1906,17 @@ pub(super) fn place_text_row(
             || line.em != EmKind::None
             || line.highlight.is_some()
             || line.underline != UnderlineKind::None
-            || line.strike != StrikeKind::None
             || line.run_bdr.is_some())
     {
-        // Official emboss/imprint/shadow measured on plain left Hello only.
+        // Official emboss/imprint/shadow: strike stack measured for shadow+single (t397).
+        // underline/em/highlight/outline/frame/list/hyphen/bdr stay NI.
+        return Err(unsupported());
+    }
+    if (line.emboss || line.imprint) && line.strike != StrikeKind::None {
+        // Official emboss/imprint + strike not measured; shadow+strike is (t397).
+        return Err(unsupported());
+    }
+    if line.shadow && line.strike != StrikeKind::None && line.strike != StrikeKind::Single {
         return Err(unsupported());
     }
     if line.emboss && line.imprint {
