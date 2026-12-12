@@ -2822,6 +2822,12 @@ pub(super) fn threed_run_color_supported(color: [u8; 3]) -> bool {
                 | [0x80, 0x00, 0x00]
                 | [0x80, 0x80, 0x00]
         )
+        // Official PDF@96 fills (t576u/t595u): #000080 (pBdr emboss/engrave),
+        // run emboss #C00000, pBdr emboss #020202 use their own brush triplets.
+        || matches!(
+            color,
+            [0x00, 0x00, 0x80] | [0xC0, 0x00, 0x00] | [0x02, 0x02, 0x02]
+        )
 }
 
 pub(super) fn parse_highlight_color(val: &str) -> Result<Option<[u8; 3]>, Error> {
