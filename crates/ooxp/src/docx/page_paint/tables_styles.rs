@@ -1072,8 +1072,9 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
     let mut bot_ex = super::borders_controls::border_edge_extra(table.borders.bottom)
         .saturating_add(super::borders_controls::border_shadow_inset(table.borders.bottom));
     let inside_h_ex = super::borders_controls::border_edge_extra(table.borders.inside_h);
-    // Official (t613): leftcell/rightcell per-cell shadow grows first/last row
-    // when tblBorders are off (same sz extras as promoted 1-cell shadow).
+    // Official (t613/t615 XPS@96): leftcell/rightcell per-cell shadow grows
+    // first/last row when tblBorders are off. Unshadowed ON sides still need
+    // +sz for sz-thick mains; shadowed top/bottom need +2sz (inset/main or main/L).
     if top_ex == 0 || bot_ex == 0 {
         let mut cell_top = 0i64;
         let mut cell_bot = 0i64;
@@ -1082,10 +1083,12 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
                 if let Some(sides) = cell {
                     if let Some(edges) = super::borders_controls::tc_solid_shadow_box(sides, false) {
                         if ri == 0 {
-                            cell_top = cell_top.max(super::borders_controls::border_shadow_inset(edges[0]));
+                            cell_top = cell_top
+                                .max(super::borders_controls::tc_shadow_box_top_extra(edges));
                         }
                         if ri + 1 == n_rows {
-                            cell_bot = cell_bot.max(super::borders_controls::border_shadow_inset(edges[2]));
+                            cell_bot = cell_bot
+                                .max(super::borders_controls::tc_shadow_box_bot_extra(edges));
                         }
                     }
                 }
@@ -1382,8 +1385,8 @@ pub(super) fn place_table_cells(
         } else {
             super::borders_controls::border_edge_extra(table.borders.inside_v)
         };
-        // Official (t613): per-cell full shadow insets content like 1-cell when
-        // tblBorders are off (leftcell/rightcell).
+        // Official (t613/t615 XPS@96): per-cell shadow insets content to match
+        // outer-rect growth (sz / 2sz bands) when tblBorders are off.
         if let Some(Some(sides)) = table
             .cell_borders
             .get(m.r0)
@@ -1392,17 +1395,17 @@ pub(super) fn place_table_cells(
             if let Some(edges) = super::borders_controls::tc_solid_shadow_box(sides, false) {
                 if top_ex == 0 {
                     top_ex = top_ex.saturating_add(
-                        super::borders_controls::border_shadow_inset(edges[0]),
+                        super::borders_controls::tc_shadow_box_top_extra(edges),
                     );
                 }
                 if bot_ex == 0 {
                     bot_ex = bot_ex.saturating_add(
-                        super::borders_controls::border_shadow_inset(edges[2]),
+                        super::borders_controls::tc_shadow_box_bot_extra(edges),
                     );
                 }
                 if left_ex == 0 {
                     left_ex = left_ex.saturating_add(
-                        super::borders_controls::border_shadow_inset(edges[1]),
+                        super::borders_controls::tc_shadow_box_left_extra(edges),
                     );
                 }
             }

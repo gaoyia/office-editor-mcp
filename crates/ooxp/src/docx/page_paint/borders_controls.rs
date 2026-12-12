@@ -319,7 +319,10 @@ pub(super) fn laid_out_table(
             for (ci, cell) in row.iter().enumerate() {
                 if let Some(sides) = cell {
                     if let Some(edges) = tc_solid_shadow_box(sides, false) {
-                        let grow = border_shadow_inset(edges[3]);
+                        // Official (t615 XPS@96): gridCol already spans from
+                        // outer left through content to the inner edge of the
+                        // right main; only the right band extends past gridCol.
+                        let grow = tc_shadow_box_right_extra(edges);
                         if let Some(g) = col_grow.get_mut(ci) {
                             *g = (*g).max(grow);
                         }
@@ -1599,10 +1602,13 @@ fn paint_wave_art_rgb_sides(
     Ok(())
 }
 
-/// Official (t613 XPS@96): one cell with full four-side solid|dashed shadow in a
-/// multi-cell table (siblings omit tcBorders) paints the same shadow geometry as
-/// a 1-cell table on that cell's grid rect — main strokes inset by sz, left strip
-/// + right/bottom L. Used for leftcell/rightcell; not a solid approx of wave.
+/// Official (t613/t615 XPS@96): one cell with solid|dashed tcBorders shadow in a
+/// multi-cell table (siblings omit tcBorders) paints an independent shadow box on
+/// that cell's outer grid rect. XPS fills sz-thick Path rects for both main strokes
+/// and shadow strips (sz=12 → ~2px@96); not the 1px table-stroke contract.
+/// Full four-side: top inset by sz then sz-thick main; left main+strip; right/bottom L
+/// (main + shadow). Partial (leftonly): sz-thick top/bottom span the outer width
+/// including the left shadow x-range; left strip runs between them.
 fn paint_cell_solid_shadow_box(
     rgb: &mut [u8],
     page_w: u32,
@@ -1615,129 +1621,236 @@ fn paint_cell_solid_shadow_box(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let [t, l, b, r] = edges;
-    let sh = border_shadow_inset(t)
-        .max(border_shadow_inset(l))
-        .max(border_shadow_inset(b))
-        .max(border_shadow_inset(r));
-    let sh_px = if sh > 0 {
-        i64::from(twip_px_unclamped(sh, dpi)?) as i32
+    let sz = t
+        .sz_twip
+        .max(l.sz_twip)
+        .max(b.sz_twip)
+        .max(r.sz_twip)
+        .max(1);
+    let sz_px = i64::from(twip_px_unclamped(sz, dpi)?).max(1) as i32;
+    let color = t.color;
+    // Outer bands occupied by top/bottom (main [+ shadow L on bottom]).
+    let top_band = if t.shadow {
+        sz_px.saturating_mul(2)
+    } else if t.on {
+        sz_px
     } else {
         0
     };
-    // Main strokes (shadow inset like tbl outer).
-    let mut y_top = top;
-    let mut y_bot = bottom;
-    let mut x_left = left;
-    let mut x_a = left;
-    let mut x_b = right;
-    if sh_px > 0 {
+    let bot_band = if b.shadow {
+        sz_px.saturating_mul(2)
+    } else if b.on {
+        sz_px
+    } else {
+        0
+    };
+    let y_inner0 = top.saturating_add(top_band);
+    let y_inner1 = bottom.saturating_sub(bot_band);
+    // Horizontal mains.
+    if t.on {
+        let y0 = if t.shadow {
+            top.saturating_add(sz_px)
+        } else {
+            top
+        };
+        let y1 = y0.saturating_add(sz_px);
+        let mut x0 = left;
+        let mut x1 = right;
         if t.shadow {
-            y_top = y_top.saturating_add(sh_px);
+            // XPS full: top mid + TL/TR corner caps cover left_main..right_main
+            // (skip only the outer shadow strips).
             if l.shadow {
-                x_a = x_a.saturating_add(sh_px);
+                x0 = x0.saturating_add(sz_px);
+            } else if l.on {
+                x0 = x0.saturating_add(sz_px);
             }
             if r.shadow {
-                x_b = x_b.saturating_sub(sh_px);
+                x1 = x1.saturating_sub(sz_px);
+            } else if r.on {
+                x1 = x1.saturating_sub(sz_px);
             }
+        } else {
+            // Partial: top spans through left shadow column (XPS leftonly).
+            // Keep full outer width; left/right verticals meet below.
         }
-    }
-    if t.on {
-        paint_table_hline(rgb, page_w, page_h, x_a, x_b, y_top, t, dpi)?;
-    }
-    x_a = left;
-    x_b = right;
-    if sh_px > 0 && b.shadow {
-        y_bot = y_bot.saturating_sub(sh_px);
-        if l.shadow {
-            x_a = x_a.saturating_add(sh_px);
-        }
-        if r.shadow {
-            x_b = x_b.saturating_sub(sh_px);
-        }
+        fill_rect_rgb(rgb, page_w, page_h, x0, y0, x1, y1, color)?;
     }
     if b.on {
-        paint_table_hline(rgb, page_w, page_h, x_a, x_b, y_bot, b, dpi)?;
-    }
-    let mut y_a = top;
-    let mut y_b = bottom;
-    if sh_px > 0 && l.shadow {
-        x_left = x_left.saturating_add(sh_px);
-        if t.shadow {
-            y_a = y_a.saturating_add(sh_px);
-        }
+        let y1 = if b.shadow {
+            bottom.saturating_sub(sz_px)
+        } else {
+            bottom
+        };
+        let y0 = y1.saturating_sub(sz_px);
+        let mut x0 = left;
+        let mut x1 = right;
         if b.shadow {
-            y_b = y_b.saturating_sub(sh_px);
+            // XPS full: bot main (+ left/right main corner caps) covers
+            // left_main..right_main_end; skip only outer shadow strips.
+            if l.shadow || l.on {
+                x0 = x0.saturating_add(sz_px);
+            }
+            if r.shadow || r.on {
+                x1 = x1.saturating_sub(sz_px);
+            }
+        } else {
+            // Partial (leftonly): bottom mid + BR span full outer width
+            // including left shadow x (XPS leftonly).
+        }
+        fill_rect_rgb(rgb, page_w, page_h, x0, y0, x1, y1, color)?;
+        if b.shadow {
+            // XPS: bot sh mid starts after left main (2sz) and a second path
+            // extends under right main through right outer; right L also fills
+            // the right-sh column for the whole bottom band.
+            let mut sx0 = left;
+            let sx1 = right;
+            if l.shadow {
+                sx0 = sx0.saturating_add(sz_px.saturating_mul(2));
+            } else if l.on {
+                sx0 = sx0.saturating_add(sz_px);
+            }
+            fill_rect_rgb(
+                rgb,
+                page_w,
+                page_h,
+                sx0,
+                bottom.saturating_sub(sz_px),
+                sx1,
+                bottom,
+                color,
+            )?;
         }
     }
+    // Vertical mains + left/right shadow strips between horizontal bands.
     if l.on {
-        paint_table_vline(rgb, page_w, page_h, y_a, y_b, x_left, l, dpi)?;
-    }
-    y_a = top;
-    y_b = bottom;
-    let mut x_right = right;
-    if sh_px > 0 && r.shadow {
-        x_right = x_right.saturating_sub(sh_px);
-        if t.shadow {
-            y_a = y_a.saturating_add(sh_px);
-        }
-        if b.shadow {
-            y_b = y_b.saturating_sub(sh_px);
-        }
-    }
-    if r.on {
-        paint_table_vline(rgb, page_w, page_h, y_a, y_b, x_right, r, dpi)?;
-    }
-    // Shadow strips / L (solid color; dash main keeps solid L — t604).
-    if sh_px > 0 {
-        let color = t.color;
+        let mut x0 = left;
         if l.shadow {
+            // Shadow strip on outer left.
             fill_rect_rgb(
                 rgb,
                 page_w,
                 page_h,
                 left,
-                top.saturating_add(sh_px),
-                left.saturating_add(sh_px),
-                bottom.saturating_sub(sh_px),
+                y_inner0,
+                left.saturating_add(sz_px),
+                y_inner1,
                 color,
             )?;
+            x0 = left.saturating_add(sz_px);
         }
+        fill_rect_rgb(
+            rgb,
+            page_w,
+            page_h,
+            x0,
+            y_inner0,
+            x0.saturating_add(sz_px),
+            y_inner1,
+            color,
+        )?;
+    }
+    if r.on {
+        let mut x1 = right;
         if r.shadow {
+            // Right shadow strip extends through bottom L corner (XPS full).
             fill_rect_rgb(
                 rgb,
                 page_w,
                 page_h,
-                right.saturating_sub(sh_px),
-                top.saturating_add(sh_px),
+                right.saturating_sub(sz_px),
+                y_inner0,
                 right,
                 bottom,
                 color,
             )?;
+            x1 = right.saturating_sub(sz_px);
         }
-        if b.shadow {
-            let x0 = if l.shadow {
-                left.saturating_add(sh_px)
-            } else {
-                left
-            };
-            let x1 = if r.shadow {
-                right.saturating_sub(sh_px)
-            } else {
-                right
-            };
+        fill_rect_rgb(
+            rgb,
+            page_w,
+            page_h,
+            x1.saturating_sub(sz_px),
+            y_inner0,
+            x1,
+            y_inner1,
+            color,
+        )?;
+        if r.shadow {
+            // Bottom-right corner under bottom main (rest of L).
             fill_rect_rgb(
                 rgb,
                 page_w,
                 page_h,
-                x0,
-                bottom.saturating_sub(sh_px),
-                x1,
+                right.saturating_sub(sz_px),
+                y_inner1,
+                right,
                 bottom,
                 color,
             )?;
         }
     }
     Ok(())
+}
+
+/// Official (t615 XPS@96): outer-rect growth beyond content for a tc shadow box.
+/// Unshadowed ON side: +sz (sz-thick main). Shadowed top: +2sz (inset gap + main).
+/// Shadowed bottom: +2sz (main + bottom L).
+pub(super) fn tc_shadow_box_top_extra(edges: [BorderEdge; 4]) -> i64 {
+    let t = edges[0];
+    if !t.on {
+        return 0;
+    }
+    let sz = t.sz_twip.max(1);
+    if t.shadow {
+        sz.saturating_mul(2)
+    } else {
+        sz
+    }
+}
+
+/// See [`tc_shadow_box_top_extra`].
+pub(super) fn tc_shadow_box_bot_extra(edges: [BorderEdge; 4]) -> i64 {
+    let b = edges[2];
+    if !b.on {
+        return 0;
+    }
+    let sz = b.sz_twip.max(1);
+    if b.shadow {
+        sz.saturating_mul(2)
+    } else {
+        sz
+    }
+}
+
+/// Official (t615 XPS@96): left content inset (not column growth — gridCol
+/// already includes the left band). Shadowed left: +2sz (strip + main). ON
+/// unshadowed: +sz (main only).
+pub(super) fn tc_shadow_box_left_extra(edges: [BorderEdge; 4]) -> i64 {
+    let l = edges[1];
+    if !l.on {
+        return 0;
+    }
+    let sz = l.sz_twip.max(1);
+    if l.shadow {
+        sz.saturating_mul(2)
+    } else {
+        sz
+    }
+}
+
+/// Official (t615 XPS@96): right outer growth. Shadowed right: +2sz (main + strip).
+/// ON unshadowed: +sz (main only) — leftonly right edge.
+pub(super) fn tc_shadow_box_right_extra(edges: [BorderEdge; 4]) -> i64 {
+    let r = edges[3];
+    if !r.on {
+        return 0;
+    }
+    let sz = r.sz_twip.max(1);
+    if r.shadow {
+        sz.saturating_mul(2)
+    } else {
+        sz
+    }
 }
 
 pub(super) fn full_tc_solid_shadow(sides: &CellBorderSides) -> Option<[BorderEdge; 4]> {
