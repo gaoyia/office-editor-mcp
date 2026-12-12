@@ -551,6 +551,7 @@ pub(super) fn place_list_marker(
         text: marker.text.clone(),
         sz: line.sz,
         left_twip,
+        paint_origin_x: -1.0,
         top_twip: y,
         body_w_twip: content_w,
         fonts: marker.fonts.clone(),
@@ -568,6 +569,11 @@ pub(super) fn place_list_marker(
         strike: StrikeKind::None,
 
         outline: false,
+        outline_width_pt: 0.14,
+        outline_color: [0, 0, 0],
+        outline_fill_under: false,
+        outline_algn_inset: false,
+        outline_cmpd_dbl: false,
 
         emboss: false,
 
@@ -704,6 +710,17 @@ pub(super) enum RunBorderKind {
     /// Official val=threeDEngrave (t576): same pad/bands as emboss with highlight
     /// and shadow swapped.
     ThreeDEngrave,
+    /// Official (t594): run bdr val=none with space>0 — no stroke; typo origin
+    /// shifts +(space,space) twip (plain Hello shifted by space_pt*4/3 px @96
+    /// is 0-px for space 3/6/12/15). sz/color ignored.
+    NonePad,
+    /// Official ExportAsFixedFormat (t599): val=wave — border-art diagonal
+    /// stamps (PDF soft-mask tiles). Pad/period locked for measured slots.
+    Wave,
+    /// Official val=doubleWave — dual-row border-art diagonals (t599).
+    DoubleWave,
+    /// Official val=dashDotStroked — border-art dash-dot stamps (t599).
+    DashDotStroked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -753,7 +770,7 @@ pub(super) struct PendingText {
     pub(super) mirror_indents: bool,
     pub(super) indent_first_delta: i64,
     pub(super) indent_right: i64,
-    pub(super) shd_fill: Option<[u8; 3]>,
+    pub(super) shd_fill: Option<ShdPaint>,
     pub(super) pbdr: Option<ParaBorders>,
     pub(super) tab_stop_twip: i64,
     /// Official mid-run ptab center|right (t554). Leader fill uses ptab_leader.
@@ -770,12 +787,17 @@ pub(super) struct PendingText {
     pub(super) has_soft_hyphen: bool,
     pub(super) vert_align: VertAlign,
     pub(super) w_scale_pct: u32,
-    pub(super) highlight: Option<[u8; 3]>,
+    pub(super) highlight: Option<ShdPaint>,
     pub(super) underline: UnderlineKind,
     pub(super) underline_color: Option<[u8; 3]>,
     pub(super) strike: StrikeKind,
     pub(super) em: EmKind,
     pub(super) outline: bool,
+    pub(super) outline_width_pt: f64,
+    pub(super) outline_color: [u8; 3],
+    pub(super) outline_fill_under: bool,
+    pub(super) outline_algn_inset: bool,
+    pub(super) outline_cmpd_dbl: bool,
     pub(super) emboss: bool,
     pub(super) imprint: bool,
     pub(super) shadow: bool,
@@ -798,6 +820,10 @@ pub(super) struct PendingText {
     /// break run's typo size (default 11 pt when the run has no rPr),
     /// not the preceding run's size, for the reserved typo line.
     pub(super) trailing_column_empty_adv: Option<i64>,
+    /// Official eastAsianLayout vert=1: +90 escapement (t601).
+    pub(super) ea_vert: bool,
+    /// Official eastAsianLayout combine=1: paint at sz/2 (t601).
+    pub(super) ea_combine: bool,
 }
 
 /// OOXML `w:spacing/@w:line` + `@w:lineRule`。缺省 `auto/240` 与历史单倍行距相同。
@@ -848,7 +874,7 @@ pub(super) struct ParaFlow {
     /// textDirection tbRl. Official short unwrapped Latin Hello was a no-op.
     pub(super) text_dir_tbrl: bool,
     /// Paragraph shd val=clear with an RGB fill, painted on typo line boxes.
-    pub(super) shd_fill: Option<[u8; 3]>,
+    pub(super) shd_fill: Option<ShdPaint>,
     /// Non-nil val=single pBdr on top/left/bottom/right. None is omitted or all-nil.
     pub(super) pbdr: Option<ParaBorders>,
     /// Positioned `w:framePr` wrap. None is omitted or dropCap=none only (a no-op).
@@ -1063,16 +1089,23 @@ pub(super) enum InlinePart {
         has_soft_hyphen: bool,
         vert_align: VertAlign,
         w_scale_pct: u32,
-        highlight: Option<[u8; 3]>,
+        highlight: Option<ShdPaint>,
         underline: UnderlineKind,
         underline_color: Option<[u8; 3]>,
         strike: StrikeKind,
         em: EmKind,
         outline: bool,
+        outline_width_pt: f64,
+        outline_color: [u8; 3],
+        outline_fill_under: bool,
+        outline_algn_inset: bool,
+        outline_cmpd_dbl: bool,
         emboss: bool,
         imprint: bool,
         shadow: bool,
         run_bdr: Option<RunBorder>,
+        ea_vert: bool,
+        ea_combine: bool,
     },
     NoteRef {
         kind: super::super::para::NoteKind,
@@ -1161,7 +1194,7 @@ pub(super) struct PendingMixed {
     pub(super) word_wrap_off: bool,
     pub(super) auto_space: AutoSpace,
     pub(super) contextual_spacing: bool,
-    pub(super) shd_fill: Option<[u8; 3]>,
+    pub(super) shd_fill: Option<ShdPaint>,
 }
 
 #[derive(Clone)]
@@ -1180,6 +1213,8 @@ pub(super) struct PendingTable {
     pub(super) cell_spacing_dxa: Option<i64>,
     pub(super) rows: Vec<PendingRowBuild>,
     pub(super) fills: Vec<(usize, usize, usize, usize, [u8; 3])>,
+    /// (r0, c0, r1, c1, mask, fg, bg) for tc shd stripe/cross. Right-open.
+    pub(super) pattern_fills: Vec<(usize, usize, usize, usize, [u8; 8], [u8; 3], [u8; 3])>,
     pub(super) borders: BorderSet,
     pub(super) merges: Vec<MergeRect>,
     pub(super) cell_borders: Vec<Vec<Option<CellBorderSides>>>,
@@ -1734,10 +1769,17 @@ pub(super) fn paragraph_kind(
                 strike,
                 em,
                 outline,
+                outline_width_pt,
+                outline_color,
+                outline_fill_under,
+                outline_algn_inset,
+                outline_cmpd_dbl,
                 emboss,
                 imprint,
                 shadow,
                 run_bdr,
+                ea_vert,
+                ea_combine,
                 ..
             } => {
                 if (em != EmKind::None || outline || emboss || imprint || shadow || fonts.cs_on) && !floats.is_empty() {
@@ -1835,6 +1877,11 @@ pub(super) fn paragraph_kind(
                     strike,
                     em,
                     outline,
+                    outline_width_pt,
+                    outline_color,
+                    outline_fill_under,
+                    outline_algn_inset,
+                    outline_cmpd_dbl,
                     emboss,
                     imprint,
                     shadow,
@@ -1848,6 +1895,8 @@ pub(super) fn paragraph_kind(
                     para_style,
                     list_marker,
                     trailing_column_empty_adv,
+                    ea_vert,
+                    ea_combine,
                 })
             }
             InlinePart::Image {
@@ -2411,6 +2460,13 @@ pub(super) fn small_caps_reduced_sz(run_sz: u32) -> Result<u32, Error> {
         return Err(unsupported());
     }
     Ok(reduced)
+}
+
+/// Official w:eastAsianLayout vert/combine on a short run (t601).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct EaLayout {
+    pub(super) vert: bool,
+    pub(super) combine: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3136,6 +3192,7 @@ pub(super) fn place_note_def(
                     text: text.text.clone(),
                     sz,
                     left_twip: left,
+                    paint_origin_x: -1.0,
                     top_twip: *y,
                     body_w_twip: body_w.saturating_sub(text.indent_twip.max(0)),
                     fonts: text.fonts.clone(),
@@ -3153,6 +3210,11 @@ pub(super) fn place_note_def(
                     strike: StrikeKind::None,
 
                     outline: false,
+                    outline_width_pt: 0.14,
+                    outline_color: [0, 0, 0],
+                    outline_fill_under: false,
+                    outline_algn_inset: false,
+                    outline_cmpd_dbl: false,
 
                     emboss: false,
 
@@ -3186,6 +3248,7 @@ pub(super) fn place_note_def(
                     col_widths: laid.col_widths.clone(),
                     row_heights: row_heights.clone(),
                     fills: laid.fills.clone(),
+                    pattern_fills: laid.pattern_fills.clone(),
                     borders: laid.borders,
                     merges: laid.merges.clone(),
                     cell_borders: laid.cell_borders.clone(),

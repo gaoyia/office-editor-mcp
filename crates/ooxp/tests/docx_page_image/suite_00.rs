@@ -58,15 +58,15 @@ pub(super) fn export_page_err(
 }
 
 pub(super) fn unsupported_hello_doc(tag: &str) -> PathBuf {
-    // Non-zero w:fitText still invent-blocked. Use it for NI error-copy tests now that
-    // rPr shadow paints from official PDF streams.
-    with_run_fit_text_ni(create_text(tag, "Hello"))
+    // fitText compress/expand now paints; use eastAsianLayout vert=1 (still NI)
+    // for short NotImplemented error-copy tests.
+    with_run_eal_vert_ni(create_text(tag, "Hello"))
 }
 
-pub(super) fn with_run_fit_text_ni(src: PathBuf) -> PathBuf {
+pub(super) fn with_run_eal_vert_ni(src: PathBuf) -> PathBuf {
     use std::io::{Read, Write};
     let out = src.with_file_name(format!(
-        "{}-fittext-ni.docx",
+        "{}-eal-vert-ni.docx",
         src.file_stem().unwrap().to_string_lossy()
     ));
     if out.exists() {
@@ -86,10 +86,10 @@ pub(super) fn with_run_fit_text_ni(src: PathBuf) -> PathBuf {
             let xml = String::from_utf8(data).unwrap();
             let injected = xml.replacen(
                 "<w:r>",
-                r#"<w:r><w:rPr><w:fitText w:val="1440"/></w:rPr>"#,
+                r#"<w:r><w:rPr><w:eastAsianLayout w:id="1" w:vert="1"/></w:rPr>"#,
                 1,
             );
-            assert_ne!(injected, xml, "document.xml 里没有可插入 fitText 的 run");
+            assert_ne!(injected, xml, "document.xml 里没有可插入 eastAsianLayout 的 run");
             zout.start_file(name, opts).unwrap();
             zout.write_all(injected.as_bytes()).unwrap();
         } else {

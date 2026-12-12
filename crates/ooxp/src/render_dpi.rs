@@ -93,6 +93,12 @@ impl RenderDpi {
         (twip as f64 * self.value / TWIP_PER_INCH).round() as i64
     }
 
+    /// Exact twip→px without rounding. Used for small-glyph Face origins so the
+    /// XPS Glyphs Origin fractional phase survives into GDI+ rasterization.
+    pub fn twip_to_px_f(self, twip: i64) -> f64 {
+        twip as f64 * self.value / TWIP_PER_INCH
+    }
+
     /// Excel 自定义行高：先按 96 dpi 截断 `floor(round(pt*12700)/9525)`，再按请求 dpi 四舍五入放大。
     /// 96 dpi 时 20 磅仍是 26，不是 27。不得在非 96 下直接 `floor(emu*dpi/914400)`：
     /// 14.25 磅在 106 dpi 官方为 21 不是 20；23 磅官方为 33 不是 34。

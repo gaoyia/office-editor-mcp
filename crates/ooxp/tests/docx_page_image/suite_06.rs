@@ -830,10 +830,17 @@ pub(super) fn paragraph_border_between_box_unmeasured_indent_stacks_stay_ni() {
             "</w:pBdr>",
         ),
     );
-    assert_eq!(
-        export(&mismatched, "page:1").unwrap_err().code(),
-        ooxp::ErrorCode::NotImplemented
-    );
+    // Official (t376): mismatched left indent does not merge. Each paragraph
+    // keeps its own box: first left edge follows left=720, second is flush.
+    let (_, _, mismatch_rgb) = decode_png(&export(&mismatched, "page:1").expect("mismatched left indent exports"));
+    let (mx, my, mw, mh) = ink_box(&mismatch_rgb, 794, 1123);
+    assert_eq!((mx, my), (92, 96), "mismatch outer ink starts at the flush second box: {mx},{my}");
+    assert!((701..=702).contains(&(mx + mw)), "mismatch right edge stays on the content edge, got {}", mx + mw);
+    assert!((42..46).contains(&mh), "two separate boxes height near 44, got {mh}");
+    let dark = |x: u32, y: u32| mismatch_rgb[((y * 794 + x) * 3) as usize] < 128;
+    assert!(dark(140, 96) && dark(140, 117), "first box left edge follows left=720");
+    assert!(!dark(92, 100), "first box does not extend to the flush left edge");
+    assert!(dark(92, 118) && dark(92, 139), "second box left edge is flush");
     let first_line = inject_pbdr_between_on(
         &src,
         "pbdr-between-box-firstline",
@@ -2263,16 +2270,15 @@ pub(super) fn bdo_rtl_ea_and_comma_reverse_like_plain_reversed() {
 
 #[cfg(windows)]
 #[test]
-pub(super) fn bdo_rtl_unmeasured_stacks_stay_ni() {
-    // Official typo: mirroring brackets and U+2026 ellipsis stay NI (nonzero
-    // vs plain reverse). Measured ASCII punct is landed separately.
-    for (tag, text, xml_text) in [
-        ("paren", "Hi)", "Hi)"),
-        ("lt", "Hi<", "Hi&lt;"),
-        ("gt", "Hi>", "Hi&gt;"),
-        ("brack", "Hi]", "Hi]"),
-        ("brace", "Hi}", "Hi}"),
-        ("ellipsis", "Hi…", "Hi…"),
+pub(super) fn bdo_rtl_mirrored_brackets_match_mirrored_plain() {
+    // Official t381: bdo=rtl reverses the run and mirrors paired punctuation.
+    // Hi} paints {iH, not the plain reverse }iH. Same for ) ] > <.
+    for (tag, text, expect, xml_text) in [
+        ("paren", "Hi)", "(iH", "Hi)"),
+        ("lt", "Hi<", ">iH", "Hi&lt;"),
+        ("gt", "Hi>", "<iH", "Hi&gt;"),
+        ("brack", "Hi]", "[iH", "Hi]"),
+        ("brace", "Hi}", "{iH", "Hi}"),
     ] {
         let src = create_text(&format!("bdo-rtl-{tag}-src"), text);
         let run = format!("<w:r><w:t>{xml_text}</w:t></w:r>");
@@ -2281,12 +2287,28 @@ pub(super) fn bdo_rtl_unmeasured_stacks_stay_ni() {
         let doc = rewrite_document_xml(&src, &format!("bdo-rtl-{tag}"), |xml| {
             xml.replacen(&run, &wrapped, 1)
         });
-        assert_eq!(
-            export(&doc, "page:1").unwrap_err().code(),
-            ErrorCode::NotImplemented,
-            "unmeasured bdo punct should stay NI: {tag}"
-        );
+        let plain = create_text(&format!("bdo-rtl-{tag}-mirror"), expect);
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(b, a, "bdo=rtl {tag} should typo-match mirrored plain {expect}");
     }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn bdo_rtl_ellipsis_stays_ni() {
+    // Official t381 bdo=rtl ellipsis is not the plain reverse (1 px at 96 dpi).
+    let src = create_text("bdo-rtl-ellipsis-src", "Hi…");
+    let run = "<w:r><w:t>Hi…</w:t></w:r>";
+    let wrapped = r#"<w:bdo w:val="rtl"><w:r><w:t>Hi…</w:t></w:r></w:bdo>"#;
+    let doc = rewrite_document_xml(&src, "bdo-rtl-ellipsis", |xml| {
+        xml.replacen(run, wrapped, 1)
+    });
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "bdo=rtl ellipsis should stay NI"
+    );
 }
 
 #[cfg(windows)]

@@ -660,12 +660,18 @@ pub(super) fn render_text_watermark(
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut outline_width_pt = 0.14_f64;
+    let mut outline_color = [0u8, 0, 0];
+    let mut outline_fill_under = false;
+    let mut outline_algn_inset = false;
+    let mut outline_cmpd_dbl = false;
     let mut emboss = false;
     let mut imprint = false;
     let mut shadow = false;
                 let mut run_bdr = None;
     let mut pair_kern = false;
     let mut fit_text_twip = None;
+    let mut ea_layout = EaLayout::default();
     let mut saw_rpr = false;
     for child in content.element_children() {
         match child.local_name() {
@@ -704,12 +710,18 @@ pub(super) fn render_text_watermark(
                                             &mut strike,
                                             &mut em,
                                             &mut outline,
+                                            &mut outline_width_pt,
+                                            &mut outline_color,
+                                            &mut outline_fill_under,
+                                            &mut outline_algn_inset,
+                                            &mut outline_cmpd_dbl,
                                             &mut emboss,
                                             &mut imprint,
                                             &mut shadow,
                                             &mut run_bdr,
                                             &mut pair_kern,
                                             &mut fit_text_twip,
+                                            &mut ea_layout,
                                             None,
                                         )?;
                                         if em != EmKind::None || fonts.cs_on {
@@ -750,12 +762,18 @@ pub(super) fn render_text_watermark(
                                             &mut strike,
                                             &mut em,
                                             &mut outline,
+                                            &mut outline_width_pt,
+                                            &mut outline_color,
+                                            &mut outline_fill_under,
+                                            &mut outline_algn_inset,
+                                            &mut outline_cmpd_dbl,
                                             &mut emboss,
                                             &mut imprint,
                                             &mut shadow,
                                             &mut run_bdr,
                                             &mut pair_kern,
                                             &mut fit_text_twip,
+                                            &mut ea_layout,
                                             None,
                                         )?;
                                         if em != EmKind::None || fonts.cs_on {
@@ -2545,6 +2563,7 @@ pub(super) fn push_pending_float_text(
         text: text.to_string(),
         sz: paint_sz,
         left_twip,
+        paint_origin_x: -1.0,
         top_twip,
         body_w_twip: gw,
         fonts: line.fonts.clone(),
@@ -2562,6 +2581,11 @@ pub(super) fn push_pending_float_text(
         strike: StrikeKind::None,
 
         outline: false,
+        outline_width_pt: 0.14,
+        outline_color: [0, 0, 0],
+        outline_fill_under: false,
+        outline_algn_inset: false,
+        outline_cmpd_dbl: false,
 
         emboss: false,
 

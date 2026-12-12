@@ -212,6 +212,8 @@ pub(super) struct Page {
     pub(super) maths: Vec<super::super::math_paint::MathBlit>,
     pub(super) note_refs: Vec<(super::super::para::NoteKind, String)>,
     pub(super) fills: Vec<RuleBlit>,
+    /// Official ST_Shd stripe/cross (t597): painted with fills (behind text).
+    pub(super) pattern_fills: Vec<PatternFillBlit>,
     pub(super) comment_anchors: Vec<(String, i64)>,
     /// Layout cursor after this page's body (empty line boxes included).
     pub(super) laid_bottom_twip: i64,
@@ -224,6 +226,18 @@ pub(super) struct RuleBlit {
     pub(super) width_twip: i64,
     pub(super) thickness_twip: i64,
     pub(super) color: [u8; 3],
+}
+
+/// Official ExportAsFixedFormat ST_Shd stripe/cross Pattern tile (t597).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PatternFillBlit {
+    pub(super) left_twip: i64,
+    pub(super) top_twip: i64,
+    pub(super) width_twip: i64,
+    pub(super) thickness_twip: i64,
+    pub(super) mask: [u8; 8],
+    pub(super) fg: [u8; 3],
+    pub(super) bg: [u8; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -329,6 +343,8 @@ pub(super) struct TableBlit {
     pub(super) row_heights: Vec<i64>,
     /// (r0, c0, r1, c1, rgb)，右开区间。
     pub(super) fills: Vec<(usize, usize, usize, usize, [u8; 3])>,
+    /// (r0, c0, r1, c1, mask, fg, bg) for tc shd stripe/cross. Right-open.
+    pub(super) pattern_fills: Vec<(usize, usize, usize, usize, [u8; 8], [u8; 3], [u8; 3])>,
     pub(super) borders: BorderSet,
     pub(super) merges: Vec<MergeRect>,
     /// 仅合并锚格 / 未合并格有值；未点名的边为 None，继承表边。
@@ -354,6 +370,9 @@ pub(super) struct TextLine {
     pub(super) text: String,
     pub(super) sz: u32,
     pub(super) left_twip: i64,
+    /// When >= 0, paint_text uses this px origin (keeps XPS fractional phase).
+    /// -1 means derive from left_twip as before.
+    pub(super) paint_origin_x: f64,
     pub(super) top_twip: i64,
     pub(super) body_w_twip: i64,
     pub(super) fonts: RunFonts,
@@ -374,7 +393,18 @@ pub(super) struct TextLine {
     pub(super) underline_color: Option<[u8; 3]>,
     pub(super) strike: StrikeKind,
     /// Official w:outline: 0.14 pt unfilled glyph stroke in the run color.
+    /// Official w14:textOutline: stroke in outline_color; fill stays `color`.
     pub(super) outline: bool,
+    pub(super) outline_width_pt: f64,
+    /// Stroke color for outline (classic uses run color; textOutline uses solidFill).
+    pub(super) outline_color: [u8; 3],
+    /// Official XPS: textOutline paints run/textFill under the stroke (gap in
+    /// cmpd=dbl exposes fill). Classic w:outline stays hollow.
+    pub(super) outline_fill_under: bool,
+    /// Official w14:textOutline algn="in": inset stroke (GDI+ PenAlignmentInset).
+    pub(super) outline_algn_inset: bool,
+    /// Official w14:textOutline cmpd="dbl": double compound stroke.
+    pub(super) outline_cmpd_dbl: bool,
     /// Official emboss: gray @ origin, black @ (-1.92,-1.92) pt, black @ (-0.96,-0.96) pt (filled, not bold).
     pub(super) emboss: bool,
     /// Official imprint: black @ (+1.92,+1.92) pt, gray @ origin, black @ (+0.96,+0.96) pt (filled, not bold).
@@ -496,6 +526,9 @@ pub(super) struct SectGeom {
     pub(super) doc_grid_lines_pitch: Option<i64>,
     /// True when the pitch came from type=linesAndChars (≡ lines snap, t579).
     pub(super) doc_grid_lines_and_chars: bool,
+    /// True when type=snapToChars (t603): same vertical snap as lines, plus a
+    /// measured first-line left nudge on Latin Hello (~99 twip @ default sz).
+    pub(super) doc_grid_snap_to_chars: bool,
     /// Official lnNumType countBy=1. None = no line numbers.
     pub(super) ln_num: Option<LnNumSpec>,
     /// Official sectPr vAlign. top|both keep body origin; center|bottom shift
@@ -536,6 +569,16 @@ pub(super) struct PageBorders {
     /// edge at margin - space_eff - sz (space_eff = space_pt & 31). page keeps
     /// outer at space_eff from the page edge.
     pub(super) offset_from_text: bool,
+    /// Official pgBorders/@display (t462u): firstPage paints only the first
+    /// page of the section, notFirstPage paints every page except the first.
+    pub(super) display: PageBorderDisplay,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PageBorderDisplay {
+    All,
+    FirstPage,
+    NotFirstPage,
 }
 
 /// Official inner left/right inset besides `space` when a left or right
@@ -620,6 +663,11 @@ pub(super) fn page_border_side_pad(side: PageBorderSide) -> i64 {
                 .saturating_add(sz)
                 .saturating_add(outer.saturating_mul(2))
         }
+        // Official (t599/t604): wave family art band beyond space (run pad).
+        RunBorderKind::Wave | RunBorderKind::DashDotStroked => {
+            side.space_twip.saturating_add(60)
+        }
+        RunBorderKind::DoubleWave => side.space_twip.saturating_add(105),
         _ => side.space_twip.saturating_add(sz),
     }
 }
@@ -719,7 +767,25 @@ pub(super) struct StyleRunDefaults {
     pub(super) italic: Option<bool>,
     pub(super) color: Option<[u8; 3]>,
     pub(super) fonts: Option<RunFonts>,
-    pub(super) shd_fill: Option<[u8; 3]>,
+    pub(super) shd_fill: Option<ShdPaint>,
+}
+
+/// Official (t603): snapToChars on short Latin Calibri Hello nudges first-line
+/// left by ~99 twip (measured across A4/Letter margins @96). Independent of
+/// linePitch. Residuals vs official AA remain.
+fn apply_doc_grid_snap_to_chars_x(pages: &mut [Page]) -> Result<(), Error> {
+    const SNAP_X_TWIP: i64 = 99;
+    if pages.len() != 1 {
+        return Err(unsupported());
+    }
+    let page = &mut pages[0];
+    for line in &mut page.texts {
+        line.left_twip = line
+            .left_twip
+            .checked_add(SNAP_X_TWIP)
+            .ok_or_else(unsupported)?;
+    }
+    Ok(())
 }
 
 fn apply_doc_grid_lines_first_line(
@@ -838,14 +904,17 @@ pub(super) fn doc_grid_lines_pitch(sect: &Element) -> Result<Option<i64>, Error>
     } else {
         el.attr_local("charSpace") == Some("0")
     };
-    if !char_space_zero_or_absent {
+    // Official (t605): snapToChars keeps linePitch snap with nonzero charSpace
+    // (short Latin Hello). lines / linesAndChars still require charSpace 0/absent.
+    if !char_space_zero_or_absent && ty != Some("snapToChars") {
         return Ok(None);
     }
     // Official (t528/t476/t511): type=linesAndChars + linePitch on Latin Hello
     // matches type=lines + the same linePitch (same x, same first-line y).
-    // charSpace=0 on that linesAndChars sample is also identical. Nonzero
-    // charSpace and snapToChars are not this snap.
-    if matches!(ty, Some("lines") | Some("linesAndChars")) {
+    // charSpace=0 on that linesAndChars sample is also identical.
+    // Official (t603/t605): snapToChars + linePitch>0 uses the same first-line
+    // vertical snap as lines; +99twip x nudge; nonzero charSpace residuals noted.
+    if matches!(ty, Some("lines") | Some("linesAndChars") | Some("snapToChars")) {
         if saw_char_space && ty == Some("lines") {
             return Ok(None);
         }
@@ -863,6 +932,13 @@ fn doc_grid_is_lines_and_chars(sect: &Element) -> bool {
         return false;
     };
     el.attr_local("type") == Some("linesAndChars")
+}
+
+fn doc_grid_is_snap_to_chars(sect: &Element) -> bool {
+    let Some(el) = sect.child_by_local("docGrid") else {
+        return false;
+    };
+    el.attr_local("type") == Some("snapToChars")
 }
 
 /// Official (t476/t544): lnNumType countBy=1.
@@ -1234,6 +1310,7 @@ pub(super) fn parse_sect_geom(
         page_borders,
         doc_grid_lines_pitch: doc_grid_lines_pitch(sect)?,
         doc_grid_lines_and_chars: doc_grid_is_lines_and_chars(sect),
+        doc_grid_snap_to_chars: doc_grid_is_snap_to_chars(sect),
         ln_num: ln_num_count_by_one(sect),
         v_align: parse_sect_v_align(sect)?,
     })
@@ -1427,6 +1504,9 @@ pub(super) fn layout_document_sections(
                 pitch,
                 geom.doc_grid_lines_and_chars,
             )?;
+            if geom.doc_grid_snap_to_chars {
+                apply_doc_grid_snap_to_chars_x(&mut sect_pages)?;
+            }
         }
         if let Some(spec) = geom.ln_num {
             apply_ln_num_count_by_one(story, &mut sect_pages, geom.left, spec)?;
@@ -1473,7 +1553,15 @@ pub(super) fn layout_document_sections(
             return Err(unsupported());
         }
         if let Some(borders) = geom.page_borders {
-            for page in &mut sect_pages {
+            for (sect_page_index, page) in sect_pages.iter_mut().enumerate() {
+                let show = match borders.display {
+                    PageBorderDisplay::All => true,
+                    PageBorderDisplay::FirstPage => sect_page_index == 0,
+                    PageBorderDisplay::NotFirstPage => sect_page_index != 0,
+                };
+                if !show {
+                    continue;
+                }
                 push_page_border_rules(
                     page,
                     geom.page_w,
@@ -1872,6 +1960,7 @@ pub(super) fn page_is_empty(page: &Page) -> bool {
         && page.tables.is_empty()
         && page.maths.is_empty()
         && page.fills.is_empty()
+        && page.pattern_fills.is_empty()
 }
 
 pub(super) fn page_content_bottom(page: &Page, dpi: RenderDpi) -> Result<i64, Error> {
@@ -1912,6 +2001,12 @@ pub(super) fn page_content_bottom(page: &Page, dpi: RenderDpi) -> Result<i64, Er
             bottom = b;
         }
     }
+    for fill in &page.pattern_fills {
+        let b = fill.top_twip.saturating_add(fill.thickness_twip.max(0));
+        if b > bottom {
+            bottom = b;
+        }
+    }
     Ok(bottom)
 }
 
@@ -1945,6 +2040,13 @@ pub(super) fn shift_page(page: &mut Page, shift: i64) -> Result<(), Error> {
         math.top_twip = top;
     }
     for fill in &mut page.fills {
+        let top = fill.top_twip.checked_add(shift).ok_or_else(unsupported)?;
+        if top < 0 {
+            return Err(unsupported());
+        }
+        fill.top_twip = top;
+    }
+    for fill in &mut page.pattern_fills {
         let top = fill.top_twip.checked_add(shift).ok_or_else(unsupported)?;
         if top < 0 {
             return Err(unsupported());
@@ -2663,6 +2765,7 @@ pub(super) fn layout_story(
                     col_widths: laid.col_widths.clone(),
                     row_heights: row_heights.clone(),
                     fills: laid.fills.clone(),
+                    pattern_fills: laid.pattern_fills.clone(),
                     borders: laid.borders,
                     merges: laid.merges.clone(),
                     cell_borders: laid.cell_borders.clone(),

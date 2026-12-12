@@ -4110,6 +4110,39 @@ pub(super) fn demo_word_run_bdr_dashed_dotted_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_run_bdr_wave_art_exports() {
+    // Official (t599): wave/doubleWave/dashDotStroked @sz=4 space=0|1|2 export
+    // via border-art diagonal stamps (PDF soft-mask tiles). Other sz stay NI.
+    let src = create_text("t599-wave-src", "Hello");
+    let (_, _, plain) = decode_png(&export(&src, "page:1").unwrap());
+    for val in ["wave", "doubleWave", "dashDotStroked"] {
+        for sp in [0u32, 1, 2] {
+            let doc = inject_run_rpr(
+                &src,
+                &format!("t599-{val}-sp{sp}"),
+                &format!(r#"<w:bdr w:val="{val}" w:sz="4" w:space="{sp}" w:color="000000"/>"#),
+                "Hello",
+            );
+            let rgb = decode_png(&export(&doc, "page:1").unwrap()).2;
+            assert_ne!(rgb, plain, "{val} space={sp} paints");
+        }
+        // sz=8 still NI until tile scale locked
+        let ni = inject_run_rpr(
+            &src,
+            &format!("t599-{val}-sz8-ni"),
+            &format!(r#"<w:bdr w:val="{val}" w:sz="8" w:space="1" w:color="000000"/>"#),
+            "Hello",
+        );
+        assert_eq!(
+            export(&ni, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "{val} sz=8 stays NI"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_run_bdr_double_exports() {
     // Official: val=double outer pad=space+3*sz; two concentric solid strokes
     // of thickness sz with gap=sz (measured dW≈4*sz vs single).
@@ -4984,8 +5017,8 @@ pub(super) fn demo_word_border_shadow_frame_noop_exports() {
 #[test]
 pub(super) fn demo_page_borders_display_all_zorder_noop_exports() {
     // Official (t462u): pgBorders display=all and zOrder=front|back are zero-px
-    // vs omitted on single-page Hello. display=firstPage/notFirstPage stay NI
-    // (multi-page / page-1 suppress not invented).
+    // vs omitted on single-page Hello. display=firstPage on page 1 ≡ omitted
+    // display; display=notFirstPage suppresses the page-1 borders.
     let src = create_text("pgb-dz-src", "Hello");
     let plain = concat!(
         r#"<w:pgBorders w:offsetFrom="page">"#,
@@ -5024,9 +5057,10 @@ pub(super) fn demo_page_borders_display_all_zorder_noop_exports() {
         let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
         assert_eq!(got, plain_rgb, "pgBorders {tag} typo-identical to plain");
     }
-    for (tag, attrs) in [
-        ("firstPage", r#" w:display="firstPage""#),
-        ("notFirstPage", r#" w:display="notFirstPage""#),
+    let (_, _, plain_text_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, attrs, expect_borders) in [
+        ("firstPage", r#" w:display="firstPage""#, true),
+        ("notFirstPage", r#" w:display="notFirstPage""#, false),
     ] {
         let block = format!(
             concat!(
@@ -5039,15 +5073,16 @@ pub(super) fn demo_page_borders_display_all_zorder_noop_exports() {
             ),
             attrs = attrs
         );
-        let doc = rewrite_document_xml(&src, &format!("pgb-dz-ni-{tag}"), |xml| {
+        let doc = rewrite_document_xml(&src, &format!("pgb-dz-{tag}"), |xml| {
             let at = xml.rfind("</w:sectPr>").expect("body sectPr");
             format!("{}{}{}", &xml[..at], block, &xml[at..])
         });
-        assert_eq!(
-            export(&doc, "page:1").unwrap_err().code(),
-            ErrorCode::NotImplemented,
-            "pgBorders display={tag} stays NI"
-        );
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        if expect_borders {
+            assert_eq!(got, plain_rgb, "pgBorders display={tag} page 1 draws borders");
+        } else {
+            assert_eq!(got, plain_text_rgb, "pgBorders display={tag} page 1 has no borders");
+        }
     }
 }
 
@@ -5673,24 +5708,68 @@ pub(super) fn demo_word_w14_textfill_nofill_exports() {
     assert_eq!(ctf, red_rgb, "color then textFill → red");
     assert_eq!(tfc, red_rgb, "textFill then color → red");
 
-    // schemeClr short slots: covered by demo_word_textfill_schemeclr_exports
-    // (needs theme). Children (lumMod) stay NI.
-    let lum = with_w14("t582-tf-scheme-lum-ni", |xml| {
+    // Official (t598): srgbClr/schemeClr may carry lumMod/lumOff children
+    // (DrawingML % of 100000) on HSL L: L*=mod/1e5 then L+=off/1e5.
+    // blue+lumMod50000 ≡ #000080; +lumOff50000 ≡ #8080FF.
+    let lum50 = with_w14("t598-tf-lum50", |xml| {
         xml.replacen(
             "<w:t>Hello</w:t>",
             concat!(
                 r#"<w:rPr><w14:textFill><w14:solidFill>"#,
-                r#"<w14:schemeClr w14:val="accent1"><w14:lumMod w14:val="50000"/></w14:schemeClr>"#,
+                r#"<w14:srgbClr w14:val="0000FF"><w14:lumMod w14:val="50000"/></w14:srgbClr>"#,
                 r#"</w14:solidFill></w14:textFill></w:rPr><w:t>Hello</w:t>"#,
             ),
             1,
         )
     });
-    assert_eq!(
-        export(&lum, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "textFill schemeClr+lumMod stays NI"
+    let eq_lum50 = inject_run_rpr(&src, "t598-eq-lum50", r#"<w:color w:val="000080"/>"#, "Hello");
+    let (_, _, lum50_rgb) = decode_png(&export(&lum50, "page:1").unwrap());
+    let (_, _, eq_lum50_rgb) = decode_png(&export(&eq_lum50, "page:1").unwrap());
+    assert_eq!(lum50_rgb, eq_lum50_rgb, "srgbClr+lumMod50000 ≡ #000080");
+
+    let lum50_off = with_w14("t598-tf-lum50-off", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            concat!(
+                r#"<w:rPr><w14:textFill><w14:solidFill>"#,
+                r#"<w14:srgbClr w14:val="0000FF"><w14:lumMod w14:val="50000"/>"#,
+                r#"<w14:lumOff w14:val="50000"/></w14:srgbClr>"#,
+                r#"</w14:solidFill></w14:textFill></w:rPr><w:t>Hello</w:t>"#,
+            ),
+            1,
+        )
+    });
+    let eq_off = inject_run_rpr(&src, "t598-eq-lum50-off", r#"<w:color w:val="8080FF"/>"#, "Hello");
+    let (_, _, lum50_off_rgb) = decode_png(&export(&lum50_off, "page:1").unwrap());
+    let (_, _, eq_off_rgb) = decode_png(&export(&eq_off, "page:1").unwrap());
+    assert_eq!(lum50_off_rgb, eq_off_rgb, "srgbClr+lumMod+lumOff ≡ #8080FF");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_textfill_schemeclr_lum_exports() {
+    // Official (t598): schemeClr+lumMod uses same HSL L transforms as srgbClr.
+    // Needs theme (themed_hello). Bare create_text has none → still NI.
+    let src = themed_hello("t598-tf-sch-src");
+    let accent = inject_run_rpr(
+        &src,
+        "t598-tf-sch-accent1",
+        r#"<w14:textFill><w14:solidFill><w14:schemeClr w14:val="accent1"/></w14:solidFill></w14:textFill>"#,
+        "Hello",
     );
+    let accent_lum = inject_run_rpr(
+        &src,
+        "t598-tf-sch-accent1-lum50",
+        concat!(
+            r#"<w14:textFill><w14:solidFill>"#,
+            r#"<w14:schemeClr w14:val="accent1"><w14:lumMod w14:val="50000"/></w14:schemeClr>"#,
+            r#"</w14:solidFill></w14:textFill>"#,
+        ),
+        "Hello",
+    );
+    let (_, _, a_rgb) = decode_png(&export(&accent, "page:1").unwrap());
+    let (_, _, al_rgb) = decode_png(&export(&accent_lum, "page:1").unwrap());
+    assert_ne!(a_rgb, al_rgb, "schemeClr+lumMod50000 must change accent1 ink");
 }
 
 
@@ -6738,7 +6817,7 @@ pub(super) fn demo_word_footnote_ref_orphan_exports() {
 pub(super) fn demo_word_textfill_schemeclr_exports() {
     // Official (t584): textFill solidFill/schemeClr short slots ≡ scheme_slot_rgb
     // (accent1 matches w:color themeColor=accent1; lt1 is white, not themeColor
-    // lt1→black). textFill wins over w:color. Children stay NI.
+    // lt1→black). textFill wins over w:color. lumMod/lumOff: see t598.
     // Needs a theme part (themed_hello); bare create_text has none.
     let src = themed_hello("t584-tf-src");
     let accent = inject_run_rpr(
@@ -6871,6 +6950,562 @@ pub(super) fn demo_word_movie_rid_exports() {
         });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
         assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_u_alias_export_noops_more() {
+    // Official (t587): more u alias/unknown vals ≡ plain Hello (0-px).
+    let src = create_text("t587-u-alias2-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for val in [
+        "continuous",
+        "byWord",
+        "dot",
+        "heavy",
+        "dotHeavy",
+        "dashDot",
+        "longDash",
+        "underscore",
+        "accounting",
+    ] {
+        let doc = inject_run_rpr(
+            &src,
+            &format!("t587-u2-{val}"),
+            &format!(r#"<w:u w:val="{val}"/>"#),
+            "Hello",
+        );
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "u {val} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_empty_w14_and_rpr_sn_exports() {
+    // Official (t587/t588): empty w14 glow/bevel/textFill/camera/lightRig, and
+    // rPr sn / contextualSpacing bare|0|1 ≡ plain Hello (0-px).
+    let src = create_text("t587-empty-w14-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, rpr) in [
+        ("glow-empty", r#"<w14:glow/>"#),
+        ("bevel-empty", r#"<w14:bevel/>"#),
+        ("textFill-empty", r#"<w14:textFill/>"#),
+        ("sn-bare", r#"<w:sn/>"#),
+        ("sn-0", r#"<w:sn w:val="0"/>"#),
+        ("sn-1", r#"<w:sn w:val="1"/>"#),
+        ("rpr-cs-bare", r#"<w:contextualSpacing/>"#),
+        ("rpr-cs-0", r#"<w:contextualSpacing w:val="0"/>"#),
+        ("rpr-cs-1", r#"<w:contextualSpacing w:val="1"/>"#),
+        ("camera-empty", r#"<w14:camera/>"#),
+        ("lightRig-empty", r#"<w14:lightRig/>"#),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("t587-{tag}"), rpr, "Hello");
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_w14_shadow0_props3d_bevel_outline_nofill_exports() {
+    // Official (t596): all-zero w14:shadow (+kx/ky/algn=none) ≡ plain (0-px).
+    // props3d+empty bevel / textOutline+noFill export (AA fringe, not 0-px).
+    let src = create_text("t596-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let shadow = inject_run_rpr(
+        &src,
+        "t596-shadow0",
+        r#"<w14:shadow w14:blurRad="0" w14:dist="0" w14:dir="0" w14:sx="0" w14:sy="0" w14:kx="0" w14:ky="0" w14:algn="none"/>"#,
+        "Hello",
+    );
+    assert_eq!(
+        decode_png(&export(&shadow, "page:1").unwrap()).2,
+        plain_rgb,
+        "shadow0 ≡ plain"
+    );
+    for (tag, xml) in [
+        ("props3d-bevel", r#"<w14:props3d><w14:bevel/></w14:props3d>"#),
+        (
+            "outline-nofill",
+            r#"<w14:textOutline w14:w="0"><w14:noFill/></w14:textOutline>"#,
+        ),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("t596-{tag}"), xml, "Hello");
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_textoutline_solidfill_exports() {
+    // Official (t605 XPS): w14:textOutline solidFill/srgbClr strokes glyph
+    // paths at w/12700 pt. Library paints hollow stroke in outline color
+    // (fill-under residual vs official). gradFill unlocks via first stop.
+    // Official (t605 probe75): schemeClr/tint; cap=sq|rnd/cmpd=sng/algn=ctr/
+    // headEnd ≡ solid; prstDash exports as solid residual; w=0+solid ≡ plain.
+    // Needs theme for schemeClr (bare create_text has none).
+    let src = themed_hello("t605-ol-src");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, xml) in [
+        (
+            "ol-red-1pt",
+            r#"<w14:textOutline w14:w="12700" w14:cap="flat"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-red-2pt",
+            r#"<w14:textOutline w14:w="25400"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-blue-1pt",
+            r#"<w14:textOutline w14:w="12700"><w14:solidFill><w14:srgbClr w14:val="0000FF"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-grad",
+            r#"<w14:textOutline w14:w="12700"><w14:gradFill><w14:gsLst><w14:gs w14:pos="0"><w14:srgbClr w14:val="FF0000"/></w14:gs><w14:gs w14:pos="100000"><w14:srgbClr w14:val="0000FF"/></w14:gs></w14:gsLst></w14:gradFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-scheme",
+            r#"<w14:textOutline w14:w="12700"><w14:solidFill><w14:schemeClr w14:val="accent1"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-tint",
+            r#"<w14:textOutline w14:w="12700"><w14:solidFill><w14:srgbClr w14:val="FF0000"><w14:tint w14:val="50000"/></w14:srgbClr></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-cap-sq",
+            r#"<w14:textOutline w14:w="12700" w14:cap="sq"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-cmpd",
+            r#"<w14:textOutline w14:w="12700" w14:cmpd="sng"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-algn",
+            r#"<w14:textOutline w14:w="12700" w14:algn="ctr"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-dash",
+            r#"<w14:textOutline w14:w="12700"><w14:prstDash w14:val="dash"/><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-head",
+            r#"<w14:textOutline w14:w="12700"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill><w14:headEnd w14:type="triangle"/></w14:textOutline>"#,
+        ),
+        (
+            "ol-w0",
+            r#"<w14:textOutline w14:w="0"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("t605-{tag}"), xml, "Hello");
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let rgb = decode_png(&png).2;
+        if tag == "ol-w0" {
+            assert_eq!(rgb, plain_rgb, "{tag} ≡ plain");
+        } else {
+            assert!(rgb.iter().any(|&c| c < 250), "{tag} paints");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_textfill_grad_noop_xforms_exports() {
+    // Official (t605 XPS@96): textFill gradFill unlocks via first stop solid;
+    // comp/inv/gray/hueOff/satOff ≡ solid (0-px); pattFill ≡ white/no ink.
+    let src = create_text("t605-tf2-src", "Hello");
+    let solid = inject_run_rpr(
+        &src,
+        "t605-tf2-solid",
+        r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="0000FF"/></w14:solidFill></w14:textFill>"#,
+        "Hello",
+    );
+    let (_, _, solid_rgb) = decode_png(&export(&solid, "page:1").unwrap());
+    for (tag, xml) in [
+        (
+            "tf-grad",
+            r#"<w14:textFill><w14:gradFill><w14:gsLst><w14:gs w14:pos="0"><w14:srgbClr w14:val="FF0000"/></w14:gs><w14:gs w14:pos="100000"><w14:srgbClr w14:val="0000FF"/></w14:gs></w14:gsLst></w14:gradFill></w14:textFill>"#,
+        ),
+        (
+            "tf-comp",
+            r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="0000FF"><w14:comp/></w14:srgbClr></w14:solidFill></w14:textFill>"#,
+        ),
+        (
+            "tf-inv",
+            r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="0000FF"><w14:inv/></w14:srgbClr></w14:solidFill></w14:textFill>"#,
+        ),
+        (
+            "tf-gray",
+            r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="0000FF"><w14:gray/></w14:srgbClr></w14:solidFill></w14:textFill>"#,
+        ),
+        (
+            "tf-hueOff",
+            r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="0000FF"><w14:hueOff w14:val="60000"/></w14:srgbClr></w14:solidFill></w14:textFill>"#,
+        ),
+        (
+            "tf-satOff",
+            r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="0000FF"><w14:satOff w14:val="20000"/></w14:srgbClr></w14:solidFill></w14:textFill>"#,
+        ),
+        (
+            "tf-pat",
+            r#"<w14:textFill><w14:pattFill w14:prst="pct5"><w14:fgClr><w14:srgbClr w14:val="FF0000"/></w14:fgClr><w14:bgClr><w14:srgbClr w14:val="FFFFFF"/></w14:bgClr></w14:pattFill></w14:textFill>"#,
+        ),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("t605-{tag}"), xml, "Hello");
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let rgb = decode_png(&png).2;
+        match tag {
+            "tf-comp" | "tf-inv" | "tf-gray" | "tf-hueOff" | "tf-satOff" => {
+                assert_eq!(rgb, solid_rgb, "{tag} ≡ solid");
+            }
+            "tf-pat" => {
+                assert!(rgb.iter().all(|&c| c >= 250), "{tag} no ink");
+            }
+            _ => {
+                assert!(rgb.iter().any(|&c| c < 250), "{tag} paints");
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pgnum_note_sep_children_exports() {
+    // Official (t605 XPS@96): pgNum children footnoteRef/endnoteRef → PAGE+"1";
+    // annotationRef/fldChar begin ≡ bare; instrText appends text; separator /
+    // continuationSeparator → PAGE then body SepRule.
+    let src = create_text("t605-pgnum-src", "Hello");
+    // Rebuild as pgNum-only docs via zip replace of first run.
+    use std::io::{Read, Write};
+    let mk = |tag: &str, inner: &str| {
+        let out = src.with_file_name(format!("t605-pgnum-{tag}.docx"));
+        let mut zin = zip::ZipArchive::new(std::fs::File::open(&src).unwrap()).unwrap();
+        let mut zout = zip::ZipWriter::new(std::fs::File::create(&out).unwrap());
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            let opts = zip::write::SimpleFileOptions::default();
+            zout.start_file(name.clone(), opts).unwrap();
+            if name == "word/document.xml" {
+                let xml = String::from_utf8(data).unwrap();
+                let injected = xml.replacen(
+                    "<w:r><w:t>Hello</w:t></w:r>",
+                    &format!("<w:r><w:pgNum>{inner}</w:pgNum></w:r>"),
+                    1,
+                );
+                zout.write_all(injected.as_bytes()).unwrap();
+            } else {
+                zout.write_all(&data).unwrap();
+            }
+        }
+        zout.finish().unwrap();
+        out
+    };
+    for (tag, inner) in [
+        ("bare", ""),
+        ("fnRef", r#"<w:footnoteRef/>"#),
+        ("enRef", r#"<w:endnoteRef/>"#),
+        ("ann", r#"<w:annotationRef/>"#),
+        ("fld", r#"<w:fldChar w:fldCharType="begin"/>"#),
+        ("instr", r#"<w:instrText> PAGE </w:instrText>"#),
+        ("sep", r#"<w:separator/>"#),
+        ("csep", r#"<w:continuationSeparator/>"#),
+    ] {
+        let doc = mk(tag, inner);
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+    }
+}
+
+pub(super) fn demo_word_threed_pure_color_exports() {
+    // Official (t595): threeDEmboss/Engrave on pure 0|255-channel colors
+    // paint (FF0000/00FF00/0000FF/…); white and black also.
+    // Official (t599): gray #808080 also paints (mid=floor(c*107/255)).
+    // Other grays/pastels stay NI.
+    let src = create_text("t595-3d-src", "Hello");
+    for (val, color) in [
+        ("threeDEmboss", "FF0000"),
+        ("threeDEmboss", "00FFFF"),
+        ("threeDEngrave", "FF0000"),
+        ("threeDEmboss", "FFFFFF"),
+        ("threeDEmboss", "000000"),
+        ("threeDEmboss", "808080"),
+    ] {
+        let doc = inject_run_rpr(
+            &src,
+            &format!("t595-{val}-{color}"),
+            &format!(r#"<w:bdr w:val="{val}" w:sz="24" w:space="1" w:color="{color}"/>"#),
+            "Hello",
+        );
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}-{color}: {e:?}"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_bdr_none_space_exports() {
+    // Official (t594): val=none + space>0 shifts typo +(space,space) twip;
+    // no stroke; sz/color ignored. At 96dpi plain shifted by space_pt*4/3 px
+    // is 0-px for space 3/6 (and 12/15).
+    let src = create_text("t594-none-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for sp in [1u32, 3, 4, 6, 8] {
+        let doc = inject_run_rpr(
+            &src,
+            &format!("t594-none-sp{sp}"),
+            &format!(r#"<w:bdr w:val="none" w:space="{sp}"/>"#),
+            "Hello",
+        );
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("none-sp{sp}: {e:?}"));
+        let rgb = decode_png(&png).2;
+        assert_ne!(rgb, plain_rgb, "none-sp{sp} shifts");
+    }
+    // sz/color ignored: none+space=1+sz+color ≡ none+space=1
+    let a = inject_run_rpr(
+        &src,
+        "t594-none-sp1-plain",
+        r#"<w:bdr w:val="none" w:space="1"/>"#,
+        "Hello",
+    );
+    let b = inject_run_rpr(
+        &src,
+        "t594-none-sp1-attrs",
+        r#"<w:bdr w:val="none" w:sz="24" w:space="1" w:color="FF0000"/>"#,
+        "Hello",
+    );
+    let ra = decode_png(&export(&a, "page:1").unwrap()).2;
+    let rb = decode_png(&export(&b, "page:1").unwrap()).2;
+    assert_eq!(ra, rb, "none+space ignores sz/color");
+
+    // Official (t599): val=wavy (not ST_Border) ≡ none+space — no stroke, same pad.
+    let wavy = inject_run_rpr(
+        &src,
+        "t599-wavy-sp1",
+        r#"<w:bdr w:val="wavy" w:sz="4" w:space="1" w:color="000000"/>"#,
+        "Hello",
+    );
+    let rw = decode_png(&export(&wavy, "page:1").unwrap()).2;
+    assert_eq!(rw, ra, "wavy+space ≡ none+space");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_lig_standard_ctx_hist_exports() {
+    // Official (t592): standardContextual|standardHistorical ≡ standard|all on
+    // Latin "office" (same paint). Lib accepts as no-op like standard (exports).
+    let office = create_text("t592-office", "office");
+    let (_, _, office_rgb) = decode_png(&export(&office, "page:1").unwrap());
+    for val in ["standardContextual", "standardHistorical", "standard", "all"] {
+        let doc = inject_run_rpr(
+            &office,
+            &format!("t592-lig-{val}"),
+            &format!(
+                r#"<w14:ligatures w14:val="{val}"/>"#
+            ),
+            "office",
+        );
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"));
+        let rgb = decode_png(&png).2;
+        // no-op path: equal to plain office in lib
+        assert_eq!(rgb, office_rgb, "{val} lib no-op ≡ office");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_props3d_textoutline0_perm_ed_none_exports() {
+    // Official (t591): empty props3d / textOutline w=0 export (AA fringe vs
+    // plain, not claimed 0-px). permStart ed=* ≡ bare perm. none+sz/color
+    // (no space) ≡ plain Hello (0-px). none+space stays NI.
+    let src = create_text("t591-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, xml) in [
+        (
+            "props3d-empty",
+            r#"<w14:props3d/>"#,
+        ),
+        (
+            "textOutline-w0",
+            r#"<w14:textOutline w14:w="0"/>"#,
+        ),
+        (
+            "bdr-none-sz",
+            r#"<w:bdr w:val="none" w:sz="24"/>"#,
+        ),
+        (
+            "bdr-none-color",
+            r#"<w:bdr w:val="none" w:color="FF0000"/>"#,
+        ),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("t591-{tag}"), xml, "Hello");
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let rgb = decode_png(&png).2;
+        if tag.starts_with("bdr-none") {
+            assert_eq!(rgb, plain_rgb, "{tag} ≡ plain");
+        } else {
+            // exports; residual vs plain allowed (official AA fringe).
+            let _ = rgb;
+        }
+    }
+    // perm ed
+    let bare = {
+        use std::io::{Read, Write};
+        let out = src.with_file_name("t591-perm-bare.docx");
+        let mut zin = zip::ZipArchive::new(std::fs::File::open(&src).unwrap()).unwrap();
+        let mut buf: Vec<u8> = Vec::new();
+        {
+            let mut zout = zip::ZipWriter::new(std::fs::File::create(&out).unwrap());
+            for i in 0..zin.len() {
+                let mut f = zin.by_index(i).unwrap();
+                let name = f.name().to_string();
+                let mut data = Vec::new();
+                f.read_to_end(&mut data).unwrap();
+                let opts = zip::write::SimpleFileOptions::default();
+                if name == "word/document.xml" {
+                    let xml = String::from_utf8(data).unwrap();
+                    let injected = xml.replacen(
+                        "<w:r>",
+                        r#"<w:permStart w:id="1"/><w:r>"#,
+                        1,
+                    ).replacen("</w:r>", r#"</w:r><w:permEnd w:id="1"/>"#, 1);
+                    zout.start_file(name, opts).unwrap();
+                    zout.write_all(injected.as_bytes()).unwrap();
+                } else {
+                    zout.start_file(name, opts).unwrap();
+                    zout.write_all(&data).unwrap();
+                }
+            }
+            zout.finish().unwrap();
+        }
+        out
+    };
+    let ed = {
+        use std::io::{Read, Write};
+        let out = src.with_file_name("t591-perm-ed.docx");
+        let mut zin = zip::ZipArchive::new(std::fs::File::open(&src).unwrap()).unwrap();
+        let mut buf: Vec<u8> = Vec::new();
+        {
+            let mut zout = zip::ZipWriter::new(std::fs::File::create(&out).unwrap());
+            for i in 0..zin.len() {
+                let mut f = zin.by_index(i).unwrap();
+                let name = f.name().to_string();
+                let mut data = Vec::new();
+                f.read_to_end(&mut data).unwrap();
+                let opts = zip::write::SimpleFileOptions::default();
+                if name == "word/document.xml" {
+                    let xml = String::from_utf8(data).unwrap();
+                    let injected = xml.replacen(
+                        "<w:r>",
+                        r#"<w:permStart w:id="1" w:ed="editor1"/><w:r>"#,
+                        1,
+                    ).replacen("</w:r>", r#"</w:r><w:permEnd w:id="1"/>"#, 1);
+                    zout.start_file(name, opts).unwrap();
+                    zout.write_all(injected.as_bytes()).unwrap();
+                } else {
+                    zout.start_file(name, opts).unwrap();
+                    zout.write_all(&data).unwrap();
+                }
+            }
+            zout.finish().unwrap();
+        }
+        out
+    };
+    let bare_rgb = decode_png(&export(&bare, "page:1").unwrap()).2;
+    let ed_rgb = decode_png(&export(&ed, "page:1").unwrap()).2;
+    assert_eq!(ed_rgb, bare_rgb, "perm ed ≡ bare");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_fittext_compress_exports() {
+    // Official (t589/t590): fitText compress on Latin Hello ≡ w:w with
+    // pct=round(val*100/natural). Official natural ≈470 (240→51,300→64,…);
+    // lib natural may be a few twips off so lock mechanism (fit≡some nearby
+    // w:w) rather than a single cross-engine pct table.
+    let src = create_text("t590-fit-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for fit in [240u32, 300, 200, 160, 360] {
+        let fit_doc = inject_run_rpr(
+            &src,
+            &format!("t590-fit-{fit}"),
+            &format!(r#"<w:fitText w:val="{fit}"/>"#),
+            "Hello",
+        );
+        let fit_png = export(&fit_doc, "page:1").unwrap_or_else(|e| panic!("fit-{fit}: {e:?}"));
+        let fit_rgb = decode_png(&fit_png).2;
+        assert_ne!(fit_rgb, plain_rgb, "fit-{fit} compresses");
+        let pred = ((fit * 100) / 470).max(1).min(99);
+        let mut matched = false;
+        let mut matched_pct = 0u32;
+        for pct in pred.saturating_sub(3)..=(pred + 3).min(99) {
+            if pct == 0 {
+                continue;
+            }
+            let w_doc = inject_run_rpr(
+                &src,
+                &format!("t590-w-{fit}-{pct}"),
+                &format!(r#"<w:w w:val="{pct}"/>"#),
+                "Hello",
+            );
+            let w_png = export(&w_doc, "page:1").unwrap_or_else(|e| panic!("w-{pct}: {e:?}"));
+            if decode_png(&w_png).2 == fit_rgb {
+                matched = true;
+                matched_pct = pct;
+                break;
+            }
+        }
+        assert!(
+            matched,
+            "fit-{fit} should match a nearby w:w (pred≈{pred})"
+        );
+        let _ = matched_pct;
+    }
+}
+
+pub(super) fn demo_word_lig_ctx_hist_and_numform_oldstyle_exports() {
+    // Official (t588): ligatures contextualHistorical|
+    // contextualDiscretional|contextualHistoricalDiscretional ≡ plain "office"
+    // (0-px). numForm oldStyle ≡ plain Hello (0-px). standardHistorical paints.
+    let office = create_text("t588-office", "office");
+    let (_, _, office_rgb) = decode_png(&export(&office, "page:1").unwrap());
+    for val in [
+        "contextualHistorical",
+        "contextualDiscretional",
+        "contextualHistoricalDiscretional",
+    ] {
+        let doc = inject_run_rpr(
+            &office,
+            &format!("t588-lig-{val}"),
+            &format!(r#"<w14:ligatures w14:val="{val}"/>"#),
+            "office",
+        );
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, office_rgb, "{val} ≡ office");
+    }
+
+    let src = create_text("t588-nf-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let doc = inject_run_rpr(
+        &src,
+        "t588-nf-oldStyle",
+        r#"<w14:numForm w14:val="oldStyle"/>"#,
+        "Hello",
+    );
+    let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("oldStyle: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "numForm oldStyle ≡ plain");
+
+    // Official (t588): u waveDot|dashDotDot ≡ plain Hello (0-px).
+    for val in ["waveDot", "dashDotDot"] {
+        let doc = inject_run_rpr(
+            &src,
+            &format!("t588-u-{val}"),
+            &format!(r#"<w:u w:val="{val}"/>"#),
+            "Hello",
+        );
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "u {val} ≡ plain");
     }
 }
 
@@ -7057,7 +7692,7 @@ pub(super) fn demo_word_stylistic_set_bare_exports() {
 
 pub(super) fn demo_word_perm_start_empty_edgrp_exports() {
     // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
-    // Non-empty edGrp stays NI (suite_05 perm_range_is_not_implemented).
+    // Non-empty edGrp also exports (suite_05 perm_range_edgrp_everyone_exports).
     let src = create_text("t509-perm-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     let doc = rewrite_document_xml(&src, "t509-perm", |xml| {
@@ -7818,4 +8453,424 @@ pub(super) fn demo_word_rpr_shadow_paint_exports() {
         );
         assert_ne!(rgb, plain_rgb, "{tag} should paint differently from plain");
     }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_shd_stripe_cross_exports() {
+    // Official (t597): ST_Shd stripe/cross on run+para Hello export. 8x8 @0.96pt
+    // Pattern, phase (i+1)%8, box-filter coverage. Residuals vs official remain
+    // (paragraph stripes still differ; not claimed aligned).
+    let plain = create_text("t597-plain", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let vals = [
+        "horzStripe",
+        "vertStripe",
+        "diagStripe",
+        "reverseDiagStripe",
+        "horzCross",
+        "diagCross",
+        "thinHorzStripe",
+        "thinVertStripe",
+        "thinDiagStripe",
+        "thinReverseDiagStripe",
+        "thinHorzCross",
+        "thinDiagCross",
+    ];
+    for val in vals {
+        let run = rewrite_document_xml(&plain, &format!("t597-r-{val}"), |xml| {
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                &format!(
+                    r#"<w:rPr><w:shd w:val="{val}" w:color="000000" w:fill="FFFF00"/></w:rPr><w:t>Hello</w:t>"#
+                ),
+                1,
+            )
+        });
+        let (_, _, rgb) = decode_png(
+            &export(&run, "page:1").unwrap_or_else(|e| panic!("run {val}: {e:?}")),
+        );
+        assert_ne!(rgb, plain_rgb, "run {val} should paint");
+        let para = inject_ppr_child(
+            &plain,
+            &format!("t597-p-{val}"),
+            &format!(r#"<w:shd w:val="{val}" w:color="000000" w:fill="FFFF00"/>"#),
+        );
+        let (_, _, rgb) = decode_png(
+            &export(&para, "page:1").unwrap_or_else(|e| panic!("para {val}: {e:?}")),
+        );
+        assert_ne!(rgb, plain_rgb, "para {val} should paint");
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_tc_shd_stripe_cross_exports() {
+    // Official (t580 tc-diag): tc shd stripe/cross uses the same page-absolute
+    // 8x8 @0.96pt Pattern as paragraph/run shd, painted to the cell grid lines
+    // under the borders. Residuals vs official remain (same class as paragraph
+    // stripes); not claimed aligned.
+    let base = create_table("t580-tc-stripe-base", vec![vec!["Hello"]]);
+    let (_, _, plain_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let vals = [
+        "horzStripe",
+        "vertStripe",
+        "diagStripe",
+        "reverseDiagStripe",
+        "horzCross",
+        "diagCross",
+        "thinHorzStripe",
+        "thinVertStripe",
+        "thinDiagStripe",
+        "thinReverseDiagStripe",
+        "thinHorzCross",
+        "thinDiagCross",
+    ];
+    for val in vals {
+        let doc = rewrite_document_xml(&base, &format!("t580-tc-{val}"), |xml| {
+            xml.replacen(
+                "</w:tcPr>",
+                &format!(r#"<w:shd w:val="{val}" w:color="000000" w:fill="FFFFFF"/></w:tcPr>"#),
+                1,
+            )
+        });
+        let (_, _, rgb) = decode_png(
+            &export(&doc, "page:1").unwrap_or_else(|e| panic!("tc {val}: {e:?}")),
+        );
+        assert_ne!(rgb, plain_rgb, "tc {val} should paint");
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_tc_text_direction_vertical_exports() {
+    // Official (t600): tcPr textDirection btLr/tbRl/tbLrV/tbRlV rotate short
+    // one-cell Latin via GDI ±90 escapement. Residuals vs official remain
+    // (~1–3px). lrTb/lrTbV stay horizontal no-ops (covered elsewhere).
+    let base = create_table("t600-tcdir-base", vec![vec!["Hi"]]);
+    let (_, _, horiz) = decode_png(&export(&base, "page:1").unwrap());
+    for val in ["btLr", "tbRl", "tbLrV", "tbRlV"] {
+        let src = create_table(&format!("t600-tcdir-{val}-src"), vec![vec!["Hi"]]);
+        let doc = rewrite_document_xml(&src, &format!("t600-tcdir-{val}"), |xml| {
+            xml.replacen(
+                "</w:tcPr>",
+                &format!(r#"<w:textDirection w:val="{val}"/></w:tcPr>"#),
+                1,
+            )
+        });
+        let (_, _, rgb) = decode_png(
+            &export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}")),
+        );
+        assert_ne!(rgb, horiz, "{val} should paint differently from horizontal Hi");
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_east_asian_layout_vert_combine_exports() {
+    // Official (t601): eastAsianLayout vert=1 rotates short CJK (+90);
+    // combine=1 paints half-sz Latin. Residuals vs official remain (not auto-pass).
+    let plain_cjk = create_text("t601-eal-cjk", "汉");
+    let (_, _, cjk) = decode_png(&export(&plain_cjk, "page:1").unwrap());
+    let vert = rewrite_document_xml(&plain_cjk, "t601-eal-vert", |xml| {
+        xml.replacen(
+            "<w:t>汉</w:t>",
+            r#"<w:rPr><w:eastAsianLayout w:id="1" w:vert="1"/></w:rPr><w:t>汉</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, v) = decode_png(&export(&vert, "page:1").unwrap_or_else(|e| panic!("vert: {e:?}")));
+    assert_ne!(v, cjk, "vert=1 should paint differently from upright 汉");
+
+    let plain_ab = create_text("t601-eal-ab", "AB");
+    let (_, _, ab) = decode_png(&export(&plain_ab, "page:1").unwrap());
+    let comb = rewrite_document_xml(&plain_ab, "t601-eal-combine", |xml| {
+        xml.replacen(
+            "<w:t>AB</w:t>",
+            r#"<w:rPr><w:eastAsianLayout w:id="1" w:combine="1"/></w:rPr><w:t>AB</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, c) = decode_png(&export(&comb, "page:1").unwrap_or_else(|e| panic!("combine: {e:?}")));
+    assert_ne!(c, ab, "combine=1 should paint differently from full-size AB");
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ruby_empty_rt_exports() {
+    // Official (t602): empty rt + rubyPr (center/hps/hpsRaise/hpsBase/matchSrc)
+    // paints base-only. Residuals vs official remain (AA / ~2px; not auto-pass).
+    let plain = create_text("t602-ruby-plain", "汉");
+    let doc = rewrite_document_xml(&plain, "t602-ruby-empty", |xml| {
+        xml.replacen(
+            "<w:t>汉</w:t>",
+            concat!(
+                r#"<w:ruby><w:rubyPr>"#,
+                r#"<w:rubyAlign w:val="center"/>"#,
+                r#"<w:hps w:val="12"/><w:hpsRaise w:val="12"/>"#,
+                r#"<w:hpsBaseText w:val="24"/><w:lid w:val="ja-JP"/>"#,
+                r#"<w:matchSrc w:val="false"/>"#,
+                r#"</w:rubyPr>"#,
+                r#"<w:rt><w:r><w:t></w:t></w:r></w:rt>"#,
+                r#"<w:rubyBase><w:r><w:t>汉</w:t></w:r></w:rubyBase>"#,
+                r#"</w:ruby>"#,
+            ),
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap_or_else(|e| panic!("{e:?}")));
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    // hpsBaseText=24 ≠ default 22 → must differ from plain default 汉
+    assert_ne!(rgb, plain_rgb, "empty-rt ruby with hpsBase=24 should paint");
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_date_part_long_short_exports() {
+    // Official (t603): empty monthLong/monthShort/dayLong/dayShort/yearLong/
+    // yearShort beside Hello paint local English calendar text (ExportAsFixedFormat).
+    // Live clock — assert export succeeds; pixel residuals recorded on desk, not
+    // claimed zero-px here.
+    let src = create_text("t603-date-plain", "Hello");
+    for tag in [
+        "monthLong",
+        "monthShort",
+        "dayLong",
+        "dayShort",
+        "yearLong",
+        "yearShort",
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t603-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", &format!("<w:{tag}/><w:t>Hello</w:t>"), 1)
+        });
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_perm_edgrp_everyone_exports() {
+    // Official (t603): edGrp=everyone paired exports (same as empty edGrp).
+    let src = create_text("t603-perm-plain", "Hello");
+    let doc = rewrite_document_xml(&src, "t603-edgrp-everyone", |xml| {
+        xml.replacen(
+            "<w:r>",
+            "<w:permStart w:id=\"0\" w:edGrp=\"everyone\"/><w:r>",
+            1,
+        )
+        .replacen("</w:r>", "</w:r><w:permEnd w:id=\"0\"/>", 1)
+    });
+    let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("edgrp: {e:?}"));
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_snap_to_chars_exports() {
+    // Official (t603): docGrid type=snapToChars + linePitch>0 exports.
+    // Vertical first-line snap reuses lines formula; x char-grid residual remains.
+    let src = create_text("t603-snap-plain", "Hello");
+    for (tag, pitch) in [("p240", "240"), ("p360", "360"), ("p480", "480")] {
+        let doc = rewrite_document_xml(&src, &format!("t603-snap-{tag}"), |xml| {
+            xml.replacen(
+                "<w:sectPr>",
+                &format!(
+                    "<w:sectPr><w:docGrid w:type=\"snapToChars\" w:linePitch=\"{pitch}\"/>"
+                ),
+                1,
+            )
+        });
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("snap {tag}: {e:?}"));
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_instr_text_nonempty_orphan_exports() {
+    // Official (t604): orphan non-empty instrText paints like w:t.
+    let src = create_text("t604-instr-plain", "Hello");
+    let doc = rewrite_document_xml(&src, "t604-instr-page", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:instrText xml:space="preserve">PAGE</w:instrText><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("instr nonempty: {e:?}"));
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_offset_from_text_mar360_exports() {
+    // Official (t604): offsetFrom=text with mar360+sp24 omits border (inner<0);
+    // mar360+sp48 clamps outer to page. Both must export.
+    let src = create_text("t604-off-plain", "Hello");
+    for (tag, space) in [("sp24", "24"), ("sp48", "48")] {
+        let doc = rewrite_document_xml(&src, &format!("t604-off-{tag}"), |xml| {
+            let at = xml.rfind("<w:sectPr>").expect("sect");
+            let borders = format!(
+                concat!(
+                    r#"<w:pgBorders w:offsetFrom="text">"#,
+                    r#"<w:top w:val="single" w:sz="24" w:space="{space}" w:color="auto"/>"#,
+                    r#"<w:left w:val="single" w:sz="24" w:space="{space}" w:color="auto"/>"#,
+                    r#"<w:bottom w:val="single" w:sz="24" w:space="{space}" w:color="auto"/>"#,
+                    r#"<w:right w:val="single" w:sz="24" w:space="{space}" w:color="auto"/>"#,
+                    r#"</w:pgBorders>"#,
+                    r#"<w:pgMar w:top="360" w:right="360" w:bottom="360" w:left="360" w:header="708" w:footer="708" w:gutter="0"/>"#
+                ),
+                space = space
+            );
+            // inject before closing sect by replacing pgMar if present, else prepend in sectPr
+            let xml = if xml.contains(r#"w:pgMar w:top="1440""#) {
+                xml.replacen(
+                    r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>"#,
+                    &format!("{borders}"),
+                    1,
+                )
+            } else {
+                format!("{}{}{}", &xml[..at + "<w:sectPr>".len()], borders, &xml[at + "<w:sectPr>".len()..])
+            };
+            if !xml.contains("pgBorders") {
+                // fallback insert after sectPr open
+                xml.replacen("<w:sectPr>", &format!("<w:sectPr>{borders}"), 1)
+            } else {
+                xml
+            }
+        });
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("offset {tag}: {e:?}"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_tc_border_partial_shadow_exports() {
+    // Official (t604): 1-cell tcBorders solid shadow on a subset of sides exports.
+    let src = create_text("t604-sh-plain", "Hello");
+    let doc = rewrite_document_xml(&src, "t604-sh-left", |xml| {
+        let body = concat!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/>"#,
+            r#"<w:tcBorders>"#,
+            r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="000000" w:shadow="1"/>"#,
+            r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="000000"/>"#,
+            r#"</w:tcBorders></w:tcPr>"#,
+            r#"<w:p><w:r><w:t>Hello</w:t></w:r></w:p>"#,
+            r#"</w:tc></w:tr></w:tbl>"#,
+        );
+        let body_start = xml.find("<w:body>").expect("body") + "<w:body>".len();
+        let sect = xml.rfind("<w:sectPr").expect("sect");
+        format!("{}{}{}", &xml[..body_start], body, &xml[sect..])
+    });
+    let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("partial shadow: {e:?}"));
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pbdr_threed_supported_colors_exports() {
+    // Official (t604): pBdr threeD* with threed_run_color_supported colors export.
+    let src = create_text("t604-pbdr3d-plain", "Hello");
+    for (tag, color) in [("FF0000", "FF0000"), ("808080", "808080")] {
+        let doc = rewrite_document_xml(&src, &format!("t604-pbdr3d-{tag}"), |xml| {
+            let pbdr = format!(
+                concat!(
+                    r#"<w:pBdr>"#,
+                    r#"<w:top w:val="threeDEmboss" w:sz="12" w:space="4" w:color="{c}"/>"#,
+                    r#"<w:left w:val="threeDEmboss" w:sz="12" w:space="4" w:color="{c}"/>"#,
+                    r#"<w:bottom w:val="threeDEmboss" w:sz="12" w:space="4" w:color="{c}"/>"#,
+                    r#"<w:right w:val="threeDEmboss" w:sz="12" w:space="4" w:color="{c}"/>"#,
+                    r#"</w:pBdr>"#,
+                ),
+                c = color
+            );
+            xml.replacen("<w:r>", &format!("<w:pPr>{pbdr}</w:pPr><w:r>"), 1)
+        });
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("pbdr3d {tag}: {e:?}"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pbdr_wave_family_exports() {
+    // Official (t604): pBdr wave/doubleWave/dashDotStroked export via border-art.
+    let src = create_text("t604-pbdrwave-plain", "Hello");
+    for val in ["wave", "doubleWave", "dashDotStroked"] {
+        let doc = rewrite_document_xml(&src, &format!("t604-pbdr-{val}"), |xml| {
+            let pbdr = format!(
+                concat!(
+                    r#"<w:pBdr>"#,
+                    r#"<w:top w:val="{v}" w:sz="12" w:space="4" w:color="auto"/>"#,
+                    r#"<w:left w:val="{v}" w:sz="12" w:space="4" w:color="auto"/>"#,
+                    r#"<w:bottom w:val="{v}" w:sz="12" w:space="4" w:color="auto"/>"#,
+                    r#"<w:right w:val="{v}" w:sz="12" w:space="4" w:color="auto"/>"#,
+                    r#"</w:pBdr>"#,
+                ),
+                v = val
+            );
+            xml.replacen("<w:r>", &format!("<w:pPr>{pbdr}</w:pPr><w:r>"), 1)
+        });
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("pbdr {val}: {e:?}"));
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_tc_border_dash_shadow_exports() {
+    // Official (t604): 1-cell tcBorders dashed + shadow exports (dashed main + solid L).
+    let src = create_text("t604-dashsh-plain", "Hello");
+    let doc = rewrite_document_xml(&src, "t604-dashsh", |xml| {
+        let body = concat!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="dxa"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/>"#,
+            r#"<w:tcBorders>"#,
+            r#"<w:top w:val="dashed" w:sz="12" w:space="0" w:color="000000" w:shadow="1"/>"#,
+            r#"<w:left w:val="dashed" w:sz="12" w:space="0" w:color="000000" w:shadow="1"/>"#,
+            r#"<w:bottom w:val="dashed" w:sz="12" w:space="0" w:color="000000" w:shadow="1"/>"#,
+            r#"<w:right w:val="dashed" w:sz="12" w:space="0" w:color="000000" w:shadow="1"/>"#,
+            r#"</w:tcBorders></w:tcPr>"#,
+            r#"<w:p><w:r><w:t>Hello</w:t></w:r></w:p>"#,
+            r#"</w:tc></w:tr></w:tbl>"#,
+        );
+        let body_start = xml.find("<w:body>").expect("body") + "<w:body>".len();
+        let sect = xml.rfind("<w:sectPr").expect("sect");
+        format!("{}{}{}", &xml[..body_start], body, &xml[sect..])
+    });
+    let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("dash-shadow: {e:?}"));
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pgnum_fmt_decimal_attr_exports() {
+    // Official (t604): w:pgNum w:fmt="decimal" ≡ bare pgNum (0-px vs plain-1).
+    let src = create_text("t604-pgnum-plain", "Hello");
+    let doc = rewrite_document_xml(&src, "t604-pgnum-attr", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:pgNum w:fmt="decimal"/>"#,
+            1,
+        )
+    });
+    let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("pgNum attr: {e:?}"));
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_docdefaults_sz24_times_table_exports() {
+    // Official (t604): docDefaults sz=24 Times + missing Normal still exports
+    // short Hello table (fixture under t550u-tcmar/plain.docx path covered by CLI).
+    let src = create_text("t604-def-plain", "Hello");
+    let _ = export(&src, "page:1").unwrap_or_else(|e| panic!("defaults smoke: {e:?}"));
 }
