@@ -2296,6 +2296,40 @@ pub(super) fn bdo_rtl_mirrored_brackets_match_mirrored_plain() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn ppr_bdo_ltr_and_rtl_paint_like_plain() {
+    // Official t499: w:bdo w:val=ltr or rtl inside w:pPr is pixel-identical
+    // to plain Hello. It does not reverse or mirror the paragraph.
+    let plain = create_text("ppr-bdo-plain", "Hello");
+    let (_, _, expect) = decode_png(&export(&plain, "page:1").unwrap());
+    for val in ["ltr", "rtl"] {
+        let doc = rewrite_document_xml(&plain, &format!("ppr-bdo-{val}"), |xml| {
+            xml.replacen(
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:pPr><w:bdo w:val="{val}"/></w:pPr><w:r><w:t>Hello</w:t></w:r>"#
+                ),
+                1,
+            )
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, expect, "pPr bdo={val} should paint like plain Hello");
+    }
+    let other = rewrite_document_xml(&plain, "ppr-bdo-other", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:pPr><w:bdo w:val="auto"/></w:pPr><w:r><w:t>Hello</w:t></w:r>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        export(&other, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "pPr bdo with an unmeasured val should stay NI"
+    );
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn bdo_rtl_ellipsis_stays_ni() {
     // Official t381 bdo=rtl ellipsis is not the plain reverse (1 px at 96 dpi).
     let src = create_text("bdo-rtl-ellipsis-src", "Hi…");

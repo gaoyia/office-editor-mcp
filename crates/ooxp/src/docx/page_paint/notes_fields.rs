@@ -1004,6 +1004,21 @@ pub(super) fn parse_plain_ppr(
             }
             "rPr" => {}
             "sectPr" => {}
+            "bdo" => {
+                // Official t499: w:bdo w:val=ltr or rtl inside w:pPr is
+                // pixel-identical to plain Hello. It does not reverse or
+                // mirror the paragraph. Other vals stay NI.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                if child.attrs.iter().any(|(name, _)| local_of(name) != "val") {
+                    return Err(unsupported());
+                }
+                match child.attr_local("val").unwrap_or("") {
+                    "ltr" | "rtl" => {}
+                    _ => return Err(unsupported()),
+                }
+            }
             _ => return Err(unsupported()),
         }
     }
