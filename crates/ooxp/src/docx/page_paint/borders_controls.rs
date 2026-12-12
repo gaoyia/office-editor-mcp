@@ -682,11 +682,19 @@ pub(super) fn parse_plain_table(
     }
 
     let mut fills = Vec::new();
+    let mut pattern_fills = Vec::new();
     let mut cell_borders = vec![vec![None; n_cols]; n_rows];
     for m in &merges {
         let cell = origin_cell_at(&rows, m.r0, m.c0)?;
         if let Some(rgb) = cell.fill {
             fills.push((m.r0, m.c0, m.r1, m.c1, rgb));
+        }
+        if let Some((mask, fg, bg)) = cell.pattern_fill {
+            // Direct cell fill wins over a pattern only when both are set;
+            // a direct stripe is the cell's own shading.
+            if cell.fill.is_none() {
+                pattern_fills.push((m.r0, m.c0, m.r1, m.c1, mask, fg, bg));
+            }
         }
         cell_borders[m.r0][m.c0] = cell.borders;
     }
@@ -953,6 +961,7 @@ pub(super) fn parse_plain_table(
         cell_spacing_dxa,
         rows,
         fills,
+        pattern_fills,
         borders,
         merges,
         cell_borders,
@@ -1000,6 +1009,8 @@ pub(super) enum CellTextDir {
 #[derive(Clone)]
 pub(super) struct PendingCellBuild {
     pub(super) fill: Option<[u8; 3]>,
+    /// Official tc shd stripe/cross 8x8 pattern (mask, fg, bg). None otherwise.
+    pub(super) pattern_fill: Option<([u8; 8], [u8; 3], [u8; 3])>,
     pub(super) tc_w: Option<i64>,
     pub(super) grid_span: u32,
     pub(super) v_merge: Option<VMerge>,
@@ -1198,6 +1209,7 @@ pub(super) fn parse_plain_cell(
     nest: u32,
 ) -> Result<PendingCellBuild, Error> {
     let mut fill = None;
+    let mut pattern_fill = None;
     let mut tc_w = None;
     let mut grid_span: u32 = 1;
     let mut v_merge = None;
@@ -1237,10 +1249,16 @@ pub(super) fn parse_plain_cell(
                                 _ => return Err(unsupported()),
                             }
                         }
-                        "shd" => match parse_style_fill(pkg, doc_part, p)? {
-                            FillSpec::Solid(rgb) => fill = Some(rgb),
-                            FillSpec::Auto | FillSpec::Unset => {}
-                        },
+                        "shd" => {
+                            if let Some(pat) = parse_tc_stripe_shd(p)? {
+                                pattern_fill = Some(pat);
+                            } else {
+                                match parse_style_fill(pkg, doc_part, p)? {
+                                    FillSpec::Solid(rgb) => fill = Some(rgb),
+                                    FillSpec::Auto | FillSpec::Unset => {}
+                                }
+                            }
+                        }
                         "gridSpan" => {
                             let raw = p.attr_local("val").ok_or_else(unsupported)?;
                             let n: u32 = raw.parse().map_err(|_| unsupported())?;
@@ -1404,6 +1422,7 @@ pub(super) fn parse_plain_cell(
     reject_multi_item_contextual(flagged, paras.len())?;
     Ok(PendingCellBuild {
         fill,
+        pattern_fill,
         tc_w,
         grid_span,
         v_merge,
@@ -2089,6 +2108,39 @@ pub(super) fn paint_table(
             return Err(unsupported());
         }
         fill_rect_rgb(rgb, page_w, page_h, xs[c0], ys[r0], xs[c1], ys[r1], color)?;
+    }
+    // Official tc shd stripe/cross uses the same page-absolute 8x8 Pattern as
+    // paragraph/run shd, painted to the cell grid lines before borders.
+    for &(r0, c0, r1, c1, mask, fg, bg) in &tbl.pattern_fills {
+        if r1 >= ys.len() || c1 >= xs.len() || r1 <= r0 || c1 <= c0 {
+            return Err(unsupported());
+        }
+        let mut left = tbl.left_twip;
+        for w in &tbl.col_widths[..c0] {
+            left = left.saturating_add(*w);
+        }
+        let mut right = left;
+        for w in &tbl.col_widths[c0..c1] {
+            right = right.saturating_add(*w);
+        }
+        let mut top = tbl.top_twip;
+        for h in &tbl.row_heights[..r0] {
+            top = top.saturating_add(*h);
+        }
+        let mut bottom = top;
+        for h in &tbl.row_heights[r0..r1] {
+            bottom = bottom.saturating_add(*h);
+        }
+        let blit = PatternFillBlit {
+            left_twip: left,
+            top_twip: top,
+            width_twip: right.saturating_sub(left),
+            thickness_twip: bottom.saturating_sub(top),
+            mask,
+            fg,
+            bg,
+        };
+        paint_pattern_fill(rgb, page_w, page_h, &blit, dpi)?;
     }
 
     let n_rows = tbl.row_heights.len();

@@ -8506,6 +8506,45 @@ pub(super) fn demo_word_shd_stripe_cross_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_tc_shd_stripe_cross_exports() {
+    // Official (t580 tc-diag): tc shd stripe/cross uses the same page-absolute
+    // 8x8 @0.96pt Pattern as paragraph/run shd, painted to the cell grid lines
+    // under the borders. Residuals vs official remain (same class as paragraph
+    // stripes); not claimed aligned.
+    let base = create_table("t580-tc-stripe-base", vec![vec!["Hello"]]);
+    let (_, _, plain_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let vals = [
+        "horzStripe",
+        "vertStripe",
+        "diagStripe",
+        "reverseDiagStripe",
+        "horzCross",
+        "diagCross",
+        "thinHorzStripe",
+        "thinVertStripe",
+        "thinDiagStripe",
+        "thinReverseDiagStripe",
+        "thinHorzCross",
+        "thinDiagCross",
+    ];
+    for val in vals {
+        let doc = rewrite_document_xml(&base, &format!("t580-tc-{val}"), |xml| {
+            xml.replacen(
+                "</w:tcPr>",
+                &format!(r#"<w:shd w:val="{val}" w:color="000000" w:fill="FFFFFF"/></w:tcPr>"#),
+                1,
+            )
+        });
+        let (_, _, rgb) = decode_png(
+            &export(&doc, "page:1").unwrap_or_else(|e| panic!("tc {val}: {e:?}")),
+        );
+        assert_ne!(rgb, plain_rgb, "tc {val} should paint");
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_tc_text_direction_vertical_exports() {
     // Official (t600): tcPr textDirection btLr/tbRl/tbLrV/tbRlV rotate short
     // one-cell Latin via GDI ±90 escapement. Residuals vs official remain

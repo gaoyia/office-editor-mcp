@@ -343,6 +343,8 @@ pub(super) struct TableBlit {
     pub(super) row_heights: Vec<i64>,
     /// (r0, c0, r1, c1, rgb)，右开区间。
     pub(super) fills: Vec<(usize, usize, usize, usize, [u8; 3])>,
+    /// (r0, c0, r1, c1, mask, fg, bg) for tc shd stripe/cross. Right-open.
+    pub(super) pattern_fills: Vec<(usize, usize, usize, usize, [u8; 8], [u8; 3], [u8; 3])>,
     pub(super) borders: BorderSet,
     pub(super) merges: Vec<MergeRect>,
     /// 仅合并锚格 / 未合并格有值；未点名的边为 None，继承表边。
@@ -2763,6 +2765,7 @@ pub(super) fn layout_story(
                     col_widths: laid.col_widths.clone(),
                     row_heights: row_heights.clone(),
                     fills: laid.fills.clone(),
+                    pattern_fills: laid.pattern_fills.clone(),
                     borders: laid.borders,
                     merges: laid.merges.clone(),
                     cell_borders: laid.cell_borders.clone(),

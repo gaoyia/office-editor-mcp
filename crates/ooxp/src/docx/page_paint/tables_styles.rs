@@ -1767,6 +1767,7 @@ pub(super) fn place_table_cells(
                             col_widths: nest_cols,
                             row_heights: row_h.clone(),
                             fills: inner.fills.clone(),
+                            pattern_fills: inner.pattern_fills.clone(),
                             borders: inner.borders,
                             merges: inner.merges.clone(),
                             cell_borders: inner.cell_borders.clone(),
@@ -2418,6 +2419,43 @@ pub(super) fn parse_theme_fill(
         return Ok(Some(theme_fill_shade(rgb, parse_uchar_hex(raw)?)));
     }
     Ok(Some(rgb))
+}
+
+/// Official tc shd stripe/cross (t580 tc-diag): same 8x8 page-absolute Pattern
+/// as paragraph/run shd. Returns None when val is not a stripe/cross so the
+/// solid/pct path stays unchanged. Theme attributes on a pattern stay NI.
+pub(super) fn parse_tc_stripe_shd(
+    shd: &Element,
+) -> Result<Option<([u8; 8], [u8; 3], [u8; 3])>, Error> {
+    if shd.element_children().next().is_some() {
+        return Ok(None);
+    }
+    let mut val = None;
+    let mut color = None;
+    let mut fill = None;
+    let mut theme = false;
+    for (name, value) in shd.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "color" => color = Some(value.as_str()),
+            "fill" => fill = Some(value.as_str()),
+            "themeFill" | "themeFillTint" | "themeFillShade" | "themeColor" | "themeTint"
+            | "themeShade" => theme = true,
+            _ => return Ok(None),
+        }
+    }
+    let Some(val) = val else {
+        return Ok(None);
+    };
+    let Some(mask) = shd_stripe_mask(val) else {
+        return Ok(None);
+    };
+    if theme {
+        return Err(unsupported());
+    }
+    let fg = shd_resolve_color_attr(color)?;
+    let bg = shd_resolve_fill_attr(fill)?.unwrap_or([255, 255, 255]);
+    Ok(Some((mask, fg, bg)))
 }
 
 pub(super) fn parse_style_fill(pkg: &Package, doc_part: &str, shd: &Element) -> Result<FillSpec, Error> {

@@ -457,6 +457,7 @@ pub(super) fn resolve_table(table: &PendingTable, ctx: &FieldCtx) -> Result<Pend
             }
             cells.push(PendingCellBuild {
                 fill: cell.fill,
+                pattern_fill: cell.pattern_fill,
                 tc_w: cell.tc_w,
                 grid_span: cell.grid_span,
                 v_merge: cell.v_merge,
@@ -490,6 +491,7 @@ pub(super) fn resolve_table(table: &PendingTable, ctx: &FieldCtx) -> Result<Pend
         cell_spacing_dxa: table.cell_spacing_dxa,
         rows,
         fills: table.fills.clone(),
+        pattern_fills: table.pattern_fills.clone(),
         borders: table.borders,
         merges: table.merges.clone(),
         cell_borders: table.cell_borders.clone(),
