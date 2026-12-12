@@ -5017,8 +5017,8 @@ pub(super) fn demo_word_border_shadow_frame_noop_exports() {
 #[test]
 pub(super) fn demo_page_borders_display_all_zorder_noop_exports() {
     // Official (t462u): pgBorders display=all and zOrder=front|back are zero-px
-    // vs omitted on single-page Hello. display=firstPage/notFirstPage stay NI
-    // (multi-page / page-1 suppress not invented).
+    // vs omitted on single-page Hello. display=firstPage on page 1 ≡ omitted
+    // display; display=notFirstPage suppresses the page-1 borders.
     let src = create_text("pgb-dz-src", "Hello");
     let plain = concat!(
         r#"<w:pgBorders w:offsetFrom="page">"#,
@@ -5057,9 +5057,10 @@ pub(super) fn demo_page_borders_display_all_zorder_noop_exports() {
         let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
         assert_eq!(got, plain_rgb, "pgBorders {tag} typo-identical to plain");
     }
-    for (tag, attrs) in [
-        ("firstPage", r#" w:display="firstPage""#),
-        ("notFirstPage", r#" w:display="notFirstPage""#),
+    let (_, _, plain_text_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, attrs, expect_borders) in [
+        ("firstPage", r#" w:display="firstPage""#, true),
+        ("notFirstPage", r#" w:display="notFirstPage""#, false),
     ] {
         let block = format!(
             concat!(
@@ -5072,15 +5073,16 @@ pub(super) fn demo_page_borders_display_all_zorder_noop_exports() {
             ),
             attrs = attrs
         );
-        let doc = rewrite_document_xml(&src, &format!("pgb-dz-ni-{tag}"), |xml| {
+        let doc = rewrite_document_xml(&src, &format!("pgb-dz-{tag}"), |xml| {
             let at = xml.rfind("</w:sectPr>").expect("body sectPr");
             format!("{}{}{}", &xml[..at], block, &xml[at..])
         });
-        assert_eq!(
-            export(&doc, "page:1").unwrap_err().code(),
-            ErrorCode::NotImplemented,
-            "pgBorders display={tag} stays NI"
-        );
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        if expect_borders {
+            assert_eq!(got, plain_rgb, "pgBorders display={tag} page 1 draws borders");
+        } else {
+            assert_eq!(got, plain_text_rgb, "pgBorders display={tag} page 1 has no borders");
+        }
     }
 }
 

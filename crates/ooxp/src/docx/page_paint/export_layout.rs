@@ -567,6 +567,16 @@ pub(super) struct PageBorders {
     /// edge at margin - space_eff - sz (space_eff = space_pt & 31). page keeps
     /// outer at space_eff from the page edge.
     pub(super) offset_from_text: bool,
+    /// Official pgBorders/@display (t462u): firstPage paints only the first
+    /// page of the section, notFirstPage paints every page except the first.
+    pub(super) display: PageBorderDisplay,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PageBorderDisplay {
+    All,
+    FirstPage,
+    NotFirstPage,
 }
 
 /// Official inner left/right inset besides `space` when a left or right
@@ -1541,7 +1551,15 @@ pub(super) fn layout_document_sections(
             return Err(unsupported());
         }
         if let Some(borders) = geom.page_borders {
-            for page in &mut sect_pages {
+            for (sect_page_index, page) in sect_pages.iter_mut().enumerate() {
+                let show = match borders.display {
+                    PageBorderDisplay::All => true,
+                    PageBorderDisplay::FirstPage => sect_page_index == 0,
+                    PageBorderDisplay::NotFirstPage => sect_page_index != 0,
+                };
+                if !show {
+                    continue;
+                }
                 push_page_border_rules(
                     page,
                     geom.page_w,

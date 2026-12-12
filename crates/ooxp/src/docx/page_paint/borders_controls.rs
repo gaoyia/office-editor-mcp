@@ -4513,9 +4513,11 @@ pub(super) fn parse_pg_borders(
         return Ok(None);
     }
     let mut offset_from_text = false;
-    // Official (t507): display=firstPage is invent-free ONLY with all-nil sides
-    // (≡ omitted). Painted sides + firstPage would invent page-2+ suppression.
-    let mut display_first_page = false;
+    // Official (t462u, single-page Hello): display=firstPage with painted sides
+    // ≡ omitted display (borders drawn on page 1); display=notFirstPage
+    // suppresses the page-1 borders. Later pages of the section follow the
+    // display rule per section page index.
+    let mut display = PageBorderDisplay::All;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "offsetFrom" => match value.as_str() {
@@ -4526,13 +4528,13 @@ pub(super) fn parse_pg_borders(
                 _ => return Err(unsupported()),
             },
             // Official ExportAsFixedFormat (t462u, single-page Hello): display=all
-            // ≡ omitted (zero-px). display=notFirstPage suppresses page-1 borders
-            // → stay NI. zOrder=front|back ≡ omitted (zero-px); accept as no-op.
+            // ≡ omitted (zero-px). zOrder=front|back ≡ omitted (zero-px); accept as no-op.
             // Official (t522): display=allPages ≡ all ≡ omitted on single-page Hello
             // with all-nil sides.
             "display" => match value.as_str() {
                 "all" | "allPages" => {}
-                "firstPage" => display_first_page = true,
+                "firstPage" => display = PageBorderDisplay::FirstPage,
+                "notFirstPage" => display = PageBorderDisplay::NotFirstPage,
                 _ => return Err(unsupported()),
             },
             "zOrder" => match value.as_str() {
@@ -4548,6 +4550,7 @@ pub(super) fn parse_pg_borders(
         bottom: None,
         right: None,
         offset_from_text,
+        display,
     };
     let mut seen = [false; 4];
     for side in el.element_children() {
@@ -4574,10 +4577,6 @@ pub(super) fn parse_pg_borders(
     if out.top.is_none() && out.left.is_none() && out.bottom.is_none() && out.right.is_none() {
         // nil sides: firstPage (or all) ≡ omitted
         return Ok(None);
-    }
-    if display_first_page {
-        // painted sides + firstPage would invent multi-page suppression → NI
-        return Err(unsupported());
     }
     Ok(Some(out))
 }
