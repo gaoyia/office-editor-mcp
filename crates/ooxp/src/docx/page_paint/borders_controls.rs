@@ -333,7 +333,26 @@ pub(super) fn laid_out_table(
             }
         }
     }
-    if any_shadow_box && any_empty {
+    // Official (t616): tbl full outer solid|dashed shadow ignores redundant
+    // tc shadow — tbl-only last-column grow, never per-cell (mixed-tbl-tc).
+    let tbl_full_shadow = {
+        let outer = [
+            table.borders.top,
+            table.borders.left,
+            table.borders.bottom,
+            table.borders.right,
+        ];
+        let t0 = table.borders.top;
+        outer.iter().all(|e| {
+            e.on
+                && e.shadow
+                && matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Dashed)
+                && e.kind == t0.kind
+                && e.sz_twip == t0.sz_twip
+                && e.color == t0.color
+        })
+    };
+    if any_shadow_box && any_empty && !tbl_full_shadow {
         if right_ex > 0 {
             if let Some(g) = col_grow.last_mut() {
                 *g = (*g).max(right_ex);
@@ -707,7 +726,11 @@ pub(super) fn parse_plain_table(
                 }) && !borders.inside_h.on
                     && !borders.inside_v.on;
                 if tbl_full_shadow {
-                    // Official (t616): redundant tc shadow ignored; tbl paints.
+                    // Official (t616 XPS@96): redundant tc shadow ignored;
+                    // tbl paints outer shadow only. Clear cell_borders so
+                    // layout skips per-cell grows and resolved_*_edge does
+                    // not paint a middle divider from the leftover tc side.
+                    cell_borders = vec![vec![None; n_cols]; n_rows];
                 } else if tbl_solid_noshadow && (n_rows > 1 || n_cols > 1) {
                     // Official (t617 XPS@96): tbl solid no-shadow + subset of
                     // cells with tc solid|dashed shadow (siblings omit

@@ -1106,7 +1106,25 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
                 }
             }
         }
-        if any_shadow_box && any_empty {
+        let tbl_full_shadow = {
+            let outer = [
+                table.borders.top,
+                table.borders.left,
+                table.borders.bottom,
+                table.borders.right,
+            ];
+            let t0 = table.borders.top;
+            outer.iter().all(|e| {
+                e.on
+                    && e.shadow
+                    && matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Dashed)
+                    && e.kind == t0.kind
+                    && e.sz_twip == t0.sz_twip
+                    && e.color == t0.color
+            })
+        };
+        // Official (t616): tbl full shadow → tbl extras only (ignore tc).
+        if any_shadow_box && any_empty && !tbl_full_shadow {
             top_ex = top_ex.max(cell_top);
             bot_ex = bot_ex.max(cell_bot);
         } else if top_ex == 0 || bot_ex == 0 {
