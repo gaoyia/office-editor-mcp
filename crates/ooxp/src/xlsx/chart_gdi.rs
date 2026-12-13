@@ -74,8 +74,11 @@ mod win {
     const FW_BOLD: i32 = 700;
     const FACES: [&str; 5] = ["等线", "DengXian", "微软雅黑", "Microsoft YaHei", "Calibri"];
 
+    const FR_PRIVATE: u32 = 0x10;
+
     #[link(name = "gdi32")]
     extern "system" {
+        fn AddFontResourceExW(name: *const u16, fl: u32, res: *mut c_void) -> i32;
         fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void;
         fn DeleteDC(hdc: *mut c_void) -> i32;
         fn GetTextFaceW(hdc: *mut c_void, count: i32, face: *mut u16) -> i32;
@@ -156,6 +159,172 @@ mod win {
             }
         }
     }
+
+    /// When GDI cannot open "MS Mincho" by family name (common for Windows cloud
+    /// fonts), locate the system CloudFonts copy under LOCALAPPDATA and register
+    /// it process-privately with AddFontResourceExW(FR_PRIVATE). Keeps the
+    /// registration for the process lifetime so later CreateFontW / gray8 paint
+    /// by name also resolve. Does not copy or ship any font file.
+    pub fn ensure_ms_mincho_cloud_font() -> bool {
+        static DONE: OnceLock<bool> = OnceLock::new();
+        *DONE.get_or_init(register_ms_mincho_cloud_font)
+    }
+
+    fn register_ms_mincho_cloud_font() -> bool {
+        if let Some(path) = find_ms_mincho_cloud_font_file() {
+            let mut wide: Vec<u16> = path.to_string_lossy().encode_utf16().collect();
+            wide.push(0);
+            let n = unsafe { AddFontResourceExW(wide.as_ptr(), FR_PRIVATE, std::ptr::null_mut()) };
+            n > 0
+        } else {
+            false
+        }
+    }
+
+    fn find_ms_mincho_cloud_font_file() -> Option<std::path::PathBuf> {
+        let local = std::env::var_os("LOCALAPPDATA")?;
+        let cache = std::path::PathBuf::from(local).join("Microsoft").join("FontCache");
+        let entries = std::fs::read_dir(&cache).ok()?;
+        // FontCache/<ver>/CloudFonts/MS Mincho/*.ttf — do not hard-code the
+        // numeric cloud filename; confirm the name table says MS Mincho.
+        for ver in entries.flatten() {
+            let dir = ver.path().join("CloudFonts").join("MS Mincho");
+            if !dir.is_dir() {
+                continue;
+            }
+            let Ok(files) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let path = file.path();
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| {
+                        e.eq_ignore_ascii_case("ttf")
+                            || e.eq_ignore_ascii_case("otf")
+                            || e.eq_ignore_ascii_case("ttc")
+                    })
+                    .unwrap_or(false);
+                if !ext {
+                    continue;
+                }
+                if ttf_name_is_ms_mincho(&path) {
+                    return Some(path);
+                }
+            }
+        }
+        None
+    }
+
+    fn ttf_name_is_ms_mincho(path: &std::path::Path) -> bool {
+        let Ok(data) = std::fs::read(path) else {
+            return false;
+        };
+        for name in ttf_family_names(&data) {
+            let low = name.to_ascii_lowercase();
+            if low == "ms mincho" || low == "ms-mincho" || name.contains("明朝") {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Read OpenType name IDs 1/4/6 (family / full / PostScript).
+    fn ttf_family_names(data: &[u8]) -> Vec<String> {
+        if data.len() < 12 {
+            return Vec::new();
+        }
+        let magic = &data[0..4];
+        if magic == b"ttcf" && data.len() >= 16 {
+            let off = u32::from_be_bytes([data[12], data[13], data[14], data[15]]) as usize;
+            if off + 12 <= data.len() {
+                return ttf_family_names_sfnt(&data[off..]);
+            }
+            return Vec::new();
+        }
+        if magic != &[0u8, 1, 0, 0][..] && magic != b"OTTO" && magic != b"true" && magic != b"typ1" {
+            return Vec::new();
+        }
+        ttf_family_names_sfnt(data)
+    }
+
+    fn ttf_family_names_sfnt(data: &[u8]) -> Vec<String> {
+        if data.len() < 12 {
+            return Vec::new();
+        }
+        let ntables = u16::from_be_bytes([data[4], data[5]]) as usize;
+        let mut name_off = None;
+        let mut name_len = 0usize;
+        for i in 0..ntables {
+            let o = 12 + i * 16;
+            if o + 16 > data.len() {
+                break;
+            }
+            if &data[o..o + 4] == b"name" {
+                name_off = Some(u32::from_be_bytes([
+                    data[o + 8],
+                    data[o + 9],
+                    data[o + 10],
+                    data[o + 11],
+                ]) as usize);
+                name_len = u32::from_be_bytes([
+                    data[o + 12],
+                    data[o + 13],
+                    data[o + 14],
+                    data[o + 15],
+                ]) as usize;
+                break;
+            }
+        }
+        let Some(off) = name_off else {
+            return Vec::new();
+        };
+        if off + name_len > data.len() || name_len < 6 {
+            return Vec::new();
+        }
+        let blob = &data[off..off + name_len];
+        let count = u16::from_be_bytes([blob[2], blob[3]]) as usize;
+        let string_offset = u16::from_be_bytes([blob[4], blob[5]]) as usize;
+        let mut out = Vec::new();
+        for i in 0..count {
+            let e = 6 + i * 12;
+            if e + 12 > blob.len() {
+                break;
+            }
+            let platform = u16::from_be_bytes([blob[e], blob[e + 1]]);
+            let name_id = u16::from_be_bytes([blob[e + 6], blob[e + 7]]);
+            if name_id != 1 && name_id != 4 && name_id != 6 {
+                continue;
+            }
+            let length = u16::from_be_bytes([blob[e + 8], blob[e + 9]]) as usize;
+            let offset = u16::from_be_bytes([blob[e + 10], blob[e + 11]]) as usize;
+            let start = string_offset + offset;
+            let end = start + length;
+            if end > blob.len() {
+                continue;
+            }
+            let raw = &blob[start..end];
+            let s = if platform == 3 {
+                let mut u16s = Vec::with_capacity(raw.len() / 2);
+                let mut j = 0;
+                while j + 1 < raw.len() {
+                    u16s.push(u16::from_be_bytes([raw[j], raw[j + 1]]));
+                    j += 2;
+                }
+                String::from_utf16_lossy(&u16s)
+            } else if platform == 1 {
+                String::from_utf8_lossy(raw).into_owned()
+            } else {
+                continue;
+            };
+            if !s.is_empty() {
+                out.push(s);
+            }
+        }
+        out
+    }
+
 
     impl Face {
         /// 按顺序找本机有的字体。图里没写字体时，Excel 16.0 用「等线」。
@@ -3641,11 +3810,16 @@ mod win {
 
 #[cfg(windows)]
 pub use win::{
-    decode_device_raster, fill_device_beziers, fill_device_ellipse, fill_device_line,
-    fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
+    decode_device_raster, ensure_ms_mincho_cloud_font, fill_device_beziers, fill_device_ellipse,
+    fill_device_line, fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
     fill_device_round_rect, fill_device_stroked_rect, render_metafile_rgba, scale_device_rgba,
     scale_device_rgba_window, scale_device_rgba_window_f,
 };
+
+#[cfg(not(windows))]
+pub fn ensure_ms_mincho_cloud_font() -> bool {
+    false
+}
 
 #[cfg(all(windows, not(test)))]
 pub use win::Face;

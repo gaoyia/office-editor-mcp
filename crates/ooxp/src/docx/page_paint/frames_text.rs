@@ -2672,35 +2672,36 @@ pub(super) fn place_text_row(
 /// pass run body_sz for baseline/smallCaps). Letter advances keyed by paint_sz.
 
 /// Official script comma mark face: MS Mincho when present; otherwise MS Gothic.
+/// When GDI cannot open MS Mincho by name (Windows cloud font not registered for
+/// CreateFontW), privately register the CloudFonts copy under LOCALAPPDATA and
+/// retry before falling back to MS Gothic.
 fn open_script_comma_mark_face(mark_sz: u32, dpi: RenderDpi) -> Result<(Face, RunFonts), Error> {
     let primary = "MS Mincho";
+    let mark_fonts = |name: &str| RunFonts {
+        ascii: name.into(),
+        east_asia: name.into(),
+        cs: String::new(),
+        cs_on: false,
+    };
+    let is_mincho = |actual: &str| {
+        actual.eq_ignore_ascii_case("MS Mincho")
+            || actual.to_ascii_lowercase().contains("mincho")
+            || actual.contains("明朝")
+    };
     let face = open_run_face(mark_sz, dpi, primary, false, false)?;
-    let actual = face.family_name();
-    let ok = actual.eq_ignore_ascii_case("MS Mincho")
-        || actual.to_ascii_lowercase().contains("mincho")
-        || actual.contains("明朝");
-    if ok {
-        return Ok((
-            face,
-            RunFonts {
-                ascii: primary.into(),
-                east_asia: primary.into(),
-                cs: String::new(),
-                cs_on: false,
-            },
-        ));
+    if is_mincho(face.family_name()) {
+        return Ok((face, mark_fonts(primary)));
+    }
+    drop(face);
+    if crate::xlsx::ensure_ms_mincho_cloud_font() {
+        let face = open_run_face(mark_sz, dpi, primary, false, false)?;
+        if is_mincho(face.family_name()) {
+            return Ok((face, mark_fonts(primary)));
+        }
     }
     let fallback = "MS Gothic";
     let face = open_run_face(mark_sz, dpi, fallback, false, false)?;
-    Ok((
-        face,
-        RunFonts {
-            ascii: fallback.into(),
-            east_asia: fallback.into(),
-            cs: String::new(),
-            cs_on: false,
-        },
-    ))
+    Ok((face, mark_fonts(fallback)))
 }
 
 pub(super) fn place_em_marks_on_run(
@@ -2729,10 +2730,9 @@ pub(super) fn place_em_marks_on_run(
         // glyph baseline, not the ink bottom: MS Mincho U+3001 ink extends below
         // that Tm (~0.9pt @6.48pt / ~2.4pt @17pt). Place mark Face baseline at
         // that Tm (top = baseline - typo_ascent); do not retarget ink bottom to Tm.
-        // When MS Mincho is not installed, GDI substitutes 宋体, whose U+3001 has
-        // almost no descender (glyf yMin≈-4/256). MS Gothic keeps the same
-        // Mincho-family outline (yMin≈-24/256 ≈ embedded MS Mincho -25/256), so
-        // fall back to MS Gothic for both metrics and TextLine paint.
+        // When MS Mincho is not registered for CreateFontW (Windows cloud font),
+        // open_script_comma_mark_face privately registers the CloudFonts copy.
+        // If that is unavailable, fall back to MS Gothic for metrics/paint.
         let units = (paint_sz + 17) / 18;
         let mark_sz = paint_sz.saturating_sub(units).max(8);
         let glyph = '\u{3001}';
