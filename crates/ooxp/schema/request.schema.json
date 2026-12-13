@@ -17254,6 +17254,15 @@
             }
           ]
         },
+        "bevel": {
+          "description": "仅 xlsx。顶面 a:bevelT。缺省宽高和 circle 不写。不写底面、挤出和轮廓。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. Top bevel a:bevelT. Default width, height, and circle are omitted. Bottom bevel, extrusion, and contour are not written. docx and pptx reject it.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureBevel"
+            }
+          ]
+        },
         "lineWidth": {
           "type": "integer",
           "minimum": 1,
@@ -18321,6 +18330,72 @@
             },
             {
               "$ref": "#/$defs/pictureSoftEdge"
+            }
+          ]
+        }
+      }
+    },
+    "pictureBevel": {
+      "description": "图片顶面棱台。缺省宽高和 circle 不写进包。空对象写成没有属性的 a:bevelT。",
+      "descriptionEn": "Picture top bevel. Default width, height, and circle are omitted. An empty object writes a:bevelT with no attributes.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "w": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 27273042316900
+        },
+        "h": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 27273042316900
+        },
+        "prst": {
+          "enum": [
+            "relaxedInset",
+            "circle",
+            "slope",
+            "cross",
+            "angle",
+            "softRound",
+            "convex",
+            "coolSlant",
+            "divot",
+            "riblet",
+            "hardEdge",
+            "artDeco"
+          ]
+        }
+      }
+    },
+    "setPictureBevelOp": {
+      "description": "改 xlsx 图片的顶面棱台。",
+      "descriptionEn": "Change the top bevel of an xlsx picture.",
+      "limits": "bevel 必须给出，否则报 InvalidField。null 删掉 a:bevelT。对象换掉原来的顶面棱台。docx / pptx 报 InvalidField。",
+      "limitsEn": "bevel is required, or InvalidField is returned. null removes a:bevelT. An object replaces the previous top bevel. docx and pptx return InvalidField.",
+      "type": "object",
+      "required": [
+        "op",
+        "id",
+        "bevel"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "setPictureBevel"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bevel": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/pictureBevel"
             }
           ]
         }
@@ -22061,6 +22136,13 @@
             }
           ]
         },
+        "bevel": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureBevel"
+            }
+          ]
+        },
         "lineWidth": {
           "type": "integer",
           "minimum": 1
@@ -22323,6 +22405,13 @@
           "allOf": [
             {
               "$ref": "#/$defs/pictureSoftEdge"
+            }
+          ]
+        },
+        "bevel": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureBevel"
             }
           ]
         },
@@ -28827,6 +28916,9 @@
           "$ref": "#/$defs/setPictureAnchorOp"
         },
         {
+          "$ref": "#/$defs/setPictureBevelOp"
+        },
+        {
           "$ref": "#/$defs/setPictureColorOp"
         },
         {
@@ -29486,6 +29578,9 @@
         },
         {
           "$ref": "#/$defs/setPictureAnchorOp"
+        },
+        {
+          "$ref": "#/$defs/setPictureBevelOp"
         },
         {
           "$ref": "#/$defs/setPictureColorOp"

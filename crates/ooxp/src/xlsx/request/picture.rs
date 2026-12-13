@@ -99,6 +99,7 @@ pub(super) fn parse_insert_pic(
             "reflection",
             "glow",
             "softEdge",
+            "bevel",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -130,6 +131,7 @@ pub(super) fn parse_insert_pic(
     let reflection = parse_picture_reflection_at(obj, &format!("ops[{i}]"))?;
     let glow = parse_picture_glow_at(obj, &format!("ops[{i}]"))?;
     let soft_edge = parse_picture_soft_edge_at(obj, &format!("ops[{i}]"))?;
+    let bevel = parse_picture_bevel_at(obj, &format!("ops[{i}]"))?;
     let line = parse_picture_line_at(obj, &format!("ops[{i}]"))?;
     reject_line_without_color(&line, "insertPicture", &format!("ops[{i}]"))?;
     let geom = parse_picture_geom_at(obj, &format!("ops[{i}]"))?;
@@ -171,6 +173,7 @@ pub(super) fn parse_insert_pic(
             reflection: reflection.clone(),
             glow: glow.clone(),
             soft_edge: soft_edge.clone(),
+            bevel: bevel.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -213,6 +216,7 @@ pub(super) fn parse_insert_pic(
             reflection: reflection.clone(),
             glow: glow.clone(),
             soft_edge: soft_edge.clone(),
+            bevel: bevel.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -306,6 +310,7 @@ pub(super) fn parse_insert_pic(
         reflection,
         glow,
         soft_edge,
+        bevel,
         line,
         geom,
     })
@@ -1800,6 +1805,98 @@ pub(super) fn parse_set_pic_soft_edge(
         target,
         soft_edge,
     })
+}
+
+const BEVEL_PRST: &[&str] = &[
+    "relaxedInset",
+    "circle",
+    "slope",
+    "cross",
+    "angle",
+    "softRound",
+    "convex",
+    "coolSlant",
+    "divot",
+    "riblet",
+    "hardEdge",
+    "artDeco",
+];
+
+pub(crate) fn parse_picture_bevel_at(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<FieldIn<PictureBevel>, Error> {
+    let path = format!("{prefix}.bevel");
+    match obj.get("bevel") {
+        None => Ok(FieldIn::Absent),
+        Some(Value::Null) => Ok(FieldIn::Clear),
+        Some(Value::Object(map)) => {
+            for key in map.keys() {
+                if key != "w" && key != "h" && key != "prst" {
+                    return Err(Error::with_path(
+                        ErrorKind::UnknownField { field: key.clone() },
+                        format!("{path}.{key}"),
+                    ));
+                }
+            }
+            Ok(FieldIn::Set(PictureBevel {
+                w: opt_bounded(map, &path, "w", 76_200, 0, COORD_MAX)?,
+                h: opt_bounded(map, &path, "h", 76_200, 0, COORD_MAX)?,
+                prst: opt_bevel_prst(map, &path)?,
+            }))
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "bevel".into(),
+                expected: TypeName::Object,
+            },
+            path,
+        )),
+    }
+}
+
+fn opt_bevel_prst(
+    map: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<Option<String>, Error> {
+    match map.get("prst") {
+        None => Ok(None),
+        Some(Value::String(raw)) if raw == "circle" => Ok(None),
+        Some(Value::String(raw)) if BEVEL_PRST.contains(&raw.as_str()) => Ok(Some(raw.clone())),
+        Some(Value::String(_)) => Err(Error::with_path(
+            ErrorKind::UnknownField {
+                field: "prst".into(),
+            },
+            format!("{prefix}.prst"),
+        )),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "prst".into(),
+                expected: TypeName::String,
+            },
+            format!("{prefix}.prst"),
+        )),
+    }
+}
+
+pub(super) fn parse_set_pic_bevel(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureBevelOp, Error> {
+    deny_keys(obj, i, &["op", "id", "bevel"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let bevel = parse_picture_bevel_at(obj, &format!("ops[{i}]"))?;
+    if matches!(bevel, FieldIn::Absent) {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureBevel".into(),
+                field: "bevel".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureBevelOp { id, target, bevel })
 }
 
 pub(super) fn parse_set_pic_anchor(

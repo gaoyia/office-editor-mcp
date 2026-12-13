@@ -82,6 +82,7 @@ pub(crate) fn parse_picture(
                 | "reflection"
                 | "glow"
                 | "softEdge"
+                | "bevel"
                 | "lineWidth"
                 | "lineColor"
                 | "lineDash"
@@ -213,6 +214,7 @@ pub(crate) fn parse_picture(
         reflection: super::picture::parse_picture_reflection_at(obj, prefix)?,
         glow: super::picture::parse_picture_glow_at(obj, prefix)?,
         soft_edge: super::picture::parse_picture_soft_edge_at(obj, prefix)?,
+        bevel: super::picture::parse_picture_bevel_at(obj, prefix)?,
         line: {
             let line = super::picture::parse_picture_line_at(obj, prefix)?;
             super::picture::reject_line_without_color(&line, "create", prefix)?;

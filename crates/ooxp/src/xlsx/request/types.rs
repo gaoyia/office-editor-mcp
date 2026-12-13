@@ -1376,6 +1376,7 @@ pub struct InsertPictureOp {
     pub reflection: FieldIn<PictureReflection>,
     pub glow: FieldIn<PictureGlow>,
     pub soft_edge: FieldIn<PictureSoftEdge>,
+    pub bevel: FieldIn<PictureBevel>,
     pub line: PictureLine,
     pub geom: PictureGeom,
 }
@@ -1490,6 +1491,14 @@ pub struct PictureGlow {
 #[derive(Debug, Clone, Copy)]
 pub struct PictureSoftEdge {
     pub rad: i64,
+}
+
+/// `a:bevelT`。缺省宽高和 `circle` 是 `None`，写入时省略。
+#[derive(Debug, Clone)]
+pub struct PictureBevel {
+    pub w: Option<i64>,
+    pub h: Option<i64>,
+    pub prst: Option<String>,
 }
 
 /// 灰度、黑白、双色、色相饱和度与着色。
@@ -1641,6 +1650,13 @@ pub struct SetPictureSoftEdgeOp {
     pub id: String,
     pub target: SheetPicId,
     pub soft_edge: FieldIn<PictureSoftEdge>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureBevelOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub bevel: FieldIn<PictureBevel>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -2176,6 +2192,7 @@ pub enum XlsxOp {
     SetPictureReflection(SetPictureReflectionOp),
     SetPictureGlow(SetPictureGlowOp),
     SetPictureSoftEdge(SetPictureSoftEdgeOp),
+    SetPictureBevel(SetPictureBevelOp),
     SetPictureAnchor(SetPictureAnchorOp),
     InsertChart(InsertChartOp),
     InsertChartSheet(InsertChartSheetOp),

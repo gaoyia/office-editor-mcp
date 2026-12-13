@@ -388,6 +388,7 @@ fn chartsheet_insert_picture_relsize() {
             "reflection",
             "glow",
             "softEdge",
+            "bevel",
             "lineWidth",
             "lineColor",
             "lineDash",

@@ -254,6 +254,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             }
             "setPictureGlow" => XlsxOp::SetPictureGlow(parse_set_pic_glow(obj, i)?),
             "setPictureSoftEdge" => XlsxOp::SetPictureSoftEdge(parse_set_pic_soft_edge(obj, i)?),
+            "setPictureBevel" => XlsxOp::SetPictureBevel(parse_set_pic_bevel(obj, i)?),
             "setPictureAnchor" => XlsxOp::SetPictureAnchor(parse_set_pic_anchor(obj, i)?),
             "insertChart" => XlsxOp::InsertChart(parse_insert_chart(obj, i)?),
             "insertChartSheet" => XlsxOp::InsertChartSheet(parse_insert_chart_sheet(obj, i)?),

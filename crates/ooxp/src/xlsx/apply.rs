@@ -240,6 +240,11 @@ fn apply_pkg(
                 reject_hf_pic_sheet(kind, op.target.hf, i)?;
                 picture::set_picture_soft_edge(&mut pkg, &part, op, i)?;
             }
+            XlsxOp::SetPictureBevel(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_bevel(&mut pkg, &part, op, i)?;
+            }
             XlsxOp::SetPictureAnchor(op) => {
                 let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
                 reject_hf_pic_sheet(kind, op.target.hf, i)?;
