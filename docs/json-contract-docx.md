@@ -71,7 +71,7 @@ Word 写出的连接线可进 inspect，并可用 `insertConnector` / `deleteCon
 也可按墨迹 id `exportMedia`。不要和批注里的 `kind: ink` 混。
 正文、页眉页脚、脚注、尾注和批注里的 3D 模型可进 inspect，并可用 `insertModel3d` / `replaceModel3d` / `deleteModel3d` / `setModel3dSize` / `setModel3dWrap` / `setModel3dCamera` 增删换、改尺寸绕排与改相机 / 旋转 / 光源，
 也可按 3D id `exportMedia`。不是图，不进 `pictures`。脚注、尾注和批注里只写行内；改成浮动报 `InvalidField`。见下文 3D。
-组合本身不进树。docx 可用 `setThemeColors` / `setThemeFonts` / `setThemeFmt` 改主文档 theme 的配色、字体、方案名与 `fmtScheme` 常用槽，可用 `setThemeExtraSchemes` 整份替换补充色板，可用 `setThemeObjectDefaults` 改默认形状 / 线 / 文本框样式，可用 `setThemeOverride` 读写主文档 `themeOverride` 部件。可用 `setEastAsianSettings` 写 `themeFontLang`。
+组合本身不进该名单。docx 可用 `setThemeColors` / `setThemeFonts` / `setThemeFmt` 改主文档 theme 的配色、字体、方案名与 `fmtScheme` 常用槽，可用 `setThemeExtraSchemes` 整份替换补充色板，可用 `setThemeObjectDefaults` 改默认形状 / 线 / 文本框样式，可用 `setThemeOverride` 读写主文档 `themeOverride` 部件。可用 `setEastAsianSettings` 写 `themeFontLang`。
 三种格式都可用 `setProps` / `setCustomProp` / `deleteCustomProp` 改文件属性。
 `create` 可在正文和页眉页脚上写 DrawingML 图，也可写文本框、SmartArt、图表、墨迹画布、3D 模型、脚注、尾注、批注与回复、超链接、书签、域、公式、内容控件、拼音、无框形状与连接线；
 根上可写编号定义、目录块、自定义样式、题注、交叉引用、索引、参考文献、构建基块、嵌入字体、东亚设置、theme 与页面背景 / 页面边框；
@@ -266,7 +266,7 @@ Word 16.0 把嵌入的 xlsx 等 Office 文件写成 `package`；ECMA 与部分�
 `k` 只在该宿主段内从 1 计。页眉页脚 3D 挂在它所在的页眉或页脚段落上，名单出现在该容器的 `model3ds` 上。
 只认 `mc:AlternateContent` 且 `Choice Requires` 含 `am3d`，Choice 里是 `w:drawing` 包 `am3d:model3d`（`wp:inline` 或 `wp:anchor`），不是 `pic:pic`。
 只走 `Choice Requires="am3d"`。Fallback 海报不进 `pictures`。正文 3D 只收主文档段落的子孙，遇 `w:txbxContent` 停住。
-组合里符合条件的要展开，组合本身不进树。
+组合里符合条件的要展开，组合本身不进该名单。
 脚注、尾注和批注里的 3D 另外收进根上 `model3ds`（要 `scope.model3ds`），id 带注或批注前缀，并计入根上 `model3dCount`。
 页眉页脚 3D 仍挂在容器上，不进根上计数。框内 3D 不进根上计数。注节点和批注节点不加 `model3dCount`。
 Word 16.0 对脚注、尾注、批注的 Range 调用 `InlineShapes.Add3DModel(文件, false, true, Range)` 另存出 `wp:inline` 与 `Requires="am3d"`，关系挂在该部件上。
@@ -538,12 +538,12 @@ Word 16.0 把连接线写成 `wps:wsp`，不是独立 `cxnSp`。
 `insertConnector` 的 `id` 必须是正文或页眉页脚段落 id。`deleteConnector` 的 `id` 必须是连接线 id。
 
 无框形状只认 `wps:wsp`：没有 `txbx` / `txbxContent` / `linkedTxbx`，且不是连接线（见上）。
-不要把连接线收进 `shapes`。VML / `w:pict` 不编、不改。组合 `wpg:wgp` 本身不进树，里面符合条件的子 `wps:wsp` 展开。
+不要把连接线收进 `shapes`。VML / `w:pict` 不编、不改。组合 `wpg:wgp` 进 `groups`，里面符合条件的子 `wps:wsp` 仍展开。
 形状的 `{docPrId}` 取该 `w:drawing` 的 `wp:docPr/@id`；组合里取该 `wps:wsp` 的 `cNvPr/@id`；再没有则 `shape:index:{k}`。
 `k` 只在该宿主段内从 1 计，`stable` 为 `false`。页眉页脚形状挂在它所在的页眉或页脚段落上。
 注内、批注内、框内不编形状。原因与连接线相同：Word 16.0 不把浮动形状写进这些容器。
 `insertShape` 的 `id` 必须是正文或页眉页脚段落 id。`deleteShape` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` 的 `id` 必须是形状 id。
-`setShapeXfrm` 的 `id` 可以是文本框 id、无框形状 id 或连接线 id。
+`setShapeXfrm` 的 `id` 可以是文本框 id、无框形状 id、连接线 id 或组合 id。
 `groupShapes` 的 `id` 必须是 `docx:document` 或页眉/页脚容器 id。`ungroup` 的 `id` 必须是该组合内一个图 / 文本框 / 连接线 / 无框形状 id。
 `groupShapes` 不收墨迹画布成员；对墨迹 id 发 `groupShapes` 报 `InvalidId`。
 
@@ -733,6 +733,15 @@ xlsx、docx、pptx 共用请求字段名 `scope`，里面的键按格式分，�
   - 根上不挂正文 `shapes`
   - 注节点与批注节点不填此名单
   - xlsx / pptx 也认此键，见各自分册
+- **`scope.groups`**（否）
+  - 为 `true` 时，若同时给了 `from` 与 `maxParas`，切片里每段填 `groups`
+  - 页眉、页脚节点也填 `groups`
+  - 省略或 `false` 则这些节点上都没有 `groups`，也不另加 `groupCount`
+  - 字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`wrap`、`stable`
+  - id 是 `{宿主}/group:{wp:docPr/@id}`。宿主前缀与图相同
+  - 同一 drawing 里更内层、没有自己 `docPr` 的 `wpg` 不进名单
+  - 缺 `flipH` / `flipV` 时为 `false`，缺 `rot` 时为 `0`
+  - 子对象仍按原规则展开，id 不变
 - **`scope.inkCanvases`**（否）
   - 为 `true` 时给每个页眉、页脚节点填 `inkCanvases`
   - 若同时给了 `from` 与 `maxParas`，切片里每段也填 `inkCanvases`
@@ -2061,7 +2070,7 @@ pptx 母版 `theme.fonts` 同一套字段。pptx 页级 `themeOverride` 挂在�
   - 浮动图为 `{段 id}/pic:{docPr}`
   - 行内图不能进组
   - 不要 `op` / `id`
-  - 组合本身不进 inspect 树
+  - 组合进 `groups`，不进本名单
   - 复用 `groupShapes`，`id` 为 `docx:document`
 - **`headers[].groups` / `footers[].groups`**
   - 可选
@@ -4740,7 +4749,7 @@ docx 上发 `setShapeGeom` / `setShapeFormat` / `setShapeText` / `setConnector` 
 
 ### groupShapes
 
-把正文或同一页眉/页脚部件里至少两个独立浮动对象包进一个新 `wpg:wgp`。组合本身不进 inspect 树。
+把正文或同一页眉/页脚部件里至少两个独立浮动对象包进一个新 `wpg:wgp`。组合进 `groups`。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -4758,7 +4767,7 @@ xlsx 见 [xlsx 分册](json-contract-xlsx.md#groupshapes)。pptx 见 [pptx 分�
 
 ### ungroup
 
-解开某个成员所在的那一层 `wpg:wgp`，子节点各自回到独立浮动 drawing。组合本身没有 inspect id。
+解开某个成员所在的那一层 `wpg:wgp`，子节点各自回到独立浮动 drawing。组合 id 见 `scope.groups`。
 
 | 字段 | 含义 |
 | --- | --- |

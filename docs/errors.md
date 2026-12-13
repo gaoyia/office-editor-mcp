@@ -399,7 +399,7 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - pptx 往批注或回复插图时出现 `lineWidth` / `lineColor` / `lineDash` 报 `InvalidField`
 - pptx 往批注或回复插图时出现 `srcL` / `srcT` / `srcR` / `srcB` 报 `InvalidField`
 - `setPictureXfrm` 的 `flipH` / `flipV` / `rot` 一个都不给报 `InvalidField`
-- `setShapeXfrm` 的 `id` 必须是文本框 id、形状 id 或连接线 id
+- `setShapeXfrm` 的 `id` 必须是文本框 id、形状 id、连接线 id 或组合 id
 - 对图 id 发 `setShapeXfrm` 报 `InvalidId`
 - `setShapeXfrm` 的 `flipH` / `flipV` / `rot` 一个都不给报 `InvalidField`
 - pptx 上发 `insertTextBox` 报 `InvalidField`

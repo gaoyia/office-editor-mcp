@@ -224,7 +224,29 @@ pub(super) fn parse_set_shape_xfrm(
 ) -> Result<SetShapeXfrmOp, Error> {
     deny_keys(obj, i, &["op", "id", "flipH", "flipV", "rot"])?;
     let id = require_id(obj, i)?;
-    let (target, kind) = shape::parse_drawing_obj_id(&id, i)?;
+    let (target, kind, is_group) = if id.contains("/group:") {
+        let target = shape::parse_sheet_draw_id(
+            &id,
+            &format!("ops[{i}].id"),
+            "group",
+            crate::error::IdReason::SheetGroupPrefix,
+            crate::error::IdReason::SheetGroupContainer,
+            crate::error::IdReason::SpIndexNotInt,
+            crate::error::IdReason::SpIndexFromOne,
+        )?;
+        if matches!(target.key, shape::DrawKey::Index(_)) {
+            return Err(Error::with_path(
+                ErrorKind::InvalidId {
+                    reason: crate::error::IdReason::SheetGroupPrefix,
+                },
+                format!("ops[{i}].id"),
+            ));
+        }
+        (target, shape::DrawObjKind::Shape, true)
+    } else {
+        let (target, kind) = shape::parse_drawing_obj_id(&id, i)?;
+        (target, kind, false)
+    };
     let xfrm = parse_picture_xfrm_at(obj, &format!("ops[{i}]"))?;
     if xfrm.flip_h.is_none() && xfrm.flip_v.is_none() && xfrm.rot.is_none() {
         return Err(Error::with_path(
@@ -240,6 +262,7 @@ pub(super) fn parse_set_shape_xfrm(
         target,
         kind,
         xfrm,
+        is_group,
     })
 }
 

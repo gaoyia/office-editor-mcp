@@ -152,6 +152,7 @@ pub struct InspectScope {
     pub text_boxes: bool,
     pub shapes: bool,
     pub connectors: bool,
+    pub groups: bool,
     pub smart_art: bool,
     pub hyperlinks: bool,
     pub sparklines: bool,
@@ -2133,6 +2134,8 @@ pub struct SetShapeXfrmOp {
     pub target: SheetDrawId,
     pub kind: DrawObjKind,
     pub xfrm: PictureXfrm,
+    /// 为 true 时 `target` 是组合，`kind` 不参与查找。
+    pub is_group: bool,
 }
 
 #[derive(Debug, Clone)]

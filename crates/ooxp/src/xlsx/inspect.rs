@@ -84,6 +84,7 @@ pub fn inspect(bytes: &[u8], scope: Option<InspectScope>) -> Result<Value, Error
     let want_comments = scope.as_ref().is_some_and(|s| s.comments);
     let want_text_boxes = scope.as_ref().is_some_and(|s| s.text_boxes);
     let want_shapes = scope.as_ref().is_some_and(|s| s.shapes);
+    let want_groups = scope.as_ref().is_some_and(|s| s.groups);
     let want_connectors = scope.as_ref().is_some_and(|s| s.connectors);
     let want_smart_art = scope.as_ref().is_some_and(|s| s.smart_art);
     let want_hyperlinks = scope.as_ref().is_some_and(|s| s.hyperlinks);
@@ -260,6 +261,12 @@ pub fn inspect(bytes: &[u8], scope: Option<InspectScope>) -> Result<Value, Error
             if want_connectors {
                 obj.insert("connectors".into(), Value::Array(connectors));
             }
+            if want_groups {
+                obj.insert(
+                    "groups".into(),
+                    Value::Array(super::group::collect_groups(&pkg, &sh.part, &sh.name)?),
+                );
+            }
             if want_smart_art {
                 obj.insert("smartArts".into(), Value::Array(arts));
             }
@@ -422,6 +429,12 @@ pub fn inspect(bytes: &[u8], scope: Option<InspectScope>) -> Result<Value, Error
             }
             if want_connectors {
                 obj.insert("connectors".into(), Value::Array(connectors));
+            }
+            if want_groups {
+                obj.insert(
+                    "groups".into(),
+                    Value::Array(super::group::collect_groups(&pkg, &sh.part, &sh.name)?),
+                );
             }
             if let Some(cs) = cells_scope {
                 if sh.name.eq_ignore_ascii_case(&cs.sheet) {

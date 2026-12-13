@@ -1159,12 +1159,14 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 ```
 
 - `op` 必须是 `"setShapeXfrm"`。
-- `id` 必须是文本框 id、形状 id 或连接线 id。xlsx 是工作表上的这三类。docx 是文本框、无框形状或连接线。pptx 是形状（含文本框与占位符）或连接符。
+- `id` 必须是文本框 id、形状 id、连接线 id 或组合 id。xlsx 是工作表上的这四类。docx 是文本框、无框形状、连接线或组合。pptx 是形状（含文本框与占位符）、连接符或组合。
+- 组合 id 用该组合 `cNvPr/@id`，前缀 `group:`。xlsx 是 `sheet:{name}/group:{id}`。pptx 是 `slide:{n}/group:{id}`，备注、母版、版式带现有前缀。docx 的 `wpg:wgp` 没有 `cNvPr`，id 取包住它的 `wp:docPr/@id`，宿主前缀与图相同。同一 drawing 里更内层、没有自己 `docPr` 的 `wgp` 不另编号，不进树。
+- 对组合只改该组合自己的 `grpSpPr/a:xfrm` 上的 `flipH`、`flipV`、`rot`。不改 `off`、`ext`、`chOff`、`chExt`，不改子对象。
 - `flipH` / `flipV` 可选，布尔。`true` 写 `"1"`。`false` 删掉该属性。
 - `rot` 可选，整数，单位与 `insertPicture` 的 `rot` 相同。非 0 写入。`0` 删掉该属性。
 - 三项至少给一个，否则报 `InvalidField`。没点名的字段保持原值。
 - 不把翻转折进 `rot`。不把正文方向 `a:bodyPr/@vert` 写成 `rot`。
-- 对图 id 或其它 id 发此 op 报 `InvalidId`。找不到该对象报 `IdNotFound`。
+- 对图 id 或其它 id 发此 op 报 `InvalidId`。找不到该对象报 `IdNotFound`。`group:index:` 这种自编号报 `InvalidId`。
 
 ### setPictureLocks
 

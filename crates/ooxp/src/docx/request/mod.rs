@@ -86,6 +86,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
             "textBoxes",
             "connectors",
             "shapes",
+            "groups",
             "inkCanvases",
             "textBoxContent",
             "notes",
@@ -125,6 +126,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
     let text_boxes = parse_bool_field(obj.get("textBoxes"), "textBoxes")?;
     let connectors = parse_bool_field(obj.get("connectors"), "connectors")?;
     let shapes = parse_bool_field(obj.get("shapes"), "shapes")?;
+    let groups = parse_bool_field(obj.get("groups"), "groups")?;
     let ink_canvases = parse_bool_field(obj.get("inkCanvases"), "inkCanvases")?;
     let text_box_content = parse_bool_field(obj.get("textBoxContent"), "textBoxContent")?;
     let notes = parse_bool_field(obj.get("notes"), "notes")?;
@@ -174,6 +176,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
                 && !obj.contains_key("textBoxes")
                 && !obj.contains_key("connectors")
                 && !obj.contains_key("shapes")
+                && !obj.contains_key("groups")
                 && !obj.contains_key("inkCanvases")
                 && !obj.contains_key("textBoxContent")
                 && !obj.contains_key("notes")
@@ -216,6 +219,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
                 text_boxes,
                 connectors,
                 shapes,
+                groups,
                 ink_canvases,
                 text_box_content,
                 notes,
@@ -295,6 +299,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
                 text_boxes,
                 connectors,
                 shapes,
+                groups,
                 ink_canvases,
                 text_box_content,
                 notes,

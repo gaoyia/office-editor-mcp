@@ -60,6 +60,7 @@ pub fn inspect(bytes: &[u8], scope: Option<InspectScope>) -> Result<Value, Error
     let expand_txbx = scope.as_ref().is_some_and(|s| s.text_boxes);
     let expand_cxn = scope.as_ref().is_some_and(|s| s.connectors);
     let expand_shapes = scope.as_ref().is_some_and(|s| s.shapes);
+    let expand_groups = scope.as_ref().is_some_and(|s| s.groups);
     let expand_ink = scope.as_ref().is_some_and(|s| s.ink_canvases);
     let expand_model3ds = scope.as_ref().is_some_and(|s| s.model3ds);
     let expand_txbx_content = scope.as_ref().is_some_and(|s| s.text_box_content);
@@ -98,6 +99,7 @@ pub fn inspect(bytes: &[u8], scope: Option<InspectScope>) -> Result<Value, Error
         text_boxes: expand_txbx,
         connectors: expand_cxn,
         shapes: expand_shapes,
+        groups: expand_groups,
         ink_canvases: expand_ink,
         model3ds: expand_model3ds,
         text_box_content: expand_txbx_content,
@@ -432,6 +434,7 @@ pub fn inspect(bytes: &[u8], scope: Option<InspectScope>) -> Result<Value, Error
                         expand_txbx,
                         expand_cxn,
                         expand_shapes,
+                        expand_groups,
                         expand_ink,
                         expand_model3ds,
                         expand_runs,
@@ -600,6 +603,7 @@ struct HfExpand {
     text_boxes: bool,
     connectors: bool,
     shapes: bool,
+    groups: bool,
     ink_canvases: bool,
     model3ds: bool,
     text_box_content: bool,
@@ -778,6 +782,14 @@ fn hf_node(pkg: &Package, item: &HfPart, expand: &HfExpand) -> Result<Value, Err
     if expand.shapes {
         node["shapes"] = Value::Array(shape::shapes_json(&shapes));
     }
+    if expand.groups {
+        let mut listed = Vec::new();
+        for (i, p) in paras.iter().enumerate() {
+            let (id, _) = para::para_stable_id_in(&item.id, p, i + 1);
+            listed.extend(super::group::groups_json(p, &id));
+        }
+        node["groups"] = Value::Array(listed);
+    }
     if expand.ink_canvases {
         let mut listed = Vec::new();
         for (i, p) in paras.iter().enumerate() {
@@ -883,6 +895,7 @@ fn body_para_json(
     expand_txbx: bool,
     expand_cxn: bool,
     expand_shapes: bool,
+    expand_groups: bool,
     expand_ink: bool,
     expand_model3ds: bool,
     expand_runs: bool,
@@ -945,6 +958,9 @@ fn body_para_json(
     }
     if expand_shapes {
         node["shapes"] = Value::Array(shape::shapes_json(&mine_shape));
+    }
+    if expand_groups {
+        node["groups"] = Value::Array(super::group::groups_json(p, &id));
     }
     if expand_ink {
         node["inkCanvases"] = Value::Array(ink::canvases_json(&inks));

@@ -252,7 +252,7 @@
 
 连接线 id 的 `{cNvPrId}` 取该 `p:cxnSp` 的 `p:nvCxnSpPr/p:cNvPr/@id` 原文（§19.3.1.19）。
 没有则用 `slide:{n}/cxn:index:{k}`，`stable` 为 `false`。`{k}` 只在该页全部被收入的 `p:cxnSp` 内从 1 计，与 `shape:index` / `pic:index` 分家。
-只认 `p:cxnSp`，不认无 `txBody` 的 `p:sp`。组合里符合条件的连接线要展开，组合本身不进树。备注页、幻灯片母版、版式上的连接线进树，id 带对应前缀。批注、备注母版、讲义上的连接线不进树。
+只认 `p:cxnSp`，不认无 `txBody` 的 `p:sp`。组合里符合条件的连接线要展开，组合本身不进该名单。备注页、幻灯片母版、版式上的连接线进树，id 带对应前缀。批注、备注母版、讲义上的连接线不进树。
 `insertConnector` 的 `id` 必须是 `slide:{n}`、`slide:{n}/notes`、`master:{n}` 或 `master:{n}/layout:{k}`。`deleteConnector` 的 `id` 必须是连接线 id。
 `setShapePos` / `setShapeSize` / `setShapeLine` 也认连接线 id。
 对连接线发 `setShapeText` / `setShapeFormat` / `setShapeFill` / `deleteShape` 报 `InvalidId`。
@@ -261,7 +261,7 @@
 `{k}` 只在该页全部被收入的 `p:pic` 内从 1 计，与形状的 `shape:index` 分家，互不影响。
 只认带 `a:blip` 的 `p:pic`，且 `p:nvPr` 下没有 `a:videoFile` / `a:audioFile` / `a:wavAudioFile`。
 带这三种子元素的 `p:pic` 走视频或音频，不进 `pictures`。`p:sp`、连接线、`p:graphicFrame`（图表 / 表 / SmartArt / OLE / Zoom）不进 `pictures`。
-组合本身不进树，里面符合条件的 `p:pic` 要展开。OLE 预览 `p:pic`（写在 `p:oleObj` 里，常在 `mc:Fallback`）不进 `pictures`，也不计入 `pictureCount`。
+组合本身不进该名单，里面符合条件的 `p:pic` 要展开。OLE 预览 `p:pic`（写在 `p:oleObj` 里，常在 `mc:Fallback`）不进 `pictures`，也不计入 `pictureCount`。
 Zoom Fallback 预览 `p:pic` 同样不进 `pictures`。`mc:AlternateContent` 只进第一个 `Choice`，规则与形状相同。
 
 视频 id 的 `{cNvPrId}` 取该 `p:pic` 的 `p:nvPicPr/p:cNvPr/@id` 原文。没有则用 `slide:{n}/video:index:{k}`，`stable` 为 `false`。
@@ -311,7 +311,7 @@ SmartArt id 的 `{cNvPrId}` 取该 `p:graphicFrame` 的 `p:nvGraphicFramePr/p:cN
 没有则用 `slide:{n}/table:index:{k}`，`stable` 为 `false`。
 `{k}` 只在该页全部被收入的表内从 1 计，与 `pic:index` / `chart:index` / `smartdiagram:index` / `shape:index` 分家。
 只认 `p:graphicFrame` 且 `a:graphicData/@uri` 为 `http://schemas.openxmlformats.org/drawingml/2006/table`（可带尾斜杠，ECMA-376 §21.1.3.13）。
-图表 URI、diagram URI 不进 `tables`。`p:pic`、带 `txBody` 的 `p:sp` 不进 `tables`。组合里符合条件的框要展开，组合本身不进树。
+图表 URI、diagram URI 不进 `tables`。`p:pic`、带 `txBody` 的 `p:sp` 不进 `tables`。组合里符合条件的框要展开，组合本身不进该名单。
 `mc:AlternateContent` 只进第一个 Choice。行号 `{r}` 是该 `a:tbl` 内 `a:tr` 的文档顺序，从 1 起。
 单元格 `{c}` 是该 `a:tc` 在网格上的起始列，从 1 起：无 `hMerge` 时该格占 `gridSpan` 列（缺省 1，§21.1.3.16）；随后的 `hMerge` 继续格仍列出，各占 1 列。
 垂直合并的 `vMerge` 继续格仍有 `a:tc`，树上 `vMerge` 为 `true`。`colCount` 取 `a:tblGrid` 的 `a:gridCol` 个数；没有则取第一行各格占的列之和。
@@ -333,7 +333,7 @@ SmartArt id 的 `{cNvPrId}` 取该 `p:graphicFrame` 的 `p:nvGraphicFramePr/p:cN
 只认 `p:graphicFrame` 且 `a:graphicData/@uri` 为 Transitional `http://schemas.openxmlformats.org/presentationml/2006/ole` 或
 ISO `http://purl.oclc.org/ooxml/presentationml/ole`（可带尾斜杠），
 Choice 里有 `p:oleObj`，带 `p:embed`、没有 `p:link`，且 `r:id` 能对上非 External、Type 后缀为 `oleObject` 或 `package` 的关系。
-`p:link`、ActiveX `p:control` 不进树。组合里符合条件的框要展开，组合本身不进树。备注页、幻灯片母版、版式上的 OLE 进树，id 带对应前缀。批注、备注母版、讲义上的 OLE 不进树。`insertOle` 的 `id` 必须是 `slide:{n}`、`slide:{n}/notes`、`master:{n}` 或 `master:{n}/layout:{k}`。
+`p:link`、ActiveX `p:control` 不进树。组合里符合条件的框要展开，组合本身不进该名单。备注页、幻灯片母版、版式上的 OLE 进树，id 带对应前缀。批注、备注母版、讲义上的 OLE 不进树。`insertOle` 的 `id` 必须是 `slide:{n}`、`slide:{n}/notes`、`master:{n}` 或 `master:{n}/layout:{k}`。
 `deleteOle` / `setOleSize` 的 `id` 必须是 OLE id。对不上的 id 形态报 `InvalidId`。xlsx 见 [xlsx 分册](json-contract-xlsx.md#insertole)。
 docx 上仍是段落 id / Word OLE id，见 [json-contract-docx.md](json-contract-docx.md#insertole)。不提供改尺寸、位置、图标或 ProgID 的 op。不写 `<p:timing>`。
 
@@ -342,7 +342,7 @@ docx 上仍是段落 id / Word OLE id，见 [json-contract-docx.md](json-contrac
 `{k}` 只在该页全部被收入的 3D 模型内从 1 计，与 `pic:index` / `ole:index` / `shape:index` 分家。
 只认 `mc:AlternateContent` 且 `Choice Requires` 含 `am3d`，Choice 里 `a:graphicData/@uri` 为
 `http://schemas.microsoft.com/office/drawing/2017/model3d`（可带尾斜杠）。
-只走 `Choice Requires="am3d"`。Fallback 海报 `p:pic` 不进 `pictures`。组合里符合条件的框要展开，组合本身不进树。
+只走 `Choice Requires="am3d"`。Fallback 海报 `p:pic` 不进 `pictures`。组合里符合条件的框要展开，组合本身不进该名单。
 备注页上同样判定，id 带 `slide:{n}/notes/` 前缀。幻灯片母版 / 版式上同样判定，id 带 `master:{n}/` 或 `master:{n}/layout:{k}/` 前缀。批注、备注母版、讲义上的 3D 不进树。
 `insertModel3d` 的 `id` 必须是 `slide:{n}`、`slide:{n}/notes`、`master:{n}` 或 `master:{n}/layout:{k}`。`replaceModel3d` / `deleteModel3d` / `setModel3dSize` / `setModel3dPos` / `setModel3dCamera` 的 `id` 必须是 3D 模型 id。
 只认 GLB。不是 GLB 报 `InvalidImageFile`（对外 `InvalidField`）。`contentType` 恒为 `model/gltf.binary`。
@@ -354,7 +354,7 @@ xlsx 见 [xlsx 分册](json-contract-xlsx.md#insertmodel3d)。docx 见 [json-con
 没有则用 `slide:{n}/math:index:{k}`，`stable` 为 `false`。
 `{k}` 只在该页全部被收入的公式框内从 1 计，与 `shape:index` / `pic:index` 分家。
 只认 `mc:AlternateContent` 且 Choice `Requires` 含 `a14`，子孙有 `a14:m` 或 `m:oMath`。整段只进 `maths`。
-Choice 与 Fallback 都不进 `shapes`，也不计入 `shapeCount`。组合里符合条件的公式框要展开，组合本身不进树。
+Choice 与 Fallback 都不进 `shapes`，也不计入 `shapeCount`。组合里符合条件的公式框要展开，组合本身不进该名单。
 备注页上同样判定，id 带 `slide:{n}/notes/` 前缀。幻灯片母版 / 版式上同样判定，id 带 `master:{n}/` 或 `master:{n}/layout:{k}/` 前缀。批注、备注母版、讲义不进树。
 `insertMath` 的 `id` 必须是 `slide:{n}`、`slide:{n}/notes`、`master:{n}` 或 `master:{n}/layout:{k}`。`setMath` / `deleteMath` / `setMathSize` / `setMathPos` 的 `id` 必须是公式框 id。
 对形状 id、图 id、`pptx:presentation` 发公式 op 报 `InvalidId`。
@@ -372,7 +372,7 @@ Zoom id 的 `{cNvPrId}` 取 Choice 里 `p:graphicFrame` 的 `p:nvGraphicFramePr/
 `http://schemas.microsoft.com/office/powerpoint/2016/sectionzoom` 或
 `http://schemas.microsoft.com/office/powerpoint/2016/summaryzoom`（可带尾斜杠，MS-PPTX §2.2.15 / §2.9–2.11）。
 无 AlternateContent、仅 `p:graphicFrame` 且 uri 对上上述三者，也收。整段 AlternateContent 算 1 个 Zoom；摘要缩放多个 `summaryZmObj` 仍是一条。
-组合里符合条件的要展开，组合本身不进树。Fallback 预览 `p:pic` 不进 `pictures`，也不计入 `pictureCount`。备注页、幻灯片母版、版式上的 Zoom 进树，id 带对应前缀。批注、备注母版、讲义上的 Zoom 不进树。
+组合里符合条件的要展开，组合本身不进该名单。Fallback 预览 `p:pic` 不进 `pictures`，也不计入 `pictureCount`。备注页、幻灯片母版、版式上的 Zoom 进树，id 带对应前缀。批注、备注母版、讲义上的 Zoom 不进树。
 `insertZoom` 的 `id` 必须是 `slide:{n}`、`slide:{n}/notes`、`master:{n}` 或 `master:{n}/layout:{k}`。`deleteZoom` / `setZoom` 的 `id` 必须是 Zoom id。对不上的 id 形态报 `InvalidId`。
 xlsx / docx 上发这三条报 `InvalidField`。`insertZoom` 可写 `type=summary`。`setZoom` 改已有 Zoom 的目标、预览或画布几何。不写 `<p:timing>`。不算放映引擎。
 
@@ -423,7 +423,7 @@ pptx 批注走 `slide:{n}/comment:{guid}`，不走 `comment:{w:id}`。
 「文本形状」要有可执行的判定：
 
 - 只收带 `p:txBody` 的 `p:sp`（§19.3.1.45、§19.3.1.51），含嵌在 `p:grpSp` 里的。标题占位符、正文占位符、自由文本框、椭圆 / 箭头一类非矩形预设几何都算。
-- 不收 `p:pic`、`p:cxnSp`、`p:graphicFrame`（表格、图表、SmartArt 等）、`p:contentPart`。组合本身不进树，只展开里面符合条件的 `p:sp`。
+- 不收 `p:pic`、`p:cxnSp`、`p:graphicFrame`（表格、图表、SmartArt 等）、`p:contentPart`。组合本身不进该名单，只展开里面符合条件的 `p:sp`。
   连接线另走 `connectors`，id 前缀是 `cxn:`，不要编进 `shapes`。
 - 遇到 `mc:AlternateContent` 只走第一个 `mc:Choice`；没有 `mc:Choice` 才走 `mc:Fallback`。两支都走会把同一份内容读出两遍，也会让 apply 只改到其中一支。这条对 `shapes`、`text` 和 apply 一律适用。
   若 Choice `Requires` 含 `a14` 且子孙有 `a14:m` 或 `m:oMath`，整段不进 `shapes`，只进 `maths`。
@@ -622,6 +622,18 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   - 备注里的连接线不进幻灯片 `connectors`
   - docx 也认 `scope.connectors`，见 [docx 分册](json-contract-docx.md#scope)
   - xlsx 认 `scope.connectors`，见 [xlsx 分册](json-contract-xlsx.md#scope)
+- **`scope.groups`**（否）
+  - 为 `true` 且给了 `scope.slide` 时，该页在 `shapes` 之后填 `groups`
+  - 若同时 `notes: true`，该页备注节点也填 `groups`
+  - 若同时 `masters: true`，母版和版式在 `shapes` 之后填 `groups`
+  - 不给 `slide`、`notes`、`masters` 时报 `InvalidField`
+  - 省略或 `false` 则没有 `groups`，也不另加 `groupCount`
+  - 字段顺序：`id`、`cNvPrId`、`name`、`x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`
+  - `x` / `y` / `cx` / `cy` 读该组合自己的 `a:off` / `a:ext`
+  - 缺 `flipH` / `flipV` 时为 `false`，缺 `rot` 时为 `0`
+  - id 是 `{宿主}/group:{cNvPr/@id}`。宿主是 `slide:{n}`、`slide:{n}/notes`、`master:{n}` 或 `master:{n}/layout:{k}`
+  - 没有 `cNvPr/@id` 的组合不进名单。`spTree` 本身不是组合
+  - 嵌套组合每一层都进同一份 `groups`。子对象 id 不变
 - **`scope.timing`**（否）
   - 为 `true` 时给每页填 `timing`（动画效果摘要）
   - 省略或 `false` 则只有 `animCount`，没有名单
@@ -2834,7 +2846,7 @@ xlsx 见 [xlsx 分册](json-contract-xlsx.md#deleteconnector)。
 
 ### groupShapes
 
-把同一页 `spTree` 上至少两个直接子对象包进一个新 `p:grpSp`。组合本身不进 inspect 树。
+把同一页 `spTree` 上至少两个直接子对象包进一个新 `p:grpSp`。组合进 `groups`。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -2849,7 +2861,7 @@ docx 见 [docx 分册](json-contract-docx.md#groupshapes)。xlsx 见 [xlsx 分�
 
 ### ungroup
 
-解开某个成员所在的 `p:grpSp`，子节点抬回父节点。组合本身没有 inspect id。
+解开某个成员所在的 `p:grpSp`，子节点抬回父节点。组合 id 见 `scope.groups`。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -2868,7 +2880,7 @@ docx 见 [docx 分册](json-contract-docx.md#ungroup)。xlsx 见 [xlsx 分册](j
 
 找不到该形状报 `IdNotFound`。id 不是形状 id 报 `InvalidId`。对母版、版式、备注母版或讲义占位符 id 发本 op 报 `InvalidId`。
 插删占位符请用 `insertPlaceholder` / `deletePlaceholder`。对备注页、备注母版或讲义上占位符 `p:ph/@type` 为 `sldImg` 的形状发本 op 报 `InvalidField`，不写文件。
-删掉对应 `p:sp`。若在 `mc:AlternateContent` 的 Choice 里，整段 `AlternateContent` 删掉。组合本身不进树；删组合内子 `sp` 后若组合空了，把空 `p:grpSp` 一并摘掉。
+删掉对应 `p:sp`。若在 `mc:AlternateContent` 的 Choice 里，整段 `AlternateContent` 删掉。组合本身不进该名单；删组合内子 `sp` 后若组合空了，把空 `p:grpSp` 一并摘掉。
 不改其它形状的 `cNvPr/@id`。按被删形状的 `cNvPr/@id` 清掉本宿主 `<p:timing>` 里对应的 `p:tgtEl`（其子为 `p:spTgt/@spid`）；祖先因此变空则一并摘掉，未点名形状的 timing 留下。
 不要整节无故删掉仍有内容的 `<p:timing>`。母版 / 版式装饰形只改对应 slideMaster / slideLayout 部件，不改各页 XML。docx 上发此 op 报 `InvalidField`。xlsx 见 [xlsx 分册](json-contract-xlsx.md#deleteshape)。
 

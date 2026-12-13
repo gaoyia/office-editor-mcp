@@ -11,6 +11,7 @@ mod drawing_line;
 mod drawing_math;
 mod drawing_text;
 mod error;
+mod group_xfrm;
 mod help;
 mod host_env;
 mod host_files;

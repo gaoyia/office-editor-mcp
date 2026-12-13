@@ -116,6 +116,14 @@
             "docx"
           ]
         },
+        "groups": {
+          "type": "boolean",
+          "formats": [
+            "xlsx",
+            "docx",
+            "pptx"
+          ]
+        },
         "textBoxContent": {
           "type": "boolean",
           "formats": [

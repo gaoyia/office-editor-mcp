@@ -145,6 +145,12 @@ pub(crate) enum IdReason {
     SheetShapePrefix,
     /// 工作表 id，缺少 /shape:…
     SheetShapeContainer,
+    /// xlsx 组合 id 必须是 sheet:{name}/group:…
+    SheetGroupPrefix,
+    /// 工作表 id，缺少 /group:…
+    SheetGroupContainer,
+    /// 组合 id 的宿主或 `/group:` 段不符合约定
+    GroupForm,
     /// xlsx 的 insertShape 必须用 sheet:工作表名
     InsertShapeNeedsSheet,
     /// xlsx 连接线 id 必须是 sheet:{name}/cxn:…
@@ -1485,6 +1491,9 @@ impl IdReason {
             Self::InsertTextBoxNeedsSheet,
             Self::SheetShapePrefix,
             Self::SheetShapeContainer,
+            Self::SheetGroupPrefix,
+            Self::SheetGroupContainer,
+            Self::GroupForm,
             Self::InsertShapeNeedsSheet,
             Self::SheetCxnPrefix,
             Self::SheetCxnContainer,

@@ -1152,3 +1152,68 @@ fn shape_fill_writes_tile_or_stretch() {
     .unwrap_err();
     assert_eq!(err.code(), ErrorCode::InvalidId);
 }
+
+#[test]
+fn group_lists_and_set_shape_xfrm_flips_only_the_group() {
+    let src = create_book("grp-xfrm");
+    let inserted = tmp("grp-xfrm-ins");
+    apply(
+        &src,
+        &inserted,
+        json!([
+            { "op": "insertShape", "id": "sheet:Sheet1", "from": "B2", "prst": "rect" },
+            { "op": "insertShape", "id": "sheet:Sheet1", "from": "E4", "prst": "rect" }
+        ]),
+    )
+    .unwrap();
+    let before = inspect_scope(&inserted, json!({ "shapes": true, "groups": true }));
+    assert!(before["sheets"][0]
+        .get("groups")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let a = before["sheets"][0]["shapes"][0].clone();
+    let b = before["sheets"][0]["shapes"][1].clone();
+    let grouped = tmp("grp-xfrm-out");
+    apply(
+        &inserted,
+        &grouped,
+        json!([{
+            "op": "groupShapes",
+            "id": "sheet:Sheet1",
+            "ids": [a["id"].as_str().unwrap(), b["id"].as_str().unwrap()]
+        }]),
+    )
+    .unwrap();
+    let bare = inspect_scope(&grouped, json!({ "shapes": true }));
+    assert!(bare["sheets"][0].get("groups").is_none());
+    let tree = inspect_scope(&grouped, json!({ "shapes": true, "groups": true }));
+    let shapes = tree["sheets"][0]["shapes"].as_array().unwrap();
+    let id0 = shapes[0]["id"].as_str().unwrap().to_string();
+    let from0 = shapes[0]["from"].clone();
+    let id1 = shapes[1]["id"].as_str().unwrap().to_string();
+    let from1 = shapes[1]["from"].clone();
+    let group = &tree["sheets"][0]["groups"][0];
+    assert_eq!(group["flipH"], false);
+    assert_eq!(group["rot"], 0);
+    let gid = group["id"].as_str().unwrap();
+    assert!(gid.contains("/group:"));
+    let flipped = tmp("grp-xfrm-flip");
+    apply(
+        &grouped,
+        &flipped,
+        json!([{ "op": "setShapeXfrm", "id": gid, "flipH": true }]),
+    )
+    .unwrap();
+    let after = inspect_scope(&flipped, json!({ "shapes": true, "groups": true }));
+    assert_eq!(after["sheets"][0]["groups"][0]["flipH"], true);
+    assert_eq!(after["sheets"][0]["shapes"][0]["id"], id0);
+    assert_eq!(after["sheets"][0]["shapes"][0]["from"], from0);
+    assert_eq!(after["sheets"][0]["shapes"][1]["id"], id1);
+    assert_eq!(after["sheets"][0]["shapes"][1]["from"], from1);
+    let xml = drawing_xml(&flipped);
+    assert!(xml.contains("flipH=\"1\""));
+    assert!(xml.contains("<a:chOff"));
+    assert!(xml.contains("<a:chExt"));
+}

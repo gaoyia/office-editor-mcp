@@ -450,7 +450,17 @@ pub(super) fn parse_set_shape_xfrm(
 ) -> Result<SetShapeXfrmOp, Error> {
     deny_keys(obj, i, &["op", "id", "flipH", "flipV", "rot"])?;
     let id = require_id(obj, i)?;
-    let (target, placeholder, cxn) = parse_shape_pos_host(&id, i)?;
+    let (target, placeholder, cxn, group) = if id.contains("/group:") {
+        (
+            None,
+            None,
+            None,
+            Some(super::super::group::parse_group_target(&id, i)?),
+        )
+    } else {
+        let (target, placeholder, cxn) = parse_shape_pos_host(&id, i)?;
+        (target, placeholder, cxn, None)
+    };
     let flip_h = parse_opt_bool(obj, i, "flipH")?;
     let flip_v = parse_opt_bool(obj, i, "flipV")?;
     let rot = parse_signed_off_field(obj.get("rot"), i, "rot")?;
@@ -468,6 +478,7 @@ pub(super) fn parse_set_shape_xfrm(
         target,
         placeholder,
         cxn,
+        group,
         flip_h,
         flip_v,
         rot,

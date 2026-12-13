@@ -75,6 +75,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
             "textBoxes",
             "shapes",
             "connectors",
+            "groups",
             "smartArt",
             "hyperlinks",
             "sparklines",
@@ -99,6 +100,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
     let text_boxes = parse_bool_field(obj.get("textBoxes"), "textBoxes")?;
     let shapes = parse_bool_field(obj.get("shapes"), "shapes")?;
     let connectors = parse_bool_field(obj.get("connectors"), "connectors")?;
+    let groups = parse_bool_field(obj.get("groups"), "groups")?;
     let smart_art = parse_bool_field(obj.get("smartArt"), "smartArt")?;
     let hyperlinks = parse_bool_field(obj.get("hyperlinks"), "hyperlinks")?;
     let sparklines = parse_bool_field(obj.get("sparklines"), "sparklines")?;
@@ -166,6 +168,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
         && !text_boxes
         && !shapes
         && !connectors
+        && !groups
         && !smart_art
         && !hyperlinks
         && !sparklines
@@ -193,6 +196,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
         text_boxes,
         shapes,
         connectors,
+        groups,
         smart_art,
         hyperlinks,
         sparklines,

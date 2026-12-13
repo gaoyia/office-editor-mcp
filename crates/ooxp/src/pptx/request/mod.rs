@@ -94,6 +94,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
             "fields",
             "tables",
             "connectors",
+            "groups",
             "timing",
             "masters",
             "notesMaster",
@@ -117,6 +118,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
     let fields = parse_bool_field(obj.get("fields"), "fields")?;
     let tables = parse_bool_field(obj.get("tables"), "tables")?;
     let connectors = parse_bool_field(obj.get("connectors"), "connectors")?;
+    let groups = parse_bool_field(obj.get("groups"), "groups")?;
     let timing = parse_bool_field(obj.get("timing"), "timing")?;
     let masters = parse_bool_field(obj.get("masters"), "masters")?;
     let notes_master = parse_bool_field(obj.get("notesMaster"), "notesMaster")?;
@@ -152,6 +154,14 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
             Some(n as u32)
         }
     };
+    if obj.contains_key("groups") && slide.is_none() && !masters && !notes {
+        return Err(Error::with_path(
+            ErrorKind::ScopeRequired {
+                need: ScopeNeed::Slide,
+            },
+            "scope.slide",
+        ));
+    }
     if obj.contains_key("maxShapes") && slide.is_none() {
         return Err(Error::with_path(
             ErrorKind::ScopeRequired {
@@ -198,6 +208,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
         fields,
         tables,
         connectors,
+        groups,
         timing,
         masters,
         notes_master,

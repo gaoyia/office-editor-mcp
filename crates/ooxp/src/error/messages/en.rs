@@ -239,6 +239,13 @@ pub(super) fn render(kind: &ErrorKind) -> String {
             IdReason::SheetShapeContainer => {
                 "Sheet id must include /shape:… (that id alone is not a shape)".into()
             }
+            IdReason::SheetGroupPrefix => {
+                "xlsx group id must be sheet:name/group:…".into()
+            }
+            IdReason::SheetGroupContainer => {
+                "Sheet id must include /group:… (that id alone is not a group)".into()
+            }
+            IdReason::GroupForm => "group id is not in the expected form".into(),
             IdReason::InsertShapeNeedsSheet => {
                 "xlsx insertShape id must be sheet:name".into()
             }

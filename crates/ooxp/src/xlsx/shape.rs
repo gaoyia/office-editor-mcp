@@ -923,6 +923,9 @@ pub fn set_shape_xfrm(
     op: &SetShapeXfrmOp,
     op_index: usize,
 ) -> Result<(), Error> {
+    if op.is_group {
+        return super::group::set_group_xfrm(pkg, sheet_root, sheet_part, op, op_index);
+    }
     let path = format!("ops[{op_index}].id");
     let is_obj = op.kind.matcher();
     let drawing_part = find_drawing_for(pkg, sheet_part, sheet_root, is_obj, &op.target.key)
