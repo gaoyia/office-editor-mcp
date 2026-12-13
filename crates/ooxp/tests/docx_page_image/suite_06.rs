@@ -830,10 +830,17 @@ pub(super) fn paragraph_border_between_box_unmeasured_indent_stacks_stay_ni() {
             "</w:pBdr>",
         ),
     );
-    assert_eq!(
-        export(&mismatched, "page:1").unwrap_err().code(),
-        ooxp::ErrorCode::NotImplemented
-    );
+    // Official (t376): mismatched left indent does not merge. Each paragraph
+    // keeps its own box: first left edge follows left=720, second is flush.
+    let (_, _, mismatch_rgb) = decode_png(&export(&mismatched, "page:1").expect("mismatched left indent exports"));
+    let (mx, my, mw, mh) = ink_box(&mismatch_rgb, 794, 1123);
+    assert_eq!((mx, my), (92, 96), "mismatch outer ink starts at the flush second box: {mx},{my}");
+    assert!((701..=702).contains(&(mx + mw)), "mismatch right edge stays on the content edge, got {}", mx + mw);
+    assert!((42..46).contains(&mh), "two separate boxes height near 44, got {mh}");
+    let dark = |x: u32, y: u32| mismatch_rgb[((y * 794 + x) * 3) as usize] < 128;
+    assert!(dark(140, 96) && dark(140, 117), "first box left edge follows left=720");
+    assert!(!dark(92, 100), "first box does not extend to the flush left edge");
+    assert!(dark(92, 118) && dark(92, 139), "second box left edge is flush");
     let first_line = inject_pbdr_between_on(
         &src,
         "pbdr-between-box-firstline",
@@ -1543,14 +1550,6 @@ pub(super) fn framepr_unmeasured_align_stacks_stay_ni() {
                 r#" w:hAnchor="margin" w:vAnchor="margin" w:hRule="auto"/>"#,
             ),
         ),
-        (
-            "yalign-outside-page",
-            concat!(
-                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
-                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="outside""#,
-                r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
-            ),
-        ),
     ] {
         let doc = inject_ppr_child_at(&src, 0, &format!("framepr-unmeasured-{tag}"), child);
         let err = export(&doc, "page:1").unwrap_err();
@@ -1560,6 +1559,124 @@ pub(super) fn framepr_unmeasured_align_stacks_stay_ni() {
             "unmeasured framePr stack should stay NI: {tag}"
         );
     }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn framepr_xalign_inside_page_matches_x0_page() {
+    // Official ExportAsFixedFormat: first-page xAlign=inside + hAnchor=page is
+    // 0-px vs xAlign=left / x=0 + hAnchor=page (typo_left=0).
+    let src = create_two_text("framepr-inside-page-src", "Hello", FRAMEPR_FOLLOW);
+    let x0_page = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+        r#" w:hAnchor="page" w:vAnchor="margin"/>"#,
+    );
+    let left_page = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="left" w:y="0""#,
+        r#" w:hAnchor="page" w:vAnchor="margin"/>"#,
+    );
+    let inside_page = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="inside" w:y="0""#,
+        r#" w:hAnchor="page" w:vAnchor="margin"/>"#,
+    );
+    let inside_margin = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="inside" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let (w, _, x0) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-inside-x0-page", x0_page),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    let (_, _, left) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-inside-left-page", left_page),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    let (_, _, inside) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-inside-page", inside_page),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    let (_, _, margin) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-inside-margin-ctrl", inside_margin),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    assert_eq!(inside, x0, "xAlign=inside + hAnchor=page should typo-match x=0+page");
+    assert_eq!(inside, left, "xAlign=inside + hAnchor=page should typo-match left+page");
+    assert_ne!(
+        inside, margin,
+        "inside+page must not match inside+margin (page origin vs body origin)"
+    );
+    assert!(
+        has_ink_in(&inside, w, 0, 96, 40, 120),
+        "page-inside Hello typo should sit at the page left edge"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn framepr_yalign_outside_page_matches_page_h_minus_h_minus_footer_half() {
+    // Official ExportAsFixedFormat: first-page yAlign=outside + vAnchor=page is
+    // typo_top = page_h - h - footer/2 (pgMar/@footer; default 708 => 354).
+    // footer=0 is typo-identical to yAlign=bottom + vAnchor=page.
+    let src = create_two_text("framepr-outside-page-src", "Hello", FRAMEPR_FOLLOW);
+    let y_outside = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="15044""#,
+        r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
+    );
+    let align_outside = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="outside""#,
+        r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
+    );
+    let bottom_page = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="bottom""#,
+        r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
+    );
+    let y_base = inject_ppr_child_at(&src, 0, "framepr-outside-page-y", y_outside);
+    let (w, _, yrgb) = decode_png(&export(&y_base, "page:1").unwrap());
+    let (_, _, orgb) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-outside-page-align", align_outside),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    let (_, _, brgb) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-outside-page-bottom", bottom_page),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        orgb, yrgb,
+        "yAlign=outside + vAnchor=page should typo-match y=page_h-h-footer/2"
+    );
+    assert_ne!(
+        orgb, brgb,
+        "outside+page must not match bottom+page when footer=708"
+    );
+    assert!(
+        has_ink_in(&yrgb, w, 90, 1000, 140, 1030),
+        "outside+page Hello typo should sit near ~1006 px @96 (17.76pt above bottom)"
+    );
 }
 
 #[cfg(windows)]
@@ -2263,16 +2380,15 @@ pub(super) fn bdo_rtl_ea_and_comma_reverse_like_plain_reversed() {
 
 #[cfg(windows)]
 #[test]
-pub(super) fn bdo_rtl_unmeasured_stacks_stay_ni() {
-    // Official typo: mirroring brackets and U+2026 ellipsis stay NI (nonzero
-    // vs plain reverse). Measured ASCII punct is landed separately.
-    for (tag, text, xml_text) in [
-        ("paren", "Hi)", "Hi)"),
-        ("lt", "Hi<", "Hi&lt;"),
-        ("gt", "Hi>", "Hi&gt;"),
-        ("brack", "Hi]", "Hi]"),
-        ("brace", "Hi}", "Hi}"),
-        ("ellipsis", "Hi…", "Hi…"),
+pub(super) fn bdo_rtl_mirrored_brackets_match_mirrored_plain() {
+    // Official t381: bdo=rtl reverses the run and mirrors paired punctuation.
+    // Hi} paints {iH, not the plain reverse }iH. Same for ) ] > <.
+    for (tag, text, expect, xml_text) in [
+        ("paren", "Hi)", "(iH", "Hi)"),
+        ("lt", "Hi<", ">iH", "Hi&lt;"),
+        ("gt", "Hi>", "<iH", "Hi&gt;"),
+        ("brack", "Hi]", "[iH", "Hi]"),
+        ("brace", "Hi}", "{iH", "Hi}"),
     ] {
         let src = create_text(&format!("bdo-rtl-{tag}-src"), text);
         let run = format!("<w:r><w:t>{xml_text}</w:t></w:r>");
@@ -2281,12 +2397,274 @@ pub(super) fn bdo_rtl_unmeasured_stacks_stay_ni() {
         let doc = rewrite_document_xml(&src, &format!("bdo-rtl-{tag}"), |xml| {
             xml.replacen(&run, &wrapped, 1)
         });
+        let plain = create_text(&format!("bdo-rtl-{tag}-mirror"), expect);
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(b, a, "bdo=rtl {tag} should typo-match mirrored plain {expect}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn ppr_bdo_ltr_and_rtl_paint_like_plain() {
+    // Official t499: w:bdo w:val=ltr or rtl inside w:pPr is pixel-identical
+    // to plain Hello. It does not reverse or mirror the paragraph.
+    let plain = create_text("ppr-bdo-plain", "Hello");
+    let (_, _, expect) = decode_png(&export(&plain, "page:1").unwrap());
+    for val in ["ltr", "rtl"] {
+        let doc = rewrite_document_xml(&plain, &format!("ppr-bdo-{val}"), |xml| {
+            xml.replacen(
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:pPr><w:bdo w:val="{val}"/></w:pPr><w:r><w:t>Hello</w:t></w:r>"#
+                ),
+                1,
+            )
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, expect, "pPr bdo={val} should paint like plain Hello");
+    }
+    let other = rewrite_document_xml(&plain, "ppr-bdo-other", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:pPr><w:bdo w:val="auto"/></w:pPr><w:r><w:t>Hello</w:t></w:r>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        export(&other, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "pPr bdo with an unmeasured val should stay NI"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn ppr_dir_ltr_paints_like_plain() {
+    // Official t499: w:dir w:val=ltr inside w:pPr is pixel-identical to
+    // plain Hello. pPr dir=rtl has no official export beside a sample.
+    let plain = create_text("ppr-dir-plain", "Hello");
+    let (_, _, expect) = decode_png(&export(&plain, "page:1").unwrap());
+    let doc = rewrite_document_xml(&plain, "ppr-dir-ltr", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:pPr><w:dir w:val="ltr"/></w:pPr><w:r><w:t>Hello</w:t></w:r>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, expect, "pPr dir=ltr should paint like plain Hello");
+    let rtl = rewrite_document_xml(&plain, "ppr-dir-rtl", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:pPr><w:dir w:val="rtl"/></w:pPr><w:r><w:t>Hello</w:t></w:r>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        export(&rtl, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "pPr dir=rtl has no official measurement and should stay NI"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn in_run_empty_bdo_rtl_paints_like_plain() {
+    // Official t381 bdo-*: an empty w:bdo w:val=rtl inside w:r paints the
+    // run text forward, the same as omitting it.
+    for (tag, text) in [("plain", "Hi"), ("paren", "Hi)"), ("comma", "Hi,")] {
+        let plain = create_text(&format!("in-run-bdo-{tag}-plain"), text);
+        let (_, _, expect) = decode_png(&export(&plain, "page:1").unwrap());
+        let doc = rewrite_document_xml(&plain, &format!("in-run-bdo-{tag}"), |xml| {
+            xml.replacen(
+                &format!("<w:r><w:t>{text}</w:t></w:r>"),
+                &format!(r#"<w:r><w:bdo w:val="rtl"/><w:t>{text}</w:t></w:r>"#),
+                1,
+            )
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, expect, "in-run empty bdo rtl {tag} should paint like plain {text}");
+    }
+    let plain = create_text("in-run-bdo-ltr-plain", "Hi");
+    let ltr = rewrite_document_xml(&plain, "in-run-bdo-ltr", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hi</w:t></w:r>",
+            r#"<w:r><w:bdo w:val="ltr"/><w:t>Hi</w:t></w:r>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        export(&ltr, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "in-run empty bdo ltr has no official measurement and should stay NI"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn empty_rpr_track_change_marks_paint_like_plain() {
+    // Official t471u-more CLEAN_PUBLIC: empty del/ins/moveFrom/moveTo inside
+    // w:rPr beside Hello are 0-px vs plain ExportAsFixedFormat. Track chrome
+    // is not invented.
+    let plain = create_text("rpr-track-plain", "Hello");
+    let (_, _, expect) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, el) in [
+        ("del", r#"<w:del w:id="1" w:author="a" w:date="2020-01-01T00:00:00Z"/>"#),
+        ("ins", r#"<w:ins w:id="1" w:author="a" w:date="2020-01-01T00:00:00Z"/>"#),
+        ("moveFrom", r#"<w:moveFrom w:id="1" w:author="a" w:date="2020-01-01T00:00:00Z"/>"#),
+        ("moveTo", r#"<w:moveTo w:id="1" w:author="a" w:date="2020-01-01T00:00:00Z"/>"#),
+    ] {
+        let doc = rewrite_document_xml(&plain, &format!("rpr-track-{tag}"), |xml| {
+            xml.replacen(
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(r#"<w:r><w:rPr>{el}</w:rPr><w:t>Hello</w:t></w:r>"#),
+                1,
+            )
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, expect, "empty rPr {tag} should paint like plain Hello");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn tr_height_auto_without_val_paints_like_plain_table() {
+    // Official t512/t513 CLEAN_PUBLIC: <w:trHeight w:hRule="auto"/> with no
+    // val is pixel-identical to the same table without trHeight.
+    let plain = create_table("trh-auto-plain", vec![vec!["Hello"]]);
+    let (_, _, expect) = decode_png(&export(&plain, "page:1").unwrap());
+    let doc = rewrite_document_xml(&plain, "trh-auto-noval", |xml| {
+        assert!(xml.contains("<w:tr>"), "row");
+        xml.replacen(
+            "<w:tr>",
+            r#"<w:tr><w:trPr><w:trHeight w:hRule="auto"/></w:trPr>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, expect, "trHeight hRule=auto without val should paint like the plain table");
+    for (tag, el) in [
+        ("exact", r#"<w:trHeight w:hRule="exact"/>"#),
+        ("atLeast", r#"<w:trHeight w:hRule="atLeast"/>"#),
+        ("norule", r#"<w:trHeight/>"#),
+    ] {
+        let other = rewrite_document_xml(&plain, &format!("trh-{tag}-noval"), |xml| {
+            xml.replacen("<w:tr>", &format!(r#"<w:tr><w:trPr>{el}</w:trPr>"#), 1)
+        });
         assert_eq!(
-            export(&doc, "page:1").unwrap_err().code(),
+            export(&other, "page:1").unwrap_err().code(),
             ErrorCode::NotImplemented,
-            "unmeasured bdo punct should stay NI: {tag}"
+            "trHeight without val and hRule={tag} is unmeasured and should stay NI"
         );
     }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn shadow_plus_single_strike_exports() {
+    // Official t397 CLEAN_PUBLIC shadow-strike: rPr shadow + strike on left Hello
+    // exports. Glyph shadow residual vs official matches shadow alone (~270@96);
+    // strike adds ~14px. emboss/imprint+strike, shadow+dstrike, emboss+ul stay NI.
+    let plain = create_text("t397-ss-plain", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let shadow = rewrite_document_xml(&plain, "t397-ss-shadow", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:shadow/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, shadow_rgb) = decode_png(&export(&shadow, "page:1").unwrap());
+    assert_ne!(shadow_rgb, plain_rgb, "shadow alone should paint");
+    let stacked = rewrite_document_xml(&plain, "t397-ss-stack", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:shadow/><w:strike/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, stacked_rgb) = decode_png(&export(&stacked, "page:1").unwrap());
+    assert_ne!(stacked_rgb, plain_rgb, "shadow+strike should paint");
+    assert_ne!(stacked_rgb, shadow_rgb, "shadow+strike should differ from shadow alone");
+    for (tag, rpr) in [
+        ("emboss-strike", r#"<w:emboss/><w:strike/>"#),
+        ("imprint-strike", r#"<w:imprint/><w:strike/>"#),
+        ("shadow-dstrike", r#"<w:shadow/><w:dstrike/>"#),
+        ("emboss-ul", r#"<w:emboss/><w:u w:val="single"/>"#),
+    ] {
+        let other = rewrite_document_xml(&plain, &format!("t397-ss-{tag}"), |xml| {
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                &format!(r#"<w:rPr>{rpr}</w:rPr><w:t>Hello</w:t>"#),
+                1,
+            )
+        });
+        assert_eq!(
+            export(&other, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "{tag} is unmeasured and should stay NI"
+        );
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn em_plus_small_caps_exports() {
+    // Official t398 CLEAN_PUBLIC em-smallcaps: em=comma + smallCaps on left Hello.
+    // Packs as Mixed Baseline+SameBaseline; marks use body run size. em+Super stays NI.
+    let plain = create_text("t398-emsc-plain", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let sc = rewrite_document_xml(&plain, "t398-emsc-sc", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:smallCaps/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    assert_ne!(sc_rgb, plain_rgb, "smallCaps alone should paint");
+    let stacked = rewrite_document_xml(&plain, "t398-emsc-stack", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="comma"/><w:smallCaps/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, stacked_rgb) = decode_png(&export(&stacked, "page:1").unwrap());
+    assert_ne!(stacked_rgb, plain_rgb, "em+smallCaps should paint");
+    assert_ne!(stacked_rgb, sc_rgb, "em+smallCaps should differ from smallCaps alone");
+    let em_sup = rewrite_document_xml(&plain, "t398-emsc-emsup", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="comma"/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        export(&em_sup, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "em+superscript stays NI"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn bdo_rtl_ellipsis_stays_ni() {
+    // Official t381 bdo=rtl ellipsis is not the plain reverse (1 px at 96 dpi).
+    let src = create_text("bdo-rtl-ellipsis-src", "Hi…");
+    let run = "<w:r><w:t>Hi…</w:t></w:r>";
+    let wrapped = r#"<w:bdo w:val="rtl"><w:r><w:t>Hi…</w:t></w:r></w:bdo>"#;
+    let doc = rewrite_document_xml(&src, "bdo-rtl-ellipsis", |xml| {
+        xml.replacen(run, wrapped, 1)
+    });
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "bdo=rtl ellipsis should stay NI"
+    );
 }
 
 #[cfg(windows)]
@@ -2736,4 +3114,32 @@ pub(super) fn official_latin_numpr_wcs_noops_match_plain_hello() {
         let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
         assert_eq!(rgb, base_rgb, "wCs no-op should match Hello: {tag}");
     }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_omath_rpr_centers_like_jc() {
+    // Official (t471u): rPr oMath val=0 == plain; val=1 centers Hello in content box
+    // (== jc=center). Same Calibri metrics; invent-free.
+    let src = create_text("omath-rpr-src", "Hello");
+    let (_, _, plain) = decode_png(&export(&src, "page:1").unwrap());
+    let off = replace_document_xml(
+        &src,
+        "omath-rpr-0",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:oMath w:val="0"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (_, _, a) = decode_png(&export(&off, "page:1").unwrap());
+    assert_eq!(a, plain, "oMath val=0 == plain");
+    let on = replace_document_xml(
+        &src,
+        "omath-rpr-1",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:oMath w:val="1"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (_, _, b) = decode_png(&export(&on, "page:1").unwrap());
+    assert_ne!(b, plain, "oMath val=1 differs from plain");
+    let center = inject_ppr_child(&src, "omath-rpr-jc-center", r#"<w:jc w:val="center"/>"#);
+    let (_, _, c) = decode_png(&export(&center, "page:1").unwrap());
+    assert_eq!(b, c, "oMath val=1 == jc=center");
 }

@@ -457,6 +457,7 @@ pub(super) fn layout_special_or_tab_with_floats(
                 text,
                 sz: line.sz,
                 left_twip: x,
+                paint_origin_x: -1.0,
                 top_twip: *y,
                 body_w_twip: gw,
                 fonts: line.fonts.clone(),
@@ -474,6 +475,11 @@ pub(super) fn layout_special_or_tab_with_floats(
                 strike: StrikeKind::None,
 
                 outline: false,
+                outline_width_pt: 0.14,
+                outline_color: [0, 0, 0],
+                outline_fill_under: false,
+                outline_algn_inset: false,
+                outline_cmpd_dbl: false,
 
                 emboss: false,
 
@@ -978,6 +984,23 @@ pub(super) fn cell_paras_height(
                 if line.bidi {
                     return Err(unsupported());
                 }
+                if !matches!(cell.text_dir, super::borders_controls::CellTextDir::LrTb) {
+                    // Vertical: row height ≥ typo advance (string width) and line box.
+                    let text_w = typo_width_twip(
+                        &line.text,
+                        line.sz,
+                        &line.fonts,
+                        dpi,
+                        line.bold,
+                        line.italic,
+                    )?;
+                    let box_h = cell_line_box_spaced(line.sz, line.line)?;
+                    height = height
+                        .saturating_add(line.before_twip.max(0))
+                        .saturating_add(text_w.max(box_h))
+                        .saturating_add(line.after_twip.max(0));
+                    continue;
+                }
                 let inner = inner_cell_width(col_w, table, cell, 0)?;
                 let (_, _, first_w, rest_w) = indent_boxes_of(line, 0, inner)?;
                 let rows = wrap_text_lines_var(
@@ -1044,11 +1067,78 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
     // extra grows the last row. Measured 1-cell and 2-row Hello matrices.
     // Official (t577): solid shadow adds sz to first-row top and last-row bottom
     // (content +(sz,sz); bottom L another sz).
-    let top_ex = super::borders_controls::border_edge_extra(table.borders.top)
+    let mut top_ex = super::borders_controls::border_edge_extra(table.borders.top)
         .saturating_add(super::borders_controls::border_shadow_inset(table.borders.top));
-    let bot_ex = super::borders_controls::border_edge_extra(table.borders.bottom)
-        .saturating_add(super::borders_controls::border_shadow_inset(table.borders.bottom));
+    let mut bot_ex = super::borders_controls::border_edge_extra(table.borders.bottom)
+        .saturating_add(super::borders_controls::border_shadow_bottom_extra(table.borders.bottom));
     let inside_h_ex = super::borders_controls::border_edge_extra(table.borders.inside_h);
+    // Official (t613/t615 XPS@96): leftcell/rightcell per-cell shadow grows
+    // first/last row when tblBorders are off. Official (t617 mixed-tblon):
+    // tbl solid no-shadow only contributes +sz; shadowed sibling still needs
+    // +2sz top/bot — max so the row fits the shadow box. All-cells promote
+    // keeps tbl extras only (no empty siblings).
+    {
+        let mut cell_top = 0i64;
+        let mut cell_bot = 0i64;
+        let mut any_shadow_box = false;
+        let mut any_empty = false;
+        for (ri, row) in table.cell_borders.iter().enumerate() {
+            for cell in row {
+                match cell {
+                    None => any_empty = true,
+                    Some(sides) => {
+                        if super::borders_controls::tc_plain_box(sides).is_some() {
+                            any_empty = true;
+                        }
+                        if let Some(edges) =
+                            super::borders_controls::tc_solid_shadow_box(sides, false)
+                        {
+                            any_shadow_box = true;
+                            if ri == 0 {
+                                cell_top = cell_top.max(
+                                    super::borders_controls::tc_shadow_box_top_extra(edges),
+                                );
+                            }
+                            if ri + 1 == n_rows {
+                                cell_bot = cell_bot.max(
+                                    super::borders_controls::tc_shadow_box_bot_extra(edges),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let tbl_full_shadow = {
+            let outer = [
+                table.borders.top,
+                table.borders.left,
+                table.borders.bottom,
+                table.borders.right,
+            ];
+            let t0 = table.borders.top;
+            outer.iter().all(|e| {
+                e.on
+                    && e.shadow
+                    && matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Dashed)
+                    && e.kind == t0.kind
+                    && e.sz_twip == t0.sz_twip
+                    && e.color == t0.color
+            })
+        };
+        // Official (t616): tbl full shadow → tbl extras only (ignore tc).
+        if any_shadow_box && any_empty && !tbl_full_shadow {
+            top_ex = top_ex.max(cell_top);
+            bot_ex = bot_ex.max(cell_bot);
+        } else if top_ex == 0 || bot_ex == 0 {
+            if top_ex == 0 {
+                top_ex = top_ex.saturating_add(cell_top);
+            }
+            if bot_ex == 0 {
+                bot_ex = bot_ex.saturating_add(cell_bot);
+            }
+        }
+    }
     let mut heights = Vec::with_capacity(n_rows);
     for (ri, row) in table.rows.iter().enumerate() {
         let mut content = 0i64;
@@ -1195,6 +1285,91 @@ pub(super) fn mixed_line_cell_height(line: &MixedLine, spacing: LineSpacing) -> 
     Ok(h.max(1))
 }
 
+
+/// Official (t600): one-cell short Latin with tcPr textDirection vertical.
+/// PDF dirs: btLr = (0,-1) +90 left; tbRl/tbRlV = (0,+1) -90 right;
+/// tbLrV = (0,+1) -90 left. Column width ≡ sz (half-points→twip).
+fn place_cell_vertical_text(
+    page: &mut Page,
+    line: &PendingText,
+    origin: &PendingCellBuild,
+    cell_left: i64,
+    cell_top: i64,
+    cell_bottom: i64,
+    col_w: i64,
+    table: &PendingTable,
+    mar_l: i64,
+    mar_t: i64,
+    mar_b: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    use super::borders_controls::CellTextDir;
+    use super::export_layout::RotatedTextLine;
+    if origin.fit_text
+        || line.indent_twip != 0
+        || line.indent_first_delta != 0
+        || line.indent_right != 0
+        || line.char_spacing_twip != 0
+        || line.w_scale_pct != 100
+        || line.list_marker.is_some()
+        || line.outline
+        || line.underline != UnderlineKind::None
+        || line.strike != StrikeKind::None
+        || !matches!(line.jc.unwrap_or(AlignPara::Left), AlignPara::Left)
+    {
+        return Err(unsupported());
+    }
+    let inner = inner_cell_width(col_w, table, origin, 0)?;
+    let content_left = cell_left.saturating_add(mar_l);
+    let content_top = cell_top.saturating_add(mar_t);
+    let content_bottom = cell_bottom.saturating_sub(mar_b);
+    let content_h = content_bottom.saturating_sub(content_top);
+    if content_h <= 0 || inner <= 0 {
+        return Err(unsupported());
+    }
+    let text_w = typo_width_twip(
+        &line.text,
+        line.sz,
+        &line.fonts,
+        dpi,
+        line.bold,
+        line.italic,
+    )?;
+    // Official PDF column width ≡ font size (sz half-points → twip).
+    let em = i64::from(line.sz).saturating_mul(10);
+    if em <= 0 || text_w <= 0 {
+        return Err(unsupported());
+    }
+    let content_right = content_left.saturating_add(inner);
+    let (escapement, origin_left, origin_top) = match origin.text_dir {
+        CellTextDir::LrTb => return Err(unsupported()),
+        // +90: advance up. Typo top-left at bottom-left; ink extends right by em.
+        CellTextDir::BtLr => (90.0_f64, content_left, content_bottom),
+        // -90 left: typo top-left at left+em (column right edge); ink extends left.
+        CellTextDir::TbLrV => (
+            -90.0_f64,
+            content_left.saturating_add(em).min(content_right),
+            content_top,
+        ),
+        // -90 right: typo top-left at content right; ink extends left by em.
+        CellTextDir::TbRl | CellTextDir::TbRlV => (-90.0_f64, content_right, content_top),
+    };
+    let _ = content_h;
+    page.rotated_texts.push(RotatedTextLine {
+        text: line.text.clone(),
+        sz: line.sz,
+        origin_left_twip: origin_left,
+        origin_top_twip: origin_top,
+        body_w_twip: text_w.saturating_add(40),
+        fonts: line.fonts.clone(),
+        color: line.color,
+        bold: line.bold,
+        italic: line.italic,
+        escapement_deg: escapement,
+    });
+    Ok(())
+}
+
 pub(super) fn place_table_cells(
     table: &PendingTable,
     table_left: i64,
@@ -1230,24 +1405,49 @@ pub(super) fn place_table_cells(
         // reserves extra inside the last row).
         // Official (t577): solid shadow insets content by sz on left/top and
         // reserves sz on bottom (L) / right (grown col).
-        let top_ex = if m.r0 == 0 {
+        let mut top_ex = if m.r0 == 0 {
             super::borders_controls::border_edge_extra(table.borders.top)
                 .saturating_add(super::borders_controls::border_shadow_inset(table.borders.top))
         } else {
             super::borders_controls::border_edge_extra(table.borders.inside_h)
         };
-        let bot_ex = if m.r1 == table.rows.len() {
+        let mut bot_ex = if m.r1 == table.rows.len() {
             super::borders_controls::border_edge_extra(table.borders.bottom)
-                .saturating_add(super::borders_controls::border_shadow_inset(table.borders.bottom))
+                .saturating_add(super::borders_controls::border_shadow_bottom_extra(table.borders.bottom))
         } else {
             0
         };
-        let left_ex = if m.c0 == 0 {
+        let mut left_ex = if m.c0 == 0 {
             super::borders_controls::border_edge_extra(table.borders.left)
                 .saturating_add(super::borders_controls::border_shadow_inset(table.borders.left))
         } else {
             super::borders_controls::border_edge_extra(table.borders.inside_v)
         };
+        // Official (t613/t615 XPS@96): per-cell shadow insets content to match
+        // outer-rect growth (sz / 2sz bands) when tblBorders are off.
+        if let Some(Some(sides)) = table
+            .cell_borders
+            .get(m.r0)
+            .and_then(|row| row.get(m.c0))
+        {
+            if let Some(edges) = super::borders_controls::tc_solid_shadow_box(sides, false) {
+                if top_ex == 0 {
+                    top_ex = top_ex.saturating_add(
+                        super::borders_controls::tc_shadow_box_top_extra(edges),
+                    );
+                }
+                if bot_ex == 0 {
+                    bot_ex = bot_ex.saturating_add(
+                        super::borders_controls::tc_shadow_box_bot_extra(edges),
+                    );
+                }
+                if left_ex == 0 {
+                    left_ex = left_ex.saturating_add(
+                        super::borders_controls::tc_shadow_box_left_extra(edges),
+                    );
+                }
+            }
+        }
         let mar_t = cell_mar_top(table, origin).saturating_add(top_ex);
         let mar_b = cell_mar_bottom(table, origin).saturating_add(bot_ex);
         let mar_l = cell_mar_left(table, origin).saturating_add(left_ex);
@@ -1273,6 +1473,38 @@ pub(super) fn place_table_cells(
                 CellPara::Text(line) => {
                     if line.bidi {
                         return Err(unsupported());
+                    }
+                    // Official (t600): tcPr textDirection btLr/tbRl/tb*V rotate
+                    // short single-line Latin; multi-line / fitText / complex stay NI.
+                    if !matches!(origin.text_dir, super::borders_controls::CellTextDir::LrTb) {
+                        place_cell_vertical_text(
+                            page,
+                            line,
+                            origin,
+                            cell_left,
+                            cell_top,
+                            cell_bottom,
+                            col_w,
+                            table,
+                            mar_l,
+                            mar_t,
+                            mar_b,
+                            dpi,
+                        )?;
+                        // vertical para consumes one line-box vertically via helper
+                        let tw = typo_width_twip(
+                            &line.text,
+                            line.sz,
+                            &line.fonts,
+                            dpi,
+                            line.bold,
+                            line.italic,
+                        )?;
+                        y = y
+                            .saturating_add(line.before_twip.max(0))
+                            .saturating_add(tw.max(cell_line_box_spaced(line.sz, line.line)?))
+                            .saturating_add(line.after_twip.max(0));
+                        continue;
                     }
                     if origin.fit_text {
                         // Official tcFitText measured on short left-aligned
@@ -1403,6 +1635,7 @@ pub(super) fn place_table_cells(
                             text: row_text,
                             sz: line.sz,
                             left_twip,
+                            paint_origin_x: -1.0,
                             top_twip: y,
                             body_w_twip: content_w,
                             fonts: line.fonts.clone(),
@@ -1419,6 +1652,11 @@ pub(super) fn place_table_cells(
                             underline_color: None,
                             strike: StrikeKind::None,
                             outline: false,
+                            outline_width_pt: 0.14,
+                            outline_color: [0, 0, 0],
+                            outline_fill_under: false,
+                            outline_algn_inset: false,
+                            outline_cmpd_dbl: false,
                             emboss: false,
                             imprint: false,
                             shadow: false,
@@ -1529,6 +1767,7 @@ pub(super) fn place_table_cells(
                             col_widths: nest_cols,
                             row_heights: row_h.clone(),
                             fills: inner.fills.clone(),
+                            pattern_fills: inner.pattern_fills.clone(),
                             borders: inner.borders,
                             merges: inner.merges.clone(),
                             cell_borders: inner.cell_borders.clone(),
@@ -2039,6 +2278,18 @@ impl Frac {
         };
         q.clamp(0, 255) as u8
     }
+
+    /// Official DrawingML lumMod/lumOff (t598): round channel*255 (half up).
+    /// blue L=1/4 → 127.5 → 128 (=#000080), not trunc 127.
+    pub(super) fn round_times_255(self) -> u8 {
+        let n = self.n * 255;
+        let q = if n >= 0 {
+            (n + self.d / 2) / self.d
+        } else {
+            -((n.abs() + self.d / 2) / self.d)
+        };
+        q.clamp(0, 255) as u8
+    }
 }
 
 /// Official typo (ECMA-376 17.18.40, exact rationals, channel truncate):
@@ -2106,6 +2357,15 @@ pub(super) fn hue_to_channel(m1: Frac, m2: Frac, hue: Frac) -> Frac {
 }
 
 pub(super) fn hsl_to_rgb_trunc(h: Frac, lum: Frac, s: Frac) -> [u8; 3] {
+    hsl_to_rgb_with(h, lum, s, true)
+}
+
+/// Official DrawingML (t598): same HSL path as trunc, but round channel*255.
+pub(super) fn hsl_to_rgb_round(h: Frac, lum: Frac, s: Frac) -> [u8; 3] {
+    hsl_to_rgb_with(h, lum, s, false)
+}
+
+fn hsl_to_rgb_with(h: Frac, lum: Frac, s: Frac, trunc: bool) -> [u8; 3] {
     let lum = lum.clamp01();
     let channels = if s.cmp(Frac::zero()) == std::cmp::Ordering::Equal {
         [lum, lum, lum]
@@ -2123,11 +2383,19 @@ pub(super) fn hsl_to_rgb_trunc(h: Frac, lum: Frac, s: Frac) -> [u8; 3] {
             hue_to_channel(m1, m2, h.sub(Frac::new(1, 3))),
         ]
     };
-    [
-        channels[0].trunc_times_255(),
-        channels[1].trunc_times_255(),
-        channels[2].trunc_times_255(),
-    ]
+    if trunc {
+        [
+            channels[0].trunc_times_255(),
+            channels[1].trunc_times_255(),
+            channels[2].trunc_times_255(),
+        ]
+    } else {
+        [
+            channels[0].round_times_255(),
+            channels[1].round_times_255(),
+            channels[2].round_times_255(),
+        ]
+    }
 }
 
 pub(super) fn parse_theme_fill(
@@ -2151,6 +2419,43 @@ pub(super) fn parse_theme_fill(
         return Ok(Some(theme_fill_shade(rgb, parse_uchar_hex(raw)?)));
     }
     Ok(Some(rgb))
+}
+
+/// Official tc shd stripe/cross (t580 tc-diag): same 8x8 page-absolute Pattern
+/// as paragraph/run shd. Returns None when val is not a stripe/cross so the
+/// solid/pct path stays unchanged. Theme attributes on a pattern stay NI.
+pub(super) fn parse_tc_stripe_shd(
+    shd: &Element,
+) -> Result<Option<([u8; 8], [u8; 3], [u8; 3])>, Error> {
+    if shd.element_children().next().is_some() {
+        return Ok(None);
+    }
+    let mut val = None;
+    let mut color = None;
+    let mut fill = None;
+    let mut theme = false;
+    for (name, value) in shd.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "color" => color = Some(value.as_str()),
+            "fill" => fill = Some(value.as_str()),
+            "themeFill" | "themeFillTint" | "themeFillShade" | "themeColor" | "themeTint"
+            | "themeShade" => theme = true,
+            _ => return Ok(None),
+        }
+    }
+    let Some(val) = val else {
+        return Ok(None);
+    };
+    let Some(mask) = shd_stripe_mask(val) else {
+        return Ok(None);
+    };
+    if theme {
+        return Err(unsupported());
+    }
+    let fg = shd_resolve_color_attr(color)?;
+    let bg = shd_resolve_fill_attr(fill)?.unwrap_or([255, 255, 255]);
+    Ok(Some((mask, fg, bg)))
 }
 
 pub(super) fn parse_style_fill(pkg: &Package, doc_part: &str, shd: &Element) -> Result<FillSpec, Error> {
@@ -2262,7 +2567,8 @@ pub(super) fn parse_border_edge(
     // Official ExportAsFixedFormat (t574/t576): dashed/* reuse run-bdr dash
     // cycles on 1px strokes; double/triple/thinThick* reuse invent-free run-bdr
     // band pads and concentric strokes (pad=space+N*sz; extra=pad-sz grows
-    // layout). wave/doubleWave/threeD*/dashDotStroked stay NI.
+    // layout). Official (t605): wave/doubleWave/dashDotStroked on tblBorders
+    // reuse run border-art stamps (1-cell outer box). threeD* stay as below.
     let kind = match val {
         "single" | "thick" | "outset" | "inset" => RunBorderKind::Solid,
         "dashed" => RunBorderKind::Dashed,
@@ -2283,6 +2589,9 @@ pub(super) fn parse_border_edge(
         "thinThickThinLargeGap" => RunBorderKind::ThinThickThinLargeGap,
         "threeDEmboss" => RunBorderKind::ThreeDEmboss,
         "threeDEngrave" => RunBorderKind::ThreeDEngrave,
+        "wave" => RunBorderKind::Wave,
+        "doubleWave" => RunBorderKind::DoubleWave,
+        "dashDotStroked" => RunBorderKind::DashDotStroked,
         _ => return Err(unsupported()),
     };
     let sz_raw = sz.unwrap_or("4");
@@ -2311,9 +2620,10 @@ pub(super) fn parse_border_edge(
     {
         return Err(unsupported());
     }
-    // Official (t577): tblBorders shadow unlocked for solid/thick/outset/inset
-    // only. Other styles with shadow stay NI.
-    if shadow && !matches!(kind, RunBorderKind::Solid) {
+    // Official (t577/t604): tbl/tcBorders shadow unlocked for solid|dashed
+    // (thick/outset/inset == solid). tblBorders wave+shadow is validated in
+    // parse_border_set; tcBorders wave+shadow stays NI there.
+    if shadow && !matches!(kind, RunBorderKind::Solid | RunBorderKind::Dashed | RunBorderKind::Wave) {
         return Err(unsupported());
     }
     Ok(BorderEdge {
@@ -2358,11 +2668,15 @@ pub(super) fn parse_border_set(
             return Err(unsupported());
         }
         let sample = set.top;
+        // Official (t605 XPS@96): tblBorders wave on all four outer sides with
+        // shadow paints the wave frame shifted down by one art band, black
+        // shadow strips inside the left wave, outside the right wave and below
+        // the bottom wave. Other wave-family kinds with shadow stay NI.
         if !outer.iter().all(|e| {
             e.kind == sample.kind
                 && e.sz_twip == sample.sz_twip
                 && e.color == sample.color
-                && matches!(e.kind, RunBorderKind::Solid)
+                && matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Wave)
         }) {
             return Err(unsupported());
         }
@@ -2393,12 +2707,18 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut outline_width_pt = 0.14_f64;
+    let mut outline_color = [0u8, 0, 0];
+    let mut outline_fill_under = false;
+    let mut outline_algn_inset = false;
+    let mut outline_cmpd_dbl = false;
     let mut emboss = false;
     let mut imprint = false;
     let mut shadow = false;
                 let mut run_bdr = None;
     let mut pair_kern = false;
     let mut fit_text_twip = None;
+    let mut ea_layout = EaLayout::default();
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -2423,12 +2743,18 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         &mut strike,
         &mut em,
         &mut outline,
+        &mut outline_width_pt,
+        &mut outline_color,
+        &mut outline_fill_under,
+        &mut outline_algn_inset,
+        &mut outline_cmpd_dbl,
         &mut emboss,
         &mut imprint,
         &mut shadow,
         &mut run_bdr,
         &mut pair_kern,
         &mut fit_text_twip,
+        &mut ea_layout,
         None,
     )?;
     if caps
@@ -2977,9 +3303,9 @@ pub(super) fn parse_cell_borders(
             "top" => {
                 if !tc_border_none_sz0_inherit(c) {
                     let edge = parse_border_edge(c, theme)?;
-                    // Official (t579): solid tcBorders shadow on 1-cell ≡ tbl
-                    // shadow; validated at table finalize. Non-solid stay NI.
-                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid) {
+                    // Official (t579/t604): solid|dashed tcBorders shadow on 1-cell ≡ tbl
+                    // shadow; validated at table finalize. Other kinds stay NI.
+                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid | RunBorderKind::Dashed) {
                         return Err(unsupported());
                     }
                     sides.top = Some(edge);
@@ -2988,7 +3314,7 @@ pub(super) fn parse_cell_borders(
             "left" | "start" => {
                 if !tc_border_none_sz0_inherit(c) {
                     let edge = parse_border_edge(c, theme)?;
-                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid) {
+                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid | RunBorderKind::Dashed) {
                         return Err(unsupported());
                     }
                     sides.left = Some(edge);
@@ -2997,7 +3323,7 @@ pub(super) fn parse_cell_borders(
             "bottom" => {
                 if !tc_border_none_sz0_inherit(c) {
                     let edge = parse_border_edge(c, theme)?;
-                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid) {
+                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid | RunBorderKind::Dashed) {
                         return Err(unsupported());
                     }
                     sides.bottom = Some(edge);
@@ -3006,7 +3332,7 @@ pub(super) fn parse_cell_borders(
             "right" | "end" => {
                 if !tc_border_none_sz0_inherit(c) {
                     let edge = parse_border_edge(c, theme)?;
-                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid) {
+                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid | RunBorderKind::Dashed) {
                         return Err(unsupported());
                     }
                     sides.right = Some(edge);
@@ -3024,13 +3350,16 @@ pub(super) fn parse_cell_borders(
             }
             "tl2br" => {
                 if !tc_border_none_sz0_inherit(c) {
-                    let edge = parse_border_edge(c, theme)?;
+                    let mut edge = parse_border_edge(c, theme)?;
                     // Official (t575u/t578): solid + dash-family diagonals paint;
-                    // compound/threeD/shadow on diagonals stay NI.
-                    if edge.shadow
-                        || (edge.on
-                            && super::borders_controls::page_bdr_dash_cycle(edge.kind).is_none()
-                            && edge.kind != RunBorderKind::Solid)
+                    // compound/threeD stay NI.
+                    // Official (t616 PDF@96): shadow on diagonal is zero-effect.
+                    if edge.shadow {
+                        edge.shadow = false;
+                    }
+                    if edge.on
+                        && super::borders_controls::page_bdr_dash_cycle(edge.kind).is_none()
+                        && edge.kind != RunBorderKind::Solid
                     {
                         return Err(unsupported());
                     }
@@ -3039,11 +3368,13 @@ pub(super) fn parse_cell_borders(
             }
             "tr2bl" => {
                 if !tc_border_none_sz0_inherit(c) {
-                    let edge = parse_border_edge(c, theme)?;
-                    if edge.shadow
-                        || (edge.on
-                            && super::borders_controls::page_bdr_dash_cycle(edge.kind).is_none()
-                            && edge.kind != RunBorderKind::Solid)
+                    let mut edge = parse_border_edge(c, theme)?;
+                    if edge.shadow {
+                        edge.shadow = false;
+                    }
+                    if edge.on
+                        && super::borders_controls::page_bdr_dash_cycle(edge.kind).is_none()
+                        && edge.kind != RunBorderKind::Solid
                     {
                         return Err(unsupported());
                     }

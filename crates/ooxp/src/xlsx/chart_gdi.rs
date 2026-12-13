@@ -533,12 +533,24 @@ mod win {
             x: f64,
             top: f64,
             color: [u8; 3],
+            width_pt: f64,
+            algn_inset: bool,
+            cmpd_dbl: bool,
             mut blend: impl FnMut(i32, i32, [u8; 3], u8),
         ) {
             if text.is_empty() {
                 return;
             }
-            if self.draw_gdiplus_outline(text, x, top, color, &mut blend) {}
+            if self.draw_gdiplus_outline(
+                text,
+                x,
+                top,
+                color,
+                width_pt,
+                algn_inset,
+                cmpd_dbl,
+                &mut blend,
+            ) {}
         }
 
         /// Horizontal typo scale at the same 11 pt size and typo baseline.
@@ -747,6 +759,13 @@ mod win {
         }
 
         /// 把整段字画进一块白底，再按灰度还原覆盖率。字宽仍用 GDI 的前进宽度，轴线不跟着挪。
+        ///
+        /// Official XPS@96 (MuPDF): small glyphs (e.g. ruby rt 5.5pt) paint darker
+        /// cores than GDI+ AntiAliasGridFit at 1x (LIB rt lum_min≈116 vs OFF≈60).
+        /// Empirically 2x draw + box-filter recovers core density; keep the XPS
+        /// Origin fractional phase so just_ruby (frac≈0.112) stays darker than
+        /// pgnum_ruby (frac≈0.632) instead of a shared integer-phase pattern.
+        /// Body sizes (em_px gate, 11pt≈14.7px) stay on the proven 1x path.
         fn draw_gdiplus(
             &self,
             text: &str,
@@ -759,8 +778,25 @@ mod win {
                 return false;
             }
             let pad = 4i32;
-            let bw = (self.width(text).ceil() as i32 + pad * 2 + 8).max(1);
-            let bh = (self.em_box().ceil() as i32 + pad * 2 + 8).max(1);
+            let dest_w = (self.width(text).ceil() as i32 + pad * 2 + 8).max(1);
+            let dest_h = (self.em_box().ceil() as i32 + pad * 2 + 8).max(1);
+            let em_px_1x = self.pt * self.dpi / 72.0;
+            // 8.5px ≈ 6.4pt@96dpi: covers ruby default rt (5.5pt) and similar
+            // small runs; 11pt body (≈14.7px) stays on the proven 1x path.
+            let scale = if em_px_1x < 8.5 { 2i32 } else { 1i32 };
+            let scale_f = scale as f32;
+            // Keep subpixel phase (official XPS Origin fractional part).
+            // AntiAliasGridFit snaps glyphs to the pixel grid and at 2x SS
+            // collapses distinct XPS fracs (0.11/0.31/0.63) into ~2 patterns
+            // (t_ruby matched just_ruby; two_ruby both matched pgnum). Use
+            // AntiAlias (no grid-fit) on the SS path so each ruby frac paints
+            // differently; 1x body text keeps GridFit below.
+            let x_floor = x.floor();
+            let y_floor = top.floor();
+            let x_frac = (x - x_floor) as f32;
+            let y_frac = (top - y_floor) as f32;
+            let bw = dest_w.saturating_mul(scale);
+            let bh = dest_h.saturating_mul(scale);
             let mut pixels = vec![0xFFFF_FFFFu32; (bw as usize) * (bh as usize)];
             let chars: Vec<u16> = text.encode_utf16().collect();
             let mut name: Vec<u16> = self.name.encode_utf16().collect();
@@ -780,14 +816,23 @@ mod win {
                     return false;
                 }
                 // UNIT_POINT 按位图 DPI 换像素；必须用建 Face 时的导出 DPI，不能写死 96。
-                GdipBitmapSetResolution(bitmap, self.dpi, self.dpi);
+                // 2x path: raise bitmap DPI so the same pt size covers twice the pixels.
+                GdipBitmapSetResolution(bitmap, self.dpi * scale_f, self.dpi * scale_f);
                 let mut graphics = std::ptr::null_mut();
                 if GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0 || graphics.is_null() {
                     GdipDisposeImage(bitmap);
                     return false;
                 }
                 GdipSetPageUnit(graphics, UNIT_PIXEL);
-                GdipSetTextRenderingHint(graphics, TEXT_ANTIALIAS_GRIDFIT);
+                // SS path: AntiAlias (no grid-fit) so XPS Origin fracs
+                // 0.112/0.312/0.632 stay distinct. GridFit@2x collapsed
+                // them into ~2 patterns (t_ruby==just, two_ruby twins).
+                let hint = if scale > 1 {
+                    TEXT_ANTIALIAS
+                } else {
+                    TEXT_ANTIALIAS_GRIDFIT
+                };
+                GdipSetTextRenderingHint(graphics, hint);
                 let mut family = std::ptr::null_mut();
                 if GdipCreateFontFamilyFromName(name.as_ptr(), std::ptr::null_mut(), &mut family)
                     != 0
@@ -830,10 +875,10 @@ mod win {
                 }
                 GdipSetStringFormatFlags(format, STRING_FORMAT_TYPO);
                 let rect = RectF {
-                    x: pad as f32,
-                    y: pad as f32,
-                    w: (bw - pad) as f32,
-                    h: (bh - pad) as f32,
+                    x: (pad as f32 + x_frac) * scale_f,
+                    y: (pad as f32 + y_frac) * scale_f,
+                    w: ((dest_w - pad) * scale) as f32,
+                    h: ((dest_h - pad) * scale) as f32,
                 };
                 let status = GdipDrawString(
                     graphics,
@@ -855,21 +900,32 @@ mod win {
             if !drawn {
                 return false;
             }
-            let ox = x.round() as i32 - pad;
-            let oy = top.round() as i32 - pad;
-            for py in 0..bh {
-                for px in 0..bw {
-                    let row = pixels[py as usize * bw as usize + px as usize];
-                    let red = ((row >> 16) & 0xff) as u8;
-                    let green = ((row >> 8) & 0xff) as u8;
-                    let blue = (row & 0xff) as u8;
-                    if red == 255 && green == 255 && blue == 255 {
-                        continue;
+            let ox = x_floor as i32 - pad;
+            let oy = y_floor as i32 - pad;
+            let n = (scale * scale) as u32;
+            for py in 0..dest_h {
+                for px in 0..dest_w {
+                    let mut acc = 0u32;
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            let row = pixels[((py * scale + sy) * bw + px * scale + sx) as usize];
+                            let red = ((row >> 16) & 0xff) as u8;
+                            let green = ((row >> 8) & 0xff) as u8;
+                            let blue = (row & 0xff) as u8;
+                            if red == 255 && green == 255 && blue == 255 {
+                                continue;
+                            }
+                            acc += (255 - u16::from(red))
+                                .max(255 - u16::from(green))
+                                .max(255 - u16::from(blue))
+                                .min(255) as u32;
+                        }
                     }
-                    let cov = (255 - u16::from(red))
-                        .max(255 - u16::from(green))
-                        .max(255 - u16::from(blue))
-                        .min(255) as u8;
+                    let cov = if scale == 1 {
+                        acc.min(255) as u8
+                    } else {
+                        ((acc + n / 2) / n).min(255) as u8
+                    };
                     if cov == 0 {
                         continue;
                     }
@@ -887,15 +943,28 @@ mod win {
             x: f64,
             top: f64,
             color: [u8; 3],
+            width_pt: f64,
+            algn_inset: bool,
+            cmpd_dbl: bool,
             blend: &mut impl FnMut(i32, i32, [u8; 3], u8),
         ) -> bool {
             if gdiplus_token().is_none() {
                 return false;
             }
-            // Official stroke is 0.14 pt (~0.19 px at 96 dpi). GDI+ hairlines
-            // snap to a whole pixel, so paint at 4x and box-filter down.
-            let scale = 4i32;
-            let pad = 4i32;
+            // Official classic w:outline is 0.14 pt; w14:textOutline uses w/12700 pt.
+            // GDI+ hairlines snap to a whole pixel, so paint at 4x and box-filter down.
+            let width_pt = if width_pt.is_finite() && width_pt > 0.0 {
+                width_pt
+            } else {
+                0.14
+            };
+            // Classic stroked outline: 4x. Filled algn/cmpd rings need 8x so
+            // width/3 compound stripes still leave solid cores after box-filter
+            // (official XPS Fill Path shows cov=255 pixels; 4x left cmpd max~199).
+            let scale = if cmpd_dbl { 8i32 } else { 4i32 };
+            // Pad grows with stroke so thick textOutline is not clipped.
+            let width_f = width_pt as f32;
+            let pad = (4.0 + width_f * self.dpi / 72.0 * 2.0).ceil() as i32 + 4;
             let dest_w = (self.width(text).ceil() as i32 + pad * 2 + 8).max(1);
             let dest_h = (self.em_box().ceil() as i32 + pad * 2 + 8).max(1);
             let bw = dest_w.saturating_mul(scale);
@@ -906,7 +975,7 @@ mod win {
             name.push(0);
             let scale_f = scale as f32;
             let em_px = self.pt * self.dpi / 72.0 * scale_f;
-            let pen_w = 0.14 * self.dpi / 72.0 * scale_f;
+            let pen_w = width_f * self.dpi / 72.0 * scale_f;
             let drawn = unsafe {
                 let mut bitmap = std::ptr::null_mut();
                 if GdipCreateBitmapFromScan0(
@@ -950,8 +1019,9 @@ mod win {
                     return false;
                 }
                 GdipSetStringFormatFlags(format, STRING_FORMAT_TYPO);
+                // FillModeWinding: widened outline rings must not cancel under Alternate.
                 let mut path = std::ptr::null_mut();
-                if GdipCreatePath(0, &mut path) != 0 || path.is_null() {
+                if GdipCreatePath(1, &mut path) != 0 || path.is_null() {
                     GdipDeleteStringFormat(format);
                     GdipDeleteFontFamily(family);
                     GdipDeleteGraphics(graphics);
@@ -983,7 +1053,39 @@ mod win {
                     GdipSetPenLineJoin(pen, LINE_JOIN_ROUND);
                     GdipSetPenStartCap(pen, LINE_CAP_ROUND);
                     GdipSetPenEndCap(pen, LINE_CAP_ROUND);
-                    status = GdipDrawPath(graphics, pen, path);
+                    // Official XPS: cmpd=dbl is a filled Path ring (SolidColorBrush).
+                    // Widen+FillPath matches that. algn=in is also a filled ring in
+                    // XPS, but WidenPath+clip left blacker inner stem edges vs the
+                    // pre-f4120817 DrawPath+double-pen+clip path (d>16 174→180);
+                    // keep the DrawPath inset that matched official better.
+                    if algn_inset {
+                        GdipSetPenWidth(pen, pen_w * 2.0);
+                        GdipSetClipPath(graphics, path, COMBINE_MODE_INTERSECT);
+                    }
+                    if cmpd_dbl {
+                        let compound: [f32; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
+                        GdipSetPenCompoundArray(pen, compound.as_ptr(), 4);
+                    }
+                    let mut used_fill = false;
+                    if cmpd_dbl {
+                        let mut fill_path = std::ptr::null_mut();
+                        if GdipClonePath(path, &mut fill_path) == 0 && !fill_path.is_null() {
+                            if GdipWidenPath(fill_path, pen, std::ptr::null_mut(), 0.25) == 0 {
+                                let mut brush = std::ptr::null_mut();
+                                if GdipCreateSolidFill(0xFF00_0000, &mut brush) == 0
+                                    && !brush.is_null()
+                                {
+                                    status = GdipFillPath(graphics, brush, fill_path);
+                                    GdipDeleteBrush(brush);
+                                    used_fill = status == 0;
+                                }
+                            }
+                            GdipDeletePath(fill_path);
+                        }
+                    }
+                    if !used_fill {
+                        status = GdipDrawPath(graphics, pen, path);
+                    }
                     GdipDeletePen(pen);
                 }
                 GdipDeletePath(path);
@@ -1511,6 +1613,7 @@ mod win {
     }
 
     const TEXT_ANTIALIAS_GRIDFIT: i32 = 3;
+    const TEXT_ANTIALIAS: i32 = 4;
     const UNIT_PIXEL: i32 = 2;
     const UNIT_POINT: i32 = 3;
     const FONT_STYLE_BOLD: i32 = 1;
@@ -1673,6 +1776,16 @@ mod win {
         fn GdipSetPenLineJoin(pen: *mut c_void, join: i32) -> i32;
         fn GdipSetPenStartCap(pen: *mut c_void, cap: i32) -> i32;
         fn GdipSetPenEndCap(pen: *mut c_void, cap: i32) -> i32;
+        fn GdipSetPenWidth(pen: *mut c_void, width: f32) -> i32;
+        fn GdipSetPenCompoundArray(pen: *mut c_void, dash: *const f32, count: i32) -> i32;
+        fn GdipSetClipPath(graphics: *mut c_void, path: *mut c_void, combine_mode: i32) -> i32;
+        fn GdipClonePath(path: *mut c_void, clone: *mut *mut c_void) -> i32;
+        fn GdipWidenPath(
+            path: *mut c_void,
+            pen: *mut c_void,
+            matrix: *mut c_void,
+            flatness: f32,
+        ) -> i32;
         fn GdipDeletePen(pen: *mut c_void) -> i32;
         fn GdipTranslateWorldTransform(graphics: *mut c_void, dx: f32, dy: f32, order: i32) -> i32;
         fn GdipRotateWorldTransform(graphics: *mut c_void, angle: f32, order: i32) -> i32;
@@ -1733,6 +1846,8 @@ mod win {
     const LINE_JOIN_ROUND: i32 = 2;
     const LINE_CAP_FLAT: i32 = 0;
     const LINE_CAP_ROUND: i32 = 2;
+    // CombineModeIntersect: keep stroke only inside the glyph path.
+    const COMBINE_MODE_INTERSECT: i32 = 1;
 
     const INTERPOLATION_NEAREST_NEIGHBOR: i32 = 5;
     const INTERPOLATION_HIGH_QUALITY_BICUBIC: i32 = 7;
@@ -3653,11 +3768,18 @@ impl Face {
         x: f64,
         top: f64,
         color: [u8; 3],
+        width_pt: f64,
+        algn_inset: bool,
+        cmpd_dbl: bool,
         blend: impl FnMut(i32, i32, [u8; 3], u8),
     ) {
         match &self.inner {
-            FaceInner::Gdi(face) => face.draw_outline(text, x, top, color, blend),
-            FaceInner::Soft(face) => face.draw_outline(text, x, top, color, blend),
+            FaceInner::Gdi(face) => {
+                face.draw_outline(text, x, top, color, width_pt, algn_inset, cmpd_dbl, blend)
+            }
+            FaceInner::Soft(face) => {
+                face.draw_outline(text, x, top, color, width_pt, algn_inset, cmpd_dbl, blend)
+            }
         }
     }
 
@@ -3882,3 +4004,4 @@ pub fn scale_device_rgba_window_f(
 ) -> Option<Vec<u8>> {
     None
 }
+

@@ -431,6 +431,53 @@ pub(super) fn carriage_return_stacks_like_a_manual_break() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn leading_manual_break_leaves_a_blank_first_line() {
+    // Official t480/t493: a leading w:br, w:br type=textWrapping, or w:cr
+    // before Hello puts Hello on the next typo line.
+    let plain = create_text("lead-br-plain-src", "Hello");
+    for (tag, br) in [
+        ("lead-br", "<w:br/>"),
+        ("lead-br-wrap", r#"<w:br w:type="textWrapping"/>"#),
+        ("lead-cr", "<w:cr/>"),
+    ] {
+        let doc = rewrite_document_xml(&plain, tag, |xml| {
+            xml.replacen("<w:t>Hello</w:t>", &format!("{br}<w:t>Hello</w:t>"), 1)
+        });
+        let (w, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_text_starts_at(&got, 114, 132, 96);
+        let mut first_line_ink = 0usize;
+        for y in 96..114u32 {
+            for x in 0..w {
+                let o = ((y * w + x) * 3) as usize;
+                if got[o] != 255 || got[o + 1] != 255 || got[o + 2] != 255 {
+                    first_line_ink += 1;
+                }
+            }
+        }
+        assert_eq!(first_line_ink, 0, "{tag} should leave the first typo line blank");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn toc_cached_literal_tab_paints_as_a_space() {
+    // Official t382 toc-tab: a literal tab in the cached TOC result paints
+    // like a space, not like the next tab stop.
+    let plain = create_text("toc-tab-space-src", "Hello 1");
+    let (_, _, expect) = decode_png(&export(&plain, "page:1").unwrap());
+    let doc = rewrite_document_xml(&plain, "toc-tab-literal", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello 1</w:t></w:r>",
+            "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> TOC </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>Hello\t1</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>",
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, expect, "TOC cached literal tab should paint like a space");
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn page_break_continues_in_the_rest_box_on_page_two() {
     // Official: firstLine 720, page 1 Hello at 144, page 2 World at 96.
     let src = para_indent_doc(
