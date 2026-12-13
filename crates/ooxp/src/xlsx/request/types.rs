@@ -1372,6 +1372,7 @@ pub struct InsertPictureOp {
     pub fill: PictureFill,
     pub lum: PictureLum,
     pub color: PictureColor,
+    pub shadow: FieldIn<PictureShadow>,
     pub line: PictureLine,
     pub geom: PictureGeom,
 }
@@ -1429,6 +1430,31 @@ pub struct HslPatch {
 pub struct TintPatch {
     pub hue: Option<i64>,
     pub amt: Option<i64>,
+}
+
+/// 外阴影、内阴影或预设阴影。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureShadowKind {
+    Outer,
+    Inner,
+    Preset,
+}
+
+/// `spPr/a:effectLst` 上的一种阴影。缺省属性是 `None`，写入时省略。
+#[derive(Debug, Clone)]
+pub struct PictureShadow {
+    pub kind: PictureShadowKind,
+    pub color: crate::drawing_line::PictureLineColor,
+    pub blur_rad: Option<i64>,
+    pub dist: Option<i64>,
+    pub dir: Option<i64>,
+    pub sx: Option<i64>,
+    pub sy: Option<i64>,
+    pub kx: Option<i64>,
+    pub ky: Option<i64>,
+    pub algn: Option<String>,
+    pub rot_with_shape: Option<bool>,
+    pub prst: Option<String>,
 }
 
 /// 灰度、黑白、双色、色相饱和度与着色。
@@ -1552,6 +1578,13 @@ pub struct SetPictureColorOp {
     pub id: String,
     pub target: SheetPicId,
     pub color: PictureColor,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureShadowOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub shadow: FieldIn<PictureShadow>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -2083,6 +2116,7 @@ pub enum XlsxOp {
     SetPictureGeom(SetPictureGeomOp),
     SetPictureLum(SetPictureLumOp),
     SetPictureColor(SetPictureColorOp),
+    SetPictureShadow(SetPictureShadowOp),
     SetPictureAnchor(SetPictureAnchorOp),
     InsertChart(InsertChartOp),
     InsertChartSheet(InsertChartSheetOp),

@@ -334,12 +334,13 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
   - `setPictureGeom`
   - `setPictureLum`
   - `setPictureColor`
+  - `setPictureShadow`
   - `setPicturePos`
 - 对段落 id、工作表 id、页眉槽位 id、单元格 id、容器 id、`section:{n}` 或 `slide:{n}`（没有 `/pic:`）发这些 op 报 `InvalidId`
 - pptx 批注内图对 `setPictureSize` / `setPicturePos` / `setPictureXfrm` / `setPictureCrop` / `setPictureFillRect` / `setPictureLine` / `setPictureGeom` 报 `InvalidId`
 - pptx 的 `setPictureSize` / `setPicturePos` 也认视频 id 与音频 id；找不到报 `IdNotFound`
 - 对图 id 发 `setMedia` 仍报 `InvalidId`
-- xlsx 上发 `setPictureWrap`、docx / pptx 上发 `setPictureAnchor`、`setPictureLocks`、`setPictureLum` 或 `setPictureColor`、docx / xlsx 上发 `setPicturePos` 报 `InvalidField`
+- xlsx 上发 `setPictureWrap`、docx / pptx 上发 `setPictureAnchor`、`setPictureLocks`、`setPictureLum`、`setPictureColor` 或 `setPictureShadow`、docx / xlsx 上发 `setPicturePos` 报 `InvalidField`
 - 对视频 id 或音频 id 发 `setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine` 或 `setPictureGeom` 报 `InvalidId`
 - `setPictureLocks` 的 `noChangeAspect` / `preferRelativeResize` 一个都不给报 `InvalidField`
 - `setPictureCrop` 的 `srcL` / `srcT` / `srcR` / `srcB` 一个都不给报 `InvalidField`
@@ -361,6 +362,11 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - `hsl.hue` / `tint.hue` 小于 `0` 或不小于 `21600000` 报 `InvalidField`
 - `hsl.sat` / `hsl.lum` / `tint.amt` 超出 `-100000` 到 `100000` 报 `InvalidField`
 - docx / pptx 的 `insertPicture` 或 create 出现 `grayscale` / `biLevel` / `duotone` / `hsl` / `tint` 报 `InvalidField`
+- `setPictureShadow` 不给 `shadow` 报 `InvalidField`
+- `shadow.kind` 不是 `outer` / `inner` / `preset`，或缺 `color`，报 `InvalidField`
+- `shadow` 的长度、角度、缩放或对齐超出该属性范围，报 `InvalidField`
+- 图上已有 `a:effectDag` 时再写 `shadow` 报 `InvalidField`
+- docx / pptx 的 `insertPicture` 或 create 出现 `shadow` 报 `InvalidField`
 - `prst` 不是可写预设几何名报 `InvalidField`
 - pptx 往批注或回复插图时出现 `prst` / `avLst` 报 `InvalidField`
 - pptx 往批注或回复插图时出现 `fillL` / `fillT` / `fillR` / `fillB` 报 `InvalidField`

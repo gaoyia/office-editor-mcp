@@ -95,6 +95,7 @@ pub(super) fn parse_insert_pic(
             "duotone",
             "hsl",
             "tint",
+            "shadow",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -122,6 +123,7 @@ pub(super) fn parse_insert_pic(
     let fill = parse_picture_fill_at(obj, &format!("ops[{i}]"))?;
     let lum = parse_picture_lum_at(obj, &format!("ops[{i}]"))?;
     let color = parse_picture_color_at(obj, &format!("ops[{i}]"), "insertPicture")?;
+    let shadow = parse_picture_shadow_at(obj, &format!("ops[{i}]"))?;
     let line = parse_picture_line_at(obj, &format!("ops[{i}]"))?;
     reject_line_without_color(&line, "insertPicture", &format!("ops[{i}]"))?;
     let geom = parse_picture_geom_at(obj, &format!("ops[{i}]"))?;
@@ -159,6 +161,7 @@ pub(super) fn parse_insert_pic(
             fill,
             lum,
             color: color.clone(),
+            shadow: shadow.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -197,6 +200,7 @@ pub(super) fn parse_insert_pic(
             fill,
             lum,
             color: color.clone(),
+            shadow: shadow.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -286,6 +290,7 @@ pub(super) fn parse_insert_pic(
         fill,
         lum,
         color,
+        shadow,
         line,
         geom,
     })
@@ -1171,6 +1176,363 @@ pub(super) fn parse_set_pic_color(
         ));
     }
     Ok(SetPictureColorOp { id, target, color })
+}
+
+const SHADOW_ALIGN: &[&str] = &["tl", "t", "tr", "l", "ctr", "r", "bl", "b", "br"];
+const COORD_MAX: i64 = 27_273_042_316_900;
+const SKEW_EXCL: i64 = 5_400_000;
+
+pub(crate) fn parse_picture_shadow_at(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<FieldIn<PictureShadow>, Error> {
+    match obj.get("shadow") {
+        None => Ok(FieldIn::Absent),
+        Some(Value::Null) => Ok(FieldIn::Clear),
+        Some(Value::Object(map)) => Ok(FieldIn::Set(parse_shadow_object(
+            map,
+            &format!("{prefix}.shadow"),
+        )?)),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "shadow".into(),
+                expected: TypeName::Object,
+            },
+            format!("{prefix}.shadow"),
+        )),
+    }
+}
+
+fn parse_shadow_object(
+    map: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<PictureShadow, Error> {
+    let kind = match map.get("kind") {
+        Some(Value::String(s)) if s == "outer" => PictureShadowKind::Outer,
+        Some(Value::String(s)) if s == "inner" => PictureShadowKind::Inner,
+        Some(Value::String(s)) if s == "preset" => PictureShadowKind::Preset,
+        Some(Value::String(_)) => {
+            return Err(Error::with_path(
+                ErrorKind::UnknownField {
+                    field: "kind".into(),
+                },
+                format!("{prefix}.kind"),
+            ));
+        }
+        Some(_) => {
+            return Err(Error::with_path(
+                ErrorKind::WrongType {
+                    field: "kind".into(),
+                    expected: TypeName::String,
+                },
+                format!("{prefix}.kind"),
+            ));
+        }
+        None => {
+            return Err(Error::with_path(
+                ErrorKind::MissingField {
+                    field: "kind".into(),
+                },
+                format!("{prefix}.kind"),
+            ));
+        }
+    };
+    let allowed: &[&str] = match kind {
+        PictureShadowKind::Outer => &[
+            "kind",
+            "color",
+            "blurRad",
+            "dist",
+            "dir",
+            "sx",
+            "sy",
+            "kx",
+            "ky",
+            "algn",
+            "rotWithShape",
+        ],
+        PictureShadowKind::Inner => &["kind", "color", "blurRad", "dist", "dir"],
+        PictureShadowKind::Preset => &["kind", "color", "prst", "dist", "dir"],
+    };
+    for key in map.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(Error::with_path(
+                ErrorKind::UnknownField { field: key.clone() },
+                format!("{prefix}.{key}"),
+            ));
+        }
+    }
+    let color = match map.get("color") {
+        Some(value) => crate::drawing_line::parse_effect_color(value, &format!("{prefix}.color"))?,
+        None => {
+            return Err(Error::with_path(
+                ErrorKind::MissingField {
+                    field: "color".into(),
+                },
+                format!("{prefix}.color"),
+            ));
+        }
+    };
+    let blur_rad = opt_bounded(map, prefix, "blurRad", 0, 0, COORD_MAX)?;
+    let dist = opt_bounded(map, prefix, "dist", 0, 0, COORD_MAX)?;
+    let dir = opt_bounded(map, prefix, "dir", 0, 0, HUE_MAX - 1)?;
+    let (sx, sy, kx, ky, algn, rot_with_shape, prst) = match kind {
+        PictureShadowKind::Outer => (
+            opt_scale(map, prefix, "sx")?,
+            opt_scale(map, prefix, "sy")?,
+            opt_skew(map, prefix, "kx")?,
+            opt_skew(map, prefix, "ky")?,
+            opt_align(map, prefix)?,
+            opt_rot_with_shape(map, prefix)?,
+            None,
+        ),
+        PictureShadowKind::Inner => (None, None, None, None, None, None, None),
+        PictureShadowKind::Preset => (
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(require_prst(map, prefix)?),
+        ),
+    };
+    Ok(PictureShadow {
+        kind,
+        color,
+        blur_rad,
+        dist,
+        dir,
+        sx,
+        sy,
+        kx,
+        ky,
+        algn,
+        rot_with_shape,
+        prst,
+    })
+}
+
+fn opt_bounded(
+    map: &serde_json::Map<String, Value>,
+    prefix: &str,
+    field: &str,
+    skip: i64,
+    min: i64,
+    max: i64,
+) -> Result<Option<i64>, Error> {
+    let nested = format!("{prefix}.{field}");
+    match map.get(field) {
+        None => Ok(None),
+        Some(Value::Number(n)) => {
+            let Some(i) = n.as_i64() else {
+                return Err(Error::with_path(
+                    ErrorKind::WrongType {
+                        field: field.into(),
+                        expected: TypeName::Integer,
+                    },
+                    nested,
+                ));
+            };
+            if i == skip {
+                return Ok(None);
+            }
+            if i < min {
+                return Err(Error::with_path(
+                    ErrorKind::MinValue {
+                        field: field.into(),
+                        min,
+                    },
+                    nested,
+                ));
+            }
+            if i > max {
+                return Err(Error::with_path(
+                    ErrorKind::CreateIndexOutOfRange {
+                        field: field.into(),
+                        max,
+                    },
+                    nested,
+                ));
+            }
+            Ok(Some(i))
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::Integer,
+            },
+            nested,
+        )),
+    }
+}
+
+fn opt_scale(
+    map: &serde_json::Map<String, Value>,
+    prefix: &str,
+    field: &str,
+) -> Result<Option<i64>, Error> {
+    let nested = format!("{prefix}.{field}");
+    match map.get(field) {
+        None => Ok(None),
+        Some(Value::Number(n)) => {
+            let Some(i) = n.as_i64() else {
+                return Err(Error::with_path(
+                    ErrorKind::WrongType {
+                        field: field.into(),
+                        expected: TypeName::Integer,
+                    },
+                    nested,
+                ));
+            };
+            if i == 100_000 {
+                Ok(None)
+            } else {
+                Ok(Some(i))
+            }
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::Integer,
+            },
+            nested,
+        )),
+    }
+}
+
+fn opt_skew(
+    map: &serde_json::Map<String, Value>,
+    prefix: &str,
+    field: &str,
+) -> Result<Option<i64>, Error> {
+    let nested = format!("{prefix}.{field}");
+    match map.get(field) {
+        None => Ok(None),
+        Some(Value::Number(n)) => {
+            let Some(i) = n.as_i64() else {
+                return Err(Error::with_path(
+                    ErrorKind::WrongType {
+                        field: field.into(),
+                        expected: TypeName::Integer,
+                    },
+                    nested,
+                ));
+            };
+            if i == 0 {
+                return Ok(None);
+            }
+            if i <= -SKEW_EXCL {
+                return Err(Error::with_path(
+                    ErrorKind::MinValue {
+                        field: field.into(),
+                        min: -SKEW_EXCL + 1,
+                    },
+                    nested,
+                ));
+            }
+            if i >= SKEW_EXCL {
+                return Err(Error::with_path(
+                    ErrorKind::CreateIndexOutOfRange {
+                        field: field.into(),
+                        max: SKEW_EXCL - 1,
+                    },
+                    nested,
+                ));
+            }
+            Ok(Some(i))
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::Integer,
+            },
+            nested,
+        )),
+    }
+}
+
+fn opt_align(map: &serde_json::Map<String, Value>, prefix: &str) -> Result<Option<String>, Error> {
+    match map.get("algn") {
+        None => Ok(None),
+        Some(Value::String(s)) if s == "b" => Ok(None),
+        Some(Value::String(s)) if SHADOW_ALIGN.contains(&s.as_str()) => Ok(Some(s.clone())),
+        Some(Value::String(_)) => Err(Error::with_path(
+            ErrorKind::UnknownField {
+                field: "algn".into(),
+            },
+            format!("{prefix}.algn"),
+        )),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "algn".into(),
+                expected: TypeName::String,
+            },
+            format!("{prefix}.algn"),
+        )),
+    }
+}
+
+fn opt_rot_with_shape(
+    map: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<Option<bool>, Error> {
+    match map.get("rotWithShape") {
+        None | Some(Value::Bool(true)) => Ok(None),
+        Some(Value::Bool(false)) => Ok(Some(false)),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "rotWithShape".into(),
+                expected: TypeName::Boolean,
+            },
+            format!("{prefix}.rotWithShape"),
+        )),
+    }
+}
+
+fn require_prst(map: &serde_json::Map<String, Value>, prefix: &str) -> Result<String, Error> {
+    match map.get("prst") {
+        Some(Value::String(s)) if (1..=20).any(|n| s == &format!("shdw{n}")) => Ok(s.clone()),
+        Some(Value::String(_)) => Err(Error::with_path(
+            ErrorKind::UnknownField {
+                field: "prst".into(),
+            },
+            format!("{prefix}.prst"),
+        )),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "prst".into(),
+                expected: TypeName::String,
+            },
+            format!("{prefix}.prst"),
+        )),
+        None => Err(Error::with_path(
+            ErrorKind::MissingField {
+                field: "prst".into(),
+            },
+            format!("{prefix}.prst"),
+        )),
+    }
+}
+
+pub(super) fn parse_set_pic_shadow(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureShadowOp, Error> {
+    deny_keys(obj, i, &["op", "id", "shadow"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let shadow = parse_picture_shadow_at(obj, &format!("ops[{i}]"))?;
+    if matches!(shadow, FieldIn::Absent) {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureShadow".into(),
+                field: "shadow".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureShadowOp { id, target, shadow })
 }
 
 pub(super) fn parse_set_pic_anchor(

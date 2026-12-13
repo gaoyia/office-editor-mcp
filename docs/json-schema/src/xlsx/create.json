@@ -457,6 +457,7 @@
             "amt": { "type": "integer", "minimum": -100000, "maximum": 100000 }
           }
         },
+        "shadow": { "allOf": [{ "$ref": "#/$defs/pictureShadow" }] },
         "lineWidth": {
           "type": "integer",
           "minimum": 1
@@ -618,6 +619,7 @@
             "amt": { "type": "integer", "minimum": -100000, "maximum": 100000 }
           }
         },
+        "shadow": { "allOf": [{ "$ref": "#/$defs/pictureShadow" }] },
         "lineWidth": {
           "type": "integer",
           "minimum": 1

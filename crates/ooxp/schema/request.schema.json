@@ -17218,6 +17218,15 @@
             }
           }
         },
+        "shadow": {
+          "description": "仅 xlsx。外阴影、内阴影或预设阴影，写在 spPr/a:effectLst。一次一种。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. An outer, inner, or preset shadow on spPr/a:effectLst. Only one at a time. docx and pptx reject it.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureShadow"
+            }
+          ]
+        },
         "lineWidth": {
           "type": "integer",
           "minimum": 1,
@@ -17883,6 +17892,201 @@
           ]
         }
       ]
+    },
+    "pictureShadow": {
+      "description": "图片阴影。kind 决定写外阴影、内阴影或预设阴影。color 与边框颜色同一套。缺省属性不写进包。",
+      "descriptionEn": "Picture shadow. kind selects an outer, inner, or preset shadow. color uses the same values as a picture line. Default attributes are omitted from the package.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "color"
+          ],
+          "properties": {
+            "kind": {
+              "const": "outer"
+            },
+            "color": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/pictureLineColor"
+                }
+              ]
+            },
+            "blurRad": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 27273042316900
+            },
+            "dist": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 27273042316900
+            },
+            "dir": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21599999
+            },
+            "sx": {
+              "type": "integer"
+            },
+            "sy": {
+              "type": "integer"
+            },
+            "kx": {
+              "type": "integer",
+              "minimum": -5399999,
+              "maximum": 5399999
+            },
+            "ky": {
+              "type": "integer",
+              "minimum": -5399999,
+              "maximum": 5399999
+            },
+            "algn": {
+              "enum": [
+                "tl",
+                "t",
+                "tr",
+                "l",
+                "ctr",
+                "r",
+                "bl",
+                "b",
+                "br"
+              ]
+            },
+            "rotWithShape": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "color"
+          ],
+          "properties": {
+            "kind": {
+              "const": "inner"
+            },
+            "color": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/pictureLineColor"
+                }
+              ]
+            },
+            "blurRad": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 27273042316900
+            },
+            "dist": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 27273042316900
+            },
+            "dir": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21599999
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "color",
+            "prst"
+          ],
+          "properties": {
+            "kind": {
+              "const": "preset"
+            },
+            "color": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/pictureLineColor"
+                }
+              ]
+            },
+            "prst": {
+              "enum": [
+                "shdw1",
+                "shdw2",
+                "shdw3",
+                "shdw4",
+                "shdw5",
+                "shdw6",
+                "shdw7",
+                "shdw8",
+                "shdw9",
+                "shdw10",
+                "shdw11",
+                "shdw12",
+                "shdw13",
+                "shdw14",
+                "shdw15",
+                "shdw16",
+                "shdw17",
+                "shdw18",
+                "shdw19",
+                "shdw20"
+              ]
+            },
+            "dist": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 27273042316900
+            },
+            "dir": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21599999
+            }
+          }
+        }
+      ]
+    },
+    "setPictureShadowOp": {
+      "description": "改 xlsx 图片的外阴影、内阴影或预设阴影。",
+      "descriptionEn": "Change the outer, inner, or preset shadow of an xlsx picture.",
+      "limits": "shadow 必须给出，否则报 InvalidField。null 删掉三种阴影。对象换掉原来的阴影。已有 a:effectDag 时报 InvalidField。docx / pptx 报 InvalidField。",
+      "limitsEn": "shadow is required, or InvalidField is returned. null removes all three shadow elements. An object replaces the previous shadow. An existing a:effectDag returns InvalidField. docx and pptx return InvalidField.",
+      "type": "object",
+      "required": [
+        "op",
+        "id",
+        "shadow"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "setPictureShadow"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "shadow": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/pictureShadow"
+            }
+          ]
+        }
+      }
     },
     "pictureLineColor": {
       "description": "图片边框颜色。字符串是六位 RGB 或主题色槽位。对象带 scheme，以及可选的 lumMod、lumOff。100000 为 100%。",
@@ -21591,6 +21795,13 @@
             }
           }
         },
+        "shadow": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureShadow"
+            }
+          ]
+        },
         "lineWidth": {
           "type": "integer",
           "minimum": 1
@@ -21827,6 +22038,13 @@
               "maximum": 100000
             }
           }
+        },
+        "shadow": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureShadow"
+            }
+          ]
         },
         "lineWidth": {
           "type": "integer",
@@ -28353,6 +28571,9 @@
           "$ref": "#/$defs/setPicturePosOp"
         },
         {
+          "$ref": "#/$defs/setPictureShadowOp"
+        },
+        {
           "$ref": "#/$defs/setPictureSizeOp"
         },
         {
@@ -28997,6 +29218,9 @@
         },
         {
           "$ref": "#/$defs/setPictureLumOp"
+        },
+        {
+          "$ref": "#/$defs/setPictureShadowOp"
         },
         {
           "$ref": "#/$defs/setPictureSizeOp"

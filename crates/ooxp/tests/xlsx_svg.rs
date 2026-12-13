@@ -182,6 +182,7 @@ fn create_svg_writes_svgblip_and_inspect_content_type() {
             "duotone",
             "hsl",
             "tint",
+            "shadow",
             "lineWidth",
             "lineColor",
             "lineDash",

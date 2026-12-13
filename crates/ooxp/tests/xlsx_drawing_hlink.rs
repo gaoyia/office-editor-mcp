@@ -384,6 +384,7 @@ fn chartsheet_insert_picture_relsize() {
             "duotone",
             "hsl",
             "tint",
+            "shadow",
             "lineWidth",
             "lineColor",
             "lineDash",

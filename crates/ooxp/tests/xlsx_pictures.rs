@@ -210,6 +210,7 @@ fn insert_inspect_replace_size_anchor_delete_export() {
             "duotone",
             "hsl",
             "tint",
+            "shadow",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -356,6 +357,7 @@ fn insert_two_cell_and_reject_size() {
             "duotone",
             "hsl",
             "tint",
+            "shadow",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -2291,6 +2293,144 @@ fn picture_color_writes_modes_then_drops_them() {
             "op": "setPictureColor",
             "id": "para:1",
             "grayscale": true
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_shadow_writes_one_kind_then_drops_the_element() {
+    let png = write_png("shadow", PNG_1X1);
+    let made = tmp("shadow-on").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": made.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "shadow": { "kind": "outer", "color": "000000", "dist": 95250 }
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&made).pop().unwrap().1;
+    assert!(xml.contains("<a:effectLst>"), "{xml}");
+    assert!(xml.contains("dist=\"95250\""), "{xml}");
+    assert!(xml.contains("<a:srgbClr val=\"000000\"/>"), "{xml}");
+    assert!(!xml.contains("blurRad"), "{xml}");
+    assert!(!xml.contains("effectDag"), "{xml}");
+    let pic = &inspect_pics(&made)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["shadow"]["kind"], "outer");
+    assert_eq!(pic["shadow"]["color"], "000000");
+    assert_eq!(pic["shadow"]["dist"], 95250);
+    assert_eq!(pic["shadow"]["blurRad"], 0);
+    assert_eq!(pic["shadow"]["dir"], 0);
+    assert_eq!(pic["shadow"]["sx"], 100000);
+    assert_eq!(pic["shadow"]["algn"], "b");
+    assert_eq!(pic["shadow"]["rotWithShape"], true);
+
+    let inner = tmp("shadow-inner").with_extension("xlsx");
+    apply(
+        &made,
+        &inner,
+        json!([{
+            "op": "setPictureShadow",
+            "id": "sheet:Sheet1/pic:1",
+            "shadow": { "kind": "inner", "color": "accent1", "blurRad": 50800 }
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&inner).pop().unwrap().1;
+    assert!(xml.contains("<a:innerShdw"), "{xml}");
+    assert!(xml.contains("blurRad=\"50800\""), "{xml}");
+    assert!(!xml.contains("outerShdw"), "{xml}");
+    let pic = &inspect_pics(&inner)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["shadow"]["kind"], "inner");
+    assert_eq!(pic["shadow"]["blurRad"], 50800);
+    assert_eq!(pic["shadow"]["dist"], 0);
+
+    let preset = tmp("shadow-prst").with_extension("xlsx");
+    apply(
+        &inner,
+        &preset,
+        json!([{
+            "op": "setPictureShadow",
+            "id": "sheet:Sheet1/pic:1",
+            "shadow": { "kind": "preset", "color": "FF0000", "prst": "shdw14" }
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&preset).pop().unwrap().1;
+    assert!(xml.contains("prst=\"shdw14\""), "{xml}");
+    assert!(!xml.contains("innerShdw"), "{xml}");
+    let pic = &inspect_pics(&preset)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["shadow"]["kind"], "preset");
+    assert_eq!(pic["shadow"]["prst"], "shdw14");
+    assert_eq!(pic["shadow"]["dist"], 0);
+
+    let cleared = tmp("shadow-off").with_extension("xlsx");
+    apply(
+        &preset,
+        &cleared,
+        json!([{
+            "op": "setPictureShadow",
+            "id": "sheet:Sheet1/pic:1",
+            "shadow": null
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&cleared).pop().unwrap().1;
+    assert!(!xml.contains("effectLst"), "{xml}");
+    assert!(!xml.contains("prstShdw"), "{xml}");
+    let pic = &inspect_pics(&cleared)["sheets"][0]["pictures"][0];
+    assert!(pic["shadow"].is_null());
+
+    let err = apply(
+        &cleared,
+        &tmp("shadow-empty").with_extension("xlsx"),
+        json!([{ "op": "setPictureShadow", "id": "sheet:Sheet1/pic:1" }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": tmp("shadow-skew").with_extension("xlsx").to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "shadow": { "kind": "outer", "color": "000000", "kx": 5400000 }
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let doc = tmp("shadow-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &doc,
+        &tmp("shadow-docx-op").with_extension("docx"),
+        json!([{
+            "op": "setPictureShadow",
+            "id": "para:1",
+            "shadow": { "kind": "outer", "color": "000000" }
         }]),
     )
     .unwrap_err();
