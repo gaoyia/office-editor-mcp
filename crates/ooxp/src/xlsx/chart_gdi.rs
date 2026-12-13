@@ -74,8 +74,11 @@ mod win {
     const FW_BOLD: i32 = 700;
     const FACES: [&str; 5] = ["等线", "DengXian", "微软雅黑", "Microsoft YaHei", "Calibri"];
 
+    const FR_PRIVATE: u32 = 0x10;
+
     #[link(name = "gdi32")]
     extern "system" {
+        fn AddFontResourceExW(name: *const u16, fl: u32, res: *mut c_void) -> i32;
         fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void;
         fn DeleteDC(hdc: *mut c_void) -> i32;
         fn GetTextFaceW(hdc: *mut c_void, count: i32, face: *mut u16) -> i32;
@@ -108,11 +111,7 @@ mod win {
             buffer: *mut c_void,
             mat: *const Mat2,
         ) -> u32;
-        fn GetKerningPairsW(
-            hdc: *mut c_void,
-            n_pairs: u32,
-            pairs: *mut KerningPair,
-        ) -> u32;
+        fn GetKerningPairsW(hdc: *mut c_void, n_pairs: u32, pairs: *mut KerningPair) -> u32;
     }
 
     fn load_kern_pairs(dc: *mut c_void) -> HashMap<(u16, u16), i32> {
@@ -160,6 +159,172 @@ mod win {
             }
         }
     }
+
+    /// When GDI cannot open "MS Mincho" by family name (common for Windows cloud
+    /// fonts), locate the system CloudFonts copy under LOCALAPPDATA and register
+    /// it process-privately with AddFontResourceExW(FR_PRIVATE). Keeps the
+    /// registration for the process lifetime so later CreateFontW / gray8 paint
+    /// by name also resolve. Does not copy or ship any font file.
+    pub fn ensure_ms_mincho_cloud_font() -> bool {
+        static DONE: OnceLock<bool> = OnceLock::new();
+        *DONE.get_or_init(register_ms_mincho_cloud_font)
+    }
+
+    fn register_ms_mincho_cloud_font() -> bool {
+        if let Some(path) = find_ms_mincho_cloud_font_file() {
+            let mut wide: Vec<u16> = path.to_string_lossy().encode_utf16().collect();
+            wide.push(0);
+            let n = unsafe { AddFontResourceExW(wide.as_ptr(), FR_PRIVATE, std::ptr::null_mut()) };
+            n > 0
+        } else {
+            false
+        }
+    }
+
+    fn find_ms_mincho_cloud_font_file() -> Option<std::path::PathBuf> {
+        let local = std::env::var_os("LOCALAPPDATA")?;
+        let cache = std::path::PathBuf::from(local).join("Microsoft").join("FontCache");
+        let entries = std::fs::read_dir(&cache).ok()?;
+        // FontCache/<ver>/CloudFonts/MS Mincho/*.ttf — do not hard-code the
+        // numeric cloud filename; confirm the name table says MS Mincho.
+        for ver in entries.flatten() {
+            let dir = ver.path().join("CloudFonts").join("MS Mincho");
+            if !dir.is_dir() {
+                continue;
+            }
+            let Ok(files) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let path = file.path();
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| {
+                        e.eq_ignore_ascii_case("ttf")
+                            || e.eq_ignore_ascii_case("otf")
+                            || e.eq_ignore_ascii_case("ttc")
+                    })
+                    .unwrap_or(false);
+                if !ext {
+                    continue;
+                }
+                if ttf_name_is_ms_mincho(&path) {
+                    return Some(path);
+                }
+            }
+        }
+        None
+    }
+
+    fn ttf_name_is_ms_mincho(path: &std::path::Path) -> bool {
+        let Ok(data) = std::fs::read(path) else {
+            return false;
+        };
+        for name in ttf_family_names(&data) {
+            let low = name.to_ascii_lowercase();
+            if low == "ms mincho" || low == "ms-mincho" || name.contains("明朝") {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Read OpenType name IDs 1/4/6 (family / full / PostScript).
+    fn ttf_family_names(data: &[u8]) -> Vec<String> {
+        if data.len() < 12 {
+            return Vec::new();
+        }
+        let magic = &data[0..4];
+        if magic == b"ttcf" && data.len() >= 16 {
+            let off = u32::from_be_bytes([data[12], data[13], data[14], data[15]]) as usize;
+            if off + 12 <= data.len() {
+                return ttf_family_names_sfnt(&data[off..]);
+            }
+            return Vec::new();
+        }
+        if magic != &[0u8, 1, 0, 0][..] && magic != b"OTTO" && magic != b"true" && magic != b"typ1" {
+            return Vec::new();
+        }
+        ttf_family_names_sfnt(data)
+    }
+
+    fn ttf_family_names_sfnt(data: &[u8]) -> Vec<String> {
+        if data.len() < 12 {
+            return Vec::new();
+        }
+        let ntables = u16::from_be_bytes([data[4], data[5]]) as usize;
+        let mut name_off = None;
+        let mut name_len = 0usize;
+        for i in 0..ntables {
+            let o = 12 + i * 16;
+            if o + 16 > data.len() {
+                break;
+            }
+            if &data[o..o + 4] == b"name" {
+                name_off = Some(u32::from_be_bytes([
+                    data[o + 8],
+                    data[o + 9],
+                    data[o + 10],
+                    data[o + 11],
+                ]) as usize);
+                name_len = u32::from_be_bytes([
+                    data[o + 12],
+                    data[o + 13],
+                    data[o + 14],
+                    data[o + 15],
+                ]) as usize;
+                break;
+            }
+        }
+        let Some(off) = name_off else {
+            return Vec::new();
+        };
+        if off + name_len > data.len() || name_len < 6 {
+            return Vec::new();
+        }
+        let blob = &data[off..off + name_len];
+        let count = u16::from_be_bytes([blob[2], blob[3]]) as usize;
+        let string_offset = u16::from_be_bytes([blob[4], blob[5]]) as usize;
+        let mut out = Vec::new();
+        for i in 0..count {
+            let e = 6 + i * 12;
+            if e + 12 > blob.len() {
+                break;
+            }
+            let platform = u16::from_be_bytes([blob[e], blob[e + 1]]);
+            let name_id = u16::from_be_bytes([blob[e + 6], blob[e + 7]]);
+            if name_id != 1 && name_id != 4 && name_id != 6 {
+                continue;
+            }
+            let length = u16::from_be_bytes([blob[e + 8], blob[e + 9]]) as usize;
+            let offset = u16::from_be_bytes([blob[e + 10], blob[e + 11]]) as usize;
+            let start = string_offset + offset;
+            let end = start + length;
+            if end > blob.len() {
+                continue;
+            }
+            let raw = &blob[start..end];
+            let s = if platform == 3 {
+                let mut u16s = Vec::with_capacity(raw.len() / 2);
+                let mut j = 0;
+                while j + 1 < raw.len() {
+                    u16s.push(u16::from_be_bytes([raw[j], raw[j + 1]]));
+                    j += 2;
+                }
+                String::from_utf16_lossy(&u16s)
+            } else if platform == 1 {
+                String::from_utf8_lossy(raw).into_owned()
+            } else {
+                continue;
+            };
+            if !s.is_empty() {
+                out.push(s);
+            }
+        }
+        out
+    }
+
 
     impl Face {
         /// 按顺序找本机有的字体。图里没写字体时，Excel 16.0 用「等线」。
@@ -356,6 +521,17 @@ mod win {
             (above.max(0.0), below.max(0.0))
         }
 
+        /// Signed distance from typo baseline to the glyph ink bottom, in pixels.
+        /// Positive = below the baseline; negative = ink ends above the baseline.
+        /// Uses GetGlyphOutline black box (same source as typo_ink_vertical).
+        pub fn typo_ink_bottom_from_baseline(&self, ch: char) -> Option<f64> {
+            let m = self.metrics(ch)?;
+            if m.black_box_x == 0 || m.black_box_y == 0 {
+                return None;
+            }
+            Some(f64::from(m.black_box_y as i32) - f64::from(m.glyph_origin_y))
+        }
+
         /// Horizontal ink-center of `ch` relative to the typo origin, in pixels.
         /// None when the glyph has no ink.
         pub fn typo_ink_center_x(&self, ch: char) -> Option<f64> {
@@ -519,10 +695,24 @@ mod win {
             if text.is_empty() {
                 return;
             }
+            // Official Super/Sub em=comma embeds MS Mincho U+3001 with ink below the
+            // PDF Tm baseline. GDI+ DrawString drops that descender (and may raise the
+            // ink) for MS Mincho/MS Gothic; GetGlyphOutline gray8 keeps it. Yu Gothic
+            // baseline comma stays on the GDI+ path.
+            if text == "\u{3001}" && Self::script_comma_mark_face(self.name.as_str()) {
+                self.draw_gray8(text, x, top, color, &mut blend);
+                return;
+            }
             if self.draw_gdiplus(text, x, top, color, &mut blend) {
                 return;
             }
             self.draw_gray8(text, x, top, color, &mut blend);
+        }
+
+        fn script_comma_mark_face(name: &str) -> bool {
+            name.eq_ignore_ascii_case("MS Mincho")
+                || name.eq_ignore_ascii_case("MS Gothic")
+                || name.contains("明朝")
         }
 
         /// Official `w:outline` is an unfilled glyph stroke of 0.14 pt in the
@@ -542,14 +732,7 @@ mod win {
                 return;
             }
             if self.draw_gdiplus_outline(
-                text,
-                x,
-                top,
-                color,
-                width_pt,
-                algn_inset,
-                cmpd_dbl,
-                &mut blend,
+                text, x, top, color, width_pt, algn_inset, cmpd_dbl, &mut blend,
             ) {}
         }
 
@@ -903,6 +1086,10 @@ mod win {
             let ox = x_floor as i32 - pad;
             let oy = y_floor as i32 - pad;
             let n = (scale * scale) as u32;
+            // Yu Gothic U+3001 (and similar) can make GdipDrawString succeed
+            // with an empty bitmap at some pt sizes; return false so Face::draw
+            // falls through to GetGlyphOutline gray8 instead of painting nothing.
+            let mut any = false;
             for py in 0..dest_h {
                 for px in 0..dest_w {
                     let mut acc = 0u32;
@@ -929,10 +1116,11 @@ mod win {
                     if cov == 0 {
                         continue;
                     }
+                    any = true;
                     blend(ox + px, oy + py, color, cov);
                 }
             }
-            true
+            any
         }
 
         /// Official ExportAsFixedFormat paints each visible letter as a 0.14 pt
@@ -1254,6 +1442,8 @@ mod win {
             }
             let ox = x.round() as i32 - pad;
             let oy = top.round() as i32 - pad;
+            // Same empty-GDI+ fallback contract as draw_gdiplus.
+            let mut any = false;
             for py in 0..bh {
                 for px in 0..bw {
                     let row = pixels[py as usize * bw as usize + px as usize];
@@ -1270,10 +1460,11 @@ mod win {
                     if cov == 0 {
                         continue;
                     }
+                    any = true;
                     blend(ox + px, oy + py, color, cov);
                 }
             }
-            true
+            any
         }
 
         fn draw_gray8_hscaled(
@@ -1802,6 +1993,14 @@ mod win {
             clamp: i32,
         ) -> i32;
         fn GdipDisposeImageAttributes(attr: *mut c_void) -> i32;
+        fn GdipDrawImageRectI(
+            graphics: *mut c_void,
+            image: *mut c_void,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+        ) -> i32;
         fn GdipDrawImageRectRect(
             graphics: *mut c_void,
             image: *mut c_void,
@@ -3215,6 +3414,81 @@ mod win {
         Some((width, height, out))
     }
 
+    /// 把 EMF / WMF 整幅画进目标框。图元 bounds 可以不从原点起，不按名义宽高先采样。
+    pub fn render_metafile_rgba(bytes: &[u8], dest_w: u32, dest_h: u32) -> Option<Vec<u8>> {
+        if bytes.is_empty() || dest_w == 0 || dest_h == 0 || dest_w > 4096 || dest_h > 4096 {
+            return None;
+        }
+        gdiplus_token()?;
+        let mut dest_pixels = vec![0u32; (dest_w as usize) * (dest_h as usize)];
+        let ok = unsafe {
+            const GMEM_MOVEABLE: u32 = 0x0002;
+            let handle = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1));
+            if handle.is_null() {
+                return None;
+            }
+            let locked = GlobalLock(handle);
+            if locked.is_null() {
+                GlobalFree(handle);
+                return None;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), locked.cast(), bytes.len());
+            GlobalUnlock(handle);
+            let mut stream = std::ptr::null_mut();
+            if CreateStreamOnHGlobal(handle, 1, &mut stream) != 0 || stream.is_null() {
+                GlobalFree(handle);
+                return None;
+            }
+            let mut image = std::ptr::null_mut();
+            let loaded = GdipLoadImageFromStream(stream, &mut image);
+            release_com(stream);
+            if loaded != 0 || image.is_null() {
+                return None;
+            }
+            let mut dest_bmp = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                dest_w as i32,
+                dest_h as i32,
+                (dest_w as i32) * 4,
+                PIXEL_FORMAT_32BPP_ARGB,
+                dest_pixels.as_mut_ptr().cast(),
+                &mut dest_bmp,
+            ) != 0
+                || dest_bmp.is_null()
+            {
+                GdipDisposeImage(image);
+                return None;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipGetImageGraphicsContext(dest_bmp, &mut graphics) != 0 || graphics.is_null() {
+                GdipDisposeImage(dest_bmp);
+                GdipDisposeImage(image);
+                return None;
+            }
+            GdipSetPageUnit(graphics, UNIT_PIXEL);
+            GdipSetSmoothingMode(graphics, SMOOTHING_NONE);
+            GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_NONE);
+            GdipSetInterpolationMode(graphics, INTERPOLATION_NEAREST_NEIGHBOR);
+            GdipSetCompositingMode(graphics, COMPOSITING_MODE_SOURCE_COPY);
+            let status = GdipDrawImageRectI(graphics, image, 0, 0, dest_w as i32, dest_h as i32);
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(dest_bmp);
+            GdipDisposeImage(image);
+            status == 0
+        };
+        if !ok {
+            return None;
+        }
+        let mut out = Vec::with_capacity(dest_pixels.len() * 4);
+        for px in dest_pixels {
+            out.push(((px >> 16) & 0xff) as u8);
+            out.push(((px >> 8) & 0xff) as u8);
+            out.push((px & 0xff) as u8);
+            out.push(((px >> 24) & 0xff) as u8);
+        }
+        Some(out)
+    }
+
     #[repr(C)]
     struct IUnknownVtbl {
         query_interface: usize,
@@ -3536,11 +3810,16 @@ mod win {
 
 #[cfg(windows)]
 pub use win::{
-    decode_device_raster, fill_device_beziers, fill_device_ellipse, fill_device_line,
-    fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
-    fill_device_round_rect, fill_device_stroked_rect, scale_device_rgba, scale_device_rgba_window,
-    scale_device_rgba_window_f,
+    decode_device_raster, ensure_ms_mincho_cloud_font, fill_device_beziers, fill_device_ellipse,
+    fill_device_line, fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
+    fill_device_round_rect, fill_device_stroked_rect, render_metafile_rgba, scale_device_rgba,
+    scale_device_rgba_window, scale_device_rgba_window_f,
 };
+
+#[cfg(not(windows))]
+pub fn ensure_ms_mincho_cloud_font() -> bool {
+    false
+}
 
 #[cfg(all(windows, not(test)))]
 pub use win::Face;
@@ -3703,6 +3982,13 @@ impl Face {
         match &self.inner {
             FaceInner::Gdi(face) => face.typo_ink_vertical(text),
             FaceInner::Soft(face) => face.typo_ink_vertical(text),
+        }
+    }
+
+    pub fn typo_ink_bottom_from_baseline(&self, ch: char) -> Option<f64> {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.typo_ink_bottom_from_baseline(ch),
+            FaceInner::Soft(face) => face.typo_ink_bottom_from_baseline(ch),
         }
     }
 
@@ -3967,6 +4253,11 @@ pub fn decode_device_raster(_: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 }
 
 #[cfg(not(windows))]
+pub fn render_metafile_rgba(_: &[u8], _: u32, _: u32) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(not(windows))]
 pub fn scale_device_rgba(_: &[u8], _: u32, _: u32, _: u32, _: u32) -> Option<Vec<u8>> {
     None
 }
@@ -4004,4 +4295,3 @@ pub fn scale_device_rgba_window_f(
 ) -> Option<Vec<u8>> {
     None
 }
-

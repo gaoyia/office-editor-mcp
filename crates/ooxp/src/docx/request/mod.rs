@@ -86,6 +86,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
             "textBoxes",
             "connectors",
             "shapes",
+            "groups",
             "inkCanvases",
             "textBoxContent",
             "notes",
@@ -125,6 +126,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
     let text_boxes = parse_bool_field(obj.get("textBoxes"), "textBoxes")?;
     let connectors = parse_bool_field(obj.get("connectors"), "connectors")?;
     let shapes = parse_bool_field(obj.get("shapes"), "shapes")?;
+    let groups = parse_bool_field(obj.get("groups"), "groups")?;
     let ink_canvases = parse_bool_field(obj.get("inkCanvases"), "inkCanvases")?;
     let text_box_content = parse_bool_field(obj.get("textBoxContent"), "textBoxContent")?;
     let notes = parse_bool_field(obj.get("notes"), "notes")?;
@@ -174,6 +176,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
                 && !obj.contains_key("textBoxes")
                 && !obj.contains_key("connectors")
                 && !obj.contains_key("shapes")
+                && !obj.contains_key("groups")
                 && !obj.contains_key("inkCanvases")
                 && !obj.contains_key("textBoxContent")
                 && !obj.contains_key("notes")
@@ -216,6 +219,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
                 text_boxes,
                 connectors,
                 shapes,
+                groups,
                 ink_canvases,
                 text_box_content,
                 notes,
@@ -295,6 +299,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
                 text_boxes,
                 connectors,
                 shapes,
+                groups,
                 ink_canvases,
                 text_box_content,
                 notes,
@@ -360,6 +365,15 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<DocxOp>, Error> {
             || op_name == "setShapeRuns"
             || op_name == "setNotesText"
             || op_name == "setPictureAnchor"
+            || op_name == "setPictureLocks"
+            || op_name == "setPictureLum"
+            || op_name == "setPictureColor"
+            || op_name == "setPictureShadow"
+            || op_name == "setPictureReflection"
+            || op_name == "setPictureGlow"
+            || op_name == "setPictureSoftEdge"
+            || op_name == "setPictureBevel"
+            || op_name == "setPictureScene3d"
             || op_name == "setChartAnchor"
             || op_name == "setModel3dAnchor"
             || op_name == "setHeaderFooterText"
@@ -592,6 +606,13 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<DocxOp>, Error> {
             "insertPicture" => out.push(DocxOp::InsertPicture(parse_insert_pic(obj, i)?)),
             "deletePicture" => out.push(DocxOp::DeletePicture(parse_delete_pic(obj, i)?)),
             "setPictureSize" => out.push(DocxOp::SetPictureSize(parse_set_pic_size(obj, i)?)),
+            "setPictureXfrm" => out.push(DocxOp::SetPictureXfrm(parse_set_pic_xfrm(obj, i)?)),
+            "setPictureCrop" => out.push(DocxOp::SetPictureCrop(parse_set_pic_crop(obj, i)?)),
+            "setPictureFillRect" => {
+                out.push(DocxOp::SetPictureFillRect(parse_set_pic_fill(obj, i)?))
+            }
+            "setPictureLine" => out.push(DocxOp::SetPictureLine(parse_set_pic_line(obj, i)?)),
+            "setPictureGeom" => out.push(DocxOp::SetPictureGeom(parse_set_pic_geom(obj, i)?)),
             "setPictureWrap" => out.push(DocxOp::SetPictureWrap(parse_set_pic_wrap(obj, i)?)),
             "insertTextBox" => out.push(DocxOp::InsertTextBox(parse_insert_txbx(obj, i)?)),
             "deleteTextBox" => out.push(DocxOp::DeleteTextBox(parse_delete_txbx(obj, i)?)),
@@ -613,6 +634,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<DocxOp>, Error> {
             "setShapePos" => out.push(DocxOp::SetShapePos(parse_set_shape_pos(obj, i)?)),
             "setShapeFill" => out.push(DocxOp::SetShapeFill(parse_set_shape_fill(obj, i)?)),
             "setShapeLine" => out.push(DocxOp::SetShapeLine(parse_set_shape_line(obj, i)?)),
+            "setShapeXfrm" => out.push(DocxOp::SetShapeXfrm(parse_set_shape_xfrm(obj, i)?)),
             "groupShapes" => out.push(DocxOp::GroupShapes(parse_group_shapes(obj, i)?)),
             "ungroup" => out.push(DocxOp::Ungroup(parse_ungroup(obj, i)?)),
             "insertPara" => out.push(DocxOp::InsertPara(parse_insert_para(obj, i)?)),

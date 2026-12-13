@@ -1,4 +1,6 @@
-//! 把正文或页眉页脚里的浮动图 / 文本框 / 连接线 / 无框形状包进或解开 `wpg:wgp`。组合本身不进树。
+//! 把正文或页眉页脚里的浮动图 / 文本框 / 连接线 / 无框形状包进或解开 `wpg:wgp`。组合进 `groups`。
+
+use serde_json::{json, Value};
 
 use crate::error::{Error, ErrorKind, IdReason};
 use crate::xml::{Element, Node};
@@ -1176,4 +1178,178 @@ pub(crate) fn apply_ungroup(
     super::group::ungroup(&mut doc.root, &op.member, i)?;
     dirty.insert(part_name, ());
     Ok(())
+}
+
+/// 外层 `wpg:wgp` 用包住它的 `wp:docPr/@id`。更内层没有自己的 `cNvPr` 或 `docPr`，不另编号。
+pub fn groups_json(root: &Element, host: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    let _ = walk_drawings(root, &mut |drawing| {
+        if !textbox::is_group(drawing) {
+            return Ok(());
+        }
+        let (doc_pr, name) = doc_pr_of(drawing);
+        let Some(doc_pr) = doc_pr else {
+            return Ok(());
+        };
+        let Some(wgp) = first_wgp(drawing) else {
+            return Ok(());
+        };
+        let geom = crate::group_xfrm::read(wgp);
+        let (cx, cy) = extent_of(drawing);
+        out.push(json!({
+            "id": format!("{host}/group:{doc_pr}"),
+            "docPrId": doc_pr,
+            "name": name.unwrap_or_default(),
+            "kind": drawing_kind(drawing).as_str(),
+            "cx": cx.unwrap_or(geom.cx),
+            "cy": cy.unwrap_or(geom.cy),
+            "flipH": geom.flip_h,
+            "flipV": geom.flip_v,
+            "rot": geom.rot,
+            "wrap": wrap_kind(drawing),
+            "stable": true,
+        }));
+        Ok(())
+    });
+    out
+}
+
+pub fn parse_group_target(id: &str, op_index: usize) -> Result<TxbxTarget, Error> {
+    let path = format!("ops[{op_index}].id");
+    let Some((host, after)) = id.split_once("/group:") else {
+        return Err(Error::with_path(
+            ErrorKind::InvalidId {
+                reason: IdReason::GroupForm,
+            },
+            path,
+        ));
+    };
+    if after.is_empty() || after.contains('/') || after.starts_with("index:") {
+        return Err(Error::with_path(
+            ErrorKind::InvalidId {
+                reason: IdReason::GroupForm,
+            },
+            path,
+        ));
+    }
+    let host = para::parse_host_para_id_at(host, &path)?;
+    Ok(TxbxTarget {
+        host,
+        key: TxbxKey::DocPr(after.to_string()),
+    })
+}
+
+pub fn write_group_xfrm(
+    root: &mut Element,
+    doc_pr: &str,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+) -> bool {
+    write_group_in(root, doc_pr, flip_h, flip_v, rot)
+}
+
+fn write_group_in(
+    el: &mut Element,
+    doc_pr: &str,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+) -> bool {
+    if el.local_name() == "txbxContent" {
+        return false;
+    }
+    if el.local_name() == "drawing" {
+        let (id, _) = doc_pr_of(el);
+        if id.as_deref() != Some(doc_pr) {
+            return false;
+        }
+        let Some(wgp) = first_wgp_mut(el) else {
+            return false;
+        };
+        crate::group_xfrm::write_flip_rot(wgp, flip_h, flip_v, rot, true);
+        return true;
+    }
+    if el.local_name() == "AlternateContent" {
+        let Some(idx) = crate::xml::alternate_child(el).ok().flatten() else {
+            return false;
+        };
+        let Some(Node::Element(child)) = el.children.get_mut(idx) else {
+            return false;
+        };
+        return write_group_in(child, doc_pr, flip_h, flip_v, rot);
+    }
+    for child in el.children.iter_mut() {
+        if let Node::Element(inner) = child {
+            if write_group_in(inner, doc_pr, flip_h, flip_v, rot) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn walk_drawings(
+    root: &Element,
+    f: &mut impl FnMut(&Element) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut stack = vec![root];
+    while let Some(el) = stack.pop() {
+        if el.local_name() == "txbxContent" {
+            continue;
+        }
+        if el.local_name() == "AlternateContent" {
+            if let Some(i) = crate::xml::alternate_child(el).ok().flatten() {
+                if let Node::Element(child) = &el.children[i] {
+                    stack.push(child);
+                }
+            }
+            continue;
+        }
+        if el.local_name() == "drawing" {
+            f(el)?;
+            continue;
+        }
+        for node in el.children.iter().rev() {
+            if let Node::Element(child) = node {
+                stack.push(child);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn first_wgp(el: &Element) -> Option<&Element> {
+    if el.local_name() == "wgp" {
+        return Some(el);
+    }
+    for child in el.element_children() {
+        if let Some(hit) = first_wgp(child) {
+            return Some(hit);
+        }
+    }
+    None
+}
+
+fn first_wgp_mut(el: &mut Element) -> Option<&mut Element> {
+    if el.local_name() == "wgp" {
+        return Some(el);
+    }
+    for child in el.children.iter_mut() {
+        if let Node::Element(inner) = child {
+            if let Some(hit) = first_wgp_mut(inner) {
+                return Some(hit);
+            }
+        }
+    }
+    None
+}
+
+fn wrap_kind(drawing: &Element) -> Option<&'static str> {
+    let local = wrap_local(drawing);
+    if local.is_empty() {
+        None
+    } else {
+        Some(local)
+    }
 }

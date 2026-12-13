@@ -84,6 +84,7 @@ pub fn notes_json(
     want_ole_objects: bool,
     want_zooms: bool,
     want_connectors: bool,
+    want_groups: bool,
     want_hyperlinks: bool,
     want_fields: bool,
     slides: &[shape::SlideMeta],
@@ -248,6 +249,12 @@ pub fn notes_json(
     }
     if let Some(connectors) = connectors_list {
         obj.insert("connectors".into(), Value::Array(connectors));
+    }
+    if want_groups {
+        obj.insert(
+            "groups".into(),
+            Value::Array(super::group::list_json(&doc.root, &host)),
+        );
     }
     if want_hyperlinks {
         obj.insert(

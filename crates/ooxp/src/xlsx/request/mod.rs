@@ -22,6 +22,7 @@ pub(crate) use sheet::validate_sheet_name;
 use sheet::*;
 mod picture;
 use picture::*;
+pub(crate) use picture::{CAMERA_PRST, LIGHT_DIR, LIGHT_RIG};
 mod chart;
 use chart::*;
 mod drawing;
@@ -74,6 +75,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
             "textBoxes",
             "shapes",
             "connectors",
+            "groups",
             "smartArt",
             "hyperlinks",
             "sparklines",
@@ -98,6 +100,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
     let text_boxes = parse_bool_field(obj.get("textBoxes"), "textBoxes")?;
     let shapes = parse_bool_field(obj.get("shapes"), "shapes")?;
     let connectors = parse_bool_field(obj.get("connectors"), "connectors")?;
+    let groups = parse_bool_field(obj.get("groups"), "groups")?;
     let smart_art = parse_bool_field(obj.get("smartArt"), "smartArt")?;
     let hyperlinks = parse_bool_field(obj.get("hyperlinks"), "hyperlinks")?;
     let sparklines = parse_bool_field(obj.get("sparklines"), "sparklines")?;
@@ -165,6 +168,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
         && !text_boxes
         && !shapes
         && !connectors
+        && !groups
         && !smart_art
         && !hyperlinks
         && !sparklines
@@ -192,6 +196,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
         text_boxes,
         shapes,
         connectors,
+        groups,
         smart_art,
         hyperlinks,
         sparklines,
@@ -240,6 +245,22 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             "insertPicture" => XlsxOp::InsertPicture(parse_insert_pic(obj, i)?),
             "deletePicture" => XlsxOp::DeletePicture(parse_delete_pic(obj, i)?),
             "setPictureSize" => XlsxOp::SetPictureSize(parse_set_pic_size(obj, i)?),
+            "setPictureXfrm" => XlsxOp::SetPictureXfrm(parse_set_pic_xfrm(obj, i)?),
+            "setPictureLocks" => XlsxOp::SetPictureLocks(parse_set_pic_locks(obj, i)?),
+            "setPictureCrop" => XlsxOp::SetPictureCrop(parse_set_pic_crop(obj, i)?),
+            "setPictureFillRect" => XlsxOp::SetPictureFillRect(parse_set_pic_fill(obj, i)?),
+            "setPictureLine" => XlsxOp::SetPictureLine(parse_set_pic_line(obj, i)?),
+            "setPictureGeom" => XlsxOp::SetPictureGeom(parse_set_pic_geom(obj, i)?),
+            "setPictureLum" => XlsxOp::SetPictureLum(parse_set_pic_lum(obj, i)?),
+            "setPictureColor" => XlsxOp::SetPictureColor(parse_set_pic_color(obj, i)?),
+            "setPictureShadow" => XlsxOp::SetPictureShadow(parse_set_pic_shadow(obj, i)?),
+            "setPictureReflection" => {
+                XlsxOp::SetPictureReflection(parse_set_pic_reflection(obj, i)?)
+            }
+            "setPictureGlow" => XlsxOp::SetPictureGlow(parse_set_pic_glow(obj, i)?),
+            "setPictureSoftEdge" => XlsxOp::SetPictureSoftEdge(parse_set_pic_soft_edge(obj, i)?),
+            "setPictureBevel" => XlsxOp::SetPictureBevel(parse_set_pic_bevel(obj, i)?),
+            "setPictureScene3d" => XlsxOp::SetPictureScene3d(parse_set_pic_scene3d(obj, i)?),
             "setPictureAnchor" => XlsxOp::SetPictureAnchor(parse_set_pic_anchor(obj, i)?),
             "insertChart" => XlsxOp::InsertChart(parse_insert_chart(obj, i)?),
             "insertChartSheet" => XlsxOp::InsertChartSheet(parse_insert_chart_sheet(obj, i)?),
@@ -395,6 +416,9 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             "setShapeText" => XlsxOp::SetShapeText(parse_set_shape_text(obj, i)?),
             "setShapeRuns" => XlsxOp::SetShapeRuns(parse_set_shape_runs(obj, i)?),
             "setShapeFormat" => XlsxOp::SetShapeFormat(parse_set_shape_format(obj, i)?),
+            "setShapeXfrm" => XlsxOp::SetShapeXfrm(parse_set_shape_xfrm(obj, i)?),
+            "setShapeFill" => XlsxOp::SetShapeFill(parse_set_shape_fill(obj, i)?),
+            "setShapeLine" => XlsxOp::SetShapeLine(parse_set_shape_line(obj, i)?),
             "insertSmartArt" => XlsxOp::InsertSmartArt(parse_insert_smartart(obj, i)?),
             "deleteSmartArt" => XlsxOp::DeleteSmartArt(parse_delete_smartart(obj, i)?),
             "setSmartArtText" => XlsxOp::SetSmartArtText(parse_set_smartart_text(obj, i)?),
@@ -563,8 +587,6 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             | "setHandoutText"
             | "setShapePos"
             | "setShapeSize"
-            | "setShapeFill"
-            | "setShapeLine"
             | "setShapeGeom"
             | "setConnector"
             | "setTableCellText"

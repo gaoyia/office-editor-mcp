@@ -263,6 +263,7 @@ pub fn masters_json(
     want_maths: bool,
     want_zooms: bool,
     want_connectors: bool,
+    want_groups: bool,
     want_hyperlinks: bool,
     want_fields: bool,
     slides: &[SlideMeta],
@@ -303,6 +304,12 @@ pub fn masters_json(
                 "shapes".into(),
                 json!(deco_json(&layout_doc.root, &layout_host)),
             );
+            if want_groups {
+                layout_obj.insert(
+                    "groups".into(),
+                    json!(super::group::list_json(&layout_doc.root, &layout_host)),
+                );
+            }
             attach_object_lists(
                 pkg,
                 &l.part,
@@ -344,6 +351,12 @@ pub fn masters_json(
             json!(placeholders_json(&doc.root, &host)),
         );
         obj.insert("shapes".into(), json!(deco_json(&doc.root, &host)));
+        if want_groups {
+            obj.insert(
+                "groups".into(),
+                json!(super::group::list_json(&doc.root, &host)),
+            );
+        }
         attach_object_lists(
             pkg,
             &m.part,
@@ -607,6 +620,24 @@ pub fn set_pos(
     })
 }
 
+pub fn set_xfrm(
+    pkg: &mut Package,
+    pres_part: &str,
+    pres_root: &Element,
+    ph: &PlaceholderId,
+    id: &str,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+    op_index: usize,
+) -> Result<(), Error> {
+    apply_on_placeholder(pkg, pres_part, pres_root, ph, id, op_index, |sp| {
+        notes::reject_slide_image(sp, op_index)?;
+        shape::write_sp_xfrm(sp, flip_h, flip_v, rot, true);
+        Ok(())
+    })
+}
+
 pub fn set_size(
     pkg: &mut Package,
     pres_part: &str,
@@ -683,12 +714,13 @@ pub fn set_line(
     pres_root: &Element,
     ph: &PlaceholderId,
     id: &str,
-    color: Option<&str>,
+    color: Option<&crate::drawing_line::PlainColor>,
     width: Option<i64>,
+    dash: Option<&str>,
     op_index: usize,
 ) -> Result<(), Error> {
     apply_on_deco(pkg, pres_part, pres_root, ph, id, op_index, |sp| {
-        shape::apply_line(sp, color, width);
+        shape::apply_line(sp, color, width, dash);
         Ok(())
     })
 }
@@ -1044,6 +1076,10 @@ fn placeholder_json(sp: &Element, host: &str, index: usize) -> Value {
     obj.insert("y".into(), y);
     obj.insert("cx".into(), cx);
     obj.insert("cy".into(), cy);
+    let (flip_h, flip_v, rot) = shape::read_sp_xfrm(sp);
+    obj.insert("flipH".into(), json!(flip_h));
+    obj.insert("flipV".into(), json!(flip_v));
+    obj.insert("rot".into(), json!(rot));
     obj.insert("text".into(), json!(crate::drawing_text::visible_text(sp)));
     crate::drawing_text::insert_inspect(&mut obj, sp.child_by_local("txBody"));
     obj.insert("stable".into(), json!(stable));

@@ -71,7 +71,7 @@ Word 写出的连接线可进 inspect，并可用 `insertConnector` / `deleteCon
 也可按墨迹 id `exportMedia`。不要和批注里的 `kind: ink` 混。
 正文、页眉页脚、脚注、尾注和批注里的 3D 模型可进 inspect，并可用 `insertModel3d` / `replaceModel3d` / `deleteModel3d` / `setModel3dSize` / `setModel3dWrap` / `setModel3dCamera` 增删换、改尺寸绕排与改相机 / 旋转 / 光源，
 也可按 3D id `exportMedia`。不是图，不进 `pictures`。脚注、尾注和批注里只写行内；改成浮动报 `InvalidField`。见下文 3D。
-组合本身不进树。docx 可用 `setThemeColors` / `setThemeFonts` / `setThemeFmt` 改主文档 theme 的配色、字体、方案名与 `fmtScheme` 常用槽，可用 `setThemeExtraSchemes` 整份替换补充色板，可用 `setThemeObjectDefaults` 改默认形状 / 线 / 文本框样式，可用 `setThemeOverride` 读写主文档 `themeOverride` 部件。可用 `setEastAsianSettings` 写 `themeFontLang`。
+组合本身不进该名单。docx 可用 `setThemeColors` / `setThemeFonts` / `setThemeFmt` 改主文档 theme 的配色、字体、方案名与 `fmtScheme` 常用槽，可用 `setThemeExtraSchemes` 整份替换补充色板，可用 `setThemeObjectDefaults` 改默认形状 / 线 / 文本框样式，可用 `setThemeOverride` 读写主文档 `themeOverride` 部件。可用 `setEastAsianSettings` 写 `themeFontLang`。
 三种格式都可用 `setProps` / `setCustomProp` / `deleteCustomProp` 改文件属性。
 `create` 可在正文和页眉页脚上写 DrawingML 图，也可写文本框、SmartArt、图表、墨迹画布、3D 模型、脚注、尾注、批注与回复、超链接、书签、域、公式、内容控件、拼音、无框形状与连接线；
 根上可写编号定义、目录块、自定义样式、题注、交叉引用、索引、参考文献、构建基块、嵌入字体、东亚设置、theme 与页面背景 / 页面边框；
@@ -266,7 +266,7 @@ Word 16.0 把嵌入的 xlsx 等 Office 文件写成 `package`；ECMA 与部分�
 `k` 只在该宿主段内从 1 计。页眉页脚 3D 挂在它所在的页眉或页脚段落上，名单出现在该容器的 `model3ds` 上。
 只认 `mc:AlternateContent` 且 `Choice Requires` 含 `am3d`，Choice 里是 `w:drawing` 包 `am3d:model3d`（`wp:inline` 或 `wp:anchor`），不是 `pic:pic`。
 只走 `Choice Requires="am3d"`。Fallback 海报不进 `pictures`。正文 3D 只收主文档段落的子孙，遇 `w:txbxContent` 停住。
-组合里符合条件的要展开，组合本身不进树。
+组合里符合条件的要展开，组合本身不进该名单。
 脚注、尾注和批注里的 3D 另外收进根上 `model3ds`（要 `scope.model3ds`），id 带注或批注前缀，并计入根上 `model3dCount`。
 页眉页脚 3D 仍挂在容器上，不进根上计数。框内 3D 不进根上计数。注节点和批注节点不加 `model3dCount`。
 Word 16.0 对脚注、尾注、批注的 Range 调用 `InlineShapes.Add3DModel(文件, false, true, Range)` 另存出 `wp:inline` 与 `Requires="am3d"`，关系挂在该部件上。
@@ -518,8 +518,8 @@ VML / `w:pict`、图表、SmartArt、文本框、连接线不进宿主段落的 
 `insertPicture` 的 `id` 必须是段落 id：正文用 `para:…` / `para:index:{n}`，页眉页脚用 `{容器}/para:…`，框内用 `{框 id}/para:…`，
 注内用 `{注 id}/para:…`，批注内用 `{批注 id}/para:…`。
 对图 id、容器 id、框 id、注容器 id、批注容器 id 或 `section:{n}` 发 `insertPicture` 报 `InvalidId`。
-`replacePicture` / `deletePicture` / `setPictureSize` / `setPictureWrap` 的 `id` 必须是图 id。
-对段落 id、容器 id、框 id、注容器 id、批注容器 id 或 `section:{n}` 发这四个 op 报 `InvalidId`。
+`replacePicture` / `deletePicture` / `setPictureSize` / `setPictureWrap` / `setPictureXfrm` / `setPictureCrop` / `setPictureFillRect` / `setPictureLine` / `setPictureGeom` 的 `id` 必须是图 id。
+对段落 id、容器 id、框 id、注容器 id、批注容器 id 或 `section:{n}` 发这九个 op 报 `InvalidId`。
 
 文本框只认 DrawingML：`w:drawing` 里有 `w:txbxContent`，或 `wps:wsp` / `wps:txbx`（MS-DOCX WordprocessingShape）。
 常包在 `mc:AlternateContent` 里，只进 Choice。VML `v:textbox` / `w:pict` 不编、不改。组合 `wpg:wgp` 本身不进树，只展开里面符合条件的框。
@@ -538,11 +538,12 @@ Word 16.0 把连接线写成 `wps:wsp`，不是独立 `cxnSp`。
 `insertConnector` 的 `id` 必须是正文或页眉页脚段落 id。`deleteConnector` 的 `id` 必须是连接线 id。
 
 无框形状只认 `wps:wsp`：没有 `txbx` / `txbxContent` / `linkedTxbx`，且不是连接线（见上）。
-不要把连接线收进 `shapes`。VML / `w:pict` 不编、不改。组合 `wpg:wgp` 本身不进树，里面符合条件的子 `wps:wsp` 展开。
+不要把连接线收进 `shapes`。VML / `w:pict` 不编、不改。组合 `wpg:wgp` 进 `groups`，里面符合条件的子 `wps:wsp` 仍展开。
 形状的 `{docPrId}` 取该 `w:drawing` 的 `wp:docPr/@id`；组合里取该 `wps:wsp` 的 `cNvPr/@id`；再没有则 `shape:index:{k}`。
 `k` 只在该宿主段内从 1 计，`stable` 为 `false`。页眉页脚形状挂在它所在的页眉或页脚段落上。
 注内、批注内、框内不编形状。原因与连接线相同：Word 16.0 不把浮动形状写进这些容器。
 `insertShape` 的 `id` 必须是正文或页眉页脚段落 id。`deleteShape` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` 的 `id` 必须是形状 id。
+`setShapeXfrm` 的 `id` 可以是文本框 id、无框形状 id、连接线 id 或组合 id。
 `groupShapes` 的 `id` 必须是 `docx:document` 或页眉/页脚容器 id。`ungroup` 的 `id` 必须是该组合内一个图 / 文本框 / 连接线 / 无框形状 id。
 `groupShapes` 不收墨迹画布成员；对墨迹 id 发 `groupShapes` 报 `InvalidId`。
 
@@ -732,6 +733,15 @@ xlsx、docx、pptx 共用请求字段名 `scope`，里面的键按格式分，�
   - 根上不挂正文 `shapes`
   - 注节点与批注节点不填此名单
   - xlsx / pptx 也认此键，见各自分册
+- **`scope.groups`**（否）
+  - 为 `true` 时，若同时给了 `from` 与 `maxParas`，切片里每段填 `groups`
+  - 页眉、页脚节点也填 `groups`
+  - 省略或 `false` 则这些节点上都没有 `groups`，也不另加 `groupCount`
+  - 字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`wrap`、`stable`
+  - id 是 `{宿主}/group:{wp:docPr/@id}`。宿主前缀与图相同
+  - 同一 drawing 里更内层、没有自己 `docPr` 的 `wpg` 不进名单
+  - 缺 `flipH` / `flipV` 时为 `false`，缺 `rot` 时为 `0`
+  - 子对象仍按原规则展开，id 不变
 - **`scope.inkCanvases`**（否）
   - 为 `true` 时给每个页眉、页脚节点填 `inkCanvases`
   - 若同时给了 `from` 与 `maxParas`，切片里每段也填 `inkCanvases`
@@ -1286,7 +1296,13 @@ xlsx / pptx 的 `scope.tables` 不是同一件事：xlsx 仍拒绝；pptx 展开
    / `chartCount` / `charts` / `smartArtCount` / `smartArts` / `oleObjectCount` / `oleObjects`，图、框、连接线、无框形状、墨迹画布、3D 模型、图表、SmartArt 与嵌入对象仍挂在容器上。
   页眉页脚段落仍有 `align`、`indent`、`spacing`、`eastAsia`、`borders`、`shd`、`tabs`、`runCount`；给了 `scope.runs` 时再带 `runs`。
 - `scope.pictures` 为 `true` 时，每个页眉、页脚节点带 `pictures`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `pictures`。否则这些节点上都没有该字段。不把媒体字节放进树。
-  每张图的字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`wrap`、`stable`。
+  每张图的字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`srcL`、`srcT`、`srcR`、`srcB`、`fillL`、`fillT`、`fillR`、`fillB`、`lineWidth`、`lineColor`、`lineDash`、`prst`、`avLst`、`wrap`、`stable`。
+  `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。读 `pic:spPr/a:xfrm`。`"0"` 与 `false` 读成 `false`。不把翻转折进 `rot`。
+  `srcL` / `srcT` / `srcR` / `srcB` 读 `pic:blipFill/a:srcRect` 的 `l` / `t` / `r` / `b`。缺元素、缺属性或无法解析则为 `0`。
+  `fillL` / `fillT` / `fillR` / `fillB` 读 `pic:blipFill/a:stretch/a:fillRect` 的 `l` / `t` / `r` / `b`。缺元素、缺属性或无法解析则为 `0`。已有 `a:tile`、没有 `a:stretch` 时四边为 `0`。
+  `lineWidth` / `lineColor` / `lineDash` 读 `pic:spPr/a:ln`。没有 `a:ln`，或只有 `a:noFill`、没有纯色时，三项为 `null`。`lineWidth` 只保留正整数。RGB 读成大写。没有 `lumMod`、`lumOff` 的主题色槽位原样读出。只有这两项时读成对象，字段顺序是 `scheme`、`lumMod`、`lumOff`，没写的那一项为 `null`。其它颜色变换仍读成 `null`。
+  `prst` 读 `pic:spPr/a:prstGeom/@prst`。缺则为 `null`。
+  `avLst` 是 `a:gd` 的 `name` 与 `fmla`，按原顺序。没有 `gd` 时为空数组。
   有 `asvg:svgBlip` 时再跟 `contentType`，值为 `image/svg+xml`。
   没有 `svgBlip` 时，按 image 关系 Target 扩展名：
   `.emf` 为 `image/x-emf`，`.wmf` 为 `image/x-wmf`，`.tif` / `.tiff` 为 `image/tiff`。
@@ -1294,12 +1310,13 @@ xlsx / pptx 的 `scope.tables` 不是同一件事：xlsx 仍拒绝；pptx 展开
   最后始终跟 `hyperlink`（`null` 或对象，字段顺序 `kind`、`rId`、`url`、`anchor`、`tooltip`），见上文 DrawingML 链。
 - `scope.textBoxes` 为 `true` 时，每个页眉、页脚节点带 `textBoxes`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `textBoxes`。否则这些节点上都没有该字段。
   只给 `textBoxes`、不给 `from` / `maxParas`：只展开页眉页脚容器上的框。
-  每个框的字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`wrap`、`textAnchor`、`link`、
+  每个框的字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`wrap`、`textAnchor`、`link`、
   `paraCount`、`pictureCount`、`chartCount`、`smartArtCount`、`tableCount`、`hyperlinkCount`、`bookmarkCount`、`fieldCount`、`tocCount`、`captionCount`、`crossRefCount`、`indexCount`、`indexEntryCount`、`citationCount`、`bibliographyCount`、`mathCount`、`rubyCount`、`contentControlCount`、`stable`、`hyperlink`，
   有框内段名单时再跟 `paragraphs`，有框内图名单时再跟 `pictures`，给了 `scope.charts` 时再跟 `charts`，给了 `scope.smartArt` 时再跟 `smartArts`，给了 `scope.tables` 时再跟 `tables`，
   给了 `scope.hyperlinks` 时再跟 `hyperlinks`，给了 `scope.bookmarks` 时再跟 `bookmarks`，给了 `scope.fields` 时再跟 `fields`，
   给了 `scope.maths` 时再跟 `maths`，给了 `scope.rubies` 时再跟 `rubies`，给了 `scope.contentControls` 时再跟 `contentControls`。
   `hyperlink` 为 `null` 或对象（字段顺序 `kind`、`rId`、`url`、`anchor`、`tooltip`），见上文 DrawingML 链。
+  `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。只读该 `wps:wsp` 的 `wps:spPr/a:xfrm`。`"0"` 与 `false` 读成 `false`。不把翻转折进 `rot`。不把 `wps:bodyPr/@vert` 写成 `rot`。
   `textAnchor` 取 `wps:bodyPr/@anchor`：`t` / `ctr` / `b` / `just` / `dist`。缺属性为 `null`。不认识报 `XmlBroken`。
   `chartCount` / `smartArtCount` 始终出现，只计该框 `w:txbxContent` 内、再遇嵌套 `w:txbxContent` 停住之后的图表与 SmartArt。框内图表与 SmartArt 不挂到文档根，也不挂到宿主段落。
   `tableCount` 始终出现，只计该框 `w:txbxContent` 内、再遇嵌套 `w:txbxContent` 停住之后的 `w:tbl`（含嵌套表）。
@@ -1307,13 +1324,19 @@ xlsx / pptx 的 `scope.tables` 不是同一件事：xlsx 仍拒绝；pptx 展开
   注内 / 批注内的框这几项计数为 `0`，也不带对应名单。框内这些对象不挂到文档根，也不挂到宿主段落。
 - `scope.connectors` 为 `true` 时，每个页眉、页脚节点带 `connectors`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `connectors`。否则这些节点上都没有该字段。
   只给 `connectors`、不给 `from` / `maxParas`：只展开页眉页脚容器上的连接线。
-  每条字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`wrap`、`prst`、`stable`、`hyperlink`。
-  `kind` / `cx` / `cy` / `wrap` / `docPrId` / `name` / `stable` 规则与图相同。`prst` 取 `a:prstGeom/@prst`，没有则为 `null`。不报 `text`。组合里的连接线要展开。
+  每条字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`wrap`、`prst`、`stable`、`hyperlink`。
+  `kind` / `cx` / `cy` / `wrap` / `docPrId` / `name` / `stable` 规则与图相同。`flipH` / `flipV` / `rot` 规则与文本框相同，只读该连接线自己的 `a:xfrm`。`prst` 取 `a:prstGeom/@prst`，没有则为 `null`。不报 `text`。组合里的连接线要展开。
   `hyperlink` 为 `null` 或对象，见上文 DrawingML 链。
 - `scope.shapes` 为 `true` 时，每个页眉、页脚节点带 `shapes`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `shapes`。否则这些节点上都没有该字段。
   只给 `shapes`、不给 `from` / `maxParas`：只展开页眉页脚容器上的无框形状。
-  每条字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`wrap`、`prst`、`stable`、`hyperlink`。
-  `kind` / `cx` / `cy` / `wrap` / `docPrId` / `name` / `stable` 规则与图相同。`prst` 取 `a:prstGeom/@prst`，没有则为 `null`。不报 `text`。不报 fill / line。
+  每条字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`wrap`、`prst`、`stable`、`hyperlink`。
+  `kind` / `cx` / `cy` / `wrap` / `docPrId` / `name` / `stable` 规则与图相同。`flipH` / `flipV` / `rot` 规则与文本框相同，只读该形状自己的 `a:xfrm`。`prst` 取 `a:prstGeom/@prst`，没有则为 `null`。不报 `text`。不报填充。
+  `lineWidth`、`lineColor`、`lineDash` 读该形状 `wps:spPr/a:ln`。没有 `a:ln`，或这条线是 `a:noFill`，三项为 `null`。
+  `lineWidth` 只保留正整数。RGB 读成大写。没有子元素的主题色槽位原样读出。带了变换时 `lineColor` 为 `null`。
+  `lineDash` 是 `a:prstDash/@val`，缺或不是预设虚线名则为 `null`。
+  `fill` 读该形状 `wps:spPr/a:blipFill`。没有图片填充时为 `null`。
+  有 `a:tile` 时为对象，只含 `tile`。`tile` 字段顺序是 `tx`、`ty`、`sx`、`sy`、`flip`、`algn`，缺的属性为 `null`。
+  只有 `a:stretch` 时为对象，只含空的 `stretch`。`tile` 与 `stretch` 不同时出现。文本框不报 `fill`。
   组合里符合条件的子形状要展开。注内、批注内、框内不列出。
   `hyperlink` 为 `null` 或对象，见上文 DrawingML 链。
 - `scope.inkCanvases` 为 `true` 时，每个页眉、页脚节点带 `inkCanvases`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `inkCanvases`。否则这些节点上都没有该字段。
@@ -2047,7 +2070,7 @@ pptx 母版 `theme.fonts` 同一套字段。pptx 页级 `themeOverride` 挂在�
   - 浮动图为 `{段 id}/pic:{docPr}`
   - 行内图不能进组
   - 不要 `op` / `id`
-  - 组合本身不进 inspect 树
+  - 组合进 `groups`，不进本名单
   - 复用 `groupShapes`，`id` 为 `docx:document`
 - **`headers[].groups` / `footers[].groups`**
   - 可选
@@ -2192,6 +2215,7 @@ pptx 母版 `theme.fonts` 同一套字段。pptx 页级 `themeOverride` 挂在�
 | `textBoxes[].text` | 框内第一段可见文本，可空。省略当作 `""` |
 | `textBoxes[].cx` | 可选。宽度，EMU。省略为 `1828800` |
 | `textBoxes[].cy` | 可选。高度，EMU。省略为 `914400` |
+| `textBoxes[].flipH` / `flipV` / `rot` | 可选。与 `setShapeXfrm` 相同。`false` 与 `0` 不写属性 |
 | `textBoxes[].hyperlink` | 可选。`url` 与 `anchor` 恰好一个，可选 `tooltip`。不要 `text`。规则与 DrawingML `insertHyperlink` 相同 |
 | `textBoxes[].tables` | 可选。框内表列表。字段与 `document.tables` 相同。`after` 相对该框骨架段落。省略 `after` 或 `after` 等于框内现有段数（骨架为 1）时插到框末。`after` 为 0 报 `InvalidField` |
 | `textBoxes[].hyperlinks` | 可选。作用在框内第一段。规则与 `paragraphs[].hyperlinks` 相同 |
@@ -2209,6 +2233,30 @@ pptx 母版 `theme.fonts` 同一套字段。pptx 页级 `themeOverride` 挂在�
   - 可选，EMU，正整数
   - 都省则与 `insertPicture` 相同
   - 只给一个时报 `InvalidField`
+- **`pictures[].flipH` / `pictures[].flipV` / `pictures[].rot`**
+  - 可选
+  - 与 `insertPicture` 相同
+  - `false` 与 `0` 不写属性
+  - 三项都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`
+- **`pictures[].srcL` / `pictures[].srcT` / `pictures[].srcR` / `pictures[].srcB`**
+  - 可选
+  - 与 `insertPicture` 相同
+  - `0` 不写该属性
+  - 四边都省略或都是 `0` 时不写 `a:srcRect`
+- **`pictures[].fillL` / `pictures[].fillT` / `pictures[].fillR` / `pictures[].fillB`**
+  - 可选
+  - 与 `insertPicture` 相同
+  - `0` 不写该属性
+  - 四边都省略或都是 `0` 时留下空的 `a:fillRect`
+- **`pictures[].lineWidth` / `pictures[].lineColor` / `pictures[].lineDash`**
+  - 可选
+  - 与 `insertPicture` 相同
+  - 三项都省略时不写 `a:ln`
+  - 只有线宽或只有虚线、没有颜色时报 `InvalidField`
+- **`pictures[].prst` / `pictures[].avLst`**
+  - 可选
+  - 与 `insertPicture` 相同
+  - 省略 `prst` 仍写 `rect` 和空的 `a:avLst`
 - **`pictures[].kind`**
   - 可选。`inline` 或 `anchor`，省略为 `inline`
 - **`pictures[].wrap`**
@@ -2263,8 +2311,10 @@ pptx 母版 `theme.fonts` 同一套字段。pptx 页级 `themeOverride` 挂在�
 | `maths[].kind` | 可选。`inline` 或 `display` |
 
 | `shapes[].prst` / `cx` / `cy` | 可选。与 `insertShape` 相同 |
+| `shapes[].flipH` / `flipV` / `rot` | 可选。与 `setShapeXfrm` 相同。`false` 与 `0` 不写属性 |
 | `shapes[].hyperlink` | 可选。规则与 `pictures[].hyperlink` 相同 |
 | `connectors[].prst` / `cx` / `cy` | 可选。与 `insertConnector` 相同 |
+| `connectors[].flipH` / `flipV` / `rot` | 可选。与 `setShapeXfrm` 相同。`false` 与 `0` 不写属性 |
 | `connectors[].hyperlink` | 可选。规则与 `pictures[].hyperlink` 相同 |
 | `rubies[].base` / `rt` | 必须非空。其余字段与 `insertRuby` 相同 |
 | `citations[].tag` | 必须。与 `insertCitation` 相同 |
@@ -4572,6 +4622,11 @@ xlsx / pptx 上发此 op 报 `InvalidField`。create 给了 `document.eastAsianS
   - EMU，正整数
   - 必须成对出现或成对省略
   - 都省略时默认 `1828800` × `762000`
+- **`flipH` / `flipV` / `rot`**
+  - 可选
+  - 与 `setShapeXfrm` 相同
+  - `false` 与 `0` 不写属性
+  - 三项都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`
 
 `id` 必须是段落 id。对连接线 id、图 id、框 id、容器 id、框内段落 id 或 `section:{n}` 发此 op 报 `InvalidId`。找不到该段报 `IdNotFound`。
 对注内或批注内段落发此 op 报 `InvalidField`（`GraphicInRestrictedStory`）：Word 不能把图形对象放到脚注、尾注或批注里。对框内段落发此 op 报 `InvalidId`。
@@ -4610,6 +4665,11 @@ pptx 见 [pptx 分册](json-contract-pptx.md#deleteconnector)。
   - EMU，正整数
   - 必须成对出现或成对省略
   - 都省略时默认 `1828800` × `914400`
+- **`flipH` / `flipV` / `rot`**
+  - 可选
+  - 与 `setShapeXfrm` 相同
+  - `false` 与 `0` 不写属性
+  - 三项都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`
 
 `id` 必须是段落 id。对形状 id、连接线 id、图 id、框 id、容器 id、框内段落 id 或 `section:{n}` 发此 op 报 `InvalidId`。找不到该段报 `IdNotFound`。
 对注内或批注内段落发此 op 报 `InvalidField`（`GraphicInRestrictedStory`）。对框内段落发此 op 报 `InvalidId`。
@@ -4660,10 +4720,15 @@ xlsx 上发此 op 报 `InvalidField`。pptx 见 [pptx 分册](json-contract-pptx
 | --- | --- |
 | `op` | 必须是 `"setShapeFill"` |
 | `id` | 形状 id |
-| `color` | 必填。六位 RGB，或 `null` 表示无填充 |
+| `color` | 与 `fill` 恰好一个。六位 RGB，或 `null` 表示无填充 |
+| `fill` | 与 `color` 恰好一个。对象，`type` 必须是 `blip` |
 
-缺 `color` 或不是六位十六进制报 `InvalidField`。找不到该形状报 `IdNotFound`。id 不是形状 id 报 `InvalidId`。
-写入该 `wps:wsp` 的 `wps:spPr`。不解析、不删除 `wps:style`；本地 `spPr` 覆盖主题。xlsx 上发此 op 报 `InvalidField`。pptx 见 [pptx 分册](json-contract-pptx.md#setshapefill)。
+`color` 与 `fill` 都缺，或两个都给，报 `InvalidField`。`color` 不是六位十六进制报 `InvalidField`。
+`fill` 必须有 `file`。可选 `tile`。不给 `tile` 时写 `a:blip` 与 `a:stretch/a:fillRect`。给了 `tile` 则写 `a:tile`，不写 `a:stretch`。
+`tile` 的属性与 [pptx 分册](json-contract-pptx.md#setshapefill) 相同。`type` 为 `solid` 或 `grad` 报 `InvalidField`。不认 `alpha`。
+找不到该形状报 `IdNotFound`。id 不是形状 id 报 `InvalidId`。
+写入该 `wps:wsp` 的 `wps:spPr`。不解析、不删除 `wps:style`；本地 `spPr` 覆盖主题。
+xlsx 见 [xlsx 分册](json-contract-xlsx.md)。pptx 见 [pptx 分册](json-contract-pptx.md#setshapefill)。
 
 ### setShapeLine
 
@@ -4671,17 +4736,20 @@ xlsx 上发此 op 报 `InvalidField`。pptx 见 [pptx 分册](json-contract-pptx
 | --- | --- |
 | `op` | 必须是 `"setShapeLine"` |
 | `id` | 形状 id |
-| `color` | 必填。六位 RGB，或 `null` 表示无线 |
+| `color` | 必填。六位 RGB、主题色槽位，或 `null` 表示无线 |
 | `width` | 可选。EMU 正整数。仅有边框时允许 |
+| `dash` | 可选。预设虚线名，与图片 `lineDash` 相同。不给则不写 `a:prstDash` |
 
-缺 `color` 报 `InvalidField`。`color` 为 `null` 时仍给 `width` 报 `InvalidField`。找不到该形状报 `IdNotFound`。id 不是形状 id 报 `InvalidId`。
-写入该 `wps:wsp` 的 `wps:spPr`。不解析、不删除 `wps:style`。xlsx 上发此 op 报 `InvalidField`。pptx 见 [pptx 分册](json-contract-pptx.md#setshapeline)。
+缺 `color` 报 `InvalidField`。`color` 为 `null` 时仍给 `width` 或 `dash` 报 `InvalidField`。
+`color` 不是六位 RGB 也不是主题色槽位报 `InvalidField`。主题色不带 `lumMod` 等变换。
+找不到该形状报 `IdNotFound`。id 不是形状 id 报 `InvalidId`。
+写入该 `wps:wsp` 的 `wps:spPr/a:ln`。不解析、不删除 `wps:style`。xlsx 见 [xlsx 分册](json-contract-xlsx.md)。pptx 见 [pptx 分册](json-contract-pptx.md#setshapeline)。
 
 docx 上发 `setShapeGeom` / `setShapeFormat` / `setShapeText` / `setConnector` 报 `InvalidField`。
 
 ### groupShapes
 
-把正文或同一页眉/页脚部件里至少两个独立浮动对象包进一个新 `wpg:wgp`。组合本身不进 inspect 树。
+把正文或同一页眉/页脚部件里至少两个独立浮动对象包进一个新 `wpg:wgp`。组合进 `groups`。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -4699,7 +4767,7 @@ xlsx 见 [xlsx 分册](json-contract-xlsx.md#groupshapes)。pptx 见 [pptx 分�
 
 ### ungroup
 
-解开某个成员所在的那一层 `wpg:wgp`，子节点各自回到独立浮动 drawing。组合本身没有 inspect id。
+解开某个成员所在的那一层 `wpg:wgp`，子节点各自回到独立浮动 drawing。组合 id 见 `scope.groups`。
 
 | 字段 | 含义 |
 | --- | --- |

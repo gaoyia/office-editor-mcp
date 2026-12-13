@@ -365,6 +365,19 @@ fn attach_pictures(pkg: &mut Package, part: &str, paras: &[NewPara]) -> Result<(
                 pic.kind,
                 pic.wrap,
                 &pic.pos,
+                pic.flip_h,
+                pic.flip_v,
+                pic.rot,
+                pic.src_l,
+                pic.src_t,
+                pic.src_r,
+                pic.src_b,
+                pic.fill_l,
+                pic.fill_t,
+                pic.fill_r,
+                pic.fill_b,
+                &pic.line,
+                &pic.geom,
             )?;
         }
     }
@@ -837,6 +850,9 @@ fn push_story_ops(
                     host: shape_host.clone(),
                     cx: s.cx,
                     cy: s.cy,
+                    flip_h: s.flip_h,
+                    flip_v: s.flip_v,
+                    rot: s.rot,
                     prst: s.prst.clone(),
                 }));
                 if let Some(h) = &s.hyperlink {
@@ -851,6 +867,9 @@ fn push_story_ops(
                     host: shape_host.clone(),
                     cx: s.cx,
                     cy: s.cy,
+                    flip_h: s.flip_h,
+                    flip_v: s.flip_v,
+                    rot: s.rot,
                     prst: s.prst.clone(),
                 }));
                 if let Some(h) = &s.hyperlink {

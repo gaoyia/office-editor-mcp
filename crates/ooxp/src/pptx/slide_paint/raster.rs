@@ -13,13 +13,11 @@ struct Rgba {
 }
 
 fn decode_raster(bytes: &[u8]) -> Result<Rgba, Error> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return decode_png(bytes);
+    if let Some((w, h, px)) = crate::raster::decode_portable_rgba(bytes) {
+        return Ok(Rgba { w, h, px });
     }
-    if is_gdiplus_raster(bytes)
-        || super::wic_raster::is_emf(bytes)
-        || super::wic_raster::is_wmf(bytes)
-    {
+    // 图元文件没有跨平台解码。Windows 仍用 GDI+；其它平台由调用方跳过该图。
+    if super::wic_raster::is_emf(bytes) || super::wic_raster::is_wmf(bytes) {
         let Some((w, h, px)) = decode_device_raster(bytes) else {
             return Err(unsupported());
         };
@@ -38,14 +36,6 @@ fn decode_raster(bytes: &[u8]) -> Result<Rgba, Error> {
         return Ok(Rgba { w, h, px });
     }
     Err(unsupported())
-}
-
-fn is_gdiplus_raster(bytes: &[u8]) -> bool {
-    bytes.starts_with(&[0xFF, 0xD8, 0xFF])
-        || bytes.starts_with(b"GIF87a")
-        || bytes.starts_with(b"GIF89a")
-        || bytes.starts_with(b"BM")
-        || (bytes.len() >= 8 && (bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*")))
 }
 
 fn decode_png(bytes: &[u8]) -> Result<Rgba, Error> {
@@ -447,4 +437,3 @@ fn encode_png(w: u32, h: u32, rgb: &[u8], dpi: RenderDpi) -> Result<Vec<u8>, Err
 fn unsupported() -> Error {
     Error::with_path(ErrorKind::SlideImageUnsupported, "id")
 }
-

@@ -375,6 +375,31 @@ fn apply_pkg(bytes: &[u8], ops: &[DocxOp]) -> Result<crate::opc::Package, Error>
                     &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
                 )?;
             }
+            DocxOp::SetPictureXfrm(op) => {
+                super::picture::apply_pic_xfrm(
+                    &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
+                )?;
+            }
+            DocxOp::SetPictureCrop(op) => {
+                super::picture::apply_pic_crop(
+                    &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
+                )?;
+            }
+            DocxOp::SetPictureFillRect(op) => {
+                super::picture::apply_pic_fill(
+                    &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
+                )?;
+            }
+            DocxOp::SetPictureLine(op) => {
+                super::picture::apply_pic_line(
+                    &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
+                )?;
+            }
+            DocxOp::SetPictureGeom(op) => {
+                super::picture::apply_pic_geom(
+                    &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
+                )?;
+            }
             DocxOp::SetPictureWrap(op) => {
                 super::picture::apply_pic_wrap(
                     &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
@@ -457,6 +482,11 @@ fn apply_pkg(bytes: &[u8], ops: &[DocxOp]) -> Result<crate::opc::Package, Error>
             }
             DocxOp::SetShapeLine(op) => {
                 super::shape::apply_shape_line(
+                    &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
+                )?;
+            }
+            DocxOp::SetShapeXfrm(op) => {
+                super::shape::apply_set_shape_xfrm(
                     &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
                 )?;
             }

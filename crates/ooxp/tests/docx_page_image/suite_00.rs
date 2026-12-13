@@ -89,7 +89,10 @@ pub(super) fn with_run_eal_combine_vert_ni(src: PathBuf) -> PathBuf {
                 r#"<w:r><w:rPr><w:eastAsianLayout w:id="1" w:combine="1" w:vert="1"/></w:rPr>"#,
                 1,
             );
-            assert_ne!(injected, xml, "document.xml 里没有可插入 eastAsianLayout 的 run");
+            assert_ne!(
+                injected, xml,
+                "document.xml 里没有可插入 eastAsianLayout 的 run"
+            );
             zout.start_file(name, opts).unwrap();
             zout.write_all(injected.as_bytes()).unwrap();
         } else {
@@ -1295,7 +1298,13 @@ pub(super) fn fixture_png(name: &str) -> PathBuf {
 }
 
 #[cfg(windows)]
-pub(super) fn create_inline_png(tag: &str, png_name: &str, cx: i64, cy: i64, left: Option<i64>) -> PathBuf {
+pub(super) fn create_inline_png(
+    tag: &str,
+    png_name: &str,
+    cx: i64,
+    cy: i64,
+    left: Option<i64>,
+) -> PathBuf {
     let src = tmp(tag);
     run_ok(json!({
         "schemaVersion": 1,
@@ -1401,7 +1410,13 @@ pub(super) fn scaled_inline_png_extent_still_truncates_not_rounds() {
 }
 
 #[cfg(windows)]
-pub(super) fn create_text_then_picture(tag: &str, text: &str, png_name: &str, cx: i64, cy: i64) -> PathBuf {
+pub(super) fn create_text_then_picture(
+    tag: &str,
+    text: &str,
+    png_name: &str,
+    cx: i64,
+    cy: i64,
+) -> PathBuf {
     let src = create_text(tag, text);
     let pid = first_para_id(&src);
     apply_ops(
@@ -1530,7 +1545,14 @@ pub(super) fn after_blip(xml: &str, insert: &str) -> String {
 }
 
 #[cfg(windows)]
-pub(super) fn insert_src_rect(src: &std::path::Path, tag: &str, l: i64, t: i64, r: i64, b: i64) -> PathBuf {
+pub(super) fn insert_src_rect(
+    src: &std::path::Path,
+    tag: &str,
+    l: i64,
+    t: i64,
+    r: i64,
+    b: i64,
+) -> PathBuf {
     let rect = format!(r#"<a:srcRect l="{l}" t="{t}" r="{r}" b="{b}"/>"#);
     rewrite_document_xml(src, tag, |xml| after_blip(xml, &rect))
 }
@@ -1727,7 +1749,11 @@ pub(super) fn first_pic_id(src: &std::path::Path) -> String {
 }
 
 #[cfg(windows)]
-pub(super) fn apply_float_wrap(src: &std::path::Path, wrap: &str, extra: serde_json::Value) -> PathBuf {
+pub(super) fn apply_float_wrap(
+    src: &std::path::Path,
+    wrap: &str,
+    extra: serde_json::Value,
+) -> PathBuf {
     let mut op = json!({
         "op": "setPictureWrap",
         "id": first_pic_id(src),
@@ -2118,7 +2144,11 @@ pub(super) fn center_align_plus_top_and_bottom_uses_the_full_content_box() {
 }
 
 #[cfg(windows)]
-pub(super) fn float_square_right_src(_tag: &str, src: &std::path::Path, fmt: serde_json::Value) -> PathBuf {
+pub(super) fn float_square_right_src(
+    _tag: &str,
+    src: &std::path::Path,
+    fmt: serde_json::Value,
+) -> PathBuf {
     let pic = apply_ops(
         src,
         json!([{

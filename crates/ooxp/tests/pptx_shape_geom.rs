@@ -123,6 +123,13 @@ fn insert_ellipse_has_prst_and_fill() {
             "y",
             "cx",
             "cy",
+            "flipH",
+            "flipV",
+            "rot",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
+            "fill",
             "text",
             "sz",
             "color",
@@ -186,7 +193,23 @@ fn insert_connector_lists_and_mutates() {
     assert_eq!(cxn["y"], 4064000);
     assert_eq!(
         object_keys(cxn),
-        ["id", "cNvPrId", "name", "prst", "x", "y", "cx", "cy", "stable"]
+        [
+            "id",
+            "cNvPrId",
+            "name",
+            "prst",
+            "x",
+            "y",
+            "cx",
+            "cy",
+            "flipH",
+            "flipV",
+            "rot",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
+            "stable"
+        ]
     );
     let xml = part(&out, "ppt/slides/slide1.xml");
     assert!(xml.contains("<p:cxnSp"));
@@ -466,6 +489,51 @@ fn xlsx_and_docx_reject_pptx_connector_ids() {
     .unwrap_err();
     assert_eq!(err.code(), ErrorCode::InvalidId);
     assert!(!dest.exists());
+}
+
+#[test]
+fn group_lists_and_set_shape_xfrm_flips_only_the_group() {
+    let src = create_deck("grp-xfrm");
+    let before = inspect_scope(&src, json!({ "slide": 1 }));
+    let ax = before["slides"][0]["shapes"][0]["x"].clone();
+    let grouped = tmp("grp-xfrm-out");
+    apply(
+        &src,
+        &grouped,
+        json!([{
+            "op": "groupShapes",
+            "id": "slide:1",
+            "ids": ["slide:1/shape:2", "slide:1/shape:3"]
+        }]),
+    )
+    .unwrap();
+    let bare = inspect_scope(&grouped, json!({ "slide": 1 }));
+    assert!(bare["slides"][0].get("groups").is_none());
+    let tree = inspect_scope(&grouped, json!({ "slide": 1, "groups": true }));
+    let shapes = tree["slides"][0]["shapes"].as_array().unwrap();
+    assert!(shapes
+        .iter()
+        .any(|s| s["id"] == "slide:1/shape:2" && s["x"] == ax));
+    let group = &tree["slides"][0]["groups"][0];
+    assert_eq!(group["flipH"], false);
+    assert_eq!(group["id"], "slide:1/group:4");
+    let flipped = tmp("grp-xfrm-flip");
+    apply(
+        &grouped,
+        &flipped,
+        json!([{ "op": "setShapeXfrm", "id": "slide:1/group:4", "flipH": true }]),
+    )
+    .unwrap();
+    let after = inspect_scope(&flipped, json!({ "slide": 1, "groups": true }));
+    assert_eq!(after["slides"][0]["groups"][0]["flipH"], true);
+    assert!(after["slides"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["id"] == "slide:1/shape:2" && s["x"] == ax));
+    let xml = part(&flipped, "ppt/slides/slide1.xml");
+    assert!(xml.contains("flipH=\"1\""));
+    assert!(xml.contains("<a:chOff"));
 }
 
 #[test]

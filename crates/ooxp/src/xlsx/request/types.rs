@@ -152,6 +152,7 @@ pub struct InspectScope {
     pub text_boxes: bool,
     pub shapes: bool,
     pub connectors: bool,
+    pub groups: bool,
     pub smart_art: bool,
     pub hyperlinks: bool,
     pub sparklines: bool,
@@ -1366,6 +1367,222 @@ pub struct InsertPictureOp {
     pub to_off_x: i64,
     pub to_off_y: i64,
     pub rel: Option<RelBox>,
+    pub xfrm: PictureXfrm,
+    pub locks: PictureLocks,
+    pub crop: PictureCrop,
+    pub fill: PictureFill,
+    pub lum: PictureLum,
+    pub color: PictureColor,
+    pub shadow: FieldIn<PictureShadow>,
+    pub reflection: FieldIn<PictureReflection>,
+    pub glow: FieldIn<PictureGlow>,
+    pub soft_edge: FieldIn<PictureSoftEdge>,
+    pub bevel: FieldIn<PictureBevel>,
+    pub scene3d: FieldIn<PictureScene3d>,
+    pub line: PictureLine,
+    pub geom: PictureGeom,
+}
+
+/// `a:xfrm` 上的翻转和旋转。`None` 表示这次不改。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PictureXfrm {
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
+}
+
+/// 锁定纵横比在 `a:picLocks`，相对原始尺寸在 `cNvPicPr`。`None` 表示这次不改。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PictureLocks {
+    pub no_change_aspect: Option<bool>,
+    pub prefer_relative_resize: Option<bool>,
+}
+
+/// `a:srcRect` 四边。`None` 表示这次不改。`100000` 为 100%。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PictureCrop {
+    pub src_l: Option<i64>,
+    pub src_t: Option<i64>,
+    pub src_r: Option<i64>,
+    pub src_b: Option<i64>,
+}
+
+/// `a:blip/a:lum` 的亮度与对比度。`None` 表示这次不改。`100000` 为 100%。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PictureLum {
+    pub bright: Option<i64>,
+    pub contrast: Option<i64>,
+}
+
+/// 点名、清空，或写成新值。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum FieldIn<T> {
+    #[default]
+    Absent,
+    Clear,
+    Set(T),
+}
+
+/// `a:hsl` 上点名的属性。`None` 表示这次不改。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HslPatch {
+    pub hue: Option<i64>,
+    pub sat: Option<i64>,
+    pub lum: Option<i64>,
+}
+
+/// `a:tint` 上点名的属性。`None` 表示这次不改。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TintPatch {
+    pub hue: Option<i64>,
+    pub amt: Option<i64>,
+}
+
+/// 外阴影、内阴影或预设阴影。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureShadowKind {
+    Outer,
+    Inner,
+    Preset,
+}
+
+/// `spPr/a:effectLst` 上的一种阴影。缺省属性是 `None`，写入时省略。
+#[derive(Debug, Clone)]
+pub struct PictureShadow {
+    pub kind: PictureShadowKind,
+    pub color: crate::drawing_line::PictureLineColor,
+    pub blur_rad: Option<i64>,
+    pub dist: Option<i64>,
+    pub dir: Option<i64>,
+    pub sx: Option<i64>,
+    pub sy: Option<i64>,
+    pub kx: Option<i64>,
+    pub ky: Option<i64>,
+    pub algn: Option<String>,
+    pub rot_with_shape: Option<bool>,
+    pub prst: Option<String>,
+}
+
+/// `a:reflection`。缺省属性是 `None`，写入时省略。
+#[derive(Debug, Clone, Default)]
+pub struct PictureReflection {
+    pub blur_rad: Option<i64>,
+    pub dist: Option<i64>,
+    pub st_a: Option<i64>,
+    pub st_pos: Option<i64>,
+    pub end_a: Option<i64>,
+    pub end_pos: Option<i64>,
+    pub dir: Option<i64>,
+    pub fade_dir: Option<i64>,
+    pub sx: Option<i64>,
+    pub sy: Option<i64>,
+    pub kx: Option<i64>,
+    pub ky: Option<i64>,
+    pub algn: Option<String>,
+    pub rot_with_shape: Option<bool>,
+}
+
+/// `a:glow`。`rad` 缺省是 `None`，写入时省略。
+#[derive(Debug, Clone)]
+pub struct PictureGlow {
+    pub color: crate::drawing_line::PictureLineColor,
+    pub rad: Option<i64>,
+}
+
+/// `a:softEdge`。`rad` 必填，`0` 也写进包。
+#[derive(Debug, Clone, Copy)]
+pub struct PictureSoftEdge {
+    pub rad: i64,
+}
+
+/// `a:bevelT`。缺省宽高和 `circle` 是 `None`，写入时省略。
+#[derive(Debug, Clone)]
+pub struct PictureBevel {
+    pub w: Option<i64>,
+    pub h: Option<i64>,
+    pub prst: Option<String>,
+}
+
+/// `a:rot` 上的纬度、经度和转角。三项都写进包。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SphereRot {
+    pub lat: i64,
+    pub lon: i64,
+    pub rev: i64,
+}
+
+/// `a:camera`。`fov`、`zoom`、`rot` 缺省是 `None`，写入时省略。
+#[derive(Debug, Clone)]
+pub struct PictureCamera {
+    pub prst: String,
+    pub fov: Option<i64>,
+    pub zoom: Option<i64>,
+    pub rot: Option<SphereRot>,
+}
+
+/// `a:lightRig`。`rot` 缺省是 `None`，写入时省略。
+#[derive(Debug, Clone)]
+pub struct PictureLightRig {
+    pub rig: String,
+    pub dir: String,
+    pub rot: Option<SphereRot>,
+}
+
+/// `a:scene3d`。不写 `a:backdrop`。
+#[derive(Debug, Clone)]
+pub struct PictureScene3d {
+    pub camera: PictureCamera,
+    pub light_rig: PictureLightRig,
+}
+
+/// 灰度、黑白、双色、色相饱和度与着色。
+#[derive(Debug, Clone, Default)]
+pub struct PictureColor {
+    pub grayscale: FieldIn<()>,
+    pub bi_level: FieldIn<i64>,
+    pub duotone: FieldIn<Vec<crate::drawing_line::PictureLineColor>>,
+    pub hsl: FieldIn<HslPatch>,
+    pub tint: FieldIn<TintPatch>,
+}
+
+/// `a:stretch/a:fillRect` 四边。`None` 表示这次不改。`100000` 为 100%。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PictureFill {
+    pub fill_l: Option<i64>,
+    pub fill_t: Option<i64>,
+    pub fill_r: Option<i64>,
+    pub fill_b: Option<i64>,
+}
+
+/// `a:spPr/a:ln`。`Absent` 不改颜色，`Clear` 删掉整条边框，`Set` 写成纯色。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum LineColorIn {
+    #[default]
+    Absent,
+    Clear,
+    Set(crate::drawing_line::PictureLineColor),
+}
+
+/// 线宽、颜色、虚线。`None` 表示这次不改。
+#[derive(Debug, Clone, Default)]
+pub struct PictureLine {
+    pub width: Option<i64>,
+    pub color: LineColorIn,
+    pub dash: Option<String>,
+}
+
+/// `a:gd` 的名字和公式，按原文写入。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeomGuide {
+    pub name: String,
+    pub fmla: String,
+}
+
+/// `a:prstGeom`。`None` 表示这次不改。
+#[derive(Debug, Clone, Default)]
+pub struct PictureGeom {
+    pub prst: Option<String>,
+    pub av_lst: Option<Vec<GeomGuide>>,
 }
 
 #[derive(Debug, Clone)]
@@ -1383,6 +1600,104 @@ pub struct SetPictureSizeOp {
     pub to: Option<a1::CellRef>,
     pub to_off_x: Option<i64>,
     pub to_off_y: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureXfrmOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub xfrm: PictureXfrm,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureLocksOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub locks: PictureLocks,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureCropOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub crop: PictureCrop,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureFillRectOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub fill: PictureFill,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureLineOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub line: PictureLine,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureGeomOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub geom: PictureGeom,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureLumOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub lum: PictureLum,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureColorOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub color: PictureColor,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureShadowOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub shadow: FieldIn<PictureShadow>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureReflectionOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub reflection: FieldIn<PictureReflection>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureGlowOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub glow: FieldIn<PictureGlow>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureSoftEdgeOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub soft_edge: FieldIn<PictureSoftEdge>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureBevelOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub bevel: FieldIn<PictureBevel>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureScene3dOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub scene3d: FieldIn<PictureScene3d>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -1667,6 +1982,7 @@ pub struct InsertTextBoxOp {
     pub to_off_y: i64,
     pub format: Option<crate::drawing_text::TextFormat>,
     pub rel: Option<RelBox>,
+    pub xfrm: PictureXfrm,
 }
 
 #[derive(Debug, Clone)]
@@ -1685,6 +2001,7 @@ pub struct InsertShapeOp {
     pub prst: String,
     pub format: Option<crate::drawing_text::TextFormat>,
     pub rel: Option<RelBox>,
+    pub xfrm: PictureXfrm,
 }
 
 #[derive(Debug, Clone)]
@@ -1701,6 +2018,7 @@ pub struct InsertConnectorOp {
     pub to_off_y: i64,
     pub prst: String,
     pub rel: Option<RelBox>,
+    pub xfrm: PictureXfrm,
 }
 
 #[derive(Debug, Clone)]
@@ -1789,6 +2107,35 @@ pub struct SetShapeFormatOp {
     pub target: SheetDrawId,
     pub kind: DrawObjKind,
     pub format: crate::drawing_text::TextFormat,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetShapeFillOp {
+    pub id: String,
+    pub target: SheetDrawId,
+    pub kind: DrawObjKind,
+    pub file: String,
+    pub tile: Option<crate::shape_tile::BlipTile>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetShapeLineOp {
+    pub id: String,
+    pub target: SheetDrawId,
+    pub kind: DrawObjKind,
+    pub color: Option<crate::drawing_line::PlainColor>,
+    pub width: Option<i64>,
+    pub dash: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetShapeXfrmOp {
+    pub id: String,
+    pub target: SheetDrawId,
+    pub kind: DrawObjKind,
+    pub xfrm: PictureXfrm,
+    /// 为 true 时 `target` 是组合，`kind` 不参与查找。
+    pub is_group: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1895,6 +2242,20 @@ pub enum XlsxOp {
     InsertPicture(InsertPictureOp),
     DeletePicture(DeletePictureOp),
     SetPictureSize(SetPictureSizeOp),
+    SetPictureXfrm(SetPictureXfrmOp),
+    SetPictureLocks(SetPictureLocksOp),
+    SetPictureCrop(SetPictureCropOp),
+    SetPictureFillRect(SetPictureFillRectOp),
+    SetPictureLine(SetPictureLineOp),
+    SetPictureGeom(SetPictureGeomOp),
+    SetPictureLum(SetPictureLumOp),
+    SetPictureColor(SetPictureColorOp),
+    SetPictureShadow(SetPictureShadowOp),
+    SetPictureReflection(SetPictureReflectionOp),
+    SetPictureGlow(SetPictureGlowOp),
+    SetPictureSoftEdge(SetPictureSoftEdgeOp),
+    SetPictureBevel(SetPictureBevelOp),
+    SetPictureScene3d(SetPictureScene3dOp),
     SetPictureAnchor(SetPictureAnchorOp),
     InsertChart(InsertChartOp),
     InsertChartSheet(InsertChartSheetOp),
@@ -2026,6 +2387,9 @@ pub enum XlsxOp {
     SetShapeText(SetShapeTextOp),
     SetShapeRuns(SetShapeRunsOp),
     SetShapeFormat(SetShapeFormatOp),
+    SetShapeXfrm(SetShapeXfrmOp),
+    SetShapeFill(SetShapeFillOp),
+    SetShapeLine(SetShapeLineOp),
     InsertSmartArt(InsertSmartArtOp),
     DeleteSmartArt(DeleteSmartArtOp),
     SetSmartArtText(SetSmartArtTextOp),

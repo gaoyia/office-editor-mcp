@@ -158,6 +158,13 @@ fn insert_shape_after_create() {
             "y",
             "cx",
             "cy",
+            "flipH",
+            "flipV",
+            "rot",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
+            "fill",
             "text",
             "sz",
             "color",
@@ -653,4 +660,255 @@ fn create_shape_geometry_and_default_box() {
     assert!(xml.contains(r#"prst="ellipse""#));
     assert!(xml.contains(r#"<a:srgbClr val="5B9BD5"/>"#));
     assert!(xml.contains(r#"<a:ext cx="1828800" cy="914400"/>"#));
+}
+
+#[test]
+fn shape_xfrm_writes_flip_and_rotation() {
+    let src = create_deck("xfrm");
+    let out = tmp("xfrm-ins");
+    apply(
+        &src,
+        &out,
+        json!([{
+            "op": "insertShape",
+            "id": "slide:1",
+            "prst": "ellipse",
+            "x": 100,
+            "y": 200,
+            "cx": 914400,
+            "cy": 914400,
+            "flipH": true,
+            "rot": 5400000
+        }]),
+    )
+    .unwrap();
+    let tree = inspect_scope(&out, json!({ "slide": 1 }));
+    let neu = tree["slides"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["prst"] == "ellipse")
+        .unwrap();
+    assert_eq!(neu["flipH"], true);
+    assert_eq!(neu["flipV"], false);
+    assert_eq!(neu["rot"], 5400000);
+    let xml = part(&out, "ppt/slides/slide1.xml");
+    assert!(xml.contains("flipH=\"1\""));
+    assert!(xml.contains("rot=\"5400000\""));
+    assert!(xml.contains("wrap=\"square\""));
+    assert!(!xml.contains("vert="));
+    let id = neu["id"].as_str().unwrap();
+
+    let cleared = tmp("xfrm-clear");
+    apply(
+        &out,
+        &cleared,
+        json!([{
+            "op": "setShapeXfrm",
+            "id": id,
+            "flipH": false,
+            "rot": 0
+        }]),
+    )
+    .unwrap();
+    let after = inspect_scope(&cleared, json!({ "slide": 1 }));
+    let gone = after["slides"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id)
+        .unwrap();
+    assert_eq!(gone["flipH"], false);
+    assert_eq!(gone["rot"], 0);
+    let cleared_xml = part(&cleared, "ppt/slides/slide1.xml");
+    assert!(!cleared_xml.contains("flipH"));
+    assert!(!cleared_xml.contains("rot="));
+
+    let bare = tmp("xfrm-bare");
+    apply(
+        &src,
+        &bare,
+        json!([{
+            "op": "insertShape",
+            "id": "slide:1",
+            "prst": "ellipse",
+            "x": 100,
+            "y": 200,
+            "cx": 914400,
+            "cy": 914400
+        }]),
+    )
+    .unwrap();
+    let bare_xml = part(&bare, "ppt/slides/slide1.xml");
+    let at = bare_xml.find("prst=\"ellipse\"").expect("椭圆");
+    let xfrm_at = bare_xml[..at].rfind("<a:xfrm").expect("椭圆前的 xfrm");
+    let xfrm_end = xfrm_at + bare_xml[xfrm_at..].find("</a:xfrm>").unwrap();
+    let xfrm = &bare_xml[xfrm_at..xfrm_end];
+    assert!(xfrm.starts_with("<a:xfrm>"));
+    assert!(!xfrm.contains("flip"));
+    assert!(!xfrm.contains("rot"));
+
+    let err = apply(
+        &out,
+        &tmp("xfrm-empty"),
+        json!([{ "op": "setShapeXfrm", "id": id }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply(
+        &out,
+        &tmp("xfrm-pic"),
+        json!([{ "op": "setShapeXfrm", "id": "slide:1/pic:1", "flipH": true }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn create_shape_writes_flip_and_rotation() {
+    let path = tmp("xfrm-create");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": path.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "prst": "ellipse",
+                    "x": 100,
+                    "y": 200,
+                    "cx": 914400,
+                    "cy": 914400,
+                    "flipH": true,
+                    "flipV": false,
+                    "rot": 5400000
+                }],
+                "connectors": [{
+                    "prst": "straightConnector1",
+                    "x": 100,
+                    "y": 200,
+                    "cx": 914400,
+                    "cy": 914400,
+                    "flipV": false,
+                    "rot": 0
+                }]
+            }]
+        }
+    })
+    .to_string())
+    .unwrap();
+    let tree = inspect_scope(&path, json!({ "slide": 1 }));
+    let sh = tree["slides"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["prst"] == "ellipse")
+        .unwrap();
+    assert_eq!(sh["flipH"], true);
+    assert_eq!(sh["flipV"], false);
+    assert_eq!(sh["rot"], 5400000);
+    let xml = part(&path, "ppt/slides/slide1.xml");
+    assert!(xml.contains("flipH=\"1\""));
+    assert!(xml.contains("rot=\"5400000\""));
+    assert_eq!(xml.matches("flipH").count(), 1);
+    assert_eq!(xml.matches("rot=").count(), 1);
+}
+
+#[test]
+fn shape_line_writes_scheme_color_and_dash() {
+    let src = create_deck("line");
+    let made = tmp("line-on");
+    apply(
+        &src,
+        &made,
+        json!([{
+            "op": "setShapeLine",
+            "id": "slide:1/shape:2",
+            "color": "accent1",
+            "dash": "sysDash",
+            "width": 19050
+        }]),
+    )
+    .unwrap();
+    let tree = inspect_scope(&made, json!({ "slide": 1, "connectors": true }));
+    let sh = tree["slides"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "slide:1/shape:2")
+        .unwrap();
+    assert_eq!(sh["lineColor"], "accent1");
+    assert_eq!(sh["lineDash"], "sysDash");
+    assert_eq!(sh["lineWidth"], 19050);
+    let xml = part(&made, "ppt/slides/slide1.xml");
+    assert!(xml.contains("val=\"accent1\""), "{xml}");
+    assert!(xml.contains("prstDash val=\"sysDash\""), "{xml}");
+}
+
+#[test]
+fn shape_fill_writes_tile_or_stretch() {
+    let src = create_deck("tile");
+    let png = tmp_dir().join("tile.png");
+    std::fs::write(&png, PNG_1X1).unwrap();
+    let file = png.to_string_lossy().to_string();
+    let stretched = tmp("tile-stretch");
+    apply(
+        &src,
+        &stretched,
+        json!([{
+            "op": "setShapeFill",
+            "id": "slide:1/shape:2",
+            "fill": { "type": "blip", "file": file.clone() }
+        }]),
+    )
+    .unwrap();
+    let stretch_xml = part(&stretched, "ppt/slides/slide1.xml");
+    assert!(
+        stretch_xml.contains("<a:stretch><a:fillRect/></a:stretch>"),
+        "{stretch_xml}"
+    );
+    assert!(!stretch_xml.contains("<a:tile"), "{stretch_xml}");
+    let stretch_tree = inspect_scope(&stretched, json!({ "slide": 1 }));
+    let stretch_shape = stretch_tree["slides"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "slide:1/shape:2")
+        .unwrap();
+    assert_eq!(stretch_shape["fill"]["stretch"], json!({}));
+    assert!(stretch_shape["fill"].get("tile").is_none());
+
+    let tiled = tmp("tile-on");
+    apply(
+        &stretched,
+        &tiled,
+        json!([{
+            "op": "setShapeFill",
+            "id": "slide:1/shape:2",
+            "fill": {
+                "type": "blip",
+                "file": file,
+                "tile": { "sx": 50000, "flip": "x", "algn": "tl" }
+            }
+        }]),
+    )
+    .unwrap();
+    let xml = part(&tiled, "ppt/slides/slide1.xml");
+    assert!(
+        xml.contains("<a:tile sx=\"50000\" flip=\"x\" algn=\"tl\"/>"),
+        "{xml}"
+    );
+    assert!(!xml.contains("<a:stretch"), "{xml}");
+    let tree = inspect_scope(&tiled, json!({ "slide": 1 }));
+    let sh = tree["slides"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "slide:1/shape:2")
+        .unwrap();
+    assert_eq!(sh["fill"]["tile"]["sx"], 50000);
+    assert_eq!(sh["fill"]["tile"]["flip"], "x");
+    assert_eq!(sh["fill"]["tile"]["algn"], "tl");
+    assert!(sh["fill"]["tile"]["tx"].is_null());
+    assert!(sh["fill"].get("stretch").is_none());
 }

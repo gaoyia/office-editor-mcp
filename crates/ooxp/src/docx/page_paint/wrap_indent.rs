@@ -1,18 +1,21 @@
-use std::collections::HashMap;
-use std::io::Cursor;
+use super::super::export::ExportedMedia;
+use super::super::numbering;
+use super::super::styles;
 use crate::error::{Error, ErrorKind, IdReason};
 use crate::opc::{self, Package};
 use crate::render_dpi::RenderDpi;
 use crate::xlsx::Face;
 use crate::xml::{self, Element, Node};
-use super::super::export::ExportedMedia;
-use super::super::numbering;
-use super::super::styles;
+use std::collections::HashMap;
+use std::io::Cursor;
 
 use super::*;
 
-
-pub(super) fn math_seg_top(line: &MixedLine, layout: &super::super::math_paint::MathLayout, top_twip: i64) -> i64 {
+pub(super) fn math_seg_top(
+    line: &MixedLine,
+    layout: &super::super::math_paint::MathLayout,
+    top_twip: i64,
+) -> i64 {
     let text_like = line.segs.iter().any(|s| matches!(s, MixedSeg::Text { .. }));
     if text_like {
         // 与同行文字基线对齐：行顶 + (行高 - 公式高) 会把分母压到行底，改为按 ascent。
@@ -28,7 +31,11 @@ pub(super) fn line_has_stacking(line: &MixedLine) -> bool {
         .any(|s| matches!(s, MixedSeg::Math { .. } | MixedSeg::Ruby { .. }))
 }
 
-pub(super) fn ruby_seg_top(line: &MixedLine, layout: &super::super::ruby_paint::RubyLayout, top_twip: i64) -> i64 {
+pub(super) fn ruby_seg_top(
+    line: &MixedLine,
+    layout: &super::super::ruby_paint::RubyLayout,
+    top_twip: i64,
+) -> i64 {
     if line.segs.iter().any(|s| matches!(s, MixedSeg::Text { .. })) {
         let line_ascent = mixed_line_ascent(line);
         return top_twip.saturating_add(line_ascent.saturating_sub(layout.ascent_twip).max(0));
@@ -447,7 +454,11 @@ impl NumberingState {
         })
     }
 
-    pub(super) fn take_level(&mut self, num_id: u32, ilvl: u32) -> Result<numbering::PaintLevel, Error> {
+    pub(super) fn take_level(
+        &mut self,
+        num_id: u32,
+        ilvl: u32,
+    ) -> Result<numbering::PaintLevel, Error> {
         let root = self.doc.as_ref().map(|d| &d.root).ok_or_else(unsupported)?;
         let level = numbering::paint_level(root, num_id, ilvl).ok_or_else(unsupported)?;
         if level.has_lvl_override || level.has_extra {
@@ -818,6 +829,8 @@ pub(super) struct PendingText {
     pub(super) ea_vert: bool,
     /// Official eastAsianLayout combine=1: paint at sz/2 (t601).
     pub(super) ea_combine: bool,
+    /// Official in-run permStart/permEnd: light gray brackets (t496).
+    pub(super) perm_brackets: bool,
 }
 
 /// OOXML `w:spacing/@w:line` + `@w:lineRule`。缺省 `auto/240` 与历史单倍行距相同。
@@ -1100,6 +1113,8 @@ pub(super) enum InlinePart {
         run_bdr: Option<RunBorder>,
         ea_vert: bool,
         ea_combine: bool,
+        /// Official in-run permStart/permEnd: light gray brackets (t496).
+        perm_brackets: bool,
     },
     NoteRef {
         kind: super::super::para::NoteKind,
@@ -1475,9 +1490,7 @@ pub(super) fn paragraph_kind(
                 // Official (t499): empty rt + empty rubyPr → unwrap rubyBase runs.
                 // i was already advanced past this child; splice at i-1 then rewind.
                 if super::super::ruby_paint::ruby_empty_rt_unwrap(child)? {
-                    let base = child
-                        .child_by_local("rubyBase")
-                        .ok_or_else(unsupported)?;
+                    let base = child.child_by_local("rubyBase").ok_or_else(unsupported)?;
                     let kids: Vec<&Element> = base.element_children().collect();
                     pending.splice(i - 1..=i - 1, kids);
                     i -= 1;
@@ -1784,9 +1797,12 @@ pub(super) fn paragraph_kind(
                 run_bdr,
                 ea_vert,
                 ea_combine,
+                perm_brackets,
                 ..
             } => {
-                if (em != EmKind::None || outline || emboss || imprint || shadow || fonts.cs_on) && !floats.is_empty() {
+                if (em != EmKind::None || outline || emboss || imprint || shadow || fonts.cs_on)
+                    && !floats.is_empty()
+                {
                     // Official em=dot, outline, emboss/imprint, or w:cs plus float wrap was not measured.
                     return Err(unsupported());
                 }
@@ -1901,6 +1917,7 @@ pub(super) fn paragraph_kind(
                     trailing_column_empty_adv,
                     ea_vert,
                     ea_combine,
+                    perm_brackets,
                 })
             }
             InlinePart::Image {
@@ -1948,12 +1965,21 @@ pub(super) fn paragraph_kind(
         );
     }
     if parts.iter().any(|part| {
-        matches!(part, InlinePart::Text { run_bdr: Some(_), .. })
+        matches!(
+            part,
+            InlinePart::Text {
+                run_bdr: Some(_),
+                ..
+            }
+        )
     }) {
         // Official: per-run bdr on short mixed text (Hi + bdr Hello) paints one
         // box around the bordered seg. Reject non-text mixed hosts and unlisted
         // body sizes / stacks already gated in parse_plain_rpr.
-        if parts.iter().any(|part| !matches!(part, InlinePart::Text { .. })) {
+        if parts
+            .iter()
+            .any(|part| !matches!(part, InlinePart::Text { .. }))
+        {
             return Err(unsupported());
         }
     }
@@ -2212,11 +2238,7 @@ pub(super) fn to_russian_letters(n: u32, upper: bool) -> Option<String> {
             let idx = (remaining - first) as usize;
             let ch = alphabet[idx];
             let out: String = std::iter::repeat_n(ch, width as usize).collect();
-            return Some(if upper {
-                out.to_uppercase()
-            } else {
-                out
-            });
+            return Some(if upper { out.to_uppercase() } else { out });
         }
         first = last + 1;
         width = width.saturating_add(1);
@@ -2239,28 +2261,10 @@ const EN_TEENS: [&str; 10] = [
     "nineteen",
 ];
 const EN_TENS: [&str; 10] = [
-    "",
-    "",
-    "twenty",
-    "thirty",
-    "forty",
-    "fifty",
-    "sixty",
-    "seventy",
-    "eighty",
-    "ninety",
+    "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
 ];
 const EN_ORD_ONES: [&str; 10] = [
-    "",
-    "first",
-    "second",
-    "third",
-    "fourth",
-    "fifth",
-    "sixth",
-    "seventh",
-    "eighth",
-    "ninth",
+    "", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
 ];
 const EN_ORD_TEENS: [&str; 10] = [
     "tenth",
@@ -2334,11 +2338,7 @@ fn english_under_1000(n: u32, ordinal: bool) -> Option<String> {
     let rem = n % 100;
     let head = format!("{} hundred", EN_ONES[hundreds as usize]);
     if rem == 0 {
-        return Some(if ordinal {
-            format!("{head}th")
-        } else {
-            head
-        });
+        return Some(if ordinal { format!("{head}th") } else { head });
     }
     let tail = english_under_100(rem, ordinal)?;
     // Official (t583): no "and" between hundred and remainder.
@@ -2642,7 +2642,11 @@ pub(super) struct NotePlan {
     pub(super) en_fmt: String,
 }
 
-pub(super) fn note_number(plan: &NotePlan, kind: super::super::para::NoteKind, id: &str) -> Option<u32> {
+pub(super) fn note_number(
+    plan: &NotePlan,
+    kind: super::super::para::NoteKind,
+    id: &str,
+) -> Option<u32> {
     match kind {
         super::super::para::NoteKind::Footnote => plan.fn_numbers.get(id).copied(),
         super::super::para::NoteKind::Endnote => plan.en_numbers.get(id).copied(),
@@ -2818,7 +2822,11 @@ pub(super) fn chicago_mark(n: u32) -> Option<String> {
     Some(MARKS[idx].repeat(reps as usize))
 }
 
-pub(super) fn note_def<'a>(plan: &'a NotePlan, kind: super::super::para::NoteKind, id: &str) -> Option<&'a NoteDef> {
+pub(super) fn note_def<'a>(
+    plan: &'a NotePlan,
+    kind: super::super::para::NoteKind,
+    id: &str,
+) -> Option<&'a NoteDef> {
     match kind {
         super::super::para::NoteKind::Footnote => plan.footnotes.get(id),
         super::super::para::NoteKind::Endnote => plan.endnotes.get(id),
@@ -2989,7 +2997,11 @@ pub(super) fn load_note_defs(
     Ok(out)
 }
 
-pub(super) fn bind_self_note_refs(para: &mut StoryPara, kind: super::super::para::NoteKind, id: &str) {
+pub(super) fn bind_self_note_refs(
+    para: &mut StoryPara,
+    kind: super::super::para::NoteKind,
+    id: &str,
+) {
     match para {
         StoryPara::Mixed(mixed) => bind_self_in_parts(&mut mixed.parts, kind, id),
         StoryPara::Table(table) => {
@@ -3017,7 +3029,11 @@ pub(super) fn bind_self_note_refs(para: &mut StoryPara, kind: super::super::para
     }
 }
 
-pub(super) fn bind_self_in_parts(parts: &mut [InlinePart], kind: super::super::para::NoteKind, id: &str) {
+pub(super) fn bind_self_in_parts(
+    parts: &mut [InlinePart],
+    kind: super::super::para::NoteKind,
+    id: &str,
+) {
     for part in parts {
         if let InlinePart::NoteRef {
             kind: k,
@@ -3088,8 +3104,13 @@ pub(super) fn build_note_plan_for(
         .iter()
         .any(|(k, _)| *k == super::super::para::NoteKind::Endnote)
     {
-        plan.endnotes =
-            load_note_defs(pkg, doc_part, dpi, defaults, super::super::para::NoteKind::Endnote)?;
+        plan.endnotes = load_note_defs(
+            pkg,
+            doc_part,
+            dpi,
+            defaults,
+            super::super::para::NoteKind::Endnote,
+        )?;
     }
     let mut fn_n = fn_start;
     let mut en_n = en_start;
@@ -3279,8 +3300,6 @@ pub(super) fn place_note_def(
     Ok(())
 }
 
-
-
 #[cfg(test)]
 mod page_num_fmt_tests {
     use super::*;
@@ -3308,7 +3327,10 @@ mod page_num_fmt_tests {
         assert_eq!(to_english_cardinal(21).unwrap(), "twenty-one");
         assert_eq!(to_english_cardinal(40).unwrap(), "forty");
         assert_eq!(to_english_cardinal(101).unwrap(), "one hundred one");
-        assert_eq!(to_english_cardinal(1100).unwrap(), "one thousand one hundred");
+        assert_eq!(
+            to_english_cardinal(1100).unwrap(),
+            "one thousand one hundred"
+        );
         assert_eq!(to_english_cardinal(10000).unwrap(), "ten thousand");
         assert_eq!(to_english_ordinal_text(1).unwrap(), "first");
         assert_eq!(to_english_ordinal_text(21).unwrap(), "twenty-first");
@@ -3316,7 +3338,10 @@ mod page_num_fmt_tests {
         assert_eq!(to_english_ordinal_text(100).unwrap(), "one hundredth");
         assert_eq!(to_english_ordinal_text(101).unwrap(), "one hundred first");
         assert_eq!(to_english_ordinal_text(200).unwrap(), "two hundredth");
-        assert_eq!(to_english_ordinal_text(1100).unwrap(), "one thousand one hundredth");
+        assert_eq!(
+            to_english_ordinal_text(1100).unwrap(),
+            "one thousand one hundredth"
+        );
         assert_eq!(to_english_ordinal_text(1000).unwrap(), "one thousandth");
     }
 

@@ -326,12 +326,83 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
   - `setPictureSize`
   - `setPictureWrap`
   - `setPictureAnchor`
+  - `setPictureXfrm`
+  - `setPictureLocks`
+  - `setPictureCrop`
+  - `setPictureFillRect`
+  - `setPictureLine`
+  - `setPictureGeom`
+  - `setPictureLum`
+  - `setPictureColor`
+  - `setPictureShadow`
+  - `setPictureReflection`
+  - `setPictureGlow`
+  - `setPictureSoftEdge`
+  - `setPictureBevel`
+  - `setPictureScene3d`
   - `setPicturePos`
 - 对段落 id、工作表 id、页眉槽位 id、单元格 id、容器 id、`section:{n}` 或 `slide:{n}`（没有 `/pic:`）发这些 op 报 `InvalidId`
-- pptx 批注内图对 `setPictureSize` / `setPicturePos` 报 `InvalidId`
+- pptx 批注内图对 `setPictureSize` / `setPicturePos` / `setPictureXfrm` / `setPictureCrop` / `setPictureFillRect` / `setPictureLine` / `setPictureGeom` 报 `InvalidId`
 - pptx 的 `setPictureSize` / `setPicturePos` 也认视频 id 与音频 id；找不到报 `IdNotFound`
 - 对图 id 发 `setMedia` 仍报 `InvalidId`
-- xlsx 上发 `setPictureWrap`、docx / pptx 上发 `setPictureAnchor`、docx / xlsx 上发 `setPicturePos` 报 `InvalidField`
+- xlsx 上发 `setPictureWrap`、docx / pptx 上发 `setPictureAnchor`、`setPictureLocks`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge`、`setPictureBevel` 或 `setPictureScene3d`、docx / xlsx 上发 `setPicturePos` 报 `InvalidField`
+- 对视频 id 或音频 id 发 `setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine` 或 `setPictureGeom` 报 `InvalidId`
+- `setPictureLocks` 的 `noChangeAspect` / `preferRelativeResize` 一个都不给报 `InvalidField`
+- `setPictureCrop` 的 `srcL` / `srcT` / `srcR` / `srcB` 一个都不给报 `InvalidField`
+- `setPictureFillRect` 的 `fillL` / `fillT` / `fillR` / `fillB` 一个都不给报 `InvalidField`
+- `setPictureLine` 的 `lineWidth` / `lineColor` / `lineDash` 一个都不给报 `InvalidField`
+- `lineColor` 为 `null` 时再给 `lineWidth` 或 `lineDash` 报 `InvalidField`
+- 只有线宽或只有虚线、又没有可保留的纯色，报 `InvalidField`
+- `lineColor` 不是六位 RGB、主题色槽位，或带 `scheme` 与可选 `lumMod` / `lumOff` 的对象，报 `InvalidField`
+- `lineColor.lumMod` 小于 `0` 报 `InvalidField`
+- `lineDash` 不是预设虚线、`lineWidth` 不是正整数，报 `InvalidField`
+- `setPictureGeom` 的 `prst` / `avLst` 一个都不给报 `InvalidField`
+- `setPictureLum` 的 `bright` / `contrast` 一个都不给报 `InvalidField`
+- `bright` / `contrast` 小于 `-100000` 或大于 `100000` 报 `InvalidField`
+- docx / pptx 的 `insertPicture` 或 create 出现 `bright` / `contrast` 报 `InvalidField`
+- `setPictureColor` 的 `grayscale` / `biLevel` / `duotone` / `hsl` / `tint` 一个都不给报 `InvalidField`
+- 灰度、黑白、双色一次打开两种报 `InvalidField`
+- `biLevel` 不在 `0` 到 `100000` 报 `InvalidField`
+- `duotone` 不是恰好两种可读颜色报 `InvalidField`
+- `hsl.hue` / `tint.hue` 小于 `0` 或不小于 `21600000` 报 `InvalidField`
+- `hsl.sat` / `hsl.lum` / `tint.amt` 超出 `-100000` 到 `100000` 报 `InvalidField`
+- docx / pptx 的 `insertPicture` 或 create 出现 `grayscale` / `biLevel` / `duotone` / `hsl` / `tint` 报 `InvalidField`
+- `setPictureShadow` 不给 `shadow` 报 `InvalidField`
+- `setPictureReflection` 不给 `reflection` 报 `InvalidField`
+- `reflection` 的透明度、位置、长度或角度超出该属性范围，报 `InvalidField`
+- 图上已有 `a:effectDag` 时再写 `reflection` 报 `InvalidField`
+- docx / pptx 的 `insertPicture` 或 create 出现 `reflection` 报 `InvalidField`
+- `setPictureGlow` 不给 `glow` 报 `InvalidField`
+- `glow` 缺 `color`，或 `rad` 超出 `0` 到 `27273042316900`，报 `InvalidField`
+- 图上已有 `a:effectDag` 时再写 `glow` 报 `InvalidField`
+- docx / pptx 的 `insertPicture` 或 create 出现 `glow` 报 `InvalidField`
+- `setPictureSoftEdge` 不给 `softEdge` 报 `InvalidField`
+- `softEdge` 缺 `rad`，或 `rad` 超出 `0` 到 `27273042316900`，报 `InvalidField`
+- 图上已有 `a:effectDag` 时再写 `softEdge` 报 `InvalidField`
+- docx / pptx 的 `insertPicture` 或 create 出现 `softEdge` 报 `InvalidField`
+- `setPictureBevel` 不给 `bevel` 报 `InvalidField`
+- `bevel` 的宽高超出 `0` 到 `27273042316900`，或 `prst` 不是棱台预设名，报 `InvalidField`
+- docx / pptx 的 `insertPicture` 或 create 出现 `bevel` 报 `InvalidField`
+- `setPictureScene3d` 不给 `scene3d` 报 `InvalidField`
+- `scene3d` 缺 `camera` 或 `lightRig`，或缺 `camera.prst`、`lightRig.rig`、`lightRig.dir`，报 `InvalidField`
+- 相机 `prst` 不是预设相机名，或灯光 `rig`、`dir` 不是对应枚举，报 `InvalidField`
+- `camera.fov` 超出 `0` 到 `10800000`，或 `zoom` 为负，报 `InvalidField`
+- `rot` 缺 `lat`、`lon` 或 `rev`，或角度不小于 `21600000`，报 `InvalidField`
+- docx / pptx 的 `insertPicture` 或 create 出现 `scene3d` 报 `InvalidField`
+- `shadow.kind` 不是 `outer` / `inner` / `preset`，或缺 `color`，报 `InvalidField`
+- `shadow` 的长度、角度、缩放或对齐超出该属性范围，报 `InvalidField`
+- 图上已有 `a:effectDag` 时再写 `shadow` 报 `InvalidField`
+- docx / pptx 的 `insertPicture` 或 create 出现 `shadow` 报 `InvalidField`
+- `prst` 不是可写预设几何名报 `InvalidField`
+- pptx 往批注或回复插图时出现 `prst` / `avLst` 报 `InvalidField`
+- pptx 往批注或回复插图时出现 `fillL` / `fillT` / `fillR` / `fillB` 报 `InvalidField`
+- pptx 往批注或回复插图时出现 `lineWidth` / `lineColor` / `lineDash` 报 `InvalidField`
+- pptx 往批注或回复插图时出现 `srcL` / `srcT` / `srcR` / `srcB` 报 `InvalidField`
+- `setPictureXfrm` 的 `flipH` / `flipV` / `rot` 一个都不给报 `InvalidField`
+- `setShapeXfrm` 的 `id` 必须是文本框 id、形状 id、连接线 id 或组合 id
+- 对图 id 发 `setShapeXfrm` 报 `InvalidId`
+- `setShapeXfrm` 的 `flipH` / `flipV` / `rot` 一个都不给报 `InvalidField`
+- pptx 上发 `insertTextBox` 报 `InvalidField`
 - xlsx `twoCell` 图的 `setPictureSize` 出现 `cx` / `cy`、或 `oneCell` / `absolute` 上出现 `to`，报 `InvalidField`
 - `setPictureAnchor` 互转缺 `posX` / `posY` / `from` / `to` / `cx` / `cy` 时报 `InvalidField`，不写文件
 - 读不到图片 `file` 报 `Io`
@@ -436,7 +507,10 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - `insertShape` 同时给 `prst` 与 `geom`、`geom.paths` 为空、或路径命令不是 `moveTo` / `lnTo` / `close` 报 `InvalidField`
 - `setShapeGeom` 缺 `paths`、空数组、或缺 `w` / `h` 报 `InvalidField`
 - 对连接线 id 发 `setShapeGeom` 报 `InvalidId`
-- `setShapePos` 的 `x` 与 `y` 一个都不给、`setShapeSize` 的 `cx` 与 `cy` 一个都不给、`setShapeFill` / `setShapeLine` 缺 `color`，或无边框时仍给 `width`，报 `InvalidField`
+- `setShapePos` 的 `x` 与 `y` 一个都不给、`setShapeSize` 的 `cx` 与 `cy` 一个都不给、`setShapeLine` 缺 `color`，或无边框时仍给 `width` 或 `dash`，报 `InvalidField`
+- `setShapeFill` 的 `color` 与 `fill` 都缺，或两个都给，报 `InvalidField`
+- `fill.type` 在 docx / xlsx 上不是 `blip`，或缺 `file`，或 `tile` 的 `flip` / `algn` 不在枚举里，或 `tx` / `ty` 超出坐标范围，报 `InvalidField`
+- `setShapeLine` 的 `color` 不是六位 RGB 也不是主题色槽位，或 `dash` 不是预设虚线名，报 `InvalidField`
 - `setShapeFormat` 除 `op` 与 `id` 外一个字段都不给、`sz` 小于 100、`align` 不是 `l` / `ctr` / `r` / `just`、`textAnchor` 不是 `t` / `ctr` / `b` / `just` / `dist`、`underline` 不是 `sng` / `none` / `dbl`、或 `font` / `eastAsiaFont` 为空串，报 `InvalidField`
 - `setShapeFormat` 的 `spcBef` / `spcAft` / `lnSpc` 的 `type` 不是 `pts` / `pct`、或缺 `type` / `val`，报 `InvalidField`
 - `spcBef` / `spcAft` / `lnSpc` 写成数字而不是对象时，也报 `InvalidField`。英文是 `lnSpc must be an object with type pts or pct and an integer val`，中文是 `lnSpc 必须是对象，含 type（pts 或 pct）和整数 val`
@@ -445,9 +519,11 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - `setShapeFormat` 的 `textOutline` 缺 `color` 或 `width`，报 `InvalidField`
 - `setShapeFormat` 的 `sz` 大于 400000 报 `TruncatedLimit`
 - 非法六位十六进制 `color` 报 `InvalidField`
-- docx 认 `insertConnector` / `deleteConnector` / `insertShape` / `deleteShape` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` / `groupShapes` / `ungroup`
+- docx 认 `insertConnector` / `deleteConnector` / `insertShape` / `deleteShape` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` / `setShapeXfrm` / `groupShapes` / `ungroup`
 - docx 上发 `setShapeGeom` / `setConnector` / `setShapeFormat` 报 `InvalidField`
-- xlsx 上发 `groupShapes` / `ungroup` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` / `setShapeGeom` / `setConnector` 报 `InvalidField`
+- xlsx 上发 `groupShapes` / `ungroup` / `setShapePos` / `setShapeSize` / `setShapeGeom` / `setConnector` 报 `InvalidField`
+- xlsx 认 `setShapeFill`。`id` 必须是形状或文本框。对连接线或图 id 报 `InvalidId`。只认 `fill.type` 为 `blip`。`color`、`alpha`、纯色和渐变报 `InvalidField`
+- xlsx 认 `setShapeLine`。`id` 必须是文本框、形状或连接线 id。对图 id 报 `InvalidId`
 - xlsx 认 `insertShape` / `deleteShape` / `insertConnector` / `deleteConnector` / `setShapeFormat`
 - 找不到连接线时，`deleteConnector` / `setConnector` / 对连接线发的 `setShapePos` / `setShapeSize` / `setShapeLine` 报 `IdNotFound`
 - 对连接线发 `setShapeText` / `setShapeFormat` / `setShapeFill` / `deleteShape` 报 `InvalidId`
@@ -676,7 +752,7 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
   - `setShapeText`
   - `setShapeFormat`
   - 文本框：`insertTextBox`、`deleteTextBox`、`setTextBoxSize`、`setTextBoxAnchor`
-  - 形状与连接线：`insertShape`、`deleteShape`、`insertConnector`、`deleteConnector`
+  - 形状与连接线：`insertShape`、`deleteShape`、`insertConnector`、`deleteConnector`、`setShapeXfrm`
   - SmartArt（含 `setSmartArtAnchor`，不含 `setSmartArtPos` / `setSmartArtWrap`）
   - 超链接：`insertHyperlink`、`setHyperlink`、`deleteHyperlink`
   - 迷你图：`insertSparkline`、`setSparkline`、`deleteSparkline`
@@ -1166,7 +1242,7 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - docx 与 pptx 上发 `exportSparklineImage` 报 `InvalidField`
 - `exportSheetImage` 找不到工作表报 `IdNotFound`
 - `exportSheetImage` 的 id 不是 `sheet:{name}` 报 `InvalidId`
-- 画不了已用区域，或宽高不在 1 到 4096 像素之间，`exportSheetImage` 报 `NotImplemented`
+- 画不了已用区域，或宽高不在 1 到 4096 像素之间，`exportSheetImage` 报 `NotImplemented`。压到出图范围上、这一刀画不了的图片和形状改画报错占位，不因此整表失败。图表和编组里画不了的对象仍报 `NotImplemented`
 - 数字格式只有分号、分成两段到四段且每段都空时，数字不画。四段时文字和布尔也不画。其它带分号或方括号的格式报 `NotImplemented`
 - `timePeriod` 用规则里的公式，按 `expression` 同一套求值。纯色差分可以铺。没有公式、求不了，或带差分边框，报 `NotImplemented`
 - 两种纯色的图案可以画。虚线、点线、发丝、双线、点划线和斜点划线也可以画。斜线边框、渐变填充、半透明图案色、认不出的图案，以及条件格式里的图案，仍报 `NotImplemented`
@@ -1177,13 +1253,13 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - docx 与 pptx 上发 `exportSheetImage` 报 `InvalidField`
 - `exportSlideImage` 的 id 不是 `slide:N` 报 `InvalidId`。页不存在报 `IdNotFound`
 - 对不齐的 `srcRect` 裁剪会画，位置和尺寸靠近 Office，残差不自动标通过。还有别的画不了的对象时，`exportSlideImage` 报 `NotImplemented`。缩小或单轴缩放会画。页底画不了时铺白，不因此报错
-- 形状上无法按原规则解析的路径渐变会尽量画（缺 `fillToRect` 按中心 50000，缺 `lin`/`path` 按 0° 线性，同时写了两者时优先路径）；画不出填充时不再因此整页失败。页底上半透明或无法解析的路径渐变仍铺白。线性渐变停点不必落在两端，个数不限，可用 `srgbClr`、`schemeClr`、预设、系统、`scrgbClr` 或 `hslClr` 色，并应用常见亮度或着色变换。已列出的预设以及旋转或翻转的矩形、椭圆和圆角矩形可画多停点 `circle`/`rect`/`shape` 路径渐变。未旋转矩形上的渐变或图片填充还可叠一条简单实线描边。形状上的 `blipFill` 已画拉伸、平铺（含 `flip` x/y/xy）和 `fillRect` 内缩（含负偏移，裁到形状内；旋转或翻转的矩形、椭圆、圆角矩形，以及已列出的预设形状同样支持简单拉伸、平铺或 `fillRect` 内缩）；对不齐的 `srcRect` 裁剪会画，残差不自动标通过；无法解码的图（如 SVG；非 Windows 上的 WebP / EMF / WMF；或 Windows 上缺少解码器的 WebP，以及无法识别的字节）会跳过该对象，不再因此整页失败； `a:blip` 上除灰度 / `lumMod` / `lumOff` / `alphaModFix` / 可用 `schemeClr` 的 `duotone` / `biLevel` / `clrRepl` / `blur` / `clrChange` / 固体或渐变或图案或拉伸或平铺图片 `fillOverlay`（含 `grpFill`） / 图片 `lum` / `tint` / `hsl` / `alphaCeiling` / `alphaFloor` / `alphaInv` / `alphaRepl` / `alphaBiLevel` / `alphaOutset` / `alphaMod` 容器（含多子节点，以及 `outerShdw` / `innerShdw` / `prstShdw` / `reflection` / `relOff` / `xfrm` / `blend`）、`effect` 引用（`fill` / `line` / `fillLine` / `children` 或已命名容器）以外的颜色变换会跳过该变换，不再因此整页失败
+- 形状上无法按原规则解析的路径渐变会尽量画（缺 `fillToRect` 按中心 50000，缺 `lin`/`path` 按 0° 线性，同时写了两者时优先路径）；画不出填充时不再因此整页失败。页底上半透明或无法解析的路径渐变仍铺白。线性渐变停点不必落在两端，个数不限，可用 `srgbClr`、`schemeClr`、预设、系统、`scrgbClr` 或 `hslClr` 色，并应用常见亮度或着色变换。已列出的预设以及旋转或翻转的矩形、椭圆和圆角矩形可画多停点 `circle`/`rect`/`shape` 路径渐变。未旋转矩形上的渐变或图片填充还可叠一条简单实线描边。形状上的 `blipFill` 已画拉伸、平铺（含 `flip` x/y/xy）和 `fillRect` 内缩（含负偏移，裁到形状内；旋转或翻转的矩形、椭圆、圆角矩形，以及已列出的预设形状同样支持简单拉伸、平铺或 `fillRect` 内缩）；对不齐的 `srcRect` 裁剪会画，残差不自动标通过；无法解码的图（如 SVG；非 Windows 上的 EMF / WMF；解不开的 WebP，以及无法识别的字节）会跳过该对象，不再因此整页失败； `a:blip` 上除灰度 / `lumMod` / `lumOff` / `alphaModFix` / 可用 `schemeClr` 的 `duotone` / `biLevel` / `clrRepl` / `blur` / `clrChange` / 固体或渐变或图案或拉伸或平铺图片 `fillOverlay`（含 `grpFill`） / 图片 `lum` / `tint` / `hsl` / `alphaCeiling` / `alphaFloor` / `alphaInv` / `alphaRepl` / `alphaBiLevel` / `alphaOutset` / `alphaMod` 容器（含多子节点，以及 `outerShdw` / `innerShdw` / `prstShdw` / `reflection` / `relOff` / `xfrm` / `blend`）、`effect` 引用（`fill` / `line` / `fillLine` / `children` 或已命名容器）以外的颜色变换会跳过该变换，不再因此整页失败
 - 形状、页底和表单元格上的两种纯色 `a:pattFill`（全部 `ST_PresetPatternVal`）会画；前景或背景可以是 `srgbClr` / `schemeClr` / `prstClr` / `sysClr` / `scrgbClr` / `hslClr`，并可带透明度或常见亮度、着色变换。残差不自动标通过。连接符线条和形状描边上的图案填充同样会画；形状描边上的线性渐变、半透明纯色和图片填充也会画，残差不自动标通过。非直角旋转矩形带描边不再整页失败，能画的描边会画出来。无法识别的 `prst` 仍报 `NotImplemented`；页底解析不了时仍铺白
 - 形状和图片上可解析的外阴影会画（偏移、模糊、颜色、不透明度和缩放或倾斜；颜色可用 srgb / scheme / prst / sys / scrgb / hsl，并应用常见亮度或着色变换）。常见发光、常见垂直映像（含缩放或倾斜）、常见柔化边缘（带 extLst 子项时仍会画）、常见内阴影和预设阴影（含缩放或倾斜的预设，以及它们与外阴影的简单组合）也会画。接近 Office，残差不自动标通过。直线、折线和弯曲连接符上已覆盖的效果同样会画。连接符上的形状填充会忽略，不再整页失败。连接符线条上的两停点线性渐变、图案填充或图片填充会画。形状上的 `scene3d` / `sp3d` 不再整页失败：正交正面相机下的顶棱台会画，常见挤出会画侧壁近似。形状和图片上的 `a:effectDag` 若只含这些已覆盖效果（含已命名容器），会按同样方式画出。形状和图片 `effectLst` 里的 blur 与 fillOverlay（固体、渐变、图案或拉伸或平铺图片，`grpFill` 仍不叠组色）会画。其它未知或不覆盖的 `effectLst` 子项会跳过该效果，不再因此整页失败；同一列表里已覆盖的效果仍会画。未知的 `spTree` 子节点会跳过该对象，不再因此整页失败
 - 椭圆和圆角矩形可按 `a:xfrm/@rot` 绕框中心旋转，并支持 `flipH` / `flipV`；已覆盖的填充、描边和外阴影随形状一起转。接近 Office，残差不自动标通过。旋转或翻转的形状与图片上的平铺或会移动的 `fillRect` 图片填充会画出来，残差不自动标通过。
 - 已列出的预设形状以及旋转或翻转的矩形、椭圆和圆角矩形可画两停点线性渐变（含非直角）、多停点 `circle`/`rect`/`shape` 路径渐变（`a:path`）和 `blipFill`（简单拉伸、平铺或非负 `fillRect` 内缩，按局部框取样）。接近 Office，残差不自动标通过。
 - 常见圆环箭头（`leftCircularArrow`、`circularArrow`、`leftRightCircularArrow`）以及同批按官方路径定义接入的常见预设（U 形或弯曲箭头、括号和大括号、弦形和楔形、其余星形、数学运算符、其余常见流程图预设、卷轴和缎带等）会画。接近 Office，残差不自动标通过。动作按钮、齿轮（`gear6` / `gear9`）、印章（`irregularSeal1` / `irregularSeal2`）、选项卡形（`cornerTabs` / `plaqueTabs` / `squareTabs`）、漏斗和图表标记（`chartPlus` / `chartStar` / `chartX`）同样按官方路径定义画出
-- 幻灯片上的组合可以绕中心转 90 度的倍数，也可以水平或垂直翻转。子矩形也可以绕自己的中心转 90 度的倍数，并和组合自己的直角或翻转叠在一起。子矩形自己的水平或垂直翻转不改变这块纯色。组合可以再套一层。里层也可以绕中心转 90 度。里层和外层可以同时绕中心转 90 度。非直角组合把组内已覆盖对象绕中心旋转后贴回；`layoutCheck` 的包围盒仍只按 90 度倍数换算
+- 幻灯片上的组合可以绕中心转 90 度的倍数，也可以水平或垂直翻转。子矩形也可以绕自己的中心转 90 度的倍数，并和组合自己的直角或翻转叠在一起。子矩形自己的水平或垂直翻转不改变这块纯色。组合可以再套一层。里层也可以绕中心转 90 度。里层也可以水平翻转，外层保持原样。里层和外层可以同时绕中心转 90 度。非直角组合把组内已覆盖对象绕中心旋转后贴回；`layoutCheck` 的包围盒仍只按 90 度倍数换算
 - 直线、直角折线和弯曲连接符除原有 1 / 2 像素不透明平头实线外，还可画常见虚线、自定义虚线、圆头或方头、常见线端箭头、常见复合线和其它宽度，并可按 xfrm 绕框中心旋转。渐变或图案描边、半透明描边、未覆盖的效果、无法识别的线型值仍报 `NotImplemented`
 - 幻灯片表的横向或纵向合并（锚格 `gridSpan`/`rowSpan`、后续 `hMerge`/`vMerge`）把填色和文字铺满合并框；默认无样式灰边在合并内部不画内线。同时有两种合并的矩形块也可以画。缺少对应锚格或继续格、或合并重叠时仍尽量画，不再因此整页失败
 - 没有描边的实心矩形，填充可以是不透明 `srgbClr`，或没有颜色变换的 `schemeClr`。线写成 `noFill` 时，旁边的虚线和空的效果列表不画。带了颜色变换，或主题里没有这一档，报 `NotImplemented`

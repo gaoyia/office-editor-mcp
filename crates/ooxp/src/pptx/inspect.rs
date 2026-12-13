@@ -50,6 +50,7 @@ pub fn inspect(bytes: &[u8], scope: Option<InspectScope>) -> Result<Value, Error
     let want_fields = scope.as_ref().is_some_and(|s| s.fields);
     let want_tables = scope.as_ref().is_some_and(|s| s.tables);
     let want_connectors = scope.as_ref().is_some_and(|s| s.connectors);
+    let want_groups = scope.as_ref().is_some_and(|s| s.groups);
     let want_timing = scope.as_ref().is_some_and(|s| s.timing);
     let want_masters = scope.as_ref().is_some_and(|s| s.masters);
     let want_notes_master = scope.as_ref().is_some_and(|s| s.notes_master);
@@ -305,6 +306,7 @@ pub fn inspect(bytes: &[u8], scope: Option<InspectScope>) -> Result<Value, Error
                     want_ole_objects,
                     want_zooms,
                     want_connectors,
+                    want_groups,
                     want_hyperlinks,
                     want_fields,
                     &slides,
@@ -344,6 +346,12 @@ pub fn inspect(bytes: &[u8], scope: Option<InspectScope>) -> Result<Value, Error
                 }
                 obj.insert("truncated".into(), json!(truncated));
                 obj.insert("shapes".into(), Value::Array(shapes));
+                if want_groups {
+                    obj.insert(
+                        "groups".into(),
+                        Value::Array(super::group::list_json(&doc.root, &host)),
+                    );
+                }
             }
         }
         slide_json.push(Value::Object(obj));
@@ -403,6 +411,7 @@ pub fn inspect(bytes: &[u8], scope: Option<InspectScope>) -> Result<Value, Error
                 want_maths,
                 want_zooms,
                 want_connectors,
+                want_groups,
                 want_hyperlinks,
                 want_fields,
                 &slides,

@@ -180,6 +180,76 @@ fn apply_pkg(
                 reject_hf_pic_sheet(kind, op.target.hf, i)?;
                 picture::set_picture_size(&mut pkg, &part, op, i)?;
             }
+            XlsxOp::SetPictureXfrm(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_xfrm(&mut pkg, &part, op, i)?;
+            }
+            XlsxOp::SetPictureLocks(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_locks(&mut pkg, &part, op, i)?;
+            }
+            XlsxOp::SetPictureCrop(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_crop(&mut pkg, &part, op, i)?;
+            }
+            XlsxOp::SetPictureFillRect(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_fill(&mut pkg, &part, op, i)?;
+            }
+            XlsxOp::SetPictureLine(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_line(&mut pkg, &part, op, i)?;
+            }
+            XlsxOp::SetPictureGeom(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_geom(&mut pkg, &part, op, i)?;
+            }
+            XlsxOp::SetPictureLum(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_lum(&mut pkg, &part, op, i)?;
+            }
+            XlsxOp::SetPictureColor(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_color(&mut pkg, &part, op, i)?;
+            }
+            XlsxOp::SetPictureShadow(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_shadow(&mut pkg, &part, op, i)?;
+            }
+            XlsxOp::SetPictureReflection(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_reflection(&mut pkg, &part, op, i)?;
+            }
+            XlsxOp::SetPictureGlow(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_glow(&mut pkg, &part, op, i)?;
+            }
+            XlsxOp::SetPictureSoftEdge(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_soft_edge(&mut pkg, &part, op, i)?;
+            }
+            XlsxOp::SetPictureBevel(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_bevel(&mut pkg, &part, op, i)?;
+            }
+            XlsxOp::SetPictureScene3d(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_scene3d(&mut pkg, &part, op, i)?;
+            }
             XlsxOp::SetPictureAnchor(op) => {
                 let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
                 reject_hf_pic_sheet(kind, op.target.hf, i)?;
@@ -1214,6 +1284,39 @@ fn apply_pkg(
                 load_dirty(&pkg, &mut dirty_sheets, &part, false)?;
                 let doc = dirty_of(&mut dirty_sheets, &part);
                 shape::set_shape_format(&mut pkg, &doc.root, &part, op, i)?;
+            }
+            XlsxOp::SetShapeFill(op) => {
+                let (part, _) = require_ws_or_chartsheet(
+                    &sheet_index,
+                    &op.target.sheet,
+                    i,
+                    ErrorKind::InsertTextBoxWorksheetOnly,
+                )?;
+                load_dirty(&pkg, &mut dirty_sheets, &part, false)?;
+                let doc = dirty_of(&mut dirty_sheets, &part);
+                shape::set_shape_fill(&mut pkg, &doc.root, &part, op, i)?;
+            }
+            XlsxOp::SetShapeLine(op) => {
+                let (part, _) = require_ws_or_chartsheet(
+                    &sheet_index,
+                    &op.target.sheet,
+                    i,
+                    ErrorKind::InsertTextBoxWorksheetOnly,
+                )?;
+                load_dirty(&pkg, &mut dirty_sheets, &part, false)?;
+                let doc = dirty_of(&mut dirty_sheets, &part);
+                shape::set_shape_line(&mut pkg, &doc.root, &part, op, i)?;
+            }
+            XlsxOp::SetShapeXfrm(op) => {
+                let (part, _) = require_ws_or_chartsheet(
+                    &sheet_index,
+                    &op.target.sheet,
+                    i,
+                    ErrorKind::InsertTextBoxWorksheetOnly,
+                )?;
+                load_dirty(&pkg, &mut dirty_sheets, &part, false)?;
+                let doc = dirty_of(&mut dirty_sheets, &part);
+                shape::set_shape_xfrm(&mut pkg, &doc.root, &part, op, i)?;
             }
             XlsxOp::InsertSmartArt(op) => {
                 let part = require_drawing_worksheet(

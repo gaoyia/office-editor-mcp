@@ -373,6 +373,121 @@
         "cy": {
           "type": "integer",
           "minimum": 1
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
+        },
+        "noChangeAspect": {
+          "type": "boolean"
+        },
+        "preferRelativeResize": {
+          "type": "boolean"
+        },
+        "srcL": {
+          "type": "integer"
+        },
+        "srcT": {
+          "type": "integer"
+        },
+        "srcR": {
+          "type": "integer"
+        },
+        "srcB": {
+          "type": "integer"
+        },
+        "fillL": {
+          "type": "integer"
+        },
+        "fillT": {
+          "type": "integer"
+        },
+        "fillR": {
+          "type": "integer"
+        },
+        "fillB": {
+          "type": "integer"
+        },
+        "bright": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        "contrast": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        "grayscale": { "type": "boolean" },
+        "biLevel": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "duotone": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "allOf": [{ "$ref": "#/$defs/pictureLineColor" }] }
+        },
+        "hsl": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [
+            { "required": ["hue"] },
+            { "required": ["sat"] },
+            { "required": ["lum"] }
+          ],
+          "properties": {
+            "hue": { "type": "integer", "minimum": 0, "maximum": 21599999 },
+            "sat": { "type": "integer", "minimum": -100000, "maximum": 100000 },
+            "lum": { "type": "integer", "minimum": -100000, "maximum": 100000 }
+          }
+        },
+        "tint": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [
+            { "required": ["hue"] },
+            { "required": ["amt"] }
+          ],
+          "properties": {
+            "hue": { "type": "integer", "minimum": 0, "maximum": 21599999 },
+            "amt": { "type": "integer", "minimum": -100000, "maximum": 100000 }
+          }
+        },
+        "shadow": { "allOf": [{ "$ref": "#/$defs/pictureShadow" }] },
+        "reflection": { "allOf": [{ "$ref": "#/$defs/pictureReflection" }] },
+        "glow": { "allOf": [{ "$ref": "#/$defs/pictureGlow" }] },
+        "softEdge": { "allOf": [{ "$ref": "#/$defs/pictureSoftEdge" }] },
+        "bevel": { "allOf": [{ "$ref": "#/$defs/pictureBevel" }] },
+        "scene3d": { "allOf": [{ "$ref": "#/$defs/pictureScene3d" }] },
+        "lineWidth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lineColor": {
+          "allOf": [{ "$ref": "#/$defs/pictureLineColor" }]
+        },
+        "lineDash": {
+          "enum": [
+            "solid", "dot", "dash", "lgDash", "dashDot", "lgDashDot", "lgDashDotDot",
+            "sysDash", "sysDot", "sysDashDot", "sysDashDotDot"
+          ]
+        },
+        "prst": { "$ref": "#/$defs/shapePrst" },
+        "avLst": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "fmla"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "fmla": { "type": "string", "minLength": 1 }
+            }
+          }
         }
       }
     },
@@ -425,6 +540,121 @@
         "toOffY": {
           "type": "integer",
           "minimum": 0
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
+        },
+        "noChangeAspect": {
+          "type": "boolean"
+        },
+        "preferRelativeResize": {
+          "type": "boolean"
+        },
+        "srcL": {
+          "type": "integer"
+        },
+        "srcT": {
+          "type": "integer"
+        },
+        "srcR": {
+          "type": "integer"
+        },
+        "srcB": {
+          "type": "integer"
+        },
+        "fillL": {
+          "type": "integer"
+        },
+        "fillT": {
+          "type": "integer"
+        },
+        "fillR": {
+          "type": "integer"
+        },
+        "fillB": {
+          "type": "integer"
+        },
+        "bright": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        "contrast": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        "grayscale": { "type": "boolean" },
+        "biLevel": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "duotone": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "allOf": [{ "$ref": "#/$defs/pictureLineColor" }] }
+        },
+        "hsl": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [
+            { "required": ["hue"] },
+            { "required": ["sat"] },
+            { "required": ["lum"] }
+          ],
+          "properties": {
+            "hue": { "type": "integer", "minimum": 0, "maximum": 21599999 },
+            "sat": { "type": "integer", "minimum": -100000, "maximum": 100000 },
+            "lum": { "type": "integer", "minimum": -100000, "maximum": 100000 }
+          }
+        },
+        "tint": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [
+            { "required": ["hue"] },
+            { "required": ["amt"] }
+          ],
+          "properties": {
+            "hue": { "type": "integer", "minimum": 0, "maximum": 21599999 },
+            "amt": { "type": "integer", "minimum": -100000, "maximum": 100000 }
+          }
+        },
+        "shadow": { "allOf": [{ "$ref": "#/$defs/pictureShadow" }] },
+        "reflection": { "allOf": [{ "$ref": "#/$defs/pictureReflection" }] },
+        "glow": { "allOf": [{ "$ref": "#/$defs/pictureGlow" }] },
+        "softEdge": { "allOf": [{ "$ref": "#/$defs/pictureSoftEdge" }] },
+        "bevel": { "allOf": [{ "$ref": "#/$defs/pictureBevel" }] },
+        "scene3d": { "allOf": [{ "$ref": "#/$defs/pictureScene3d" }] },
+        "lineWidth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lineColor": {
+          "allOf": [{ "$ref": "#/$defs/pictureLineColor" }]
+        },
+        "lineDash": {
+          "enum": [
+            "solid", "dot", "dash", "lgDash", "dashDot", "lgDashDot", "lgDashDotDot",
+            "sysDash", "sysDot", "sysDashDot", "sysDashDotDot"
+          ]
+        },
+        "prst": { "$ref": "#/$defs/shapePrst" },
+        "avLst": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "fmla"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "fmla": { "type": "string", "minLength": 1 }
+            }
+          }
         }
       }
     },
@@ -713,6 +943,15 @@
           ],
           "minimum": 0,
           "maximum": 400000
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
         }
       }
     },
@@ -766,6 +1005,15 @@
         },
         "prst": {
           "$ref": "#/$defs/shapePrst"
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
         },
         "sz": {
           "type": [
@@ -885,6 +1133,15 @@
         "prst": {
           "type": "string",
           "minLength": 1
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
         }
       }
     },

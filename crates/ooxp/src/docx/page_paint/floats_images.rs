@@ -1,23 +1,30 @@
-use std::collections::HashMap;
-use std::io::Cursor;
+use super::super::export::ExportedMedia;
+use super::super::numbering;
+use super::super::styles;
 use crate::error::{Error, ErrorKind, IdReason};
 use crate::opc::{self, Package};
 use crate::render_dpi::RenderDpi;
 use crate::xlsx::Face;
 use crate::xml::{self, Element, Node};
-use super::super::export::ExportedMedia;
-use super::super::numbering;
-use super::super::styles;
+use std::collections::HashMap;
+use std::io::Cursor;
 
 use super::*;
-
 
 pub(super) fn twip_px_unclamped(twip: i64, dpi: RenderDpi) -> Result<u32, Error> {
     let px = dpi.twip_to_px_round(twip);
     u32::try_from(px).map_err(|_| unsupported())
 }
 
-pub(super) fn blend(rgb: &mut [u8], width: u32, height: u32, x: i32, y: i32, color: [u8; 3], cov: u8) {
+pub(super) fn blend(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    color: [u8; 3],
+    cov: u8,
+) {
     if cov == 0 || x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
         return;
     }
@@ -145,7 +152,15 @@ pub(super) fn px_to_twip(px: i64, dpi: RenderDpi) -> i64 {
     (px as f64 * 1440.0 / dpi.get()).round() as i64
 }
 
-pub(super) fn blend_rgba(dst: &mut [u8], width: u32, height: u32, x: i32, y: i32, color: [u8; 3], cov: u8) {
+pub(super) fn blend_rgba(
+    dst: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    color: [u8; 3],
+    cov: u8,
+) {
     if cov == 0 || x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
         return;
     }
@@ -668,7 +683,7 @@ pub(super) fn render_text_watermark(
     let mut emboss = false;
     let mut imprint = false;
     let mut shadow = false;
-                let mut run_bdr = None;
+    let mut run_bdr = None;
     let mut pair_kern = false;
     let mut fit_text_twip = None;
     let mut ea_layout = EaLayout::default();
@@ -1458,7 +1473,8 @@ pub(super) fn decode_pic_frame(
     let blip = blip_fill.child_by_local("blip").ok_or_else(unsupported)?;
     let alpha_mod = blip_alpha_mod(blip)?;
     let rid = super::super::picture::blip_embed(drawing).ok_or_else(unsupported)?;
-    if super::super::picture::blip_link(drawing).is_some() && super::super::picture::blip_embed(drawing).is_none()
+    if super::super::picture::blip_link(drawing).is_some()
+        && super::super::picture::blip_embed(drawing).is_none()
     {
         return Err(unsupported());
     }
@@ -1609,9 +1625,12 @@ pub(super) fn parse_wrap_polygon_pt(el: &Element) -> Result<(i64, i64), Error> {
     Ok((x, y))
 }
 
-/// Official Word 16 maps wrapPolygon into a 0..=21600 space scaled to the
-/// picture box. Coordinates outside that range (including raw-EMU rectangles)
-/// stay unsupported; their official packing is not a 21600 scale.
+/// Official Word (MS-OI29500 2.1.1349): wrapPolygon x/y are in a fixed
+/// 21600×21600 space scaled to the picture box — not EMUs. Values may exceed
+/// 21600 and then extend outside the picture (do not rescale raw-EMU-looking
+/// vertices into 0..=21600). Extent-sized vertices (e.g. tight-rectemu
+/// 0..cx×0..cy) therefore map to a wrap region many picture-widths/heights
+/// across; ExportAsFixedFormat is multi-page with the blip on a later page.
 pub(super) fn parse_wrap_polygon(wrap_el: &Element) -> Result<Option<Vec<(i64, i64)>>, Error> {
     let Some(poly) = wrap_el.child_by_local("wrapPolygon") else {
         return Ok(None);
@@ -1639,8 +1658,9 @@ pub(super) fn parse_wrap_polygon(wrap_el: &Element) -> Result<Option<Vec<(i64, i
     if pts.len() < 3 {
         return Err(unsupported());
     }
+    // Negative coordinates were not official-exported; keep NI.
     for &(x, y) in &pts {
-        if !(0..=WRAP_POLYGON_SPACE).contains(&x) || !(0..=WRAP_POLYGON_SPACE).contains(&y) {
+        if x < 0 || y < 0 {
             return Err(unsupported());
         }
     }
@@ -1854,7 +1874,9 @@ pub(super) fn precede_of_parts(
     ))
 }
 
-pub(super) fn precede_wrap_of(texts: &[(String, u32, &RunFonts, bool, bool)]) -> Option<FloatPrecedeWrap> {
+pub(super) fn precede_wrap_of(
+    texts: &[(String, u32, &RunFonts, bool, bool)],
+) -> Option<FloatPrecedeWrap> {
     let (_first_text, first_sz, first_fonts, first_bold, first_italic) = texts.first()?;
     if first_fonts.cs_on {
         return None;
@@ -2032,9 +2054,7 @@ pub(super) fn line_from_box(
     match precede {
         FloatPrecede::Complex => Err(unsupported()),
         FloatPrecede::Simple {
-            full_twip,
-            line_sz,
-            ..
+            full_twip, line_sz, ..
         } => {
             let span = line_advance_twip(line_sz)?;
             if full_twip <= content_w {
@@ -2054,7 +2074,8 @@ pub(super) fn line_from_box(
             if rows.is_empty() {
                 return Err(unsupported());
             }
-            let line_index = u64::try_from(rows.len().saturating_sub(1)).map_err(|_| unsupported())?;
+            let line_index =
+                u64::try_from(rows.len().saturating_sub(1)).map_err(|_| unsupported())?;
             let origin = para_top.saturating_add(line_offset_twip(line_index, line_sz)?);
             Ok((origin, span))
         }
@@ -2117,9 +2138,7 @@ pub(super) fn resolve_pos_v(
                 VFrom::Page => 0,
                 VFrom::Margin => margin_top,
                 VFrom::Paragraph => para_top,
-                VFrom::Line => {
-                    line_from_box(precede, precede_wrap, content_w, para_top, dpi)?.0
-                }
+                VFrom::Line => line_from_box(precede, precede_wrap, content_w, para_top, dpi)?.0,
             };
             Ok(origin.saturating_add(emu_twip(*emu)?))
         }
@@ -2253,14 +2272,18 @@ pub(super) fn current_page(pages: &[Page]) -> usize {
     pages.len().saturating_sub(1)
 }
 
-pub(super) fn top_and_bottom_bump(boxes: &[WrapBox], page: usize, line_y: i64, line_h: i64) -> Option<i64> {
+pub(super) fn top_and_bottom_bump(
+    boxes: &[WrapBox],
+    page: usize,
+    line_y: i64,
+    line_h: i64,
+) -> Option<i64> {
     let mut bump = None;
     for b in boxes
         .iter()
         .filter(|b| b.page == page && b.mode == FloatWrap::TopAndBottom)
     {
-        let top = b.top.saturating_sub(b.dist_t);
-        let bot = b.bottom.saturating_add(b.dist_b);
+        let (top, bot) = wrap_vertical_extent(b);
         if line_y < bot && line_y.saturating_add(line_h) > top {
             bump = Some(bump.map_or(bot, |n: i64| n.max(bot)));
         }
@@ -2268,14 +2291,18 @@ pub(super) fn top_and_bottom_bump(boxes: &[WrapBox], page: usize, line_y: i64, l
     bump
 }
 
-pub(super) fn square_bottom_bump(boxes: &[WrapBox], page: usize, line_y: i64, line_h: i64) -> Option<i64> {
+pub(super) fn square_bottom_bump(
+    boxes: &[WrapBox],
+    page: usize,
+    line_y: i64,
+    line_h: i64,
+) -> Option<i64> {
     let mut bump = None;
     for b in boxes
         .iter()
         .filter(|b| b.page == page && b.mode == FloatWrap::Square)
     {
-        let top = b.top.saturating_sub(b.dist_t);
-        let bot = b.bottom.saturating_add(b.dist_b);
+        let (top, bot) = wrap_vertical_extent(b);
         if line_y < bot && line_y.saturating_add(line_h) > top {
             bump = Some(bump.map_or(bot, |n: i64| n.max(bot)));
         }
@@ -2348,15 +2375,59 @@ pub(super) fn polygon_blocked(b: &WrapBox, line_y: i64, line_h: i64) -> (i64, i6
     }
     let y0 = ((line_y - img_t) as f64 / h) * (WRAP_POLYGON_SPACE as f64);
     let y1 = ((line_y.saturating_add(line_h) - img_t) as f64 / h) * (WRAP_POLYGON_SPACE as f64);
-    let y0c = y0.max(0.0);
-    let y1c = y1.min(WRAP_POLYGON_SPACE as f64);
-    let Some((px0, px1)) = poly_x_range(pts, y0c, y1c) else {
+    // Exterior vertices (>21600) stay in range for poly_x_range — do not clip to
+    // the picture-local 0..=21600 window (MS-OI29500 outside-picture extent).
+    let Some((px0, px1)) = poly_x_range(pts, y0.min(y1), y0.max(y1)) else {
         return (img_l, img_r);
     };
     let to_twip = |px: f64| img_l + ((px / (WRAP_POLYGON_SPACE as f64)) * w).round() as i64;
     let l = to_twip(px0).saturating_sub(b.dist_l).min(img_l);
     let r = to_twip(px1).saturating_add(b.dist_r).max(img_r);
     (l, r)
+}
+
+
+/// Vertical wrap extent in twip: picture box union polygon silhouette mapped
+/// through the fixed 21600 space (MS-OI29500). Vertices beyond 21600 extend
+/// outside the picture and can push the exclusion past the page.
+
+/// True when a 21600-space polygon maps to an exclusion at least as wide as
+/// content_w and at least as tall as body_remain from the picture origin —
+/// i.e. it leaves no typo band on the float's page (tight-rectemu EMU vertices).
+pub(super) fn polygon_page_blocks(
+    pts: &[(i64, i64)],
+    img_w_twip: i64,
+    img_h_twip: i64,
+    content_w: i64,
+    body_remain: i64,
+) -> bool {
+    if pts.is_empty() || img_w_twip <= 0 || img_h_twip <= 0 {
+        return false;
+    }
+    let max_x = pts.iter().map(|p| p.0).max().unwrap_or(0) as f64;
+    let max_y = pts.iter().map(|p| p.1).max().unwrap_or(0) as f64;
+    let excl_w = (max_x / (WRAP_POLYGON_SPACE as f64)) * (img_w_twip as f64);
+    let excl_h = (max_y / (WRAP_POLYGON_SPACE as f64)) * (img_h_twip as f64);
+    excl_w >= content_w as f64 && excl_h >= body_remain as f64
+}
+
+pub(super) fn wrap_vertical_extent(b: &WrapBox) -> (i64, i64) {
+    let mut top = b.top.saturating_sub(b.dist_t);
+    let mut bot = b.bottom.saturating_add(b.dist_b);
+    let Some(pts) = b.polygon.as_deref() else {
+        return (top, bot);
+    };
+    let h = (b.bottom - b.top) as f64;
+    if h <= 0.0 || pts.is_empty() {
+        return (top, bot);
+    }
+    let min_py = pts.iter().map(|p| p.1).min().unwrap_or(0) as f64;
+    let max_py = pts.iter().map(|p| p.1).max().unwrap_or(WRAP_POLYGON_SPACE) as f64;
+    let ext_top = b.top + ((min_py / (WRAP_POLYGON_SPACE as f64)) * h).round() as i64;
+    let ext_bot = b.top + ((max_py / (WRAP_POLYGON_SPACE as f64)) * h).round() as i64;
+    top = top.min(ext_top.saturating_sub(b.dist_t));
+    bot = bot.max(ext_bot.saturating_add(b.dist_b));
+    (top, bot)
 }
 
 pub(super) fn square_gaps(
@@ -2373,13 +2444,12 @@ pub(super) fn square_gaps(
         .iter()
         .filter(|b| b.page == page && b.mode == FloatWrap::Square)
     {
-        let top = b.top.saturating_sub(b.dist_t);
-        let bot = b.bottom.saturating_add(b.dist_b);
+        let (top, bot) = wrap_vertical_extent(b);
         if line_y >= bot || line_y.saturating_add(line_h) <= top {
             continue;
         }
         let (l, r) =
-            if b.polygon.is_some() && line_y < b.bottom && line_y.saturating_add(line_h) > b.top {
+            if b.polygon.is_some() && line_y < bot && line_y.saturating_add(line_h) > top {
                 polygon_blocked(b, line_y, line_h)
             } else {
                 (
@@ -2452,7 +2522,9 @@ pub(super) enum FloatSegBreak {
     Page,
 }
 
-pub(super) fn float_text_sections(text: &str) -> Result<Vec<(String, Option<FloatSegBreak>)>, Error> {
+pub(super) fn float_text_sections(
+    text: &str,
+) -> Result<Vec<(String, Option<FloatSegBreak>)>, Error> {
     let mut out = Vec::new();
     let mut cur = String::new();
     for ch in text.chars() {
@@ -2485,7 +2557,11 @@ pub(super) fn typo_special(line: &PendingText) -> bool {
         || line.w_scale_pct != 100
 }
 
-pub(super) fn pending_typo_width(line: &PendingText, text: &str, dpi: RenderDpi) -> Result<i64, Error> {
+pub(super) fn pending_typo_width(
+    line: &PendingText,
+    text: &str,
+    dpi: RenderDpi,
+) -> Result<i64, Error> {
     if line.w_scale_pct != 100 {
         typo_width_twip_scaled(
             text,
@@ -2598,4 +2674,3 @@ pub(super) fn push_pending_float_text(
     });
     Ok(())
 }
-

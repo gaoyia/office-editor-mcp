@@ -94,6 +94,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
             "fields",
             "tables",
             "connectors",
+            "groups",
             "timing",
             "masters",
             "notesMaster",
@@ -117,6 +118,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
     let fields = parse_bool_field(obj.get("fields"), "fields")?;
     let tables = parse_bool_field(obj.get("tables"), "tables")?;
     let connectors = parse_bool_field(obj.get("connectors"), "connectors")?;
+    let groups = parse_bool_field(obj.get("groups"), "groups")?;
     let timing = parse_bool_field(obj.get("timing"), "timing")?;
     let masters = parse_bool_field(obj.get("masters"), "masters")?;
     let notes_master = parse_bool_field(obj.get("notesMaster"), "notesMaster")?;
@@ -152,6 +154,14 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
             Some(n as u32)
         }
     };
+    if obj.contains_key("groups") && slide.is_none() && !masters && !notes {
+        return Err(Error::with_path(
+            ErrorKind::ScopeRequired {
+                need: ScopeNeed::Slide,
+            },
+            "scope.slide",
+        ));
+    }
     if obj.contains_key("maxShapes") && slide.is_none() {
         return Err(Error::with_path(
             ErrorKind::ScopeRequired {
@@ -198,6 +208,7 @@ pub fn parse_scope(v: Option<&Value>) -> Result<Option<InspectScope>, Error> {
         fields,
         tables,
         connectors,
+        groups,
         timing,
         masters,
         notes_master,
@@ -249,6 +260,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<PptxOp>, Error> {
             "ungroup" => PptxOp::Ungroup(parse_ungroup(obj, i)?),
             "deleteShape" => PptxOp::DeleteShape(parse_delete_shape(obj, i)?),
             "setShapePos" => PptxOp::SetShapePos(parse_set_shape_pos(obj, i)?),
+            "setShapeXfrm" => PptxOp::SetShapeXfrm(parse_set_shape_xfrm(obj, i)?),
             "setShapeSize" => PptxOp::SetShapeSize(parse_set_shape_size(obj, i)?),
             "setShapeFill" => PptxOp::SetShapeFill(parse_set_shape_fill(obj, i)?),
             "setPageBackground" => PptxOp::SetPageBackground(parse_set_page_background(obj, i)?),
@@ -268,6 +280,11 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<PptxOp>, Error> {
             "deletePicture" => PptxOp::DeletePicture(parse_delete_pic(obj, i)?),
             "setPictureSize" => PptxOp::SetPictureSize(parse_set_pic_size(obj, i)?),
             "setPicturePos" => PptxOp::SetPicturePos(parse_set_pic_pos(obj, i)?),
+            "setPictureXfrm" => PptxOp::SetPictureXfrm(parse_set_pic_xfrm(obj, i)?),
+            "setPictureCrop" => PptxOp::SetPictureCrop(parse_set_pic_crop(obj, i)?),
+            "setPictureFillRect" => PptxOp::SetPictureFillRect(parse_set_pic_fill(obj, i)?),
+            "setPictureLine" => PptxOp::SetPictureLine(parse_set_pic_line(obj, i)?),
+            "setPictureGeom" => PptxOp::SetPictureGeom(parse_set_pic_geom(obj, i)?),
             "insertVideo" => PptxOp::InsertVideo(parse_insert_media(obj, i, "insertVideo")?),
             "insertAudio" => PptxOp::InsertAudio(parse_insert_media(obj, i, "insertAudio")?),
             "deleteMedia" => PptxOp::DeleteMedia(parse_delete_media(obj, i)?),
@@ -440,6 +457,15 @@ fn is_foreign_op(op_name: &str) -> bool {
             | "setHeaderFooterText"
             | "setPictureWrap"
             | "setPictureAnchor"
+            | "setPictureLocks"
+            | "setPictureLum"
+            | "setPictureColor"
+            | "setPictureShadow"
+            | "setPictureReflection"
+            | "setPictureGlow"
+            | "setPictureSoftEdge"
+            | "setPictureBevel"
+            | "setPictureScene3d"
             | "setModel3dWrap"
             | "setModel3dAnchor"
             | "setMathAnchor"

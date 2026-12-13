@@ -58,6 +58,37 @@ pub(crate) fn parse_picture(
                 | "fromOffY"
                 | "toOffX"
                 | "toOffY"
+                | "flipH"
+                | "flipV"
+                | "rot"
+                | "noChangeAspect"
+                | "preferRelativeResize"
+                | "srcL"
+                | "srcT"
+                | "srcR"
+                | "srcB"
+                | "fillL"
+                | "fillT"
+                | "fillR"
+                | "fillB"
+                | "bright"
+                | "contrast"
+                | "grayscale"
+                | "biLevel"
+                | "duotone"
+                | "hsl"
+                | "tint"
+                | "shadow"
+                | "reflection"
+                | "glow"
+                | "softEdge"
+                | "bevel"
+                | "scene3d"
+                | "lineWidth"
+                | "lineColor"
+                | "lineDash"
+                | "prst"
+                | "avLst"
         ) {
             return Err(Error::with_path(
                 ErrorKind::UnknownField { field: k.clone() },
@@ -174,5 +205,23 @@ pub(crate) fn parse_picture(
         to_off_x: super::create_util::parse_off(obj.get("toOffX"), prefix, "toOffX")?.unwrap_or(0),
         to_off_y: super::create_util::parse_off(obj.get("toOffY"), prefix, "toOffY")?.unwrap_or(0),
         rel: None,
+        xfrm: super::picture::parse_picture_xfrm_at(obj, prefix)?,
+        locks: super::picture::parse_picture_locks_at(obj, prefix)?,
+        crop: super::picture::parse_picture_crop_at(obj, prefix)?,
+        fill: super::picture::parse_picture_fill_at(obj, prefix)?,
+        lum: super::picture::parse_picture_lum_at(obj, prefix)?,
+        color: super::picture::parse_picture_color_at(obj, prefix, "create")?,
+        shadow: super::picture::parse_picture_shadow_at(obj, prefix)?,
+        reflection: super::picture::parse_picture_reflection_at(obj, prefix)?,
+        glow: super::picture::parse_picture_glow_at(obj, prefix)?,
+        soft_edge: super::picture::parse_picture_soft_edge_at(obj, prefix)?,
+        bevel: super::picture::parse_picture_bevel_at(obj, prefix)?,
+        scene3d: super::picture::parse_picture_scene3d_at(obj, prefix)?,
+        line: {
+            let line = super::picture::parse_picture_line_at(obj, prefix)?;
+            super::picture::reject_line_without_color(&line, "create", prefix)?;
+            line
+        },
+        geom: super::picture::parse_picture_geom_at(obj, prefix)?,
     })
 }

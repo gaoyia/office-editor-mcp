@@ -140,6 +140,22 @@ fn picture_drawing_hyperlink_insert_set_delete() {
             "kind",
             "cx",
             "cy",
+            "flipH",
+            "flipV",
+            "rot",
+            "srcL",
+            "srcT",
+            "srcR",
+            "srcB",
+            "fillL",
+            "fillT",
+            "fillR",
+            "fillB",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
+            "prst",
+            "avLst",
             "wrap",
             "stable",
             "hyperlink"
@@ -391,4 +407,497 @@ fn drawing_hyperlink_rejects() {
         }]),
     );
     assert_eq!(err_dup.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_xfrm_round_trips_flip_and_rotation() {
+    let png = write_png("xfrm");
+    let plain = create_doc(
+        "xfrm-plain",
+        json!({
+            "paragraphs": [{
+                "text": "图",
+                "pictures": [{ "file": png.to_string_lossy() }]
+            }]
+        }),
+    );
+    let plain_xml = part_text(&plain, "word/document.xml");
+    assert!(
+        !plain_xml.contains("flipH") && !plain_xml.contains("flipV") && !plain_xml.contains("rot="),
+        "{plain_xml}"
+    );
+    let tree = listed(&plain);
+    let pic = &tree["paragraphs"][0]["pictures"][0];
+    assert_eq!(pic["flipH"], false);
+    assert_eq!(pic["flipV"], false);
+    assert_eq!(pic["rot"], 0);
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+    let cx = pic["cx"].clone();
+
+    let created = create_doc(
+        "xfrm-create",
+        json!({
+            "paragraphs": [{
+                "pictures": [{
+                    "file": png.to_string_lossy(),
+                    "flipH": true,
+                    "rot": 10800000
+                }]
+            }]
+        }),
+    );
+    let created_tree = listed(&created);
+    let created_pic = &created_tree["paragraphs"][0]["pictures"][0];
+    assert_eq!(created_pic["flipH"], true);
+    assert_eq!(created_pic["flipV"], false);
+    assert_eq!(created_pic["rot"], 10800000);
+    let created_xml = part_text(&created, "word/document.xml");
+    assert!(created_xml.contains("flipH=\"1\""), "{created_xml}");
+    assert!(created_xml.contains("rot=\"10800000\""), "{created_xml}");
+    assert!(!created_xml.contains("flipV"), "{created_xml}");
+
+    let host = create_doc("xfrm-host", json!({ "paragraphs": [{ "text": "甲" }] }));
+    let host_tree = listed(&host);
+    let para_id = host_tree["paragraphs"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let inserted = tmp("xfrm-ins");
+    apply(
+        &host,
+        &inserted,
+        json!([{
+            "op": "insertPicture",
+            "id": para_id,
+            "file": png.to_string_lossy(),
+            "flipH": true,
+            "rot": 10800000
+        }]),
+    );
+    let inserted_tree = listed(&inserted);
+    let inserted_pic = &inserted_tree["paragraphs"][0]["pictures"][0];
+    assert_eq!(inserted_pic["flipH"], true);
+    assert_eq!(inserted_pic["rot"], 10800000);
+
+    let turned = tmp("xfrm-set");
+    apply(
+        &plain,
+        &turned,
+        json!([{
+            "op": "setPictureXfrm",
+            "id": &pic_id,
+            "flipH": true,
+            "rot": 10800000
+        }]),
+    );
+    let turned_tree = listed(&turned);
+    let turned_pic = &turned_tree["paragraphs"][0]["pictures"][0];
+    assert_eq!(turned_pic["flipH"], true);
+    assert_eq!(turned_pic["flipV"], false);
+    assert_eq!(turned_pic["rot"], 10800000);
+    assert_eq!(turned_pic["cx"], cx);
+    let turned_xml = part_text(&turned, "word/document.xml");
+    assert!(turned_xml.contains("flipH=\"1\""), "{turned_xml}");
+    assert!(turned_xml.contains("rot=\"10800000\""), "{turned_xml}");
+
+    let cleared = tmp("xfrm-clear");
+    apply(
+        &turned,
+        &cleared,
+        json!([{
+            "op": "setPictureXfrm",
+            "id": &pic_id,
+            "flipH": false,
+            "rot": 0
+        }]),
+    );
+    let cleared_xml = part_text(&cleared, "word/document.xml");
+    assert!(!cleared_xml.contains("flipH"), "{cleared_xml}");
+    assert!(!cleared_xml.contains("rot="), "{cleared_xml}");
+
+    let err = apply_err(&plain, json!([{ "op": "setPictureXfrm", "id": &pic_id }]));
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply_err(
+        &plain,
+        json!([{ "op": "setPictureXfrm", "id": "para:1/shape:1", "flipH": true }]),
+    );
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn picture_crop_round_trips_one_edge() {
+    let png = write_png("crop");
+    let plain = create_doc(
+        "crop-plain",
+        json!({
+            "paragraphs": [{
+                "text": "图",
+                "pictures": [{ "file": png.to_string_lossy() }]
+            }]
+        }),
+    );
+    let plain_xml = part_text(&plain, "word/document.xml");
+    assert!(!plain_xml.contains("srcRect"), "{plain_xml}");
+    let tree = listed(&plain);
+    let pic = &tree["paragraphs"][0]["pictures"][0];
+    assert_eq!(pic["srcL"], 0);
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+
+    let created = create_doc(
+        "crop-create",
+        json!({
+            "paragraphs": [{
+                "pictures": [{ "file": png.to_string_lossy(), "srcL": 25000 }]
+            }]
+        }),
+    );
+    let created_tree = listed(&created);
+    assert_eq!(created_tree["paragraphs"][0]["pictures"][0]["srcL"], 25000);
+    assert_eq!(created_tree["paragraphs"][0]["pictures"][0]["srcT"], 0);
+    let created_xml = part_text(&created, "word/document.xml");
+    assert!(created_xml.contains("l=\"25000\""), "{created_xml}");
+    assert!(created_xml.contains("srcRect"), "{created_xml}");
+
+    let turned = tmp("crop-set");
+    apply(
+        &plain,
+        &turned,
+        json!([{ "op": "setPictureCrop", "id": &pic_id, "srcL": 25000 }]),
+    );
+    let turned_tree = listed(&turned);
+    assert_eq!(turned_tree["paragraphs"][0]["pictures"][0]["srcL"], 25000);
+    assert_eq!(turned_tree["paragraphs"][0]["pictures"][0]["cx"], pic["cx"]);
+    let turned_xml = part_text(&turned, "word/document.xml");
+    assert!(turned_xml.contains("l=\"25000\""), "{turned_xml}");
+
+    let cleared = tmp("crop-clear");
+    apply(
+        &turned,
+        &cleared,
+        json!([{ "op": "setPictureCrop", "id": &pic_id, "srcL": 0 }]),
+    );
+    let cleared_xml = part_text(&cleared, "word/document.xml");
+    assert!(!cleared_xml.contains("srcRect"), "{cleared_xml}");
+
+    let err = apply_err(&plain, json!([{ "op": "setPictureCrop", "id": &pic_id }]));
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply_err(
+        &plain,
+        json!([{ "op": "setPictureCrop", "id": "para:1/shape:1", "srcL": 1000 }]),
+    );
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn picture_fill_rect_keeps_the_empty_element_when_edges_return_to_zero() {
+    let png = write_png("fill");
+    let plain = create_doc(
+        "fill-plain",
+        json!({
+            "paragraphs": [{
+                "text": "图",
+                "pictures": [{ "file": png.to_string_lossy() }]
+            }]
+        }),
+    );
+    let plain_xml = part_text(&plain, "word/document.xml");
+    assert!(
+        plain_xml.contains("<a:fillRect/>") || plain_xml.contains("<a:fillRect></a:fillRect>"),
+        "{plain_xml}"
+    );
+    let tree = listed(&plain);
+    let pic = &tree["paragraphs"][0]["pictures"][0];
+    assert_eq!(pic["fillL"], 0);
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+    let cx = pic["cx"].clone();
+
+    let created = create_doc(
+        "fill-create",
+        json!({
+            "paragraphs": [{
+                "pictures": [{
+                    "file": png.to_string_lossy(),
+                    "kind": "anchor",
+                    "wrap": "square",
+                    "fillL": 15000
+                }]
+            }]
+        }),
+    );
+    let created_pic = &listed(&created)["paragraphs"][0]["pictures"][0];
+    assert_eq!(created_pic["kind"], "anchor");
+    assert_eq!(created_pic["fillL"], 15000);
+    assert_eq!(created_pic["fillT"], 0);
+    let created_xml = part_text(&created, "word/document.xml");
+    assert!(created_xml.contains("l=\"15000\""), "{created_xml}");
+    assert!(!created_xml.contains("srcRect"), "{created_xml}");
+
+    let turned = tmp("fill-set");
+    apply(
+        &plain,
+        &turned,
+        json!([{ "op": "setPictureFillRect", "id": &pic_id, "fillL": 15000 }]),
+    );
+    let turned_pic = &listed(&turned)["paragraphs"][0]["pictures"][0];
+    assert_eq!(turned_pic["fillL"], 15000);
+    assert_eq!(turned_pic["cx"], cx);
+
+    let cleared = tmp("fill-clear");
+    apply(
+        &turned,
+        &cleared,
+        json!([{ "op": "setPictureFillRect", "id": &pic_id, "fillL": 0 }]),
+    );
+    let cleared_xml = part_text(&cleared, "word/document.xml");
+    assert!(cleared_xml.contains("<a:fillRect/>"), "{cleared_xml}");
+    assert!(!cleared_xml.contains("<a:fillRect "), "{cleared_xml}");
+
+    let err = apply_err(
+        &plain,
+        json!([{ "op": "setPictureFillRect", "id": &pic_id }]),
+    );
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply_err(
+        &plain,
+        json!([{ "op": "setPictureFillRect", "id": "para:1/shape:1", "fillL": 1000 }]),
+    );
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn picture_line_writes_width_color_and_dash_then_drops_the_line() {
+    let png = write_png("line");
+    let plain = create_doc(
+        "line-plain",
+        json!({
+            "paragraphs": [{
+                "text": "图",
+                "pictures": [{ "file": png.to_string_lossy() }]
+            }]
+        }),
+    );
+    let plain_xml = part_text(&plain, "word/document.xml");
+    assert!(!plain_xml.contains("<a:ln"), "{plain_xml}");
+    let pic = &listed(&plain)["paragraphs"][0]["pictures"][0];
+    assert!(pic["lineWidth"].is_null());
+    assert!(pic["lineColor"].is_null());
+    assert!(pic["lineDash"].is_null());
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+    let cx = pic["cx"].clone();
+
+    let bare = tmp("line-bare");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": bare.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{
+            "pictures": [{ "file": png.to_string_lossy(), "lineWidth": 12700 }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let created = create_doc(
+        "line-create",
+        json!({
+            "paragraphs": [{
+                "pictures": [{
+                    "file": png.to_string_lossy(),
+                    "kind": "anchor",
+                    "wrap": "square",
+                    "lineWidth": 12700,
+                    "lineColor": "ff0000",
+                    "lineDash": "dash"
+                }]
+            }]
+        }),
+    );
+    let created_pic = &listed(&created)["paragraphs"][0]["pictures"][0];
+    assert_eq!(created_pic["kind"], "anchor");
+    assert_eq!(created_pic["lineWidth"], 12700);
+    assert_eq!(created_pic["lineColor"], "FF0000");
+    assert_eq!(created_pic["lineDash"], "dash");
+    let created_xml = part_text(&created, "word/document.xml");
+    assert!(created_xml.contains("w=\"12700\""), "{created_xml}");
+    assert!(created_xml.contains("val=\"FF0000\""), "{created_xml}");
+    assert!(created_xml.contains("val=\"dash\""), "{created_xml}");
+
+    let turned = tmp("line-set");
+    apply(
+        &plain,
+        &turned,
+        json!([{
+            "op": "setPictureLine",
+            "id": &pic_id,
+            "lineWidth": 12700,
+            "lineColor": "ff0000",
+            "lineDash": "dash"
+        }]),
+    );
+    let turned_pic = &listed(&turned)["paragraphs"][0]["pictures"][0];
+    assert_eq!(turned_pic["lineWidth"], 12700);
+    assert_eq!(turned_pic["lineColor"], "FF0000");
+    assert_eq!(turned_pic["lineDash"], "dash");
+    assert_eq!(turned_pic["cx"], cx);
+
+    let cleared = tmp("line-clear");
+    apply(
+        &turned,
+        &cleared,
+        json!([{ "op": "setPictureLine", "id": &pic_id, "lineColor": null }]),
+    );
+    let cleared_xml = part_text(&cleared, "word/document.xml");
+    assert!(!cleared_xml.contains("<a:ln"), "{cleared_xml}");
+    let cleared_pic = &listed(&cleared)["paragraphs"][0]["pictures"][0];
+    assert!(cleared_pic["lineWidth"].is_null());
+    assert!(cleared_pic["lineColor"].is_null());
+
+    let lum = tmp("line-lum");
+    apply(
+        &turned,
+        &lum,
+        json!([{
+            "op": "setPictureLine",
+            "id": &pic_id,
+            "lineColor": { "scheme": "accent1", "lumMod": 60000 }
+        }]),
+    );
+    let lum_pic = &listed(&lum)["paragraphs"][0]["pictures"][0];
+    assert_eq!(lum_pic["lineColor"]["scheme"], "accent1");
+    assert_eq!(lum_pic["lineColor"]["lumMod"], 60000);
+    assert!(lum_pic["lineColor"]["lumOff"].is_null());
+    assert_eq!(lum_pic["lineWidth"], 12700);
+    let lum_xml = part_text(&lum, "word/document.xml");
+    assert!(
+        lum_xml.contains("<a:schemeClr val=\"accent1\"><a:lumMod val=\"60000\"/></a:schemeClr>"),
+        "{lum_xml}"
+    );
+
+    let err = apply_err(&plain, json!([{ "op": "setPictureLine", "id": &pic_id }]));
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply_err(
+        &plain,
+        json!([{ "op": "setPictureLine", "id": "para:1/shape:1", "lineColor": "FF0000" }]),
+    );
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn picture_geom_writes_preset_and_keeps_unnamed_guides() {
+    let png = write_png("geom");
+    let plain = create_doc(
+        "geom-plain",
+        json!({
+            "paragraphs": [{
+                "text": "图",
+                "pictures": [{ "file": png.to_string_lossy() }]
+            }]
+        }),
+    );
+    let plain_xml = part_text(&plain, "word/document.xml");
+    assert!(plain_xml.contains("prst=\"rect\""), "{plain_xml}");
+    assert!(
+        plain_xml.contains("<a:avLst/>") || plain_xml.contains("<a:avLst></a:avLst>"),
+        "{plain_xml}"
+    );
+    assert!(!plain_xml.contains("srcRect"), "{plain_xml}");
+    let pic = &listed(&plain)["paragraphs"][0]["pictures"][0];
+    assert_eq!(pic["prst"], "rect");
+    assert_eq!(pic["avLst"], json!([]));
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+    let cx = pic["cx"].clone();
+
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": tmp("geom-bad").to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{
+            "pictures": [{ "file": png.to_string_lossy(), "prst": "straightConnector1" }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let created = create_doc(
+        "geom-create",
+        json!({
+            "paragraphs": [{
+                "pictures": [{
+                    "file": png.to_string_lossy(),
+                    "kind": "anchor",
+                    "wrap": "square",
+                    "prst": "roundRect",
+                    "avLst": [{ "name": "adj", "fmla": "val 25000" }]
+                }]
+            }]
+        }),
+    );
+    let created_pic = &listed(&created)["paragraphs"][0]["pictures"][0];
+    assert_eq!(created_pic["prst"], "roundRect");
+    assert_eq!(
+        created_pic["avLst"],
+        json!([{ "name": "adj", "fmla": "val 25000" }])
+    );
+    let created_xml = part_text(&created, "word/document.xml");
+    assert!(created_xml.contains("prst=\"roundRect\""), "{created_xml}");
+    assert!(created_xml.contains("name=\"adj\""), "{created_xml}");
+    assert!(!created_xml.contains("srcRect"), "{created_xml}");
+
+    let turned = tmp("geom-set");
+    apply(
+        &plain,
+        &turned,
+        json!([{ "op": "setPictureGeom", "id": &pic_id, "prst": "ellipse" }]),
+    );
+    let turned_pic = &listed(&turned)["paragraphs"][0]["pictures"][0];
+    assert_eq!(turned_pic["prst"], "ellipse");
+    assert_eq!(turned_pic["avLst"], json!([]));
+    assert_eq!(turned_pic["cx"], cx);
+    let turned_xml = part_text(&turned, "word/document.xml");
+    assert!(turned_xml.contains("prst=\"ellipse\""), "{turned_xml}");
+    assert!(!turned_xml.contains("<a:gd"), "{turned_xml}");
+    assert!(!turned_xml.contains("srcRect"), "{turned_xml}");
+
+    let created_id = created_pic["id"].as_str().unwrap().to_string();
+    let renamed = tmp("geom-keep");
+    apply(
+        &created,
+        &renamed,
+        json!([{ "op": "setPictureGeom", "id": &created_id, "prst": "diamond" }]),
+    );
+    let renamed_pic = &listed(&renamed)["paragraphs"][0]["pictures"][0];
+    assert_eq!(renamed_pic["prst"], "diamond");
+    assert_eq!(
+        renamed_pic["avLst"],
+        json!([{ "name": "adj", "fmla": "val 25000" }])
+    );
+
+    let cleared = tmp("geom-clear");
+    apply(
+        &renamed,
+        &cleared,
+        json!([{ "op": "setPictureGeom", "id": &created_id, "avLst": [] }]),
+    );
+    let cleared_xml = part_text(&cleared, "word/document.xml");
+    assert!(cleared_xml.contains("prst=\"diamond\""), "{cleared_xml}");
+    assert!(!cleared_xml.contains("<a:gd"), "{cleared_xml}");
+    assert!(
+        cleared_xml.contains("<a:avLst/>") || cleared_xml.contains("<a:avLst></a:avLst>"),
+        "{cleared_xml}"
+    );
+    let cleared_pic = &listed(&cleared)["paragraphs"][0]["pictures"][0];
+    assert_eq!(cleared_pic["prst"], "diamond");
+    assert_eq!(cleared_pic["avLst"], json!([]));
+
+    let err = apply_err(&plain, json!([{ "op": "setPictureGeom", "id": &pic_id }]));
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply_err(
+        &plain,
+        json!([{ "op": "setPictureGeom", "id": "para:1/shape:1", "prst": "ellipse" }]),
+    );
+    assert_eq!(err.code(), ErrorCode::InvalidId);
 }

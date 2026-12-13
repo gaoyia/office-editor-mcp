@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[cfg(windows)]
 #[test]
 pub(super) fn w_200_doubles_typo_advances_at_the_same_baseline() {
@@ -417,7 +416,12 @@ pub(super) fn two_hello_world(tag: &str) -> PathBuf {
 }
 
 #[cfg(windows)]
-pub(super) fn inject_two_ppr(src: &std::path::Path, tag: &str, first: &str, second: &str) -> PathBuf {
+pub(super) fn inject_two_ppr(
+    src: &std::path::Path,
+    tag: &str,
+    first: &str,
+    second: &str,
+) -> PathBuf {
     let mid = inject_ppr_child_at(src, 0, &format!("{tag}-p0"), first);
     inject_ppr_child_at(&mid, 1, tag, second)
 }
@@ -951,10 +955,7 @@ pub(super) fn text_alignment_on_auto360_and_atleast720_is_noop() {
     // atLeast/960 are byte-identical to the same spacing without
     // textAlignment. PDF text origin may drift 0.12 pt; do not invent a shift.
     let cases = [
-        (
-            "auto360",
-            r#"<w:spacing w:line="360" w:lineRule="auto"/>"#,
-        ),
+        ("auto360", r#"<w:spacing w:line="360" w:lineRule="auto"/>"#),
         (
             "atleast720",
             r#"<w:spacing w:line="720" w:lineRule="atLeast"/>"#,
@@ -970,11 +971,7 @@ pub(super) fn text_alignment_on_auto360_and_atleast720_is_noop() {
         let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
         for align in ["center", "top", "bottom"] {
             let child = format!(r#"{spacing}<w:textAlignment w:val="{align}"/>"#);
-            let doc = inject_ppr_child(
-                &src,
-                &format!("talign-{tag}-{align}"),
-                &child,
-            );
+            let doc = inject_ppr_child(&src, &format!("talign-{tag}-{align}"), &child);
             let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(align));
             assert_eq!(
                 rgb, base_rgb,
@@ -1078,7 +1075,9 @@ pub(super) fn text_alignment_exact_480_measured_sizes_shift_like_official() {
         let sized = rewrite_document_xml(&src, &format!("talign-exact-sz{sz}-rpr"), |xml| {
             xml.replacen(
                 "<w:t>Hello</w:t>",
-                &format!(r#"<w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t>"#),
+                &format!(
+                    r#"<w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t>"#
+                ),
                 1,
             )
         });
@@ -1105,7 +1104,10 @@ pub(super) fn text_alignment_exact_480_measured_sizes_shift_like_official() {
                 "exact 480 sz {sz} {val} relative ink dy {dy} should be within 1 px of official {}",
                 official[i]
             );
-            assert_eq!(h, bh, "exact 480 sz {sz} {val} ink height should stay the same");
+            assert_eq!(
+                h, bh,
+                "exact 480 sz {sz} {val} ink height should stay the same"
+            );
         }
     }
 }
@@ -1643,14 +1645,17 @@ pub(super) fn em_comma_circle_measured_sizes_bold_and_firstline_export() {
     assert!(w28 > 20 && h28 > 10, "28pt comma paints");
     assert!(w14 >= w11, "14pt comma not narrower");
     assert!(w28 > w14, "28pt text+mark wider than 14");
-    assert_eq!((xf, yf, wf, hf), (x11 + 48, y11, w11, h11), "firstLine +720 = +48px");
+    assert_eq!(
+        (xf, yf, wf, hf),
+        (x11 + 48, y11, w11, h11),
+        "firstLine +720 = +48px"
+    );
     // Bold letters may widen ink; mark face stays regular so y/h stay near plain circle.
     assert_eq!(yc, yb, "bold circle keeps mark top");
     assert_eq!(hc, hb, "bold circle keeps mark height");
     assert!(wb >= wc, "bold letters not narrower than regular");
     let _ = (xc, xb);
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -1872,7 +1877,12 @@ pub(super) fn official_latin_rpr_noops2_match_plain_hello() {
 }
 
 #[cfg(windows)]
-pub(super) fn inject_cs(src: &std::path::Path, tag: &str, rpr: &str, text: &str) -> std::path::PathBuf {
+pub(super) fn inject_cs(
+    src: &std::path::Path,
+    tag: &str,
+    rpr: &str,
+    text: &str,
+) -> std::path::PathBuf {
     rewrite_document_xml(src, tag, |xml| {
         let needle = format!("<w:t>{text}</w:t>");
         let repl = if xml.contains("<w:rPr>") {
@@ -2356,7 +2366,12 @@ pub(super) fn official_latin_page_noops_match_plain_hello() {
 }
 
 #[cfg(windows)]
-pub(super) fn inject_run_rpr(src: &std::path::Path, tag: &str, rpr: &str, text: &str) -> std::path::PathBuf {
+pub(super) fn inject_run_rpr(
+    src: &std::path::Path,
+    tag: &str,
+    rpr: &str,
+    text: &str,
+) -> std::path::PathBuf {
     rewrite_document_xml(src, tag, |xml| {
         xml.replacen(
             &format!("<w:t>{text}</w:t>"),

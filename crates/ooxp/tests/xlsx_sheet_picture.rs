@@ -1,10 +1,10 @@
-//! 工作表上不透明 PNG：1:1 拷贝、整像素裁剪拷贝、整像素裁剪后再放大（两边都不缩小）。
+//! 工作表上不透明 PNG：1:1 拷贝、整像素裁剪拷贝、整像素裁剪后再放大，以及无裁剪时缩进锚点框。
 
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use ooxp::{run, ErrorCode, RunOutput};
+use ooxp::{run, RunOutput};
 use serde_json::json;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -118,6 +118,357 @@ fn book_with_picture(cx: i64) -> PathBuf {
 }
 
 #[test]
+fn an_unscaled_jpeg_follows_the_png_placement() {
+    let jpeg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pptx-raster/left-red-right-blue-32x16.jpg");
+    let src = tmp("jpeg-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "workbook": { "sheets": [{ "name": "Sheet1", "cells": [{ "ref": "A1", "value": "" }] }] }
+    }));
+    let shaped = tmp("jpeg");
+    let px = 9525;
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": shaped.to_string_lossy(),
+        "ops": [
+            { "op": "setRowHeight", "id": "sheet:Sheet1", "row": 1, "height": 30 },
+            { "op": "insertPicture", "id": "sheet:Sheet1", "file": jpeg.to_string_lossy(),
+              "from": "A1", "fromOffX": px, "fromOffY": px, "cx": 32 * px, "cy": 16 * px }
+        ]
+    }));
+    let (w, h, rgb) = decode_png(&export(&shaped).unwrap());
+    assert!(w > 32 && h > 16, "{w}x{h}");
+    let left = pixel(&rgb, w, 4, 8);
+    let right = pixel(&rgb, w, 28, 8);
+    assert!(
+        left[0] > 180 && left[0] > left[2] + 40,
+        "左半应偏红 {left:?}"
+    );
+    assert!(
+        right[2] > 180 && right[2] > right[0] + 40,
+        "右半应偏蓝 {right:?}"
+    );
+}
+
+#[test]
+fn a_jpeg_with_shape_nofill_is_the_picture_not_a_placeholder() {
+    let jpeg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pptx-raster/left-red-right-blue-32x16.jpg");
+    let src = tmp("jpeg-nofill-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "workbook": { "sheets": [{ "name": "Sheet1", "cells": [{ "ref": "A1", "value": "" }] }] }
+    }));
+    let shaped = tmp("jpeg-nofill");
+    let px = 9525;
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": shaped.to_string_lossy(),
+        "ops": [
+            { "op": "setRowHeight", "id": "sheet:Sheet1", "row": 1, "height": 30 },
+            { "op": "insertPicture", "id": "sheet:Sheet1", "file": jpeg.to_string_lossy(),
+              "from": "A1", "fromOffX": px, "fromOffY": px, "cx": 32 * px, "cy": 16 * px }
+        ]
+    }));
+    let patched = tmp("jpeg-nofill-xml");
+    rewrite(&shaped, &patched, |name, xml| {
+        if name.starts_with("xl/drawings/drawing") {
+            *xml = xml.replace("</xdr:spPr>", "<a:noFill/></xdr:spPr>");
+        }
+    });
+    let (w, _, rgb) = decode_png(&export(&patched).unwrap());
+    let left = pixel(&rgb, w, 4, 8);
+    assert_ne!(left, [0xC6, 0xD9, 0xF1], "noFill 不能画成占位");
+    assert!(
+        left[0] > 180 && left[0] > left[2] + 40,
+        "左半应偏红 {left:?}"
+    );
+}
+
+fn raster_fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pptx-raster")
+        .join(name)
+}
+
+fn book_with_raster(file: &Path, px_w: i64, px_h: i64) -> PathBuf {
+    let src = tmp("raster-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "workbook": { "sheets": [{ "name": "Sheet1", "cells": [{ "ref": "A1", "value": "" }] }] }
+    }));
+    let shaped = tmp("raster");
+    let px = 9525;
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": shaped.to_string_lossy(),
+        "ops": [
+            { "op": "setRowHeight", "id": "sheet:Sheet1", "row": 1, "height": 30 },
+            { "op": "insertPicture", "id": "sheet:Sheet1", "file": file.to_string_lossy(),
+              "from": "A1", "fromOffX": px, "fromOffY": px, "cx": px_w * px, "cy": px_h * px }
+        ]
+    }));
+    shaped
+}
+
+#[test]
+fn gif_bmp_and_tiff_copy_the_corner_pixels() {
+    for name in ["unique-4x4.gif", "unique-4x4.bmp", "unique-4x4.tif"] {
+        let book = book_with_raster(&raster_fixture(name), 4, 4);
+        let (w, _, rgb) = decode_png(&export(&book).unwrap());
+        assert_eq!(pixel(&rgb, w, 1, 1), [0xFF, 0x00, 0x00], "{name}");
+        assert_eq!(pixel(&rgb, w, 2, 1), [0x00, 0xFF, 0x00], "{name}");
+        assert_eq!(pixel(&rgb, w, 4, 4), [0x0D, 0x0E, 0x0F], "{name}");
+    }
+}
+
+#[test]
+fn a_straight_alpha_png_blends_over_white() {
+    let png = tmp("alpha").with_extension("png");
+    let mut data = Vec::new();
+    for _ in 0..16 {
+        data.extend_from_slice(&[255, 0, 0, 128]);
+    }
+    let file = std::fs::File::create(&png).unwrap();
+    let mut encoder = png::Encoder::new(file, 4, 4);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&data)
+        .unwrap();
+    let book = book_with_raster(&png, 4, 4);
+    let (w, _, rgb) = decode_png(&export(&book).unwrap());
+    // 128/255 红叠白：源和目标各自四舍五入后再相加，得到 (255, 127, 127)。
+    assert_eq!(pixel(&rgb, w, 1, 1), [255, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 127, 127]);
+}
+
+#[test]
+fn written_flip_and_half_turn_move_the_corner_pixel() {
+    let png = tmp("dots-written").with_extension("png");
+    write_png(&png, 4, 4, &DOTS);
+    let cases = [
+        ("flipH", json!(true), [0xFF, 0xFF, 0x00]),
+        ("flipV", json!(true), [0x04, 0x05, 0x06]),
+        ("rot", json!(10_800_000), [0x0D, 0x0E, 0x0F]),
+    ];
+    for (field, value, expect) in cases {
+        let src = tmp("xfrm-src");
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "create",
+            "path": src.to_string_lossy(),
+            "workbook": { "sheets": [{ "name": "Sheet1", "cells": [{ "ref": "A1", "value": "" }] }] }
+        }));
+        let shaped = tmp("xfrm-out");
+        let px = 9525;
+        let mut op = json!({
+            "op": "insertPicture",
+            "id": "sheet:Sheet1",
+            "file": png.to_string_lossy(),
+            "from": "A1",
+            "fromOffX": px,
+            "fromOffY": px,
+            "cx": 4 * px,
+            "cy": 4 * px
+        });
+        op[field] = value;
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "apply",
+            "path": src.to_string_lossy(),
+            "output": shaped.to_string_lossy(),
+            "ops": [
+                { "op": "setRowHeight", "id": "sheet:Sheet1", "row": 1, "height": 30 },
+                op
+            ]
+        }));
+        let (w, _, rgb) = decode_png(&export(&shaped).unwrap());
+        assert_eq!(pixel(&rgb, w, 1, 1), expect, "{field}");
+    }
+    let book = book_with_raster(&png, 4, 4);
+    let turned = tmp("set-rot");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": book.to_string_lossy(),
+        "output": turned.to_string_lossy(),
+        "ops": [{
+            "op": "setPictureXfrm",
+            "id": "sheet:Sheet1/pic:1",
+            "rot": 10800000
+        }]
+    }));
+    let (w, _, rgb) = decode_png(&export(&turned).unwrap());
+    assert_eq!(pixel(&rgb, w, 1, 1), [0x0D, 0x0E, 0x0F]);
+}
+
+#[test]
+fn a_flip_and_a_half_turn_move_the_corner_pixel() {
+    let png = tmp("dots").with_extension("png");
+    write_png(&png, 4, 4, &DOTS);
+    let book = book_with_raster(&png, 4, 4);
+    let flipped = with_xfrm(&book, r#"flipH="1""#);
+    let (w, _, rgb) = decode_png(&export(&flipped).unwrap());
+    assert_eq!(pixel(&rgb, w, 1, 1), [0xFF, 0xFF, 0x00]);
+    let flipped = with_xfrm(&book, r#"flipV="1""#);
+    let (w, _, rgb) = decode_png(&export(&flipped).unwrap());
+    assert_eq!(pixel(&rgb, w, 1, 1), [0x04, 0x05, 0x06]);
+    let turned = with_xfrm(&book, r#"rot="10800000""#);
+    let (w, _, rgb) = decode_png(&export(&turned).unwrap());
+    assert_eq!(pixel(&rgb, w, 1, 1), [0x0D, 0x0E, 0x0F]);
+}
+
+#[test]
+fn a_translucent_downscale_keeps_the_red() {
+    let png = tmp("fade").with_extension("png");
+    let file = std::fs::File::create(&png).unwrap();
+    let mut encoder = png::Encoder::new(file, 4, 4);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&[255u8, 0, 0, 128].repeat(16))
+        .unwrap();
+    let book = book_with_raster(&png, 2, 2);
+    let (w, _, rgb) = decode_png(&export(&book).unwrap());
+    let px = pixel(&rgb, w, 1, 1);
+    assert!(px[0] > 200 && px[1] < 180 && px[2] < 180, "{px:?}");
+    assert_ne!(px, [0x44, 0x72, 0xC4]);
+}
+
+#[test]
+fn a_translucent_crop_that_shrinks_is_not_a_placeholder() {
+    let png = tmp("fade-crop").with_extension("png");
+    let file = std::fs::File::create(&png).unwrap();
+    let mut encoder = png::Encoder::new(file, 4, 4);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&[255u8, 0, 0, 128].repeat(16))
+        .unwrap();
+    let book = book_with_raster(&png, 2, 4);
+    let cropped = tmp("fade-cropped");
+    rewrite(&book, &cropped, |name, xml| {
+        if name.starts_with("xl/drawings/drawing") {
+            inject_src_rects(xml, &[r#"<a:srcRect l="25000"/>"#]);
+        }
+    });
+    let (w, _, rgb) = decode_png(&export(&cropped).unwrap());
+    let px = pixel(&rgb, w, 1, 1);
+    assert!(px[0] > 200 && px[1] < 180 && px[2] < 180, "{px:?}");
+    assert_ne!(px, [0x44, 0x72, 0xC4]);
+}
+
+fn with_xfrm(book: &Path, raw: &str) -> PathBuf {
+    let out = tmp("xfrm");
+    rewrite(book, &out, |name, xml| {
+        if name.starts_with("xl/drawings/drawing") {
+            *xml = xml.replace("<a:xfrm>", &format!("<a:xfrm {raw}>"));
+        }
+    });
+    out
+}
+
+#[test]
+fn a_grayscale_png_expands_to_black() {
+    let png = tmp("gray").with_extension("png");
+    let file = std::fs::File::create(&png).unwrap();
+    let mut encoder = png::Encoder::new(file, 4, 4);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&[0u8; 16])
+        .unwrap();
+    let book = book_with_raster(&png, 4, 4);
+    let (w, _, rgb) = decode_png(&export(&book).unwrap());
+    assert_eq!(pixel(&rgb, w, 1, 1), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 4, 4), [0, 0, 0]);
+}
+
+fn replace_media(src: &Path, dst: &Path, bytes: &[u8]) {
+    let file = std::fs::File::open(src).unwrap();
+    let mut archive = ZipArchive::new(file).unwrap();
+    let out = std::fs::File::create(dst).unwrap();
+    let mut writer = ZipWriter::new(out);
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).unwrap();
+        let name = entry.name().to_string();
+        writer
+            .start_file(
+                name.clone(),
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .unwrap();
+        if name.contains("xl/media/") {
+            writer.write_all(bytes).unwrap();
+        } else {
+            std::io::copy(&mut entry, &mut writer).unwrap();
+        }
+    }
+    writer.finish().unwrap();
+}
+
+#[test]
+fn an_unscaled_webp_is_green() {
+    let png = tmp("webp-host").with_extension("png");
+    let file = std::fs::File::create(&png).unwrap();
+    let mut encoder = png::Encoder::new(file, 8, 8);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&[0u8, 255, 0].repeat(64))
+        .unwrap();
+    let host = book_with_raster(&png, 8, 8);
+    let shaped = tmp("webp");
+    replace_media(
+        &host,
+        &shaped,
+        &std::fs::read(raster_fixture("solid-green-8x8.webp")).unwrap(),
+    );
+    let (w, _, rgb) = decode_png(&export(&shaped).unwrap());
+    let px = pixel(&rgb, w, 4, 4);
+    assert!(px[1] > 140 && px[0] < 80 && px[2] < 80, "{px:?}");
+}
+
+#[test]
+fn an_emf_picture_paints_on_windows() {
+    let book = book_with_raster(&raster_fixture("solid-green-32x32.emf"), 32, 32);
+    #[cfg(windows)]
+    {
+        let (w, _, rgb) = decode_png(&export(&book).unwrap());
+        let px = pixel(&rgb, w, 16, 16);
+        assert!(px[1] > 140 && px[0] < 80, "{px:?}");
+    }
+    #[cfg(not(windows))]
+    {
+        assert_placeholder(&export(&book).unwrap());
+    }
+}
+
+#[test]
 fn an_unscaled_png_is_copied_pixel_for_pixel() {
     let book = book_with_picture(4 * 9525);
     let (w, h, rgb) = decode_png(&export(&book).unwrap());
@@ -130,9 +481,17 @@ fn an_unscaled_png_is_copied_pixel_for_pixel() {
 }
 
 #[test]
-fn a_scaled_png_fails_the_sheet() {
+fn a_scaled_png_stretches_into_the_anchor() {
+    // 4×4 棋盘横拉到 8 像素。左上仍偏黑，右上仍偏白，不再画成占位方块。
     let book = book_with_picture(8 * 9525);
-    assert_eq!(export(&book).unwrap_err().code(), ErrorCode::NotImplemented);
+    let (w, _, rgb) = decode_png(&export(&book).unwrap());
+    let left = pixel(&rgb, w, 1, 1);
+    let right = pixel(&rgb, w, 8, 1);
+    assert!(left[0] < 40 && left[1] < 40 && left[2] < 40, "{left:?}");
+    assert!(
+        right[0] > 200 && right[1] > 200 && right[2] > 200,
+        "{right:?}"
+    );
 }
 
 #[test]
@@ -157,7 +516,7 @@ fn an_integer_crop_copies_that_window() {
 }
 
 #[test]
-fn a_fractional_crop_fails_the_sheet() {
+fn a_fractional_crop_draws_a_placeholder() {
     let book = book_with_picture(4 * 9525);
     let cropped = tmp("frac");
     rewrite(&book, &cropped, |name, xml| {
@@ -165,10 +524,7 @@ fn a_fractional_crop_fails_the_sheet() {
             inject_src_rects(xml, &[r#"<a:srcRect l="12500"/>"#]);
         }
     });
-    assert_eq!(
-        export(&cropped).unwrap_err().code(),
-        ErrorCode::NotImplemented
-    );
+    assert_placeholder(&export(&cropped).unwrap());
 }
 
 #[test]
@@ -191,16 +547,13 @@ fn a_crop_that_upscales_paints_on_windows() {
     }
     #[cfg(not(windows))]
     {
-        assert_eq!(
-            export(&cropped).unwrap_err().code(),
-            ErrorCode::NotImplemented
-        );
+        assert_placeholder(&export(&cropped).unwrap());
     }
 }
 
 #[test]
-fn a_crop_that_downscales_fails_the_sheet() {
-    // 目标比裁完窗口更小：缩小 NI。
+fn a_crop_that_downscales_draws_a_placeholder() {
+    // 目标比裁完窗口更小：缩小改画占位，不让整表失败。
     let book = book_with_picture(2 * 9525);
     let cropped = tmp("down-crop");
     rewrite(&book, &cropped, |name, xml| {
@@ -209,10 +562,13 @@ fn a_crop_that_downscales_fails_the_sheet() {
             inject_src_rects(xml, &[r#"<a:srcRect l="25000"/>"#]);
         }
     });
-    assert_eq!(
-        export(&cropped).unwrap_err().code(),
-        ErrorCode::NotImplemented
-    );
+    assert_placeholder(&export(&cropped).unwrap());
+}
+
+fn assert_placeholder(png: &[u8]) {
+    let (w, _, rgb) = decode_png(png);
+    // 图从 A1 偏移 1 像素起笔，左上角是 1 像素蓝边。
+    assert_eq!(pixel(&rgb, w, 1, 1), [0x44, 0x72, 0xC4]);
 }
 
 fn cropped_book() -> PathBuf {

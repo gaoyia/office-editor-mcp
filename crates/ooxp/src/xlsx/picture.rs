@@ -11,8 +11,13 @@ use crate::xml::{Document, Element, Node, DEFAULT_DECL};
 use super::a1;
 use super::hf;
 use super::request::{
-    DeletePictureOp, HfSlot, InsertPictureOp, ReplacePictureOp, SetPictureAnchorOp,
-    SetPictureSizeOp,
+    DeletePictureOp, FieldIn, HfSlot, HslPatch, InsertPictureOp, LineColorIn, PictureBevel,
+    PictureColor, PictureCrop, PictureFill, PictureGeom, PictureGlow, PictureLine, PictureLocks,
+    PictureLum, PictureReflection, PictureScene3d, PictureShadow, PictureSoftEdge, PictureXfrm,
+    ReplacePictureOp, SetPictureAnchorOp, SetPictureBevelOp, SetPictureColorOp, SetPictureCropOp,
+    SetPictureFillRectOp, SetPictureGeomOp, SetPictureGlowOp, SetPictureLineOp, SetPictureLocksOp,
+    SetPictureLumOp, SetPictureReflectionOp, SetPictureScene3dOp, SetPictureShadowOp,
+    SetPictureSizeOp, SetPictureSoftEdgeOp, SetPictureXfrmOp, TintPatch,
 };
 use super::REL_NS;
 
@@ -436,6 +441,37 @@ pub struct PicInfo {
     pub pos_y: Option<i64>,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub rot: i64,
+    pub no_change_aspect: bool,
+    pub prefer_relative_resize: bool,
+    pub src_l: i64,
+    pub src_t: i64,
+    pub src_r: i64,
+    pub src_b: i64,
+    pub fill_l: i64,
+    pub fill_t: i64,
+    pub fill_r: i64,
+    pub fill_b: i64,
+    pub bright: i64,
+    pub contrast: i64,
+    pub grayscale: Option<bool>,
+    pub bi_level: Option<i64>,
+    pub duotone: Option<Value>,
+    pub hsl: Option<Value>,
+    pub tint: Option<Value>,
+    pub shadow: Option<Value>,
+    pub reflection: Option<Value>,
+    pub glow: Option<Value>,
+    pub soft_edge: Option<Value>,
+    pub bevel: Option<Value>,
+    pub scene3d: Option<Value>,
+    pub line_width: Option<i64>,
+    pub line_color: Option<Value>,
+    pub line_dash: Option<String>,
+    pub prst: Option<String>,
+    pub av_lst: Vec<(String, String)>,
     pub edit_as: Option<EditAs>,
     pub stable: bool,
     pub content_type: Option<String>,
@@ -627,6 +663,48 @@ fn pic_to_json(p: &PicInfo) -> Value {
             m.insert("cy".into(), json!(p.cy));
         }
     }
+    m.insert("flipH".into(), json!(p.flip_h));
+    m.insert("flipV".into(), json!(p.flip_v));
+    m.insert("rot".into(), json!(p.rot));
+    m.insert("noChangeAspect".into(), json!(p.no_change_aspect));
+    m.insert(
+        "preferRelativeResize".into(),
+        json!(p.prefer_relative_resize),
+    );
+    m.insert("srcL".into(), json!(p.src_l));
+    m.insert("srcT".into(), json!(p.src_t));
+    m.insert("srcR".into(), json!(p.src_r));
+    m.insert("srcB".into(), json!(p.src_b));
+    m.insert("fillL".into(), json!(p.fill_l));
+    m.insert("fillT".into(), json!(p.fill_t));
+    m.insert("fillR".into(), json!(p.fill_r));
+    m.insert("fillB".into(), json!(p.fill_b));
+    m.insert("bright".into(), json!(p.bright));
+    m.insert("contrast".into(), json!(p.contrast));
+    m.insert("grayscale".into(), json!(p.grayscale));
+    m.insert("biLevel".into(), json!(p.bi_level));
+    m.insert("duotone".into(), json!(p.duotone));
+    m.insert("hsl".into(), json!(p.hsl));
+    m.insert("tint".into(), json!(p.tint));
+    m.insert("shadow".into(), json!(p.shadow));
+    m.insert("reflection".into(), json!(p.reflection));
+    m.insert("glow".into(), json!(p.glow));
+    m.insert("softEdge".into(), json!(p.soft_edge));
+    m.insert("bevel".into(), json!(p.bevel));
+    m.insert("scene3d".into(), json!(p.scene3d));
+    m.insert("lineWidth".into(), json!(p.line_width));
+    m.insert("lineColor".into(), json!(p.line_color));
+    m.insert("lineDash".into(), json!(p.line_dash));
+    m.insert("prst".into(), json!(p.prst));
+    m.insert(
+        "avLst".into(),
+        Value::Array(
+            p.av_lst
+                .iter()
+                .map(|(name, fmla)| json!({ "name": name, "fmla": fmla }))
+                .collect(),
+        ),
+    );
     m.insert("stable".into(), json!(p.stable));
     if let Some(ct) = &p.content_type {
         m.insert("contentType".into(), json!(ct));
@@ -777,6 +855,20 @@ pub fn insert_picture(
         let (rid, svg_rid) = write_picture_media(pkg, &drawing_part, &image)?;
         let name = format!("图片 {cnv}");
         let mut pic = build_pic(cnv, &name, &rid, cx, cy);
+        apply_pic_xfrm(&mut pic, &op.xfrm, false);
+        apply_pic_locks(&mut pic, &op.locks, false);
+        apply_pic_crop(&mut pic, &op.crop, false);
+        apply_pic_fill(&mut pic, &op.fill, false);
+        apply_pic_lum(&mut pic, &op.lum, false);
+        apply_pic_color(&mut pic, &op.color, false);
+        apply_pic_line(&mut pic, &op.line, file_field)?;
+        apply_pic_geom(&mut pic, &op.geom);
+        apply_pic_shadow(&mut pic, &op.shadow, false, file_field)?;
+        apply_pic_reflection(&mut pic, &op.reflection, false, file_field)?;
+        apply_pic_glow(&mut pic, &op.glow, false, file_field)?;
+        apply_pic_soft_edge(&mut pic, &op.soft_edge, false, file_field)?;
+        apply_pic_bevel(&mut pic, &op.bevel, false, file_field)?;
+        apply_pic_scene3d(&mut pic, &op.scene3d, false, file_field)?;
         if let Some(svg) = svg_rid {
             crate::svg::set_svg_blip(&mut pic, &svg);
         }
@@ -812,6 +904,20 @@ pub fn insert_picture(
         &rid,
         None,
     );
+    apply_pic_xfrm(&mut anchor, &op.xfrm, false);
+    apply_pic_locks(&mut anchor, &op.locks, false);
+    apply_pic_crop(&mut anchor, &op.crop, false);
+    apply_pic_fill(&mut anchor, &op.fill, false);
+    apply_pic_lum(&mut anchor, &op.lum, false);
+    apply_pic_color(&mut anchor, &op.color, false);
+    apply_pic_line(&mut anchor, &op.line, file_field)?;
+    apply_pic_geom(&mut anchor, &op.geom);
+    apply_pic_shadow(&mut anchor, &op.shadow, false, file_field)?;
+    apply_pic_reflection(&mut anchor, &op.reflection, false, file_field)?;
+    apply_pic_glow(&mut anchor, &op.glow, false, file_field)?;
+    apply_pic_soft_edge(&mut anchor, &op.soft_edge, false, file_field)?;
+    apply_pic_bevel(&mut anchor, &op.bevel, false, file_field)?;
+    apply_pic_scene3d(&mut anchor, &op.scene3d, false, file_field)?;
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut anchor, &svg);
     }
@@ -953,6 +1059,342 @@ pub fn set_picture_size(
         } => update_two_cell_to(&mut doc.root, &search, to, to_off_x, to_off_y)?,
     };
     if !ok {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_xfrm(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureXfrmOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_xfrm(&mut doc.root, &search, &op.xfrm) {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_locks(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureLocksOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_locks(&mut doc.root, &search, &op.locks) {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_crop(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureCropOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_crop(&mut doc.root, &search, &op.crop) {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_fill(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureFillRectOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_fill(&mut doc.root, &search, &op.fill) {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_line(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureLineOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_line(&mut doc.root, &search, &op.line, &path)? {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_geom(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureGeomOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_geom(&mut doc.root, &search, &op.geom) {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_lum(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureLumOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_lum(&mut doc.root, &search, &op.lum) {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_color(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureColorOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_color(&mut doc.root, &search, &op.color) {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_shadow(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureShadowOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].shadow");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_shadow(&mut doc.root, &search, &op.shadow, &path)? {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_reflection(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureReflectionOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].reflection");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_reflection(&mut doc.root, &search, &op.reflection, &path)? {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_glow(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureGlowOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].glow");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_glow(&mut doc.root, &search, &op.glow, &path)? {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_soft_edge(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureSoftEdgeOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].softEdge");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_soft_edge(&mut doc.root, &search, &op.soft_edge, &path)? {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_bevel(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureBevelOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].bevel");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_bevel(&mut doc.root, &search, &op.bevel, &path)? {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_scene3d(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureScene3dOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].scene3d");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_scene3d(&mut doc.root, &search, &op.scene3d, &path)? {
         return Err(Error::with_path(
             ErrorKind::PictureNotFound { id: op.id.clone() },
             path,
@@ -1531,6 +1973,20 @@ pub(crate) fn pic_info_at(
     let (cx, cy) = read_ext(anchor);
     let (pos_x, pos_y) = read_pos(anchor);
     let (from_x, from_y, to_x, to_y) = super::chart_drawing::read_rel_box(anchor);
+    let (flip_h, flip_v, rot) = read_host_xfrm(pic);
+    let (no_change_aspect, prefer_relative_resize) = read_pic_locks(pic);
+    let (src_l, src_t, src_r, src_b) = read_pic_crop(pic);
+    let (fill_l, fill_t, fill_r, fill_b) = read_pic_fill(pic);
+    let (bright, contrast) = read_pic_lum(pic);
+    let color = read_pic_color(pic);
+    let shadow = read_pic_shadow(pic);
+    let reflection = read_pic_reflection(pic);
+    let glow = read_pic_glow(pic);
+    let soft_edge = read_pic_soft_edge(pic);
+    let bevel = read_pic_bevel(pic);
+    let scene3d = read_pic_scene3d(pic);
+    let (line_width, line_color, line_dash) = read_pic_line(pic);
+    let (prst, av_lst) = read_pic_geom(pic);
     let cell = matches!(kind, AnchorKind::TwoCell | AnchorKind::OneCell);
     Ok(PicInfo {
         id,
@@ -1571,6 +2027,37 @@ pub(crate) fn pic_info_at(
         } else {
             cy
         },
+        flip_h,
+        flip_v,
+        rot,
+        no_change_aspect,
+        prefer_relative_resize,
+        src_l,
+        src_t,
+        src_r,
+        src_b,
+        fill_l,
+        fill_t,
+        fill_r,
+        fill_b,
+        bright,
+        contrast,
+        grayscale: color.0,
+        bi_level: color.1,
+        duotone: color.2,
+        hsl: color.3,
+        tint: color.4,
+        shadow,
+        reflection,
+        glow,
+        soft_edge,
+        bevel,
+        scene3d,
+        line_width,
+        line_color,
+        line_dash,
+        prst,
+        av_lst,
         edit_as: if kind == AnchorKind::TwoCell {
             Some(parse_edit_as(anchor.attr("editAs")))
         } else {
@@ -1957,6 +2444,25 @@ fn replace_anchor_in(
         }
     }
     false
+}
+
+/// 先按点名字段改 `a:xfrm`。`clear_defaults` 为真时，`false` 与 `0` 删掉已有属性。
+fn update_xfrm(root: &mut Element, search: &PicSearch<'_>, xfrm: &PictureXfrm) -> bool {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_xfrm(anchor, xfrm, true);
+        Ok(true)
+    })
+    .unwrap_or(false)
 }
 
 fn update_extent(
@@ -2478,6 +2984,1955 @@ pub(crate) fn marker_el(name: &str, cell: a1::CellRef, off_x: i64, off_y: i64) -
     el.push_element(Element::new("xdr:row").with_text((cell.row.saturating_sub(1)).to_string()));
     el.push_element(Element::new("xdr:rowOff").with_text(off_y.to_string()));
     el
+}
+
+/// 把翻转和旋转写到图片的 `a:xfrm` 上。省略、`false` 和 `0` 在插入时不写属性。
+pub(crate) fn apply_pic_xfrm(host: &mut Element, xfrm: &PictureXfrm, clear_defaults: bool) {
+    let write_on =
+        xfrm.flip_h == Some(true) || xfrm.flip_v == Some(true) || xfrm.rot.is_some_and(|n| n != 0);
+    let clear_on = clear_defaults
+        && (xfrm.flip_h == Some(false) || xfrm.flip_v == Some(false) || xfrm.rot == Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    let Some(el) = xfrm_mut(host, write_on) else {
+        return;
+    };
+    match xfrm.flip_h {
+        Some(true) => el.set_attr("flipH", "1"),
+        Some(false) if clear_defaults => el.remove_attr("flipH"),
+        _ => {}
+    }
+    match xfrm.flip_v {
+        Some(true) => el.set_attr("flipV", "1"),
+        Some(false) if clear_defaults => el.remove_attr("flipV"),
+        _ => {}
+    }
+    if let Some(n) = xfrm.rot {
+        if n != 0 {
+            el.set_attr("rot", n.to_string());
+        } else if clear_defaults {
+            el.remove_attr("rot");
+        }
+    }
+}
+
+fn xfrm_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
+    if find_local_mut(host, "xfrm").is_some() {
+        return find_local_mut(host, "xfrm");
+    }
+    if !create {
+        return None;
+    }
+    let sp = find_local_mut(host, "spPr")?;
+    sp.children.insert(0, Node::Element(Element::new("a:xfrm")));
+    sp.child_by_local_mut("xfrm")
+}
+
+pub(crate) fn read_host_xfrm(host: &Element) -> (bool, bool, i64) {
+    let Some(xfrm) = host
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("xfrm"))
+    else {
+        return (false, false, 0);
+    };
+    let rot = xfrm
+        .attr("rot")
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(0);
+    (
+        xfrm_flag(xfrm.attr("flipH")),
+        xfrm_flag(xfrm.attr("flipV")),
+        rot,
+    )
+}
+
+fn update_locks(root: &mut Element, search: &PicSearch<'_>, locks: &PictureLocks) -> bool {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_locks(anchor, locks, true);
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// 锁定纵横比写在 `a:picLocks`，相对原始尺寸写在 `cNvPicPr`。
+/// 插入时省略锁定纵横比，沿用 `build_pic` 已经写上的 `"1"`。
+pub(crate) fn apply_pic_locks(host: &mut Element, locks: &PictureLocks, updating: bool) {
+    if let Some(on) = locks.no_change_aspect {
+        if let Some(el) = pic_locks_mut(host) {
+            el.set_attr("noChangeAspect", if on { "1" } else { "0" });
+        }
+    }
+    match locks.prefer_relative_resize {
+        Some(false) => {
+            if let Some(el) = find_local_mut(host, "cNvPicPr") {
+                el.set_attr("preferRelativeResize", "0");
+            }
+        }
+        Some(true) if updating => {
+            if let Some(el) = find_local_mut(host, "cNvPicPr") {
+                el.remove_attr("preferRelativeResize");
+            }
+        }
+        _ => {}
+    }
+}
+
+fn pic_locks_mut(host: &mut Element) -> Option<&mut Element> {
+    if find_local_mut(host, "picLocks").is_some() {
+        return find_local_mut(host, "picLocks");
+    }
+    let cnv = find_local_mut(host, "cNvPicPr")?;
+    cnv.push_element(Element::new("a:picLocks"));
+    cnv.child_by_local_mut("picLocks")
+}
+
+fn read_pic_locks(pic: &Element) -> (bool, bool) {
+    let aspect = pic
+        .child_by_local("nvPicPr")
+        .and_then(|nv| nv.child_by_local("cNvPicPr"))
+        .and_then(|cnv| cnv.child_by_local("picLocks"))
+        .map(|locks| xfrm_flag(locks.attr("noChangeAspect")))
+        .unwrap_or(false);
+    let prefer = match pic
+        .child_by_local("nvPicPr")
+        .and_then(|nv| nv.child_by_local("cNvPicPr"))
+        .and_then(|cnv| cnv.attr("preferRelativeResize"))
+    {
+        Some(v) if v == "0" || v.eq_ignore_ascii_case("false") => false,
+        _ => true,
+    };
+    (aspect, prefer)
+}
+
+fn xfrm_flag(value: Option<&str>) -> bool {
+    match value {
+        Some(v) if v == "0" || v.eq_ignore_ascii_case("false") => false,
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn update_crop(root: &mut Element, search: &PicSearch<'_>, crop: &PictureCrop) -> bool {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_crop(anchor, crop, true);
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// 裁剪写在 `a:blipFill/a:srcRect`。插入时 `0` 和省略都不写属性。
+pub(crate) fn apply_pic_crop(host: &mut Element, crop: &PictureCrop, clear_defaults: bool) {
+    let edges = [crop.src_l, crop.src_t, crop.src_r, crop.src_b];
+    let write_on = edges.iter().any(|n| n.is_some_and(|v| v != 0));
+    let clear_on = clear_defaults && edges.iter().any(|n| *n == Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    if src_rect_mut(host, write_on).is_none() {
+        return;
+    }
+    write_crop_edge(host, "l", crop.src_l, clear_defaults);
+    write_crop_edge(host, "t", crop.src_t, clear_defaults);
+    write_crop_edge(host, "r", crop.src_r, clear_defaults);
+    write_crop_edge(host, "b", crop.src_b, clear_defaults);
+    drop_empty_src_rect(host);
+}
+
+fn write_crop_edge(host: &mut Element, name: &str, value: Option<i64>, clear_defaults: bool) {
+    let Some(n) = value else {
+        return;
+    };
+    let Some(el) = find_local_mut(host, "srcRect") else {
+        return;
+    };
+    if n != 0 {
+        el.set_attr(name, n.to_string());
+    } else if clear_defaults {
+        el.remove_attr(name);
+    }
+}
+
+fn src_rect_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
+    if find_local_mut(host, "srcRect").is_some() {
+        return find_local_mut(host, "srcRect");
+    }
+    if !create {
+        return None;
+    }
+    let fill = find_local_mut(host, "blipFill")?;
+    let at = fill
+        .children
+        .iter()
+        .position(|n| matches!(n, Node::Element(el) if el.local_name() == "blip"))
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    fill.children
+        .insert(at, Node::Element(Element::new("a:srcRect")));
+    fill.child_by_local_mut("srcRect")
+}
+
+fn drop_empty_src_rect(host: &mut Element) {
+    let Some(fill) = find_local_mut(host, "blipFill") else {
+        return;
+    };
+    let empty = fill
+        .child_by_local("srcRect")
+        .is_some_and(|el| el.attrs.is_empty());
+    if !empty {
+        return;
+    }
+    fill.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "srcRect"));
+}
+
+fn read_pic_crop(pic: &Element) -> (i64, i64, i64, i64) {
+    let Some(rect) = pic
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("srcRect"))
+    else {
+        return (0, 0, 0, 0);
+    };
+    (
+        crop_edge(rect, "l"),
+        crop_edge(rect, "t"),
+        crop_edge(rect, "r"),
+        crop_edge(rect, "b"),
+    )
+}
+
+fn crop_edge(el: &Element, name: &str) -> i64 {
+    el.attr(name).and_then(|raw| raw.parse().ok()).unwrap_or(0)
+}
+
+fn update_fill(root: &mut Element, search: &PicSearch<'_>, fill: &PictureFill) -> bool {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_fill(anchor, fill, true);
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// 拉伸矩形写在 `a:stretch/a:fillRect`。四边都空时留下这个元素。
+/// 已有 `a:tile` 且没有 `a:stretch` 时不改填充方式。
+pub(crate) fn apply_pic_fill(host: &mut Element, fill: &PictureFill, clear_defaults: bool) {
+    let edges = [fill.fill_l, fill.fill_t, fill.fill_r, fill.fill_b];
+    let write_on = edges.iter().any(|n| n.is_some_and(|v| v != 0));
+    let clear_on = clear_defaults && edges.iter().any(|n| *n == Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    if fill_rect_mut(host, write_on).is_none() {
+        return;
+    }
+    write_fill_edge(host, "l", fill.fill_l, clear_defaults);
+    write_fill_edge(host, "t", fill.fill_t, clear_defaults);
+    write_fill_edge(host, "r", fill.fill_r, clear_defaults);
+    write_fill_edge(host, "b", fill.fill_b, clear_defaults);
+}
+
+fn write_fill_edge(host: &mut Element, name: &str, value: Option<i64>, clear_defaults: bool) {
+    let Some(n) = value else {
+        return;
+    };
+    let Some(el) = find_local_mut(host, "fillRect") else {
+        return;
+    };
+    if n != 0 {
+        el.set_attr(name, n.to_string());
+    } else if clear_defaults {
+        el.remove_attr(name);
+    }
+}
+
+fn fill_rect_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
+    if find_local_mut(host, "stretch").is_some() {
+        if find_local_mut(host, "fillRect").is_some() {
+            return find_local_mut(host, "fillRect");
+        }
+        if !create {
+            return None;
+        }
+        {
+            let stretch = find_local_mut(host, "stretch")?;
+            stretch.push_element(Element::new("a:fillRect"));
+        }
+        return find_local_mut(host, "fillRect");
+    }
+    if !create {
+        return None;
+    }
+    let tiled =
+        find_local_mut(host, "blipFill").is_some_and(|blip| blip.child_by_local("tile").is_some());
+    if tiled {
+        return None;
+    }
+    {
+        let blip = find_local_mut(host, "blipFill")?;
+        let mut stretch = Element::new("a:stretch");
+        stretch.push_element(Element::new("a:fillRect"));
+        blip.push_element(stretch);
+    }
+    find_local_mut(host, "fillRect")
+}
+
+fn update_line(
+    root: &mut Element,
+    search: &PicSearch<'_>,
+    line: &PictureLine,
+    path: &str,
+) -> Result<bool, Error> {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_line(anchor, line, path)?;
+        Ok(true)
+    })
+}
+
+/// 边框写在 `a:spPr/a:ln`。没有颜色时不新建这条线。`Clear` 删掉已有的 `a:ln`。
+pub(crate) fn apply_pic_line(
+    host: &mut Element,
+    line: &PictureLine,
+    path: &str,
+) -> Result<(), Error> {
+    if matches!(line.color, LineColorIn::Clear) {
+        drop_picture_ln(host);
+        return Ok(());
+    }
+    let set_color = matches!(line.color, LineColorIn::Set(_));
+    let touches = set_color || line.width.is_some() || line.dash.is_some();
+    if !touches {
+        return Ok(());
+    }
+    if !set_color && !ln_has_color(host) {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureLine".into(),
+                field: "lineColor".into(),
+            },
+            path,
+        ));
+    }
+    ensure_picture_ln(host);
+    if let LineColorIn::Set(color) = &line.color {
+        write_line_color(host, color);
+    }
+    if let Some(width) = line.width {
+        if let Some(ln) = picture_ln_mut(host) {
+            ln.set_attr("w", width.to_string());
+        }
+    }
+    if let Some(dash) = &line.dash {
+        write_line_dash(host, dash);
+    }
+    Ok(())
+}
+
+fn picture_ln_mut(host: &mut Element) -> Option<&mut Element> {
+    find_local_mut(host, "spPr")?.child_by_local_mut("ln")
+}
+
+fn ln_has_color(host: &Element) -> bool {
+    crate::xml::find_by_local(host, "spPr")
+        .and_then(|sp| sp.child_by_local("ln"))
+        .and_then(|ln| ln.child_by_local("solidFill"))
+        .is_some_and(|fill| {
+            fill.child_by_local("srgbClr").is_some() || fill.child_by_local("schemeClr").is_some()
+        })
+}
+
+fn drop_picture_ln(host: &mut Element) {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return;
+    };
+    sp.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "ln"));
+}
+
+fn ensure_picture_ln(host: &mut Element) {
+    if picture_ln_mut(host).is_some() {
+        return;
+    }
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return;
+    };
+    let at = sp
+        .children
+        .iter()
+        .position(|n| {
+            matches!(n, Node::Element(el) if el.local_name() == "prstGeom" || el.local_name() == "custGeom")
+        })
+        .map(|i| i + 1)
+        .unwrap_or(sp.children.len());
+    sp.children.insert(at, Node::Element(Element::new("a:ln")));
+}
+
+fn write_line_color(host: &mut Element, color: &crate::drawing_line::PictureLineColor) {
+    let Some(ln) = picture_ln_mut(host) else {
+        return;
+    };
+    ln.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "noFill"));
+    let fill = crate::drawing_line::solid_fill(color);
+    if let Some(existing) = ln.child_by_local_mut("solidFill") {
+        *existing = fill;
+        return;
+    }
+    let at = ln
+        .children
+        .iter()
+        .position(|n| matches!(n, Node::Element(el) if el.local_name() == "prstDash"))
+        .unwrap_or(ln.children.len());
+    ln.children.insert(at, Node::Element(fill));
+}
+
+fn write_line_dash(host: &mut Element, dash: &str) {
+    let Some(ln) = picture_ln_mut(host) else {
+        return;
+    };
+    if let Some(el) = ln.child_by_local_mut("prstDash") {
+        el.set_attr("val", dash);
+        return;
+    }
+    ln.push_element(Element::new("a:prstDash").with_attr("val", dash));
+}
+
+fn update_geom(root: &mut Element, search: &PicSearch<'_>, geom: &PictureGeom) -> bool {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_geom(anchor, geom);
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// 预设几何写在 `a:prstGeom`。没点名的项不动。空的 `avLst` 清掉 `a:gd`。
+pub(crate) fn apply_pic_geom(host: &mut Element, geom: &PictureGeom) {
+    if geom.prst.is_none() && geom.av_lst.is_none() {
+        return;
+    }
+    let Some(el) = prst_geom_mut(host) else {
+        return;
+    };
+    if let Some(prst) = &geom.prst {
+        el.set_attr("prst", prst);
+    }
+    let Some(guides) = &geom.av_lst else {
+        return;
+    };
+    el.children
+        .retain(|n| !matches!(n, Node::Element(child) if child.local_name() == "avLst"));
+    let mut av = Element::new("a:avLst");
+    for guide in guides {
+        av.push_element(
+            Element::new("a:gd")
+                .with_attr("name", &guide.name)
+                .with_attr("fmla", &guide.fmla),
+        );
+    }
+    el.push_element(av);
+}
+
+fn prst_geom_mut(host: &mut Element) -> Option<&mut Element> {
+    find_local_mut(host, "spPr")?.child_by_local_mut("prstGeom")
+}
+
+fn read_pic_geom(pic: &Element) -> (Option<String>, Vec<(String, String)>) {
+    let Some(geom) = pic
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("prstGeom"))
+    else {
+        return (None, Vec::new());
+    };
+    let prst = geom
+        .attr_local("prst")
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let guides = geom
+        .child_by_local("avLst")
+        .map(|av| {
+            av.element_children()
+                .filter(|gd| gd.local_name() == "gd")
+                .filter_map(|gd| {
+                    let name = gd.attr_local("name")?.to_string();
+                    let fmla = gd.attr_local("fmla")?.to_string();
+                    Some((name, fmla))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (prst, guides)
+}
+
+fn read_pic_line(pic: &Element) -> (Option<i64>, Option<Value>, Option<String>) {
+    let Some(ln) = pic
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("ln"))
+    else {
+        return (None, None, None);
+    };
+    if ln.child_by_local("noFill").is_some() && ln.child_by_local("solidFill").is_none() {
+        return (None, None, None);
+    }
+    let width = ln
+        .attr("w")
+        .and_then(|raw| raw.parse::<i64>().ok())
+        .filter(|n| *n > 0);
+    (width, read_line_color(ln), read_line_dash(ln))
+}
+
+fn read_line_color(ln: &Element) -> Option<Value> {
+    crate::drawing_line::read_line_color(ln)
+}
+
+fn read_line_dash(ln: &Element) -> Option<String> {
+    ln.child_by_local("prstDash")
+        .and_then(|dash| dash.attr("val"))
+        .map(|s| s.to_string())
+}
+
+fn update_lum(root: &mut Element, search: &PicSearch<'_>, lum: &PictureLum) -> bool {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_lum(anchor, lum, true);
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// 亮度与对比度写在 `a:blip/a:lum`。`0` 不写属性。两项都是 `0` 时去掉 `a:lum`。
+pub(crate) fn apply_pic_lum(host: &mut Element, lum: &PictureLum, clear_defaults: bool) {
+    if lum.bright.is_none() && lum.contrast.is_none() {
+        return;
+    }
+    let writes = |n: Option<i64>| n.is_some_and(|v| v != 0);
+    if !clear_defaults && !writes(lum.bright) && !writes(lum.contrast) {
+        return;
+    }
+    let Some(blip) = find_local_mut(host, "blip") else {
+        return;
+    };
+    if blip.child_by_local("lum").is_none() {
+        if !writes(lum.bright) && !writes(lum.contrast) {
+            return;
+        }
+        let at = blip
+            .children
+            .iter()
+            .position(|n| matches!(n, Node::Element(el) if el.local_name() == "extLst"))
+            .unwrap_or(blip.children.len());
+        blip.children
+            .insert(at, Node::Element(Element::new("a:lum")));
+    }
+    if let Some(el) = blip.child_by_local_mut("lum") {
+        write_lum_attr(el, "bright", lum.bright, clear_defaults);
+        write_lum_attr(el, "contrast", lum.contrast, clear_defaults);
+    }
+    let drop = blip.child_by_local("lum").is_some_and(lum_is_default);
+    if drop {
+        if let Some(i) = blip
+            .children
+            .iter()
+            .position(|n| matches!(n, Node::Element(el) if el.local_name() == "lum"))
+        {
+            blip.children.remove(i);
+        }
+    }
+}
+
+fn write_lum_attr(el: &mut Element, name: &str, value: Option<i64>, clear_defaults: bool) {
+    let Some(n) = value else {
+        return;
+    };
+    if n != 0 {
+        el.set_attr(name, n.to_string());
+    } else if clear_defaults {
+        el.remove_attr(name);
+    }
+}
+
+fn lum_is_default(el: &Element) -> bool {
+    lum_attr_is_zero(el, "bright")
+        && lum_attr_is_zero(el, "contrast")
+        && el.element_children().next().is_none()
+}
+
+fn lum_attr_is_zero(el: &Element, name: &str) -> bool {
+    match el.attr(name) {
+        None => true,
+        Some(raw) => raw.parse::<i64>().ok() == Some(0),
+    }
+}
+
+fn read_pic_lum(pic: &Element) -> (i64, i64) {
+    let Some(lum) = pic
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("blip"))
+        .and_then(|blip| blip.child_by_local("lum"))
+    else {
+        return (0, 0);
+    };
+    (lum_edge(lum, "bright"), lum_edge(lum, "contrast"))
+}
+
+fn lum_edge(el: &Element, name: &str) -> i64 {
+    el.attr(name).and_then(|raw| raw.parse().ok()).unwrap_or(0)
+}
+
+fn update_color(root: &mut Element, search: &PicSearch<'_>, color: &PictureColor) -> bool {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_color(anchor, color, true);
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// 灰度、黑白、双色、色相饱和度与着色写在 `a:blip` 上。三种模式一次只留一种。
+pub(crate) fn apply_pic_color(host: &mut Element, color: &PictureColor, clear: bool) {
+    if matches!(color.grayscale, FieldIn::Absent)
+        && matches!(color.bi_level, FieldIn::Absent)
+        && matches!(color.duotone, FieldIn::Absent)
+        && matches!(color.hsl, FieldIn::Absent)
+        && matches!(color.tint, FieldIn::Absent)
+    {
+        return;
+    }
+    let Some(blip) = find_local_mut(host, "blip") else {
+        return;
+    };
+    if matches!(color.grayscale, FieldIn::Set(_)) {
+        drop_direct(blip, "biLevel");
+        drop_direct(blip, "duotone");
+    }
+    if matches!(color.bi_level, FieldIn::Set(_)) {
+        drop_direct(blip, "grayscl");
+        drop_direct(blip, "duotone");
+    }
+    if matches!(color.duotone, FieldIn::Set(_)) {
+        drop_direct(blip, "grayscl");
+        drop_direct(blip, "biLevel");
+    }
+    match &color.grayscale {
+        FieldIn::Set(_) => {
+            drop_direct(blip, "grayscl");
+            insert_effect(blip, Element::new("a:grayscl"));
+        }
+        FieldIn::Clear if clear => drop_direct(blip, "grayscl"),
+        _ => {}
+    }
+    match &color.bi_level {
+        FieldIn::Set(n) => {
+            drop_direct(blip, "biLevel");
+            insert_effect(
+                blip,
+                Element::new("a:biLevel").with_attr("thresh", n.to_string()),
+            );
+        }
+        FieldIn::Clear if clear => drop_direct(blip, "biLevel"),
+        _ => {}
+    }
+    match &color.duotone {
+        FieldIn::Set(colors) => {
+            let mut el = Element::new("a:duotone");
+            for item in colors {
+                el.push_element(crate::drawing_line::color_choice(item));
+            }
+            drop_direct(blip, "duotone");
+            insert_effect(blip, el);
+        }
+        FieldIn::Clear if clear => drop_direct(blip, "duotone"),
+        _ => {}
+    }
+    match &color.hsl {
+        FieldIn::Set(patch) => write_hsl(blip, patch, clear),
+        FieldIn::Clear if clear => drop_direct(blip, "hsl"),
+        _ => {}
+    }
+    match &color.tint {
+        FieldIn::Set(patch) => write_tint(blip, patch, clear),
+        FieldIn::Clear if clear => drop_direct(blip, "tint"),
+        _ => {}
+    }
+}
+
+fn write_hsl(blip: &mut Element, patch: &HslPatch, clear: bool) {
+    write_effect(
+        blip,
+        "hsl",
+        &[("hue", patch.hue), ("sat", patch.sat), ("lum", patch.lum)],
+        clear,
+    );
+}
+
+fn write_tint(blip: &mut Element, patch: &TintPatch, clear: bool) {
+    write_effect(
+        blip,
+        "tint",
+        &[("hue", patch.hue), ("amt", patch.amt)],
+        clear,
+    );
+}
+
+fn write_effect(blip: &mut Element, local: &str, pairs: &[(&str, Option<i64>)], clear: bool) {
+    let writes = pairs.iter().any(|(_, n)| n.is_some_and(|v| v != 0));
+    if blip.child_by_local(local).is_none() {
+        if !writes {
+            return;
+        }
+        insert_effect(blip, Element::new(format!("a:{local}")));
+    }
+    if let Some(el) = blip.child_by_local_mut(local) {
+        for (name, value) in pairs {
+            write_lum_attr(el, name, *value, clear);
+        }
+    }
+    let names: Vec<&str> = pairs.iter().map(|(name, _)| *name).collect();
+    let drop = blip
+        .child_by_local(local)
+        .is_some_and(|el| effect_is_default(el, &names));
+    if drop {
+        drop_direct(blip, local);
+    }
+}
+
+fn effect_is_default(el: &Element, names: &[&str]) -> bool {
+    names.iter().all(|name| lum_attr_is_zero(el, name)) && el.element_children().next().is_none()
+}
+
+fn drop_direct(el: &mut Element, local: &str) {
+    el.children
+        .retain(|n| !matches!(n, Node::Element(ch) if ch.local_name() == local));
+}
+
+fn insert_effect(blip: &mut Element, child: Element) {
+    let at = blip
+        .children
+        .iter()
+        .position(|n| matches!(n, Node::Element(el) if el.local_name() == "extLst"))
+        .unwrap_or(blip.children.len());
+    blip.children.insert(at, Node::Element(child));
+}
+
+fn read_pic_color(
+    pic: &Element,
+) -> (
+    Option<bool>,
+    Option<i64>,
+    Option<Value>,
+    Option<Value>,
+    Option<Value>,
+) {
+    let blip = pic
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("blip"));
+    (
+        read_grayscale(blip),
+        read_bi_level(blip),
+        read_duotone(blip),
+        read_hsl(blip),
+        read_tint(blip),
+    )
+}
+
+fn read_grayscale(blip: Option<&Element>) -> Option<bool> {
+    let el = blip?.child_by_local("grayscl")?;
+    if el.element_children().next().is_some() || !el.attrs.is_empty() {
+        return None;
+    }
+    Some(true)
+}
+
+fn read_bi_level(blip: Option<&Element>) -> Option<i64> {
+    blip?
+        .child_by_local("biLevel")?
+        .attr("thresh")?
+        .parse::<i64>()
+        .ok()
+}
+
+fn read_duotone(blip: Option<&Element>) -> Option<Value> {
+    let el = blip?.child_by_local("duotone")?;
+    let kids: Vec<_> = el.element_children().collect();
+    if kids.len() != 2 {
+        return None;
+    }
+    let first = crate::drawing_line::read_color_choice(kids[0])?;
+    let second = crate::drawing_line::read_color_choice(kids[1])?;
+    Some(Value::Array(vec![first, second]))
+}
+
+fn read_hsl(blip: Option<&Element>) -> Option<Value> {
+    let el = blip?.child_by_local("hsl")?;
+    if el.element_children().next().is_some() {
+        return None;
+    }
+    Some(json!({
+        "hue": lum_edge(el, "hue"),
+        "sat": lum_edge(el, "sat"),
+        "lum": lum_edge(el, "lum"),
+    }))
+}
+
+fn read_tint(blip: Option<&Element>) -> Option<Value> {
+    let el = blip?.child_by_local("tint")?;
+    if el.element_children().next().is_some() {
+        return None;
+    }
+    Some(json!({
+        "hue": lum_edge(el, "hue"),
+        "amt": lum_edge(el, "amt"),
+    }))
+}
+
+fn update_shadow(
+    root: &mut Element,
+    search: &PicSearch<'_>,
+    shadow: &FieldIn<PictureShadow>,
+    path: &str,
+) -> Result<bool, Error> {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_shadow(anchor, shadow, true, path)?;
+        Ok(true)
+    })
+}
+
+fn update_reflection(
+    root: &mut Element,
+    search: &PicSearch<'_>,
+    reflection: &FieldIn<PictureReflection>,
+    path: &str,
+) -> Result<bool, Error> {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_reflection(anchor, reflection, true, path)?;
+        Ok(true)
+    })
+}
+
+fn update_glow(
+    root: &mut Element,
+    search: &PicSearch<'_>,
+    glow: &FieldIn<PictureGlow>,
+    path: &str,
+) -> Result<bool, Error> {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_glow(anchor, glow, true, path)?;
+        Ok(true)
+    })
+}
+
+fn update_soft_edge(
+    root: &mut Element,
+    search: &PicSearch<'_>,
+    soft_edge: &FieldIn<PictureSoftEdge>,
+    path: &str,
+) -> Result<bool, Error> {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_soft_edge(anchor, soft_edge, true, path)?;
+        Ok(true)
+    })
+}
+
+fn update_bevel(
+    root: &mut Element,
+    search: &PicSearch<'_>,
+    bevel: &FieldIn<PictureBevel>,
+    path: &str,
+) -> Result<bool, Error> {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_bevel(anchor, bevel, true, path)?;
+        Ok(true)
+    })
+}
+
+fn update_scene3d(
+    root: &mut Element,
+    search: &PicSearch<'_>,
+    scene3d: &FieldIn<PictureScene3d>,
+    path: &str,
+) -> Result<bool, Error> {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_scene3d(anchor, scene3d, true, path)?;
+        Ok(true)
+    })
+}
+
+/// 阴影写在 `spPr/a:effectLst`。一次只留一种。已有 `a:effectDag` 时不另写。
+pub(crate) fn apply_pic_shadow(
+    host: &mut Element,
+    shadow: &FieldIn<PictureShadow>,
+    clear: bool,
+    path: &str,
+) -> Result<(), Error> {
+    match shadow {
+        FieldIn::Absent => Ok(()),
+        FieldIn::Clear if !clear => Ok(()),
+        FieldIn::Clear => clear_pic_shadow(host, path),
+        FieldIn::Set(spec) => write_pic_shadow(host, spec, path),
+    }
+}
+
+fn clear_pic_shadow(host: &mut Element, path: &str) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    reject_effect_dag(sp, "shadow", path)?;
+    let empty = {
+        let Some(lst) = sp.child_by_local_mut("effectLst") else {
+            return Ok(());
+        };
+        drop_direct(lst, "outerShdw");
+        drop_direct(lst, "innerShdw");
+        drop_direct(lst, "prstShdw");
+        lst.element_children().next().is_none()
+    };
+    if empty {
+        drop_direct(sp, "effectLst");
+    }
+    Ok(())
+}
+
+fn write_pic_shadow(host: &mut Element, spec: &PictureShadow, path: &str) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    reject_effect_dag(sp, "shadow", path)?;
+    if sp.child_by_local("effectLst").is_none() {
+        let at = sp
+            .children
+            .iter()
+            .position(|n| {
+                matches!(n, Node::Element(el) if matches!(el.local_name(), "scene3d" | "sp3d" | "extLst"))
+            })
+            .unwrap_or(sp.children.len());
+        sp.children
+            .insert(at, Node::Element(Element::new("a:effectLst")));
+    }
+    let Some(lst) = sp.child_by_local_mut("effectLst") else {
+        return Ok(());
+    };
+    drop_direct(lst, "outerShdw");
+    drop_direct(lst, "innerShdw");
+    drop_direct(lst, "prstShdw");
+    let local = match spec.kind {
+        super::request::PictureShadowKind::Outer => "outerShdw",
+        super::request::PictureShadowKind::Inner => "innerShdw",
+        super::request::PictureShadowKind::Preset => "prstShdw",
+    };
+    let mut el = Element::new(format!("a:{local}"));
+    if let Some(prst) = &spec.prst {
+        el.set_attr("prst", prst);
+    }
+    if let Some(n) = spec.blur_rad {
+        el.set_attr("blurRad", n.to_string());
+    }
+    if let Some(n) = spec.dist {
+        el.set_attr("dist", n.to_string());
+    }
+    if let Some(n) = spec.dir {
+        el.set_attr("dir", n.to_string());
+    }
+    if let Some(n) = spec.sx {
+        el.set_attr("sx", n.to_string());
+    }
+    if let Some(n) = spec.sy {
+        el.set_attr("sy", n.to_string());
+    }
+    if let Some(n) = spec.kx {
+        el.set_attr("kx", n.to_string());
+    }
+    if let Some(n) = spec.ky {
+        el.set_attr("ky", n.to_string());
+    }
+    if let Some(algn) = &spec.algn {
+        el.set_attr("algn", algn);
+    }
+    if spec.rot_with_shape == Some(false) {
+        el.set_attr("rotWithShape", "0");
+    }
+    el.push_element(crate::drawing_line::color_choice(&spec.color));
+    insert_effect_child(lst, local, el);
+    Ok(())
+}
+
+/// 映像写在 `spPr/a:effectLst/a:reflection`。不改已有阴影。
+pub(crate) fn apply_pic_reflection(
+    host: &mut Element,
+    reflection: &FieldIn<PictureReflection>,
+    clear: bool,
+    path: &str,
+) -> Result<(), Error> {
+    match reflection {
+        FieldIn::Absent => Ok(()),
+        FieldIn::Clear if !clear => Ok(()),
+        FieldIn::Clear => clear_pic_reflection(host, path),
+        FieldIn::Set(spec) => write_pic_reflection(host, spec, path),
+    }
+}
+
+fn clear_pic_reflection(host: &mut Element, path: &str) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    reject_effect_dag(sp, "reflection", path)?;
+    let empty = {
+        let Some(lst) = sp.child_by_local_mut("effectLst") else {
+            return Ok(());
+        };
+        drop_direct(lst, "reflection");
+        lst.element_children().next().is_none()
+    };
+    if empty {
+        drop_direct(sp, "effectLst");
+    }
+    Ok(())
+}
+
+fn write_pic_reflection(
+    host: &mut Element,
+    spec: &PictureReflection,
+    path: &str,
+) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    reject_effect_dag(sp, "reflection", path)?;
+    if sp.child_by_local("effectLst").is_none() {
+        let at = sp
+            .children
+            .iter()
+            .position(|n| {
+                matches!(n, Node::Element(el) if matches!(el.local_name(), "scene3d" | "sp3d" | "extLst"))
+            })
+            .unwrap_or(sp.children.len());
+        sp.children
+            .insert(at, Node::Element(Element::new("a:effectLst")));
+    }
+    let Some(lst) = sp.child_by_local_mut("effectLst") else {
+        return Ok(());
+    };
+    drop_direct(lst, "reflection");
+    let mut el = Element::new("a:reflection");
+    if let Some(n) = spec.blur_rad {
+        el.set_attr("blurRad", n.to_string());
+    }
+    if let Some(n) = spec.st_a {
+        el.set_attr("stA", n.to_string());
+    }
+    if let Some(n) = spec.st_pos {
+        el.set_attr("stPos", n.to_string());
+    }
+    if let Some(n) = spec.end_a {
+        el.set_attr("endA", n.to_string());
+    }
+    if let Some(n) = spec.end_pos {
+        el.set_attr("endPos", n.to_string());
+    }
+    if let Some(n) = spec.dist {
+        el.set_attr("dist", n.to_string());
+    }
+    if let Some(n) = spec.dir {
+        el.set_attr("dir", n.to_string());
+    }
+    if let Some(n) = spec.fade_dir {
+        el.set_attr("fadeDir", n.to_string());
+    }
+    if let Some(n) = spec.sx {
+        el.set_attr("sx", n.to_string());
+    }
+    if let Some(n) = spec.sy {
+        el.set_attr("sy", n.to_string());
+    }
+    if let Some(n) = spec.kx {
+        el.set_attr("kx", n.to_string());
+    }
+    if let Some(n) = spec.ky {
+        el.set_attr("ky", n.to_string());
+    }
+    if let Some(algn) = &spec.algn {
+        el.set_attr("algn", algn);
+    }
+    if spec.rot_with_shape == Some(false) {
+        el.set_attr("rotWithShape", "0");
+    }
+    insert_effect_child(lst, "reflection", el);
+    Ok(())
+}
+
+/// 发光写在 `spPr/a:effectLst/a:glow`。不改已有阴影和映像。
+pub(crate) fn apply_pic_glow(
+    host: &mut Element,
+    glow: &FieldIn<PictureGlow>,
+    clear: bool,
+    path: &str,
+) -> Result<(), Error> {
+    match glow {
+        FieldIn::Absent => Ok(()),
+        FieldIn::Clear if !clear => Ok(()),
+        FieldIn::Clear => clear_pic_glow(host, path),
+        FieldIn::Set(spec) => write_pic_glow(host, spec, path),
+    }
+}
+
+fn clear_pic_glow(host: &mut Element, path: &str) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    reject_effect_dag(sp, "glow", path)?;
+    let empty = {
+        let Some(lst) = sp.child_by_local_mut("effectLst") else {
+            return Ok(());
+        };
+        drop_direct(lst, "glow");
+        lst.element_children().next().is_none()
+    };
+    if empty {
+        drop_direct(sp, "effectLst");
+    }
+    Ok(())
+}
+
+fn write_pic_glow(host: &mut Element, spec: &PictureGlow, path: &str) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    reject_effect_dag(sp, "glow", path)?;
+    if sp.child_by_local("effectLst").is_none() {
+        let at = sp
+            .children
+            .iter()
+            .position(|n| {
+                matches!(n, Node::Element(el) if matches!(el.local_name(), "scene3d" | "sp3d" | "extLst"))
+            })
+            .unwrap_or(sp.children.len());
+        sp.children
+            .insert(at, Node::Element(Element::new("a:effectLst")));
+    }
+    let Some(lst) = sp.child_by_local_mut("effectLst") else {
+        return Ok(());
+    };
+    drop_direct(lst, "glow");
+    let mut el = Element::new("a:glow");
+    if let Some(n) = spec.rad {
+        el.set_attr("rad", n.to_string());
+    }
+    el.push_element(crate::drawing_line::color_choice(&spec.color));
+    insert_effect_child(lst, "glow", el);
+    Ok(())
+}
+
+/// 柔化边缘写在 `spPr/a:effectLst/a:softEdge`。不改已有阴影、映像和发光。
+pub(crate) fn apply_pic_soft_edge(
+    host: &mut Element,
+    soft_edge: &FieldIn<PictureSoftEdge>,
+    clear: bool,
+    path: &str,
+) -> Result<(), Error> {
+    match soft_edge {
+        FieldIn::Absent => Ok(()),
+        FieldIn::Clear if !clear => Ok(()),
+        FieldIn::Clear => clear_pic_soft_edge(host, path),
+        FieldIn::Set(spec) => write_pic_soft_edge(host, spec, path),
+    }
+}
+
+fn clear_pic_soft_edge(host: &mut Element, path: &str) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    reject_effect_dag(sp, "softEdge", path)?;
+    let empty = {
+        let Some(lst) = sp.child_by_local_mut("effectLst") else {
+            return Ok(());
+        };
+        drop_direct(lst, "softEdge");
+        lst.element_children().next().is_none()
+    };
+    if empty {
+        drop_direct(sp, "effectLst");
+    }
+    Ok(())
+}
+
+fn write_pic_soft_edge(
+    host: &mut Element,
+    spec: &PictureSoftEdge,
+    path: &str,
+) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    reject_effect_dag(sp, "softEdge", path)?;
+    if sp.child_by_local("effectLst").is_none() {
+        let at = sp
+            .children
+            .iter()
+            .position(|n| {
+                matches!(n, Node::Element(el) if matches!(el.local_name(), "scene3d" | "sp3d" | "extLst"))
+            })
+            .unwrap_or(sp.children.len());
+        sp.children
+            .insert(at, Node::Element(Element::new("a:effectLst")));
+    }
+    let Some(lst) = sp.child_by_local_mut("effectLst") else {
+        return Ok(());
+    };
+    drop_direct(lst, "softEdge");
+    let el = Element::new("a:softEdge").with_attr("rad", spec.rad.to_string());
+    insert_effect_child(lst, "softEdge", el);
+    Ok(())
+}
+
+/// 顶面棱台写在 `spPr/a:sp3d/a:bevelT`。不改底面、挤出、轮廓和效果列表。
+pub(crate) fn apply_pic_bevel(
+    host: &mut Element,
+    bevel: &FieldIn<PictureBevel>,
+    clear: bool,
+    _path: &str,
+) -> Result<(), Error> {
+    match bevel {
+        FieldIn::Absent => Ok(()),
+        FieldIn::Clear if !clear => Ok(()),
+        FieldIn::Clear => clear_pic_bevel(host),
+        FieldIn::Set(spec) => write_pic_bevel(host, spec),
+    }
+}
+
+fn clear_pic_bevel(host: &mut Element) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    let empty = {
+        let Some(sp3d) = sp.child_by_local_mut("sp3d") else {
+            return Ok(());
+        };
+        drop_direct(sp3d, "bevelT");
+        sp3d.element_children().next().is_none() && sp3d.attrs.is_empty()
+    };
+    if empty {
+        drop_direct(sp, "sp3d");
+    }
+    Ok(())
+}
+
+fn write_pic_bevel(host: &mut Element, spec: &PictureBevel) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    if sp.child_by_local("sp3d").is_none() {
+        let at = sp
+            .children
+            .iter()
+            .position(|n| matches!(n, Node::Element(el) if el.local_name() == "extLst"))
+            .unwrap_or(sp.children.len());
+        sp.children
+            .insert(at, Node::Element(Element::new("a:sp3d")));
+    }
+    let Some(sp3d) = sp.child_by_local_mut("sp3d") else {
+        return Ok(());
+    };
+    drop_direct(sp3d, "bevelT");
+    let mut el = Element::new("a:bevelT");
+    if let Some(n) = spec.w {
+        el.set_attr("w", n.to_string());
+    }
+    if let Some(n) = spec.h {
+        el.set_attr("h", n.to_string());
+    }
+    if let Some(prst) = &spec.prst {
+        el.set_attr("prst", prst);
+    }
+    let at = sp3d
+        .children
+        .iter()
+        .position(|n| {
+            matches!(n, Node::Element(child) if matches!(
+                child.local_name(),
+                "bevelB" | "extrusionClr" | "contourClr" | "extLst"
+            ))
+        })
+        .unwrap_or(0);
+    sp3d.children.insert(at, Node::Element(el));
+    Ok(())
+}
+
+/// 三维旋转写在 `spPr/a:scene3d`。不改 `a:xfrm/@rot`，不写背景。
+pub(crate) fn apply_pic_scene3d(
+    host: &mut Element,
+    scene3d: &FieldIn<PictureScene3d>,
+    clear: bool,
+    _path: &str,
+) -> Result<(), Error> {
+    match scene3d {
+        FieldIn::Absent => Ok(()),
+        FieldIn::Clear if !clear => Ok(()),
+        FieldIn::Clear => clear_pic_scene3d(host),
+        FieldIn::Set(spec) => write_pic_scene3d(host, spec),
+    }
+}
+
+fn clear_pic_scene3d(host: &mut Element) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    drop_direct(sp, "scene3d");
+    Ok(())
+}
+
+fn write_pic_scene3d(host: &mut Element, spec: &PictureScene3d) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    drop_direct(sp, "scene3d");
+    let mut scene = Element::new("a:scene3d");
+    scene.push_element(camera_element(&spec.camera));
+    scene.push_element(light_element(&spec.light_rig));
+    let at = sp
+        .children
+        .iter()
+        .position(
+            |n| matches!(n, Node::Element(el) if matches!(el.local_name(), "sp3d" | "extLst")),
+        )
+        .unwrap_or(sp.children.len());
+    sp.children.insert(at, Node::Element(scene));
+    Ok(())
+}
+
+fn camera_element(camera: &super::request::PictureCamera) -> Element {
+    let mut el = Element::new("a:camera").with_attr("prst", &camera.prst);
+    if let Some(fov) = camera.fov {
+        el.set_attr("fov", fov.to_string());
+    }
+    if let Some(zoom) = camera.zoom {
+        el.set_attr("zoom", zoom.to_string());
+    }
+    if let Some(rot) = &camera.rot {
+        el.push_element(sphere_element(rot));
+    }
+    el
+}
+
+fn light_element(light: &super::request::PictureLightRig) -> Element {
+    let mut el = Element::new("a:lightRig")
+        .with_attr("rig", &light.rig)
+        .with_attr("dir", &light.dir);
+    if let Some(rot) = &light.rot {
+        el.push_element(sphere_element(rot));
+    }
+    el
+}
+
+fn sphere_element(rot: &super::request::SphereRot) -> Element {
+    Element::new("a:rot")
+        .with_attr("lat", rot.lat.to_string())
+        .with_attr("lon", rot.lon.to_string())
+        .with_attr("rev", rot.rev.to_string())
+}
+
+fn reject_effect_dag(sp: &Element, field: &str, path: &str) -> Result<(), Error> {
+    if sp.child_by_local("effectDag").is_some() {
+        return Err(Error::with_path(
+            ErrorKind::MutuallyExclusive {
+                a: "effectDag".into(),
+                b: field.into(),
+            },
+            path.to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn insert_effect_child(lst: &mut Element, local: &str, child: Element) {
+    const ORDER: &[&str] = &[
+        "blur",
+        "fillOverlay",
+        "glow",
+        "innerShdw",
+        "outerShdw",
+        "prstShdw",
+        "reflection",
+        "softEdge",
+    ];
+    let rank = ORDER
+        .iter()
+        .position(|name| *name == local)
+        .unwrap_or(ORDER.len());
+    let at = lst
+        .children
+        .iter()
+        .position(|n| match n {
+            Node::Element(el) => {
+                let other = ORDER
+                    .iter()
+                    .position(|name| *name == el.local_name())
+                    .unwrap_or(ORDER.len());
+                other > rank
+            }
+            Node::Text(_) | Node::Raw(_) => false,
+        })
+        .unwrap_or(lst.children.len());
+    lst.children.insert(at, Node::Element(child));
+}
+
+fn read_pic_scene3d(pic: &Element) -> Option<Value> {
+    let el = pic.child_by_local("spPr")?.child_by_local("scene3d")?;
+    if !el.attrs.is_empty() {
+        return None;
+    }
+    let kids: Vec<_> = el.element_children().collect();
+    if kids.len() != 2 {
+        return None;
+    }
+    let camera = kids.iter().find(|child| child.local_name() == "camera")?;
+    let light = kids.iter().find(|child| child.local_name() == "lightRig")?;
+    let camera_value = read_camera(camera)?;
+    let light_value = read_light(light)?;
+    let mut map = Map::new();
+    map.insert("camera".into(), camera_value);
+    map.insert("lightRig".into(), light_value);
+    Some(Value::Object(map))
+}
+
+fn read_camera(el: &Element) -> Option<Value> {
+    for (name, _) in &el.attrs {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if local != "prst" && local != "fov" && local != "zoom" {
+            return None;
+        }
+    }
+    let prst = el.attr("prst")?;
+    if !super::request::CAMERA_PRST.contains(&prst) {
+        return None;
+    }
+    let fov = match el.attr("fov") {
+        None => Value::Null,
+        Some(raw) => json!(raw
+            .parse::<i64>()
+            .ok()
+            .filter(|n| (0..=10_800_000).contains(n))?),
+    };
+    let zoom = match el.attr("zoom") {
+        None => 100_000,
+        Some(raw) => raw.parse::<i64>().ok().filter(|n| *n >= 0)?,
+    };
+    let rot = read_sphere(el)?;
+    let mut map = Map::new();
+    map.insert("prst".into(), json!(prst));
+    map.insert("fov".into(), fov);
+    map.insert("zoom".into(), json!(zoom));
+    map.insert("rot".into(), rot);
+    Some(Value::Object(map))
+}
+
+fn read_light(el: &Element) -> Option<Value> {
+    for (name, _) in &el.attrs {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if local != "rig" && local != "dir" {
+            return None;
+        }
+    }
+    let rig = el.attr("rig")?;
+    let dir = el.attr("dir")?;
+    if !super::request::LIGHT_RIG.contains(&rig) || !super::request::LIGHT_DIR.contains(&dir) {
+        return None;
+    }
+    let rot = read_sphere(el)?;
+    let mut map = Map::new();
+    map.insert("rig".into(), json!(rig));
+    map.insert("dir".into(), json!(dir));
+    map.insert("rot".into(), rot);
+    Some(Value::Object(map))
+}
+
+fn read_sphere(parent: &Element) -> Option<Value> {
+    let kids: Vec<_> = parent.element_children().collect();
+    if kids.is_empty() {
+        return Some(Value::Null);
+    }
+    if kids.len() != 1 || kids[0].local_name() != "rot" {
+        return None;
+    }
+    let el = kids[0];
+    if el.element_children().next().is_some() {
+        return None;
+    }
+    for (name, _) in &el.attrs {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if local != "lat" && local != "lon" && local != "rev" {
+            return None;
+        }
+    }
+    let lat = read_fixed_angle(el, "lat")?;
+    let lon = read_fixed_angle(el, "lon")?;
+    let rev = read_fixed_angle(el, "rev")?;
+    let mut map = Map::new();
+    map.insert("lat".into(), json!(lat));
+    map.insert("lon".into(), json!(lon));
+    map.insert("rev".into(), json!(rev));
+    Some(Value::Object(map))
+}
+
+fn read_fixed_angle(el: &Element, name: &str) -> Option<i64> {
+    let n: i64 = el.attr(name)?.parse().ok()?;
+    (0..21_600_000).contains(&n).then_some(n)
+}
+
+fn read_pic_bevel(pic: &Element) -> Option<Value> {
+    let el = pic
+        .child_by_local("spPr")?
+        .child_by_local("sp3d")?
+        .child_by_local("bevelT")?;
+    if el.element_children().next().is_some() {
+        return None;
+    }
+    for (name, _) in &el.attrs {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if local != "w" && local != "h" && local != "prst" {
+            return None;
+        }
+    }
+    let w = bevel_len(el, "w")?;
+    let h = bevel_len(el, "h")?;
+    let prst = match el.attr("prst") {
+        None => "circle",
+        Some(raw) if BEVEL_PRST.contains(&raw) => raw,
+        Some(_) => return None,
+    };
+    let mut map = Map::new();
+    map.insert("w".into(), json!(w));
+    map.insert("h".into(), json!(h));
+    map.insert("prst".into(), json!(prst));
+    Some(Value::Object(map))
+}
+
+const BEVEL_PRST: &[&str] = &[
+    "relaxedInset",
+    "circle",
+    "slope",
+    "cross",
+    "angle",
+    "softRound",
+    "convex",
+    "coolSlant",
+    "divot",
+    "riblet",
+    "hardEdge",
+    "artDeco",
+];
+
+fn bevel_len(el: &Element, name: &str) -> Option<i64> {
+    match el.attr(name) {
+        None => Some(76_200),
+        Some(raw) => raw
+            .parse::<i64>()
+            .ok()
+            .filter(|n| (0..=27_273_042_316_900).contains(n)),
+    }
+}
+
+fn read_pic_soft_edge(pic: &Element) -> Option<Value> {
+    let sp = pic.child_by_local("spPr")?;
+    if sp.child_by_local("effectDag").is_some() {
+        return None;
+    }
+    let el = sp.child_by_local("effectLst")?.child_by_local("softEdge")?;
+    if el.element_children().next().is_some() {
+        return None;
+    }
+    for (name, _) in &el.attrs {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if local != "rad" {
+            return None;
+        }
+    }
+    let rad = reflection_coord(el, "rad")?;
+    if el.attr("rad").is_none() {
+        return None;
+    }
+    let mut map = Map::new();
+    map.insert("rad".into(), json!(rad));
+    Some(Value::Object(map))
+}
+
+fn read_pic_glow(pic: &Element) -> Option<Value> {
+    let sp = pic.child_by_local("spPr")?;
+    if sp.child_by_local("effectDag").is_some() {
+        return None;
+    }
+    let el = sp.child_by_local("effectLst")?.child_by_local("glow")?;
+    let kids: Vec<_> = el.element_children().collect();
+    if kids.len() != 1 {
+        return None;
+    }
+    let color = crate::drawing_line::read_color_choice(kids[0])?;
+    for (name, _) in &el.attrs {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if local != "rad" {
+            return None;
+        }
+    }
+    let rad = reflection_coord(el, "rad")?;
+    let mut map = Map::new();
+    map.insert("color".into(), color);
+    map.insert("rad".into(), json!(rad));
+    Some(Value::Object(map))
+}
+
+fn read_pic_reflection(pic: &Element) -> Option<Value> {
+    let sp = pic.child_by_local("spPr")?;
+    if sp.child_by_local("effectDag").is_some() {
+        return None;
+    }
+    let el = sp
+        .child_by_local("effectLst")?
+        .child_by_local("reflection")?;
+    if el.element_children().next().is_some() {
+        return None;
+    }
+    const KNOWN: &[&str] = &[
+        "blurRad",
+        "stA",
+        "stPos",
+        "endA",
+        "endPos",
+        "dist",
+        "dir",
+        "fadeDir",
+        "sx",
+        "sy",
+        "kx",
+        "ky",
+        "algn",
+        "rotWithShape",
+    ];
+    for (name, _) in &el.attrs {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if !KNOWN.contains(&local) {
+            return None;
+        }
+    }
+    let blur = reflection_coord(el, "blurRad")?;
+    let dist = reflection_coord(el, "dist")?;
+    let st_a = reflection_pct(el, "stA", 100_000)?;
+    let st_pos = reflection_pct(el, "stPos", 0)?;
+    let end_a = reflection_pct(el, "endA", 0)?;
+    let end_pos = reflection_pct(el, "endPos", 100_000)?;
+    let dir = reflection_angle(el, "dir", 0)?;
+    let fade = reflection_angle(el, "fadeDir", 5_400_000)?;
+    let sx = shadow_scale(el, "sx")?;
+    let sy = shadow_scale(el, "sy")?;
+    let kx = shadow_skew(el, "kx")?;
+    let ky = shadow_skew(el, "ky")?;
+    let algn = shadow_align(el)?;
+    let rot = shadow_rot(el)?;
+    let mut map = Map::new();
+    map.insert("blurRad".into(), json!(blur));
+    map.insert("dist".into(), json!(dist));
+    map.insert("stA".into(), json!(st_a));
+    map.insert("stPos".into(), json!(st_pos));
+    map.insert("endA".into(), json!(end_a));
+    map.insert("endPos".into(), json!(end_pos));
+    map.insert("dir".into(), json!(dir));
+    map.insert("fadeDir".into(), json!(fade));
+    map.insert("sx".into(), json!(sx));
+    map.insert("sy".into(), json!(sy));
+    map.insert("kx".into(), json!(kx));
+    map.insert("ky".into(), json!(ky));
+    map.insert("algn".into(), json!(algn));
+    map.insert("rotWithShape".into(), json!(rot));
+    Some(Value::Object(map))
+}
+
+fn reflection_coord(el: &Element, name: &str) -> Option<i64> {
+    let n = shadow_coord(el, name)?;
+    (n <= 27_273_042_316_900).then_some(n)
+}
+
+fn reflection_pct(el: &Element, name: &str, default: i64) -> Option<i64> {
+    match el.attr(name) {
+        None => Some(default),
+        Some(raw) => raw
+            .parse::<i64>()
+            .ok()
+            .filter(|n| (0..=100_000).contains(n)),
+    }
+}
+
+fn reflection_angle(el: &Element, name: &str, default: i64) -> Option<i64> {
+    match el.attr(name) {
+        None => Some(default),
+        Some(raw) => raw
+            .parse::<i64>()
+            .ok()
+            .filter(|n| (0..21_600_000).contains(n)),
+    }
+}
+
+fn read_pic_shadow(pic: &Element) -> Option<Value> {
+    let sp = pic.child_by_local("spPr")?;
+    if sp.child_by_local("effectDag").is_some() {
+        return None;
+    }
+    let lst = sp.child_by_local("effectLst")?;
+    let mut found = None;
+    for child in lst.element_children() {
+        if matches!(child.local_name(), "outerShdw" | "innerShdw" | "prstShdw") {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(child);
+        }
+    }
+    shadow_value(found?)
+}
+
+fn shadow_value(el: &Element) -> Option<Value> {
+    let kids: Vec<_> = el.element_children().collect();
+    if kids.len() != 1 {
+        return None;
+    }
+    let color = crate::drawing_line::read_color_choice(kids[0])?;
+    let kind = match el.local_name() {
+        "outerShdw" => "outer",
+        "innerShdw" => "inner",
+        "prstShdw" => "preset",
+        _ => return None,
+    };
+    let blur = shadow_coord(el, "blurRad")?;
+    let dist = shadow_coord(el, "dist")?;
+    let dir = shadow_dir(el)?;
+    let mut map = Map::new();
+    map.insert("kind".into(), json!(kind));
+    map.insert("color".into(), color);
+    match kind {
+        "outer" => {
+            map.insert("blurRad".into(), json!(blur));
+            map.insert("dist".into(), json!(dist));
+            map.insert("dir".into(), json!(dir));
+            map.insert("sx".into(), json!(shadow_scale(el, "sx")?));
+            map.insert("sy".into(), json!(shadow_scale(el, "sy")?));
+            map.insert("kx".into(), json!(shadow_skew(el, "kx")?));
+            map.insert("ky".into(), json!(shadow_skew(el, "ky")?));
+            map.insert("algn".into(), json!(shadow_align(el)?));
+            map.insert("rotWithShape".into(), json!(shadow_rot(el)?));
+        }
+        "inner" => {
+            map.insert("blurRad".into(), json!(blur));
+            map.insert("dist".into(), json!(dist));
+            map.insert("dir".into(), json!(dir));
+        }
+        "preset" => {
+            let prst = el.attr("prst")?;
+            if !(1..=20).any(|n| prst == format!("shdw{n}")) {
+                return None;
+            }
+            map.insert("prst".into(), json!(prst));
+            map.insert("dist".into(), json!(dist));
+            map.insert("dir".into(), json!(dir));
+        }
+        _ => return None,
+    }
+    Some(Value::Object(map))
+}
+
+fn shadow_coord(el: &Element, name: &str) -> Option<i64> {
+    match el.attr(name) {
+        None => Some(0),
+        Some(raw) => raw.parse::<i64>().ok().filter(|n| *n >= 0),
+    }
+}
+
+fn shadow_dir(el: &Element) -> Option<i64> {
+    match el.attr("dir") {
+        None => Some(0),
+        Some(raw) => raw
+            .parse::<i64>()
+            .ok()
+            .filter(|n| (0..21_600_000).contains(n)),
+    }
+}
+
+fn shadow_scale(el: &Element, name: &str) -> Option<i64> {
+    match el.attr(name) {
+        None => Some(100_000),
+        Some(raw) => raw.parse::<i64>().ok(),
+    }
+}
+
+fn shadow_skew(el: &Element, name: &str) -> Option<i64> {
+    match el.attr(name) {
+        None => Some(0),
+        Some(raw) => raw
+            .parse::<i64>()
+            .ok()
+            .filter(|n| (-5_400_000..5_400_000).contains(n)),
+    }
+}
+
+fn shadow_align(el: &Element) -> Option<&str> {
+    match el.attr("algn") {
+        None => Some("b"),
+        Some(raw)
+            if matches!(
+                raw,
+                "tl" | "t" | "tr" | "l" | "ctr" | "r" | "bl" | "b" | "br"
+            ) =>
+        {
+            Some(raw)
+        }
+        Some(_) => None,
+    }
+}
+
+fn shadow_rot(el: &Element) -> Option<bool> {
+    match el.attr("rotWithShape") {
+        None => Some(true),
+        Some("0") | Some("false") => Some(false),
+        Some("1") | Some("true") => Some(true),
+        Some(_) => None,
+    }
+}
+
+fn read_pic_fill(pic: &Element) -> (i64, i64, i64, i64) {
+    let Some(rect) = pic
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("stretch"))
+        .and_then(|stretch| stretch.child_by_local("fillRect"))
+    else {
+        return (0, 0, 0, 0);
+    };
+    (
+        crop_edge(rect, "l"),
+        crop_edge(rect, "t"),
+        crop_edge(rect, "r"),
+        crop_edge(rect, "b"),
+    )
 }
 
 fn build_pic(cnv: u32, name: &str, rid: &str, cx: i64, cy: i64) -> Element {

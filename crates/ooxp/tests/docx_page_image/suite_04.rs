@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[cfg(windows)]
 #[test]
 pub(super) fn even_page_section_page_field_starts_at_two() {
@@ -300,7 +299,12 @@ pub(super) fn set_default_tab_stop(src: &std::path::Path, tag: &str, val: i64) -
 }
 
 #[cfg(windows)]
-pub(super) fn replace_document_xml(src: &std::path::Path, tag: &str, from: &str, to: &str) -> PathBuf {
+pub(super) fn replace_document_xml(
+    src: &std::path::Path,
+    tag: &str,
+    from: &str,
+    to: &str,
+) -> PathBuf {
     let from = from.to_string();
     let to = to.to_string();
     rewrite_document_xml(src, tag, move |xml| {
@@ -454,7 +458,10 @@ pub(super) fn leading_manual_break_leaves_a_blank_first_line() {
                 }
             }
         }
-        assert_eq!(first_line_ink, 0, "{tag} should leave the first typo line blank");
+        assert_eq!(
+            first_line_ink, 0,
+            "{tag} should leave the first typo line blank"
+        );
     }
 }
 
@@ -473,7 +480,10 @@ pub(super) fn toc_cached_literal_tab_paints_as_a_space() {
         )
     });
     let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
-    assert_eq!(got, expect, "TOC cached literal tab should paint like a space");
+    assert_eq!(
+        got, expect,
+        "TOC cached literal tab should paint like a space"
+    );
 }
 
 #[cfg(windows)]
@@ -2370,7 +2380,12 @@ pub(super) fn with_small_caps_rpr(
 }
 
 #[cfg(windows)]
-pub(super) fn with_rpr(src: &std::path::Path, tag: &str, text: &str, rpr_inner: &str) -> std::path::PathBuf {
+pub(super) fn with_rpr(
+    src: &std::path::Path,
+    tag: &str,
+    text: &str,
+    rpr_inner: &str,
+) -> std::path::PathBuf {
     rewrite_document_xml(src, tag, |xml| {
         let rpr = format!("<w:rPr>{rpr_inner}</w:rPr>");
         let plain = format!("<w:t>{text}</w:t>");

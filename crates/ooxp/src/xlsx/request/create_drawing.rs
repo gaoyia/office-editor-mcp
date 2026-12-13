@@ -56,6 +56,9 @@ pub(crate) fn parse_textbox(
             "lnSpc",
             "spc",
             "kern",
+            "flipH",
+            "flipV",
+            "rot",
         ],
     )?;
     let a = super::create_util::parse_create_anchor(obj, prefix)?;
@@ -73,6 +76,7 @@ pub(crate) fn parse_textbox(
         to_off_y: a.to_off_y,
         format: crate::drawing_text::parse(obj, prefix, false)?,
         rel: None,
+        xfrm: super::picture::parse_picture_xfrm_at(obj, prefix)?,
     })
 }
 
@@ -125,6 +129,9 @@ pub(crate) fn parse_shape(v: &Value, prefix: &str, sheet: &str) -> Result<Insert
             "lnSpc",
             "spc",
             "kern",
+            "flipH",
+            "flipV",
+            "rot",
         ],
     )?;
     let a = super::create_util::parse_create_anchor(obj, prefix)?;
@@ -143,6 +150,7 @@ pub(crate) fn parse_shape(v: &Value, prefix: &str, sheet: &str) -> Result<Insert
         prst: parse_shape_prst(obj, prefix)?,
         format: crate::drawing_text::parse(obj, prefix, false)?,
         rel: None,
+        xfrm: super::picture::parse_picture_xfrm_at(obj, prefix)?,
     })
 }
 
@@ -173,6 +181,7 @@ pub(crate) fn parse_connector(
         prefix,
         &[
             "cx", "cy", "from", "to", "anchor", "fromOffX", "fromOffY", "toOffX", "toOffY", "prst",
+            "flipH", "flipV", "rot",
         ],
     )?;
     let a = super::create_util::parse_create_anchor(obj, prefix)?;
@@ -189,6 +198,7 @@ pub(crate) fn parse_connector(
         to_off_y: a.to_off_y,
         prst: parse_connector_prst(obj, prefix)?,
         rel: None,
+        xfrm: super::picture::parse_picture_xfrm_at(obj, prefix)?,
     })
 }
 

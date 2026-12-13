@@ -222,16 +222,9 @@ fn quarter_turn_uses_the_anchor_box() {
             *xml = xml.replace("rot=\"5400000\"", "rot=\"100\"");
         }
     });
-    let err = run(&json!({
-        "schemaVersion": 1,
-        "action": "exportSheetImage",
-        "path": odd.to_string_lossy(),
-        "id": "sheet:Sheet1",
-        "output": odd.with_extension("png").to_string_lossy(),
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let (w, _, rgb) = decode_png(&export(&odd));
+    // 非直角不再让整表失败，锚点框右缘是报错占位的蓝边。
+    assert_eq!(pixel(&rgb, w, 7, 1), [0x44, 0x72, 0xC4]);
 }
 
 #[test]
@@ -308,8 +301,8 @@ fn a_rectangle_with_9525_stroke_paints_on_windows() {
 }
 
 #[test]
-fn a_rectangle_with_12700_stroke_still_fails_the_sheet() {
-    // 非 9525/19050 线宽仍整块 NI。
+fn a_rectangle_with_12700_stroke_draws_a_placeholder() {
+    // 非 9525/19050 线宽改画报错占位，不让整表失败。
     let src = tmp("src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -336,20 +329,8 @@ fn a_rectangle_with_12700_stroke_still_fails_the_sheet() {
             *xml = xml.replace(r#"w="9525""#, r#"w="12700""#);
         }
     });
-    let err = run(&json!({
-        "schemaVersion": 1,
-        "action": "exportSheetImage",
-        "path": wide.to_string_lossy(),
-        "id": "sheet:Sheet1",
-        "output": tmp("out").with_extension("png").to_string_lossy(),
-    })
-    .to_string())
-    .unwrap_err();
-    let text = err.to_string();
-    assert!(
-        text.contains("工作表") || text.contains("worksheet"),
-        "{text}"
-    );
+    let (w, _, rgb) = decode_png(&export(&wide));
+    assert_eq!(pixel(&rgb, w, 9, 1), [0x44, 0x72, 0xC4]);
 }
 
 #[test]
@@ -806,7 +787,7 @@ fn a_theme_color_with_no_transform_is_flat() {
 }
 
 #[test]
-fn a_theme_color_transform_fails_the_sheet() {
+fn a_theme_color_transform_draws_a_placeholder() {
     let shaped = one_rect();
     let painted = tmp("lum");
     rewrite(&shaped, &painted, |name, xml| {
@@ -818,20 +799,12 @@ fn a_theme_color_transform_fails_the_sheet() {
         }
     });
     let book = with_theme(&painted);
-    let err = run(&json!({
-        "schemaVersion": 1,
-        "action": "exportSheetImage",
-        "path": book.to_string_lossy(),
-        "id": "sheet:Sheet1",
-        "output": tmp("lum-out").with_extension("png").to_string_lossy(),
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let (w, _, rgb) = decode_png(&export(&book));
+    assert_eq!(pixel(&rgb, w, 1, 1), [0x44, 0x72, 0xC4]);
 }
 
 #[test]
-fn a_theme_color_without_a_theme_part_fails_the_sheet() {
+fn a_theme_color_without_a_theme_part_draws_a_placeholder() {
     let shaped = one_rect();
     let painted = tmp("no-theme");
     rewrite(&shaped, &painted, |name, xml| {
@@ -842,16 +815,8 @@ fn a_theme_color_without_a_theme_part_fails_the_sheet() {
             );
         }
     });
-    let err = run(&json!({
-        "schemaVersion": 1,
-        "action": "exportSheetImage",
-        "path": painted.to_string_lossy(),
-        "id": "sheet:Sheet1",
-        "output": tmp("no-theme-out").with_extension("png").to_string_lossy(),
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let (w, _, rgb) = decode_png(&export(&painted));
+    assert_eq!(pixel(&rgb, w, 1, 1), [0x44, 0x72, 0xC4]);
 }
 
 fn one_rect() -> PathBuf {

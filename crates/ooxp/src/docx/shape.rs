@@ -24,6 +24,13 @@ pub struct ShapeInfo {
     pub kind: PicKind,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub rot: i64,
+    pub line_width: Value,
+    pub line_color: Value,
+    pub line_dash: Value,
+    pub fill: Value,
     pub wrap: Option<WrapKind>,
     pub prst: Option<String>,
     pub stable: bool,
@@ -77,6 +84,13 @@ pub fn shapes_json(cxns: &[ShapeInfo]) -> Vec<Value> {
                 "kind": c.kind.as_str(),
                 "cx": c.cx,
                 "cy": c.cy,
+                "flipH": c.flip_h,
+                "flipV": c.flip_v,
+                "rot": c.rot,
+                "lineWidth": c.line_width,
+                "lineColor": c.line_color,
+                "lineDash": c.line_dash,
+                "fill": c.fill,
                 "wrap": c.wrap.map(WrapKind::as_str),
                 "prst": c.prst,
                 "stable": c.stable,
@@ -187,6 +201,8 @@ fn shape_from_drawing(
     let (doc_pr_id, name) = doc_pr(drawing);
     let (id, stable) = shape_id(host, &doc_pr_id, index);
     let prst = prst_of_drawing(drawing);
+    let (flip_h, flip_v, rot) = picture::read_shape_xfrm(drawing);
+    let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(drawing);
     Ok(ShapeInfo {
         id,
         doc_pr_id,
@@ -194,6 +210,13 @@ fn shape_from_drawing(
         kind,
         cx,
         cy,
+        flip_h,
+        flip_v,
+        rot,
+        line_width,
+        line_color,
+        line_dash,
+        fill: crate::shape_tile::read_fill_mode(drawing),
         wrap,
         prst,
         stable,
@@ -217,6 +240,8 @@ fn shape_from_wsp(
         let name = name.or(outer_name);
         let (id, stable) = shape_id(host, &doc_pr_id, index);
         let (cx, cy) = shape_extent(wsp, drawing)?;
+        let (flip_h, flip_v, rot) = picture::read_shape_xfrm(wsp);
+        let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(wsp);
         return Ok(ShapeInfo {
             id,
             doc_pr_id,
@@ -224,6 +249,13 @@ fn shape_from_wsp(
             kind,
             cx,
             cy,
+            flip_h,
+            flip_v,
+            rot,
+            line_width,
+            line_color,
+            line_dash,
+            fill: crate::shape_tile::read_fill_mode(wsp),
             wrap,
             prst: prst_of(wsp),
             stable,
@@ -232,6 +264,8 @@ fn shape_from_wsp(
     }
     let (id, stable) = shape_id(host, &doc_pr_id, index);
     let (cx, cy) = shape_extent(wsp, drawing)?;
+    let (flip_h, flip_v, rot) = picture::read_shape_xfrm(wsp);
+    let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(wsp);
     Ok(ShapeInfo {
         id,
         doc_pr_id,
@@ -239,6 +273,13 @@ fn shape_from_wsp(
         kind,
         cx,
         cy,
+        flip_h,
+        flip_v,
+        rot,
+        line_width,
+        line_color,
+        line_dash,
+        fill: crate::shape_tile::read_fill_mode(wsp),
         wrap,
         prst: prst_of(wsp),
         stable,
@@ -1019,6 +1060,8 @@ use super::request::SetShapeFillOp;
 use super::request::SetShapeLineOp;
 use super::request::SetShapePosOp;
 use super::request::SetShapeSizeOp;
+use super::request::SetShapeXfrmOp;
+use super::request::ShapeXfrmTarget;
 use crate::opc::Package;
 use crate::xml::Document;
 use std::collections::HashMap;
@@ -1062,6 +1105,7 @@ pub(crate) fn apply_insert_shape(
         )
     })?;
     super::shape::insert_shape(p, doc_pr, cx, cy, &op.prst);
+    picture::stamp_last_run_xfrm(p, op.flip_h, op.flip_v, op.rot);
     dirty.insert(part_name, ());
     Ok(())
 }
@@ -1084,6 +1128,62 @@ pub(crate) fn apply_delete_shape(
     dirty.insert(part_name, ());
     Ok(())
 }
+pub(crate) fn apply_set_shape_xfrm(
+    pkg: &mut Package,
+    docs: &mut HashMap<String, Document>,
+    dirty: &mut HashMap<String, ()>,
+    doc_part: &str,
+    catalog: &[hf::HfPart],
+    op: &SetShapeXfrmOp,
+    i: usize,
+) -> Result<(), Error> {
+    let tx = match &op.target {
+        ShapeXfrmTarget::TextBox(t)
+        | ShapeXfrmTarget::Shape(t)
+        | ShapeXfrmTarget::Connector(t)
+        | ShapeXfrmTarget::Group(t) => t,
+    };
+    let part_name = super::apply::part_for_txbx(pkg, catalog, doc_part, tx, &op.id, i)?;
+    let doc = super::apply::load_part(pkg, docs, &part_name)?;
+    let host = para::find_paragraph_mut(&mut doc.root, tx.host.body())
+        .ok_or_else(|| missing_for(&op.target, &op.id, i))?;
+    let wrote = match &op.target {
+        ShapeXfrmTarget::TextBox(t) => textbox::with_wsp_mut(host, &t.key, |wsp| {
+            picture::write_sp_pr_xfrm(wsp, op.flip_h, op.flip_v, op.rot, true);
+        })
+        .is_some(),
+        ShapeXfrmTarget::Shape(t) => super::shape::with_wsp_mut(host, &t.key, |wsp| {
+            picture::write_sp_pr_xfrm(wsp, op.flip_h, op.flip_v, op.rot, true);
+        })
+        .is_some(),
+        ShapeXfrmTarget::Connector(t) => super::connector::with_wsp_mut(host, &t.key, |wsp| {
+            picture::write_sp_pr_xfrm(wsp, op.flip_h, op.flip_v, op.rot, true);
+        })
+        .is_some(),
+        ShapeXfrmTarget::Group(t) => {
+            let TxbxKey::DocPr(doc_pr) = &t.key else {
+                return Err(missing_for(&op.target, &op.id, i));
+            };
+            super::group::write_group_xfrm(host, doc_pr, op.flip_h, op.flip_v, op.rot)
+        }
+    };
+    if !wrote {
+        return Err(missing_for(&op.target, &op.id, i));
+    }
+    dirty.insert(part_name, ());
+    Ok(())
+}
+
+fn missing_for(target: &ShapeXfrmTarget, id: &str, i: usize) -> Error {
+    let kind = match target {
+        ShapeXfrmTarget::TextBox(_) => ErrorKind::TextBoxNotFound { id: id.to_string() },
+        ShapeXfrmTarget::Shape(_) => ErrorKind::ShapeNotFound { id: id.to_string() },
+        ShapeXfrmTarget::Connector(_) => ErrorKind::ConnectorNotFound { id: id.to_string() },
+        ShapeXfrmTarget::Group(_) => ErrorKind::ShapeNotFound { id: id.to_string() },
+    };
+    Error::with_path(kind, format!("ops[{i}].id"))
+}
+
 pub(crate) fn apply_shape_size(
     pkg: &mut Package,
     docs: &mut HashMap<String, Document>,
@@ -1143,10 +1243,24 @@ pub(crate) fn apply_shape_fill(
     textbox::ensure_textbox_ns(&mut doc.root);
     let host = para::find_paragraph_mut(&mut doc.root, op.target.host.body())
         .ok_or_else(|| shape_missing(&op.id, i))?;
-    super::shape::with_wsp_mut(host, &op.target.key, |wsp| {
-        textbox::set_fill(wsp, op.color.as_deref())
-    })
-    .ok_or_else(|| shape_missing(&op.id, i))??;
+    match &op.paint {
+        super::request::DocxShapePaint::Color(color) => {
+            super::shape::with_wsp_mut(host, &op.target.key, |wsp| {
+                textbox::set_fill(wsp, color.as_deref())
+            })
+            .ok_or_else(|| shape_missing(&op.id, i))??;
+        }
+        super::request::DocxShapePaint::Blip { file, tile } => {
+            let image =
+                picture::read_image(file).map_err(|err| err.at(format!("ops[{i}].fill.file")))?;
+            let rid = picture::embed_raster(pkg, &part_name, &image)?;
+            super::shape::with_wsp_mut(host, &op.target.key, |wsp| {
+                textbox::set_blip_fill(wsp, &rid, tile.as_ref());
+                Result::<(), Error>::Ok(())
+            })
+            .ok_or_else(|| shape_missing(&op.id, i))??;
+        }
+    }
     dirty.insert(part_name, ());
     Ok(())
 }
@@ -1165,7 +1279,7 @@ pub(crate) fn apply_shape_line(
     let host = para::find_paragraph_mut(&mut doc.root, op.target.host.body())
         .ok_or_else(|| shape_missing(&op.id, i))?;
     super::shape::with_wsp_mut(host, &op.target.key, |wsp| {
-        textbox::set_line(wsp, op.color.as_deref(), op.width)
+        textbox::set_shape_outline(wsp, op.color.as_ref(), op.width, op.dash.as_deref())
     })
     .ok_or_else(|| shape_missing(&op.id, i))??;
     dirty.insert(part_name, ());

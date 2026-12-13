@@ -207,7 +207,7 @@ Chart Drawing 的锚点 `anchor` 为 `relSize`（`fromX` / `fromY` / `toX` / `to
 工作表文本框挂在该 `worksheet` 或 `chartsheet` 上。`{cNvPrId}` 取该 `xdr:sp` / `cdr:sp` 里 `cNvPr/@id` 的原文，匹配规则与工作表图相同。
 没有该属性时用 `sp:index:{k}`，树上 `"stable": false`。`{k}` 只在该表全部 SpreadsheetDrawing 与 Chart Drawing 部件内从 1 计，只计入被收入的文本框。
 只认 `sp` 且 `cNvSpPr/@txBox` 为 `1` / `true`（Excel 16.0 另存如此）。
-连接线 `cxnSp`、无 `txBox` 的普通 `sp`、VML 控件不进 `textBoxes`。组合本身不进树，里面符合条件的文本框要展开；几何仍取外层锚点。
+连接线 `cxnSp`、无 `txBox` 的普通 `sp`、VML 控件不进 `textBoxes`。组合本身不进该名单，里面符合条件的文本框要展开；几何仍取外层锚点。
 页眉 `drawingHF` 里符合条件的文本框进对应槽位，不进表级 `textBoxes`。
 `mc:AlternateContent` 只进第一个 `Choice`。若 Choice `Requires` 含 `a14` 且子孙有 `a14:m` 或 `m:oMath`，整段不进 `textBoxes`，只进 `maths`。
 可见字在 `xdr:txBody` 的 `a:t`，规则对齐 pptx 形状 `text`（`a:br` 变成 `\n`，不收 `a:fld`）。不要做成 docx 那种框内 `w:p`。
@@ -231,7 +231,7 @@ VML 不进。`mc:AlternateContent` 只进第一个 `Choice`。
 没有该属性时用 `math:index:{k}`，树上 `"stable": false`。`{k}` 只在该表全部 worksheet drawing 部件内从 1 计，只计入被收入的公式框。
 只认 `mc:AlternateContent` 且 Choice `Requires` 含 `a14`，子孙有 `a14:m` 或 `m:oMath`。整段只进 `maths`。
 Choice 与 Fallback 都不进 `textBoxes` / `shapes`，也不计入 `textBoxCount` / `shapeCount`。
-组合里符合条件的公式框要展开，组合本身不进树。页眉不进树。`chartsheet` 的 SpreadsheetDrawing 里若有公式框则列出；不提供对 `chartsheet` 发 `insertMath`。
+组合里符合条件的公式框要展开，组合本身不进该名单。页眉不进树。`chartsheet` 的 SpreadsheetDrawing 里若有公式框则列出；不提供对 `chartsheet` 发 `insertMath`。
 不是单元格 `f`。`insertMath` 的 `id` 必须是 `sheet:{name}`。`setMath` / `deleteMath` / `setMathSize` / `setMathAnchor` 的 `id` 必须是公式框 id。
 对单元格 id、图 id、文本框 id、形状 id 或 `xlsx:workbook` 发公式 op 报 `InvalidId`。
 对文本框 / 形状 id 发 `setMathSize` / `setMathAnchor`，或对公式框 id 发 `setTextBoxSize` / `setTextBoxAnchor`，仍报 `InvalidId`。
@@ -246,6 +246,7 @@ docx 见 [docx 分册](json-contract-docx.md#insertmath)。pptx 见 [pptx 分册
 对 `dialogsheet` / `macrosheet` 报 `NotImplemented`。
 `deleteTextBox` 的 `id` 必须是 xlsx 文本框 id。`setTextBoxSize` / `setTextBoxAnchor` 的 `id` 可以是文本框 id、形状 id 或连接线 id。
 `setShapeText` / `setShapeFormat` 的 `id` 必须是文本框 id 或形状 id；对连接线 id 报 `InvalidId`。
+`setShapeXfrm` 的 `id` 必须是文本框 id、形状 id、连接线 id 或组合 id。对图 id 报 `InvalidId`。组合只改自己的翻转和旋转。docx 与 pptx 也认此 op，id 见 [共用契约](json-contract.md#setshapexfrm)。
 `setTextBoxWrap` / `setTextBoxFill` / `setTextBoxLine` / `setTextBoxDirection` / `setTextBoxTextAnchor` 是 Word 框属性，xlsx 上报 `InvalidField`。
 
 `insertShape` 的 `id` 必须是 `sheet:{name}`，且该表 `kind` 为 `worksheet` 或 `chartsheet`。
@@ -261,7 +262,19 @@ docx 见 [docx 分册](json-contract-docx.md#insertmath)。pptx 见 [pptx 分册
 `deleteConnector` 的 `id` 必须是 xlsx 连接线 id。`groupShapes` 的 `id` 必须是 `sheet:{name}`，且该表为 `worksheet`。
 `ungroup` 的 `id` 必须是该组合内一个文本框 id、形状 id 或连接线 id。
 对 `chartsheet` 发 `groupShapes` / `ungroup` 报 `InvalidField`。
-`setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` 在 xlsx 上报 `InvalidField`。
+`setShapePos` / `setShapeSize` 在 xlsx 上报 `InvalidField`。
+`setShapeFill` 的 `id` 必须是形状 id 或文本框 id。对连接线 id 或图 id 报 `InvalidId`。
+必须给 `fill`，且 `type` 为 `blip`，并带 `file`。可选 `tile`。
+不给 `tile` 时写 `a:blip` 与 `a:stretch/a:fillRect`。给了 `tile` 则写 `a:tile`，不写 `a:stretch`。
+`tile` 的属性都可以省略，省略的不写。
+`tx`、`ty` 是 EMU，范围是 -27273042329600 到 27273042316900，`0` 也写。
+`sx`、`sy` 是整数，`100000` 为 100%，可以是负数，不设上界，`100000` 也写。
+`flip` 只能是 `none`、`x`、`y`、`xy`。`algn` 只能是 `tl`、`t`、`tr`、`l`、`ctr`、`r`、`bl`、`b`、`br`。给出就写。
+`color`、`alpha`，或 `fill.type` 为 `solid` / `grad`，报 `InvalidField`。纯色和渐变不在本期。
+docx 见 [docx 分册](json-contract-docx.md#setshapefill)。pptx 见 [pptx 分册](json-contract-pptx.md#setshapefill)。
+`setShapeLine` 的 `id` 必须是文本框 id、形状 id 或连接线 id。`color` 必填，可以是六位 RGB、主题色槽位，或 `null` 表示无边框。
+`dash` 可选，取值与图片 `lineDash` 相同。不给则不写 `a:prstDash`。`null` 时仍给 `width` 或 `dash` 报 `InvalidField`。
+写入该对象 `spPr/a:ln`。主题色不带 `lumMod` 等变换。docx 见 [docx 分册](json-contract-docx.md#setshapeline)。pptx 见 [pptx 分册](json-contract-pptx.md#setshapeline)。
 xlsx 改几何请用 `setTextBoxSize` / `setTextBoxAnchor`。出现 `x` / `y` 报 `InvalidField`。
 
 工作表 SmartArt 挂在该 `worksheet` 上。`{cNvPrId}` 取该 `xdr:graphicFrame` 里 `xdr:nvGraphicFramePr/xdr:cNvPr/@id` 的原文，匹配规则与工作表图相同。
@@ -362,7 +375,7 @@ VML 的复选框写成 `Checkbox`，与 `CheckBox` 对应。对不上类型的�
 只认 `mc:AlternateContent` 且 `Choice Requires` 含 `am3d`，Choice 里 `a:graphicData/@uri` 为
 `http://schemas.microsoft.com/office/drawing/2017/model3d`（可带尾斜杠）。
 只走 `Choice Requires="am3d"`。Fallback 海报 `pic` 与 `am3d:raster` 用的 PNG **不进** `pictures`，也不计入 `pictureCount`。
-组合里符合条件的 `graphicFrame` 要展开，组合本身不进树。页眉、`chartsheet` 本期不进树。
+组合里符合条件的 `graphicFrame` 要展开，组合本身不进该名单。页眉、`chartsheet` 本期不进树。
 `insertModel3d` 的 `id` 必须是 `sheet:{name}`。`replaceModel3d` / `deleteModel3d` / `setModel3dSize` / `setModel3dAnchor` / `setModel3dCamera` 的 `id` 必须是 3D 模型 id。
 对图 id、OLE id 或 `xlsx:workbook` 发这些 op 报 `InvalidId`。对 `chartsheet` 报 `InvalidField`。
 只认 GLB：文件头小端 `glTF`（`0x46546C67`），version=2。不是 GLB 报 `InvalidImageFile`（对外 `InvalidField`）。
@@ -409,14 +422,15 @@ pptx 的 `setProtection` 用 `pptx:presentation` 改 `p:modifyVerifier`，放映
 `insertPicture` 的 `id` 必须是 `sheet:{name}`（往该表 drawing 插图）或页眉槽位 id `sheet:{name}/hf:{kind}:{side}`（往该侧 `drawingHF` 插图），且该表 `kind` 为 `worksheet` 或 `chartsheet`。
 对图 id、图表 id、系列 id、单元格 id 或 `xlsx:workbook` 发 `insertPicture` 报 `InvalidId`。
 对 `dialogsheet` 发 `insertPicture`（含往其页眉槽位插图）报 `InvalidField`。对工作表 id 发 `insertPicture` 仍只插工作表图，不进页眉。
-往页眉槽位插图时禁止出现 `from` / `to` / `anchor` / `fromOffX` / `fromOffY` / `toOffX` / `toOffY` / `fromX` / `fromY` / `toX` / `toY`，出现报 `InvalidField`；只要 `file`，可选 `cx` / `cy`。
+往页眉槽位插图时禁止出现 `from` / `to` / `anchor` / `fromOffX` / `fromOffY` / `toOffX` / `toOffY` / `fromX` / `fromY` / `toX` / `toY`，出现报 `InvalidField`；只要 `file`，可选 `cx` / `cy` / `flipH` / `flipV` / `rot` / `noChangeAspect` / `preferRelativeResize` / `srcL` / `srcT` / `srcR` / `srcB` / `fillL` / `fillT` / `fillR` / `fillB` / `bright` / `contrast` / `grayscale` / `biLevel` / `duotone` / `hsl` / `tint` / `shadow` / `reflection` / `glow` / `softEdge` / `bevel` / `scene3d` / `lineWidth` / `lineColor` / `lineDash` / `prst` / `avLst`。
 对 `chartsheet` 表 id（不是槽位）发 `insertPicture` 时禁止单元格 `from` / `to` / 偏移；必须给 `fromX` / `fromY` / `toX` / `toY`，写入该表图表的 Chart Drawing `cdr:relSizeAnchor`。
 对 `worksheet` 表 id 发 `insertPicture` 时禁止 `fromX` / `fromY` / `toX` / `toY`。
 往页眉槽位插图时写入 `oneCell`、从 A1、偏移 0，并把 `drawingHF` 上该侧中区属性写成新图的 `cNvPr` id（奇数页页眉 `cho`，偶数页页眉 `che`，首页页眉 `chf`，奇数页页脚 `cfo`，偶数页页脚 `cfe`，首页页脚 `cff`）。
 该中区已被占用则改写左区（`lh*`），再右区（`rh*`）；三区都占用仍插入 drawing，不再写属性，inspect 把它归到 `odd:header`。
 表上只有 `legacyDrawingHF`、没有 `drawingHF` 时，新建 DrawingML 的 `drawingHF`，不动 VML。
-`replacePicture` / `deletePicture` / `setPictureSize` / `setPictureAnchor` 的 `id` 必须是工作表图 id、图表工作表 Chart Drawing 图 id 或页眉图 id。旧式页眉图 id 报 `InvalidId`。
-对工作表 id、页眉槽位 id、单元格 id 或图表 id 发这四个 op 报 `InvalidId`。对 `dialogsheet` 上的页眉图发这四个 op 报 `InvalidField`。
+`replacePicture` / `deletePicture` / `setPictureSize` / `setPictureAnchor` / `setPictureXfrm` / `setPictureLocks` / `setPictureCrop` / `setPictureFillRect` / `setPictureLine` / `setPictureGeom` / `setPictureLum` / `setPictureColor` / `setPictureShadow` / `setPictureReflection` / `setPictureGlow` / `setPictureSoftEdge` / `setPictureBevel` / `setPictureScene3d` 的 `id` 必须是工作表图 id、图表工作表 Chart Drawing 图 id 或页眉图 id。旧式页眉图 id 报 `InvalidId`。
+对工作表 id、页眉槽位 id、单元格 id 或图表 id 发这十八个 op 报 `InvalidId`。对 `dialogsheet` 上的页眉图发这十八个 op 报 `InvalidField`。
+`setPictureXfrm` 只改 `a:xfrm` 的 `flipH` / `flipV` / `rot`，字段见 [json-contract.md](json-contract.md) 的 `setPictureXfrm`。
 `chartsheet` 上 `relSize` 图的 `setPictureAnchor` 可改 `fromX` / `fromY` / `toX` / `toY`；禁止改成单元格锚点。
 `setPictureSize` 对 `relSize` 报 `InvalidField`（改 `toX` / `toY` 请用 `setPictureAnchor`）。
 `setPictureWrap` 是 Word 绕排，xlsx 上报 `InvalidField`。`exportMedia` 认工作表图 id、页眉图 id、旧式页眉图 id 与工作表背景图 id `sheet:{name}/background`，写出 `/xl/media/…`。
@@ -467,6 +481,7 @@ pptx 的 `setProtection` 用 `pptx:presentation` 改 `p:modifyVerifier`，放映
 只读 Connections 部件（至多一份）。queryTable、Power Query、ODBC / OLE DB / OLAP 本期不另编 id；inspect 见到其它 `type` 仍列入，`kind` 为 `"other"`。
 `insertConnection` 的 `id` 必须是 `xlsx:workbook`。`deleteConnection` 的 `id` 必须是连接 id。对不上的 id 形态报 `InvalidId`。不提供改连接或刷新的 op。
 create 可写连接。不向数据源发请求，不把查询结果写进 `sheetData`。
+工作簿关系指向连接部件，但包里没有这份部件时，按没有连接处理。`connectionCount` 为 0，不报 `OpcPartMissing`。只读不补写部件。
 
 外部工作簿引用挂在工作簿上，不是某张表。id 为 `extlink:{n}`，`{n}` 从 1 起，
 按 `/xl/workbook.xml` 里 `<externalReferences>/<externalReference>` 的文档顺序（ECMA-376 §18.2.8 / §18.14）。
@@ -558,6 +573,17 @@ xlsx、docx、pptx 共用请求字段名 `scope`，里面的键按格式分，�
   - 省略或 `false` 则只有 `connectorCount`，没有名单
   - 不依赖 `sheet` / `range` / 其它名单键
   - docx 也认 `scope.connectors`，见 [docx 分册](json-contract-docx.md#scope)
+- **`scope.groups`**（否）
+  - 为 `true` 时给每张 `worksheet` 与 `chartsheet` 填 `groups`
+  - 没有组合时为空数组
+  - 省略或 `false` 则没有 `groups`，也不另加 `groupCount`
+  - 不依赖 `sheet` / `range` / 其它名单键
+  - 直接挂在锚点上的组合，字段顺序与形状锚点相同，再加 `flipH`、`flipV`、`rot`
+  - 嵌套组合没有自己的锚点。字段顺序是 `id`、`cNvPrId`、`name`、`x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`stable`
+  - `x` / `y` / `cx` / `cy` 读该组合自己的 `a:off` / `a:ext`
+  - 缺 `flipH` / `flipV` 时为 `false`，缺 `rot` 时为 `0`
+  - id 是 `sheet:{name}/group:{cNvPr/@id}`。没有 `cNvPr/@id` 的组合不进名单
+  - 子对象仍按原规则展开，id 不变
 - **`scope.smartArt`**（否）
   - 为 `true` 时给每张 `worksheet` 填 `smartArts`
   - 没有图示时为空数组
@@ -995,7 +1021,7 @@ xlsx、docx、pptx 共用请求字段名 `scope`，里面的键按格式分，�
   `hyperlinkCount`、`sparklineCount`、`oleObjectCount`、`formControlCount`、`legacyPictureCount`、`model3dCount`、`inkCount`、`slicerCount`、`protectedRangeCount`、`hasHeaderFooter`、`print`、`view`、`autoFilter`、
   `sortState`、`outline`、`sheetProtection`，
   有页眉名单时再跟 `headerFooters`，有图名单时再跟 `pictures`，有图表名单时再跟 `charts`，有文本框名单时再跟 `textBoxes`，有公式框名单时再跟 `maths`，有形状名单时再跟 `shapes`，
-  有连接线名单时再跟 `connectors`，有 SmartArt 名单时再跟 `smartArts`，有批注名单时再跟 `comments`，有超链接名单时再跟 `hyperlinks`，有迷你图名单时再跟 `sparklines`，
+  有连接线名单时再跟 `connectors`，有组合名单时再跟 `groups`，有 SmartArt 名单时再跟 `smartArts`，有批注名单时再跟 `comments`，有超链接名单时再跟 `hyperlinks`，有迷你图名单时再跟 `sparklines`，
   有嵌入对象名单时再跟 `oleObjects`，有窗体控件名单时再跟 `formControls`，有 3D 模型名单时再跟 `model3ds`，有墨迹名单时再跟 `inks`，有切片器名单时再跟 `slicers`，
   有允许编辑区域名单时再跟 `protectedRanges`，
   有单元格切片时再跟 `truncated`、`range`、`cells`、`cols`、`rows`、`merges`、`dataValidations`、`conditionalFormats`、`tables`、`pivots`。
@@ -1027,7 +1053,7 @@ xlsx、docx、pptx 共用请求字段名 `scope`，里面的键按格式分，�
   字段顺序：`id`、`name`、`kind`、`hidden`、`pictureCount`、`chartCount`、`textBoxCount`、`mathCount`、`shapeCount`、`connectorCount`、
   `hasHeaderFooter`、`print`、`view`、`sheetProtection`，
   有页眉名单时再跟 `headerFooters`，有图名单时再跟 `pictures`，有图表名单时再跟 `charts`，有文本框名单时再跟 `textBoxes`，
-  有公式框名单时再跟 `maths`，有形状名单时再跟 `shapes`，有连接线名单时再跟 `connectors`。
+  有公式框名单时再跟 `maths`，有形状名单时再跟 `shapes`，有连接线名单时再跟 `connectors`，有组合名单时再跟 `groups`。
   `pictureCount` / `textBoxCount` / `shapeCount` / `connectorCount` 计入 SpreadsheetDrawing 与 Chart Drawing，不含页眉。
   `mathCount` 只计 SpreadsheetDrawing 里已有的公式框，不提供对 `chartsheet` 发 `insertMath`。
   `dialogsheet` / `macrosheet` 没有 `pictureCount` / `pictures` / `chartCount` / `charts` / `textBoxCount` / `textBoxes`
@@ -1248,8 +1274,54 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
   页眉图字段顺序与工作表图相同，末尾 `contentType` 规则与工作表图相同。
   `dialogsheet` / `macrosheet` 的槽位没有这些计数与名单。
 - `scope.pictures` 为 `true` 时，每张 `worksheet` 与 `chartsheet` 带工作表 `pictures`。没有图时为空数组。按该表 `<drawing>` 部件顺序、再按 Chart Drawing、同一部件内按锚点文档顺序。
-  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段，再跟 `stable`，
+  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段，再跟 `flipH`、`flipV`、`rot`、`noChangeAspect`、`preferRelativeResize`、`srcL`、`srcT`、`srcR`、`srcB`、`fillL`、`fillT`、`fillR`、`fillB`、`bright`、`contrast`、`grayscale`、`biLevel`、`duotone`、`hsl`、`tint`、`shadow`、`reflection`、`glow`、`softEdge`、`bevel`、`scene3d`、`lineWidth`、`lineColor`、`lineDash`、`prst`、`avLst`、`stable`，
   有 `contentType` 时跟 `contentType`，最后 `hyperlink`。
+  `flipH` / `flipV` 读 `a:xfrm` 上的同名属性：缺省，或值为 `0` / `false`，则为 `false`；其余为 `true`。
+  `rot` 读 `a:xfrm/@rot` 的整数；缺省或无法解析则为 `0`。单位是六万分之一度，正方向顺时针。
+  `noChangeAspect` 读 `a:picLocks/@noChangeAspect`：缺省，或值为 `0` / `false`，则为 `false`；其余为 `true`。
+  `preferRelativeResize` 读 `cNvPicPr/@preferRelativeResize`：缺省为 `true`；值为 `0` / `false` 则为 `false`。
+  `srcL` / `srcT` / `srcR` / `srcB` 读 `a:srcRect` 的 `l` / `t` / `r` / `b`。缺元素、缺属性或无法解析则为 `0`。
+  `fillL` / `fillT` / `fillR` / `fillB` 读 `a:stretch/a:fillRect` 的 `l` / `t` / `r` / `b`。缺元素、缺属性或无法解析则为 `0`。
+  `bright` / `contrast` 读图片 `a:blip/a:lum` 的同名属性。缺元素、缺属性或无法解析则为 `0`。不读 Office 扩展里的另一套校正。
+  `grayscale` 有空的 `a:grayscl` 时为 `true`，没有则为 `null`。
+  `biLevel` 是 `a:biLevel/@thresh` 的整数，没有或无法解析则为 `null`。
+  `duotone` 是恰好两个可读的 `a:srgbClr` 或 `a:schemeClr`，规则与 `lineColor` 相同。不是这一形则为 `null`。
+  `hsl` 有 `a:hsl` 且没有子元素时为对象，字段顺序 `hue`、`sat`、`lum`，缺属性为 `0`。否则为 `null`。
+  `tint` 有 `a:tint` 且没有子元素时为对象，字段顺序 `hue`、`amt`，缺属性为 `0`。否则为 `null`。
+  `shadow` 没有三种阴影元素时为 `null`。
+  外阴影字段顺序是 `kind`、`color`、`blurRad`、`dist`、`dir`、`sx`、`sy`、`kx`、`ky`、`algn`、`rotWithShape`。
+  内阴影是 `kind`、`color`、`blurRad`、`dist`、`dir`。预设阴影是 `kind`、`color`、`prst`、`dist`、`dir`。
+  缺的属性按 schema 缺省读回。颜色读不出、带了 `a:alpha`，或同时有两种阴影时，`shadow` 为 `null`。
+  不读 `a:effectDag`。有 `a:effectDag` 时 `shadow` 仍为 `null`。
+  `reflection` 没有 `a:reflection` 时为 `null`。
+  字段顺序是 `blurRad`、`dist`、`stA`、`stPos`、`endA`、`endPos`、`dir`、`fadeDir`、`sx`、`sy`、`kx`、`ky`、`algn`、`rotWithShape`。
+  缺的属性按 schema 缺省读回。带了子元素，或属性无法按上面的范围解析时，为 `null`。
+  有 `a:effectDag` 时 `reflection` 仍为 `null`。
+  `glow` 没有 `a:glow` 时为 `null`。
+  字段顺序是 `color`、`rad`。`rad` 缺省 `0`。
+  颜色子元素不是恰好一个可读颜色，带了别的子元素，或 `rad` 无法按上面的范围解析时，为 `null`。
+  有 `a:effectDag` 时 `glow` 仍为 `null`。
+  `softEdge` 没有 `a:softEdge` 时为 `null`。
+  有元素时字段只有 `rad`。带了子元素，缺 `rad`，或 `rad` 无法按上面的范围解析时，为 `null`。
+  有 `a:effectDag` 时 `softEdge` 仍为 `null`。
+  `bevel` 没有 `a:sp3d/a:bevelT` 时为 `null`。
+  字段顺序是 `w`、`h`、`prst`。缺的属性按缺省读回：`w` 与 `h` 是 `76200`，`prst` 是 `circle`。
+  带了子元素，宽高无法按上面的范围解析，或 `prst` 不是棱台预设名时，为 `null`。
+  不读 `a:bevelB`、挤出和轮廓。
+  `scene3d` 没有 `a:scene3d` 时为 `null`。
+  字段顺序是 `camera`、`lightRig`。
+  `camera` 的字段顺序是 `prst`、`fov`、`zoom`、`rot`。`fov` 没写时为 `null`。`zoom` 缺省 `100000`。
+  `lightRig` 的字段顺序是 `rig`、`dir`、`rot`。
+  `rot` 没有 `a:rot` 时为 `null`。有元素时字段顺序是 `lat`、`lon`、`rev`。
+  带了 `a:backdrop` 或其它子元素，或缺相机、灯光，或角度与缩放无法按上面的范围解析时，为 `null`。
+  不读 `a:xfrm/@rot` 进这个对象。
+  不读 `a:clrChange`、`a:clrRepl`，也不读 Office 扩展。
+  `lineWidth`、`lineColor`、`lineDash` 读 `a:spPr/a:ln`。没有 `a:ln`，或这条线是 `a:noFill`，三项为 `null`。
+  `lineWidth` 是 `@w` 的正整数，缺或无法解析为 `null`。
+  `lineColor` 是没有子元素的 `a:srgbClr`（六位，读成大写）或 `a:schemeClr` 槽位。只有 `lumMod`、`lumOff` 时读成对象，字段顺序是 `scheme`、`lumMod`、`lumOff`，没写的那一项为 `null`。其它子元素仍为 `null`。
+  `lineDash` 是 `a:prstDash/@val`，缺则为 `null`。
+  `prst` 是 `a:prstGeom/@prst`。缺则为 `null`。
+  `avLst` 是 `a:gd` 的 `name` 与 `fmla`，按原顺序。没有 `gd` 时为空数组。
   有 `asvg:svgBlip` 时 `contentType` 为 `image/svg+xml`。
   没有 `svgBlip` 时，按 image 关系 Target 扩展名：
   `.emf` 为 `image/x-emf`，`.wmf` 为 `image/x-wmf`，`.tif` / `.tiff` 为 `image/tiff`。
@@ -1279,7 +1351,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
   `nameRef` / `catRef` / `valRef` / `sizeRef` 取对应 `c:f` 原文；没有公式则为 `null`。单元格值与 chart cache 不一致时该系列 `cacheStale: true`。
 - `scope.textBoxes` 为 `true` 时，每张 `worksheet` 与 `chartsheet` 带 `textBoxes`。没有文本框时为空数组。
   按该表 worksheet drawing 部件顺序、同一部件内按锚点文档顺序，组合里符合条件的框展开后仍按遇到的顺序。
-  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `text`，
+  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`、`hyperlink`。
   `cNvPrId` / `name` / `anchor` / 位置字段 / `stable` 规则与图相同。`text` 取 `xdr:txBody` 可见 `a:t`，规则对齐 pptx 形状 `text`。不把框内字做成段落树。
   Chart Drawing 上的框 `anchor` 为 `relSize` / `absSize`。框内垂直对齐是 `textAnchor`。格式键规则与 pptx 形状相同，见 [json-contract.md](json-contract.md#setshapeformat)。
@@ -1290,13 +1362,20 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
   `text` 为该 `oMath` 内 `m:t` 拼接；忽略 `a:fld` 外壳。不把 OMML 原文、不把 `expr` 放进树。
   Fallback 文本框不进 `textBoxes`。docx / pptx 见各自分册。
 - `scope.shapes` 为 `true` 时，每张 `worksheet` 与 `chartsheet` 带 `shapes`。没有形状时为空数组。顺序与文本框相同。
-  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `prst`，有 `xdr:txBody` 再跟 `text`，
+  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`prst`，有 `xdr:txBody` 再跟 `text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`，最后 `stable`、`hyperlink`。
   `prst` 取 `a:prstGeom/@prst`，没有则为 `null`。`text` 规则与文本框相同。没有 `txBody` 则没有 `text` 与格式键。
   `hyperlink` 规则与图相同。连接线没有该字段。
 - `scope.connectors` 为 `true` 时，每张 `worksheet` 与 `chartsheet` 带 `connectors`。没有连接线时为空数组。顺序与文本框相同。
-  每条字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `prst`、`stable`。
+  每条字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`prst`、`stable`。
   `prst` 取 `a:prstGeom/@prst`，没有则为 `null`。不报 `text`。
+  这三类的 `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。读法和工作表图相同。
+  `lineWidth`、`lineColor`、`lineDash` 读该对象 `spPr/a:ln`。没有 `a:ln`，或这条线是 `a:noFill`，三项为 `null`。
+  `lineWidth` 只保留正整数。RGB 读成大写。没有子元素的主题色槽位原样读出。带了变换、或不是这两种颜色时，`lineColor` 为 `null`。
+  `lineDash` 是 `a:prstDash/@val`，缺或不是预设虚线名则为 `null`。
+  形状和文本框的 `fill` 读该对象 `spPr/a:blipFill`。没有图片填充时为 `null`。
+  有 `a:tile` 时为对象，只含 `tile`。`tile` 字段顺序是 `tx`、`ty`、`sx`、`sy`、`flip`、`algn`，缺的属性为 `null`。
+  只有 `a:stretch` 时为对象，只含空的 `stretch`。`tile` 与 `stretch` 不同时出现。连接线不报 `fill`。
 - `scope.smartArt` 为 `true` 时，每张 `worksheet` 带 `smartArts`。没有图示时为空数组。顺序与文本框相同。
   每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `layout`、`colors`、`style`、`points`、`stable`、`hyperlink`。
   `layout` / `colors` / `style` / `points` 规则与 docx / pptx SmartArt 相同。四条关系从 **drawing** `.rels` 解。
@@ -1543,6 +1622,21 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
 | `pictures[].anchor` | 可选。`oneCell`（缺省）或 `twoCell`。不认 `absolute` |
 | `pictures[].cx` / `pictures[].cy` | 可选，EMU，正整数。都省则与 `insertPicture` 相同。只给一个时报 `InvalidField`。`twoCell` 也要写 `xdr:pic` 里的 `a:ext`，显示尺寸仍由起止格决定 |
 | `pictures[].fromOffX` / `fromOffY` / `toOffX` / `toOffY` | 可选。与 `insertPicture` 相同 |
+| `pictures[].flipH` / `flipV` / `rot` | 可选。与 `insertPicture` 相同。`false` 与 `0` 不写属性 |
+| `pictures[].noChangeAspect` / `preferRelativeResize` | 可选。与 `insertPicture` 相同 |
+| `pictures[].srcL` / `srcT` / `srcR` / `srcB` | 可选。与 `insertPicture` 相同。`0` 不写属性 |
+| `pictures[].fillL` / `fillT` / `fillR` / `fillB` | 可选。与 `insertPicture` 相同。`0` 不写属性 |
+| `pictures[].bright` / `contrast` | 可选。与 `insertPicture` 相同。`0` 不写属性 |
+| `pictures[].grayscale` / `biLevel` / `duotone` | 可选。与 `insertPicture` 相同。三种只开一种 |
+| `pictures[].hsl` / `tint` | 可选。与 `insertPicture` 相同。`0` 不写属性 |
+| `pictures[].shadow` | 可选。外阴影、内阴影或预设阴影。一次一种 |
+| `pictures[].reflection` | 可选。`a:reflection`。缺省属性不写 |
+| `pictures[].glow` | 可选。`a:glow`。颜色必填，`rad` 缺省不写 |
+| `pictures[].softEdge` | 可选。`a:softEdge`。`rad` 必填 |
+| `pictures[].bevel` | 可选。顶面棱台。缺省宽高和 `circle` 不写 |
+| `pictures[].scene3d` | 可选。相机与灯光。不写背景 |
+| `pictures[].lineWidth` / `lineColor` / `lineDash` | 可选。与 `insertPicture` 相同。没有颜色不能单写线宽或虚线 |
+| `pictures[].prst` / `avLst` | 可选。与 `insertPicture` 相同。省略 `prst` 仍写 `rect` |
 | `charts[].type` | 必须。与 `insertChart` 相同 |
 | `charts[].series` | 必须。非空。字段与 `insertChart` 相同 |
 | `charts[].from` | 必须。图的左上角单元格，A1 |
@@ -1555,6 +1649,21 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
 | `headerFooters[].pictures` | 可选。往该槽 `drawingHF` 插图。省略或空数组则不写图 |
 | `headerFooters[].pictures[].file` | 必须。本地路径，与页眉 `insertPicture` 相同 |
 | `headerFooters[].pictures[].cx` / `cy` | 可选，EMU，正整数。都省则与 `insertPicture` 相同。只给一个时报 `InvalidField` |
+| `headerFooters[].pictures[].flipH` / `flipV` / `rot` | 可选。与 `insertPicture` 相同 |
+| `headerFooters[].pictures[].noChangeAspect` / `preferRelativeResize` | 可选。与 `insertPicture` 相同 |
+| `headerFooters[].pictures[].srcL` / `srcT` / `srcR` / `srcB` | 可选。与 `insertPicture` 相同。`0` 不写属性 |
+| `headerFooters[].pictures[].fillL` / `fillT` / `fillR` / `fillB` | 可选。与 `insertPicture` 相同。`0` 不写属性 |
+| `headerFooters[].pictures[].bright` / `contrast` | 可选。与 `insertPicture` 相同。`0` 不写属性 |
+| `headerFooters[].pictures[].grayscale` / `biLevel` / `duotone` | 可选。与 `insertPicture` 相同。三种只开一种 |
+| `headerFooters[].pictures[].hsl` / `tint` | 可选。与 `insertPicture` 相同。`0` 不写属性 |
+| `headerFooters[].pictures[].shadow` | 可选。与工作表图相同 |
+| `headerFooters[].pictures[].reflection` | 可选。与工作表图相同 |
+| `headerFooters[].pictures[].glow` | 可选。与工作表图相同 |
+| `headerFooters[].pictures[].softEdge` | 可选。与工作表图相同 |
+| `headerFooters[].pictures[].bevel` | 可选。与工作表图相同 |
+| `headerFooters[].pictures[].scene3d` | 可选。与工作表图相同 |
+| `headerFooters[].pictures[].lineWidth` / `lineColor` / `lineDash` | 可选。与 `insertPicture` 相同。没有颜色不能单写线宽或虚线 |
+| `headerFooters[].pictures[].prst` / `avLst` | 可选。与 `insertPicture` 相同。省略 `prst` 仍写 `rect` |
 | `comments[].cell` | 必须。宿主单元格，单格 A1。缺此字段报 `MissingField`。不是合法单格报 `InvalidRange` |
 | `comments[].text` | 可选。可见纯文本，省略当作 `""` |
 | `comments[].author` | 可选。省略当作 `"ooxp"` |
@@ -1575,6 +1684,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
 | `maths[].from` | 可选。左上角单元格，A1。省略当作 `A1` |
 | `maths[]` 的 `to` / `anchor` / 偏移 / `cx` / `cy` | 可选。规则与 `insertMath` 相同 |
 | `shapes[].prst` | 可选。省略为 `rect`。必须是 pptx `insertShape` 那份可写预设名。连接线几何名报 `InvalidField` |
+| `textBoxes[]` / `shapes[]` / `connectors[]` 的 `flipH` / `flipV` / `rot` | 可选。与 `setShapeXfrm` 相同。`false` 与 `0` 不写属性 |
 | `connectors[].prst` | 可选。缺省 `straightConnector1`。允许取值与 `insertConnector` 相同 |
 | `smartArts[].layout` | 必须。`list` / `org` / `cycle` |
 | `smartArts[].points` | 可选。字段与 `insertSmartArt` 相同 |
@@ -2764,7 +2874,7 @@ docx / pptx 上发此 op 报 `InvalidField`。create 可写允许编辑区域。
 `insertCustomView` / `deleteCustomView` / `showCustomView` 脏 `/xl/workbook.xml` 的 `customWorkbookViews` 以及各表
 `customSheetViews` / 当前 `sheetViews` / 可选 `pageMargins`，不新建部件。
 页眉图还可以脏 `drawingHF` 指向的 drawing、工作表 `.rels`、`/xl/media/…` 与 `[Content_Types].xml`。
-文本框、形状与连接线 op、`groupShapes` / `ungroup` 以及 `setShapeText` / `setShapeFormat` 还可以脏 worksheet drawing 及其 `.rels`。
+文本框、形状与连接线 op、`groupShapes` / `ungroup` 以及 `setShapeText` / `setShapeFormat` / `setShapeXfrm` 还可以脏 worksheet drawing 及其 `.rels`。
 `insertOle` / `deleteOle` / `setOleSize` 还可以脏工作表 `oleObjects`、worksheet drawing、`legacyDrawing` VML、工作表 `.rels`、VML `.rels`、
 `/xl/embeddings/…`、`/xl/media/…` 与 `[Content_Types].xml`。
 `insertModel3d` / `replaceModel3d` / `deleteModel3d` 还可以脏 worksheet drawing、drawing `.rels`、`/xl/media/…` 与 `[Content_Types].xml`。
@@ -3397,6 +3507,11 @@ docx / pptx 上发此 op 报 `InvalidField`。pptx 改画布坐标请用 `setPic
   - 省略为 `rect`
   - 必须是 pptx `insertShape` 那份可写预设名
   - 连接线几何名报 `InvalidField`，请用 `insertConnector`
+- **`flipH` / `flipV` / `rot`**
+  - 可选
+  - 与 `setShapeXfrm` 相同
+  - `false` 与 `0` 不写属性
+  - 三项都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`
 - **`x` / `y`**
   - 禁止
   - 出现报 `InvalidField`
@@ -3427,6 +3542,9 @@ docx / pptx 上发此 op 报 `InvalidField`。pptx 改画布坐标请用 `setPic
   - 可选
   - 缺省 `straightConnector1`
   - 允许 `line`、`straightConnector1`、`bentConnector2`–`5`、`curvedConnector2`–`5`
+- **`flipH` / `flipV` / `rot`**
+  - 可选
+  - 与 `insertShape` 相同
 - **`x` / `y`**
   - 禁止
   - 出现报 `InvalidField`
@@ -3456,7 +3574,7 @@ docx 见 [docx 分册](json-contract-docx.md#deleteconnector)。pptx 规则见 [
 
 ### groupShapes
 
-把同一张 `worksheet` 上至少两个当前为锚点直接子节点的对象包进一个新 `xdr:grpSp`。组合本身不进 inspect 树，符合条件的子文本框 / 形状 / 连接线仍展开；几何仍取外层锚点。
+把同一张 `worksheet` 上至少两个当前为锚点直接子节点的对象包进一个新 `xdr:grpSp`。组合进 `groups`，符合条件的子文本框 / 形状 / 连接线仍展开；子对象几何仍取外层锚点。
 
 - **`op`**
   - 必须是 `"groupShapes"`
@@ -3480,7 +3598,7 @@ pptx 见 [pptx 分册](json-contract-pptx.md#groupshapes)。
 
 ### ungroup
 
-解开某个成员所在的 `xdr:grpSp`，子节点各自回到独立锚点。组合本身没有 inspect id。
+解开某个成员所在的 `xdr:grpSp`，子节点各自回到独立锚点。组合 id 见 `scope.groups`。
 
 | 字段 | 含义 |
 | --- | --- |

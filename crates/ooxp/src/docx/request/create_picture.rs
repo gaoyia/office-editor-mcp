@@ -37,6 +37,22 @@ pub(crate) fn parse_pictures(v: Option<&Value>, prefix: &str) -> Result<Vec<NewP
                 "file"
                     | "cx"
                     | "cy"
+                    | "flipH"
+                    | "flipV"
+                    | "rot"
+                    | "srcL"
+                    | "srcT"
+                    | "srcR"
+                    | "srcB"
+                    | "fillL"
+                    | "fillT"
+                    | "fillR"
+                    | "fillB"
+                    | "lineWidth"
+                    | "lineColor"
+                    | "lineDash"
+                    | "prst"
+                    | "avLst"
                     | "kind"
                     | "wrap"
                     | "alignH"
@@ -157,6 +173,21 @@ pub(crate) fn parse_pictures(v: Option<&Value>, prefix: &str) -> Result<Vec<NewP
                 item_path,
             ));
         }
+        let flip_h =
+            super::create_util::parse_optional_bool(obj.get("flipH"), &item_path, "flipH")?;
+        let flip_v =
+            super::create_util::parse_optional_bool(obj.get("flipV"), &item_path, "flipV")?;
+        let rot = super::create_util::parse_i64(obj.get("rot"), &item_path, "rot")?;
+        let src_l = super::create_util::parse_i64(obj.get("srcL"), &item_path, "srcL")?;
+        let src_t = super::create_util::parse_i64(obj.get("srcT"), &item_path, "srcT")?;
+        let src_r = super::create_util::parse_i64(obj.get("srcR"), &item_path, "srcR")?;
+        let src_b = super::create_util::parse_i64(obj.get("srcB"), &item_path, "srcB")?;
+        let fill_l = super::create_util::parse_i64(obj.get("fillL"), &item_path, "fillL")?;
+        let fill_t = super::create_util::parse_i64(obj.get("fillT"), &item_path, "fillT")?;
+        let fill_r = super::create_util::parse_i64(obj.get("fillR"), &item_path, "fillR")?;
+        let fill_b = super::create_util::parse_i64(obj.get("fillB"), &item_path, "fillB")?;
+        let line = super::picture::parse_picture_line(obj, &item_path, "create")?;
+        let geom = super::picture::parse_picture_geom(obj, &item_path)?;
         let hyperlink = super::doc_extra::parse_drawing_hlink(
             obj.get("hyperlink"),
             &format!("{item_path}.hyperlink"),
@@ -165,6 +196,19 @@ pub(crate) fn parse_pictures(v: Option<&Value>, prefix: &str) -> Result<Vec<NewP
             file,
             cx,
             cy,
+            flip_h,
+            flip_v,
+            rot,
+            src_l,
+            src_t,
+            src_r,
+            src_b,
+            fill_l,
+            fill_t,
+            fill_r,
+            fill_b,
+            line,
+            geom,
             kind,
             wrap,
             pos: WrapPos {

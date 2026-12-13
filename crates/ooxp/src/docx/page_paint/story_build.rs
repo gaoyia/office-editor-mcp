@@ -1,16 +1,15 @@
-use std::collections::HashMap;
-use std::io::Cursor;
+use super::super::export::ExportedMedia;
+use super::super::numbering;
+use super::super::styles;
 use crate::error::{Error, ErrorKind, IdReason};
 use crate::opc::{self, Package};
 use crate::render_dpi::RenderDpi;
 use crate::xlsx::Face;
 use crate::xml::{self, Element, Node};
-use super::super::export::ExportedMedia;
-use super::super::numbering;
-use super::super::styles;
+use std::collections::HashMap;
+use std::io::Cursor;
 
 use super::*;
-
 
 pub(super) fn place_separator(page: &mut Page, margin_left: i64, y: &mut i64) {
     *y = y.saturating_add(SEP_GAP_BEFORE_TWIP);
@@ -26,7 +25,10 @@ pub(super) fn place_separator(page: &mut Page, margin_left: i64, y: &mut i64) {
         .saturating_add(SEP_GAP_AFTER_TWIP);
 }
 
-pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Result<Vec<InlinePart>, Error> {
+pub(super) fn resolve_notes_parts(
+    parts: &[InlinePart],
+    plan: &NotePlan,
+) -> Result<Vec<InlinePart>, Error> {
     let mut out = Vec::with_capacity(parts.len());
     for part in parts {
         match part {
@@ -101,6 +103,7 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                     run_bdr: None,
                     ea_vert: false,
                     ea_combine: false,
+                    perm_brackets: false,
                 });
             }
             other => out.push(other.clone()),
@@ -131,7 +134,10 @@ pub(super) fn resolve_notes_cell(para: &CellPara, plan: &NotePlan) -> Result<Cel
     }
 }
 
-pub(super) fn resolve_notes_table(table: &PendingTable, plan: &NotePlan) -> Result<PendingTable, Error> {
+pub(super) fn resolve_notes_table(
+    table: &PendingTable,
+    plan: &NotePlan,
+) -> Result<PendingTable, Error> {
     let mut out = table.clone();
     for row in &mut out.rows {
         for cell in &mut row.cells {
@@ -207,10 +213,14 @@ pub(super) fn paint_pattern_fill(
             let mut tot = 0i32;
             for sy in 0..spp {
                 for sx in 0..spp {
-                    let xt = (left_twip + ((sx as f64) + 0.5) * (1440.0 / dpi_f) / (spp as f64)).floor() as i64;
-                    let yt = (top_twip + ((sy as f64) + 0.5) * (1440.0 / dpi_f) / (spp as f64)).floor() as i64;
-                    let col = ((xt as f64 / twip_per_bit).floor() as i64 + 1).rem_euclid(8) as usize;
-                    let row = ((yt as f64 / twip_per_bit).floor() as i64 + 1).rem_euclid(8) as usize;
+                    let xt = (left_twip + ((sx as f64) + 0.5) * (1440.0 / dpi_f) / (spp as f64))
+                        .floor() as i64;
+                    let yt = (top_twip + ((sy as f64) + 0.5) * (1440.0 / dpi_f) / (spp as f64))
+                        .floor() as i64;
+                    let col =
+                        ((xt as f64 / twip_per_bit).floor() as i64 + 1).rem_euclid(8) as usize;
+                    let row =
+                        ((yt as f64 / twip_per_bit).floor() as i64 + 1).rem_euclid(8) as usize;
                     let bit = (blit.mask[row] >> (7 - col)) & 1;
                     if bit == 0 {
                         fg_n += 1;
@@ -277,8 +287,8 @@ pub(super) fn apply_footnote_areas(
         let mut y = page_bottom.saturating_sub(reserve);
         place_separator(page, margin_left, &mut y);
         for id in ids {
-            let def =
-                note_def(plan, super::super::para::NoteKind::Footnote, &id).ok_or_else(unsupported)?;
+            let def = note_def(plan, super::super::para::NoteKind::Footnote, &id)
+                .ok_or_else(unsupported)?;
             place_note_def(page, def, plan, margin_left, body_w, &mut y, dpi)?;
         }
     }
@@ -327,7 +337,8 @@ pub(super) fn apply_endnotes(
     let page = pages.last_mut().ok_or_else(unsupported)?;
     place_separator(page, margin_left, &mut y);
     for id in ids {
-        let def = note_def(plan, super::super::para::NoteKind::Endnote, &id).ok_or_else(unsupported)?;
+        let def =
+            note_def(plan, super::super::para::NoteKind::Endnote, &id).ok_or_else(unsupported)?;
         let h = note_block_height(def, plan, body_w, dpi)?;
         if y.saturating_add(h) > page_bottom && y > margin_top {
             pages.push(Page::default());
@@ -342,7 +353,10 @@ pub(super) fn apply_endnotes(
     Ok(())
 }
 
-pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<InlinePart>, Error> {
+pub(super) fn resolve_parts(
+    parts: &[InlinePart],
+    ctx: &FieldCtx,
+) -> Result<Vec<InlinePart>, Error> {
     let mut out = Vec::with_capacity(parts.len());
     for part in parts {
         match part {
@@ -378,7 +392,7 @@ pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<
                         line_sz: *sz,
                         char_spacing_twip: 0,
                         pair_kern: false,
-                    fit_text_twip: None,
+                        fit_text_twip: None,
                         has_no_break_hyphen: false,
                         has_soft_hyphen: false,
                         vert_align: VertAlign::Baseline,
@@ -401,6 +415,7 @@ pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<
                         run_bdr: None,
                         ea_vert: false,
                         ea_combine: false,
+                        perm_brackets: false,
                     });
                 }
             }
@@ -513,7 +528,11 @@ pub(super) fn resolve_para(para: &StoryPara, ctx: &FieldCtx) -> Result<Option<St
     }
 }
 
-pub(super) fn resolve_field_instr(instr: &str, cached: &str, ctx: &FieldCtx) -> Result<String, Error> {
+pub(super) fn resolve_field_instr(
+    instr: &str,
+    cached: &str,
+    ctx: &FieldCtx,
+) -> Result<String, Error> {
     let name = field_instr_name(instr)?;
     match name.as_str() {
         // Official (t581): PAGE / bare w:pgNum follow sectPr pgNumType/@fmt.
@@ -521,7 +540,19 @@ pub(super) fn resolve_field_instr(instr: &str, cached: &str, ctx: &FieldCtx) -> 
         // Official (t581): NUMPAGES / SECTIONPAGES ignore pgNumType fmt (decimal).
         "NUMPAGES" => Ok(ctx.num_pages.to_string()),
         "SECTIONPAGES" => Ok(ctx.section_pages.to_string()),
-        "DATE" | "TIME" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TITLE" | "AUTHOR"
+        // Official t654 fldSimple TIME: ExportAsFixedFormat paints the export-time
+        // local clock, not the cached result (sample cache was "Hello"; PDF text was
+        // "7:18 PM" with creationDate D:20261213191828+08'00'). Format measured from
+        // that PDF / Content.Text: h:mm AM/PM, no leading zero on hour, zero-padded
+        // minutes, single space before uppercase AM/PM. Bare TIME only; \@ stays NI.
+        "TIME" => {
+            let upper = instr.to_ascii_uppercase();
+            if upper.contains("\\@") {
+                return Err(unsupported());
+            }
+            time_field_text()
+        }
+        "DATE" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TITLE" | "AUTHOR"
         | "LASTSAVEDBY" | "FILENAME" | "SUBJECT" | "KEYWORDS" | "COMMENTS" | "COMPANY"
         | "MANAGER" | "DOCPROPERTY" => Ok(cached.to_string()),
         // Official typo of a short unwrapped TOC field paints the cached
@@ -532,10 +563,7 @@ pub(super) fn resolve_field_instr(instr: &str, cached: &str, ctx: &FieldCtx) -> 
             // Official t382 toc-tab: a literal tab in the cached TOC result
             // paints as a space-width gap, not as the next tab stop.
             // Line breaks and page/column breaks in the cache stay NI.
-            if cached.contains('\n')
-                || cached.contains('\u{0c}')
-                || cached.contains('\u{0e}')
-            {
+            if cached.contains('\n') || cached.contains('\u{0c}') || cached.contains('\u{0e}') {
                 return Err(unsupported());
             }
             Ok(cached.replace('\t', " "))
@@ -634,9 +662,7 @@ pub(super) fn field_instr_name(instr: &str) -> Result<String, Error> {
                     if !ok {
                         return Err(unsupported());
                     }
-                } else if range.is_empty()
-                    || range.chars().any(|c| c == '"' || c.is_control())
-                {
+                } else if range.is_empty() || range.chars().any(|c| c == '"' || c.is_control()) {
                     return Err(unsupported());
                 }
             }
@@ -799,6 +825,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 run_bdr,
                 ea_vert: false,
                 ea_combine: false,
+                perm_brackets: false,
             },
             InlinePart::Text {
                 text: _,
@@ -838,6 +865,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 run_bdr: run_bdr2,
                 ea_vert: false,
                 ea_combine: false,
+                perm_brackets: false,
             },
         ) => {
             sz == sz2
@@ -938,6 +966,7 @@ pub(super) fn push_resolved_text(
     run_bdr: Option<RunBorder>,
     ea_vert: bool,
     ea_combine: bool,
+    perm_brackets: bool,
 ) -> Result<(), Error> {
     if text
         .chars()
@@ -961,9 +990,7 @@ pub(super) fn push_resolved_text(
         }
         return Ok(());
     }
-    if vert_align != VertAlign::Baseline
-        && (has_no_break_hyphen || has_soft_hyphen)
-    {
+    if vert_align != VertAlign::Baseline && (has_no_break_hyphen || has_soft_hyphen) {
         // smallCaps + Super/Sub measured (script packing); hyphen stacks stay NI.
         return Err(unsupported());
     }
@@ -1028,15 +1055,20 @@ pub(super) fn push_resolved_text(
     if matches!(
         underline,
         UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
-    ) && !matches!(sz, 22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64)
-    {
+    ) && !matches!(
+        sz,
+        22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64
+    ) {
         // Official wave family slots at 11-16/18/20/22/24/26/28/30/32 pt.
         return Err(unsupported());
     }
     // Official double underline slots were measured at
     // 11/12/13/14/15/16/18/20/22/24/26/28/30/32/36 pt (half-point sz table). Unlisted stay NI.
     if underline == UnderlineKind::Double
-        && !matches!(sz, 22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64 | 72)
+        && !matches!(
+            sz,
+            22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64 | 72
+        )
     {
         return Err(unsupported());
     }
@@ -1048,15 +1080,21 @@ pub(super) fn push_resolved_text(
             | UnderlineKind::DashLongHeavy
             | UnderlineKind::DashDotHeavy
             | UnderlineKind::DashDotDotHeavy
-    ) && !matches!(sz, 22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64)
-    {
+    ) && !matches!(
+        sz,
+        22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64
+    ) {
         // Official thick / heavy-dash slots at 11-16/18/20/22/24/26/28/30/32 pt.
         return Err(unsupported());
     }
     if matches!(
         underline,
         UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
-    ) && (w_scale_pct != 100 || caps || small_caps || vert_align != VertAlign::Baseline || vanish)
+    ) && (w_scale_pct != 100
+        || caps
+        || small_caps
+        || vert_align != VertAlign::Baseline
+        || vanish)
     {
         return Err(unsupported());
     }
@@ -1142,7 +1180,7 @@ pub(super) fn push_resolved_text(
     }
     reject_unmeasured_cs_text(fonts, &text)?;
     if em != EmKind::None
-        && (vert_align != VertAlign::Baseline
+        && (matches!(vert_align, VertAlign::SameBaseline)
             || vanish
             || has_no_break_hyphen
             || has_soft_hyphen
@@ -1152,43 +1190,22 @@ pub(super) fn push_resolved_text(
             || text.contains('\u{0e}'))
     {
         // Official em stacks with strike/ul/highlight/spacing/caps/w:w/smallCaps (measured).
-        // hyphen / Super-Sub stacks stay NI.
+        // Official t655: em + Super/Sub allowed; SameBaseline / hyphen stay NI.
         return Err(unsupported());
     }
-    // Comma Yu Gothic U+3001 currently paints no ink at 30/32 pt in our face
-    // path (lib==plain); keep those NI. Circle measured through 32 pt.
+    if em != EmKind::None && matches!(vert_align, VertAlign::Super | VertAlign::Sub) {
+        let _ = vert_align_script_shift_twip(sz, vert_align)?;
+    }
+    // Comma: Face gray8 fallback covers Yu Gothic U+3001 empty GDI+ at 30/32 pt.
+    // Circle measured through 32 pt.
     let em_ok = match em {
         EmKind::Comma => matches!(
             sz,
-            DEFAULT_SZ
-                | 24
-                | 26
-                | 28
-                | 30
-                | 32
-                | 36
-                | 40
-                | 44
-                | 48
-                | 52
-                | 56
+            DEFAULT_SZ | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64
         ),
         EmKind::Circle => matches!(
             sz,
-            DEFAULT_SZ
-                | 24
-                | 26
-                | 28
-                | 30
-                | 32
-                | 36
-                | 40
-                | 44
-                | 48
-                | 52
-                | 56
-                | 60
-                | 64
+            DEFAULT_SZ | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64
         ),
         _ => true,
     };
@@ -1280,6 +1297,7 @@ pub(super) fn push_resolved_text(
         run_bdr,
         ea_vert,
         ea_combine,
+        perm_brackets,
     });
     Ok(())
 }
@@ -1366,7 +1384,7 @@ pub(super) fn push_small_caps_parts(
             line_sz: sz,
             char_spacing_twip: 0,
             pair_kern: false,
-                    fit_text_twip: None,
+            fit_text_twip: None,
             has_no_break_hyphen: false,
             has_soft_hyphen: false,
             vert_align: part_align,
@@ -1388,6 +1406,7 @@ pub(super) fn push_small_caps_parts(
             run_bdr,
             ea_vert: false,
             ea_combine: false,
+            perm_brackets: false,
         });
     };
     for ch in text.chars() {
@@ -1500,6 +1519,7 @@ pub(super) fn emit_field_part(
             false,
             false,
             None,
+            false,
             false,
             false,
         )
@@ -1664,16 +1684,12 @@ pub(super) fn push_para_parts_with_fields(
                 }
                 // Official (t499): empty rt + empty rubyPr → plain base runs.
                 if super::super::ruby_paint::ruby_empty_rt_unwrap(child)? {
-                    let base = child
-                        .child_by_local("rubyBase")
-                        .ok_or_else(unsupported)?;
+                    let base = child.child_by_local("rubyBase").ok_or_else(unsupported)?;
                     for run in base.element_children() {
                         if run.local_name() != "r" {
                             return Err(unsupported());
                         }
-                        push_run_parts(
-                            pkg, doc_part, run, dpi, defaults, parts, floats,
-                        )?;
+                        push_run_parts(pkg, doc_part, run, dpi, defaults, parts, floats)?;
                     }
                 } else {
                     // Official XPS@96 empty rubyPr: scale by ambient run sz.
@@ -1769,31 +1785,31 @@ pub(super) fn push_para_parts_with_fields(
                 let mut em = EmKind::None;
                 let mut outline = false;
                 let mut outline_width_pt = 0.14_f64;
-    let mut outline_color = [0u8, 0, 0];
-    let mut outline_fill_under = false;
-    let mut outline_algn_inset = false;
-    let mut outline_cmpd_dbl = false;
+                let mut outline_color = [0u8, 0, 0];
+                let mut outline_fill_under = false;
+                let mut outline_algn_inset = false;
+                let mut outline_cmpd_dbl = false;
                 let mut emboss = false;
                 let mut imprint = false;
                 let mut shadow = false;
                 let mut run_bdr = None;
-    let mut pair_kern = false;
-    let mut fit_text_twip = None;
-    let mut ea_layout = EaLayout::default();
+                let mut pair_kern = false;
+                let mut fit_text_twip = None;
+                let mut ea_layout = EaLayout::default();
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
                 let mut pending_text = String::new();
                 let mut saw_text = false;
                 let mut handled_field = false;
+                // Official (t496): in-run permStart/permEnd -> light gray brackets.
+                let mut in_perm = false;
+                let mut perm_brackets = false;
                 // Official (t585): in-run conflictIns/ins/moveTo wrapping t ≡
                 // unwrap to inner marks (0-px vs plain). Flatten before match.
                 let mut run_kids: Vec<&Element> = child.element_children().collect();
                 let mut gix = 0usize;
                 while gix < run_kids.len() {
-                    if matches!(
-                        run_kids[gix].local_name(),
-                        "conflictIns" | "ins" | "moveTo"
-                    ) {
+                    if matches!(run_kids[gix].local_name(), "conflictIns" | "ins" | "moveTo") {
                         if let Some(inners) = unwrap_inline_markup(run_kids[gix])? {
                             run_kids.splice(gix..=gix, inners);
                             continue;
@@ -1847,7 +1863,7 @@ pub(super) fn push_para_parts_with_fields(
                                     &mut run_bdr,
                                     &mut pair_kern,
                                     &mut fit_text_twip,
-                                &mut ea_layout,
+                                    &mut ea_layout,
                                 )?;
                             }
                             parse_plain_rpr(
@@ -1938,8 +1954,9 @@ pub(super) fn push_para_parts_with_fields(
                                         } else {
                                             handled_field = true;
                                             emit_field_part(
-                                                parts, &instr, &cached, ctx, sz, &fonts, color, color_set,
-                                                bold, bold_set, italic, italic_set, sz_set, fonts_set,
+                                                parts, &instr, &cached, ctx, sz, &fonts, color,
+                                                color_set, bold, bold_set, italic, italic_set,
+                                                sz_set, fonts_set,
                                             )?;
                                         }
                                     }
@@ -1976,6 +1993,9 @@ pub(super) fn push_para_parts_with_fields(
                                         open = None;
                                         handled_field = false;
                                         saw_text = true;
+                                        if in_perm {
+                                            perm_brackets = true;
+                                        }
                                         pending_text.push_str(&element_text(grandchild));
                                     } else {
                                         return Err(unsupported());
@@ -1986,6 +2006,9 @@ pub(super) fn push_para_parts_with_fields(
                                 }
                             } else {
                                 saw_text = true;
+                                if in_perm {
+                                    perm_brackets = true;
+                                }
                                 pending_text.push_str(&element_text(grandchild));
                             }
                         }
@@ -2035,8 +2058,9 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
-                                ea_layout.vert,
-                                ea_layout.combine,
+                                    ea_layout.vert,
+                                    ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2102,8 +2126,9 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
-                                ea_layout.vert,
-                                ea_layout.combine,
+                                    ea_layout.vert,
+                                    ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2189,8 +2214,9 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
-                                ea_layout.vert,
-                                ea_layout.combine,
+                                    ea_layout.vert,
+                                    ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2256,8 +2282,9 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
-                                ea_layout.vert,
-                                ea_layout.combine,
+                                    ea_layout.vert,
+                                    ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2306,8 +2333,9 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
-                                ea_layout.vert,
-                                ea_layout.combine,
+                                    ea_layout.vert,
+                                    ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2362,8 +2390,9 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
-                                ea_layout.vert,
-                                ea_layout.combine,
+                                    ea_layout.vert,
+                                    ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2640,9 +2669,8 @@ pub(super) fn push_para_parts_with_fields(
                                         if sep_after.is_some() {
                                             return Err(unsupported());
                                         }
-                                        sep_after = Some(
-                                            ch.local_name() == "continuationSeparator",
-                                        );
+                                        sep_after =
+                                            Some(ch.local_name() == "continuationSeparator");
                                     }
                                     "ruby" => {
                                         // Official (t605 XPS@96): ruby under pgNum ≡
@@ -2655,10 +2683,8 @@ pub(super) fn push_para_parts_with_fields(
                                                 let base = ch
                                                     .child_by_local("rubyBase")
                                                     .ok_or_else(|| err)?;
-                                                let empty_base = base
-                                                    .element_children()
-                                                    .next()
-                                                    .is_none();
+                                                let empty_base =
+                                                    base.element_children().next().is_none();
                                                 if !empty_base {
                                                     return Err(unsupported());
                                                 }
@@ -2719,14 +2745,15 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
-                                ea_layout.vert,
-                                ea_layout.combine,
+                                    ea_layout.vert,
+                                    ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
                             emit_field_part(
-                                parts, "PAGE", "", ctx, sz, &fonts, color, color_set,
-                                bold, bold_set, italic, italic_set, sz_set, fonts_set,
+                                parts, "PAGE", "", ctx, sz, &fonts, color, color_set, bold,
+                                bold_set, italic, italic_set, sz_set, fonts_set,
                             )?;
                             if !trailing.is_empty() {
                                 pending_text.push_str(&trailing);
@@ -2774,6 +2801,7 @@ pub(super) fn push_para_parts_with_fields(
                                         run_bdr,
                                         ea_layout.vert,
                                         ea_layout.combine,
+                                    perm_brackets,
                                     )?;
                                     saw_text = false;
                                 }
@@ -2821,6 +2849,7 @@ pub(super) fn push_para_parts_with_fields(
                                         run_bdr,
                                         ea_layout.vert,
                                         ea_layout.combine,
+                                    perm_brackets,
                                     )?;
                                     saw_text = false;
                                 }
@@ -2841,9 +2870,86 @@ pub(super) fn push_para_parts_with_fields(
                         // Official (t514/t581/t582): bare|long|short date/time/dayOfWeek/
                         // number-form/script marks beside Hello ≡ omitted (do not invent
                         // "today"/time/localized numerals). Other vals stay NI.
-                        "month" | "day" | "year" | "monthLatin" | "yearLatin" | "dayOfWeek" | "dayOfWeekLatin" | "dayOfWeekEastAsia" | "dayOfWeekCS" | "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "rFonts" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => {
-                            accept_date_form_mark(grandchild)?
-                        }
+                        "month"
+                        | "day"
+                        | "year"
+                        | "monthLatin"
+                        | "yearLatin"
+                        | "dayOfWeek"
+                        | "dayOfWeekLatin"
+                        | "dayOfWeekEastAsia"
+                        | "dayOfWeekCS"
+                        | "hour"
+                        | "minute"
+                        | "amPm"
+                        | "second"
+                        | "milliseconds"
+                        | "absolute"
+                        | "ordinal"
+                        | "ordinalText"
+                        | "cardinalText"
+                        | "hex"
+                        | "ascii"
+                        | "ansi"
+                        | "eastAsia"
+                        | "cs"
+                        | "hAnsi"
+                        | "hint"
+                        | "rFonts"
+                        | "yearMonth"
+                        | "yearMonthDay"
+                        | "yearMonthJapanese"
+                        | "monthDay"
+                        | "monthDayJapanese"
+                        | "era"
+                        | "aiueo"
+                        | "iroha"
+                        | "hyphen"
+                        | "chineseCounting"
+                        | "chineseCountingThousand"
+                        | "chineseLegalSimplified"
+                        | "koreanCounting"
+                        | "koreanDigital"
+                        | "koreanDigital2"
+                        | "koreanLegal"
+                        | "taiwaneseCounting"
+                        | "taiwaneseCountingThousand"
+                        | "taiwaneseDigital"
+                        | "hebrew1"
+                        | "hebrew2"
+                        | "arabicAlpha"
+                        | "arabicAbjad"
+                        | "hindiVowels"
+                        | "hindiConsonants"
+                        | "hindiNumbers"
+                        | "hindiCounting"
+                        | "thaiLetters"
+                        | "thaiNumbers"
+                        | "thaiCounting"
+                        | "vietnameseCounting"
+                        | "russianLower"
+                        | "russianUpper"
+                        | "numberInDash"
+                        | "decimalEnclosedCircle"
+                        | "decimalFullWidth"
+                        | "decimalHalfWidth"
+                        | "ideographDigital"
+                        | "ideographTraditional"
+                        | "ideographZodiac"
+                        | "ideographZodiacTraditional"
+                        | "ideographLegalTraditional"
+                        | "japaneseCounting"
+                        | "japaneseDigitalTenThousand"
+                        | "japaneseLegal"
+                        | "chicago"
+                        | "ganada"
+                        | "chosung"
+                        | "decimalEnclosedFullstop"
+                        | "decimalEnclosedParen"
+                        | "decimalEnclosedCircleChinese"
+                        | "ideographEnclosedCircle"
+                        | "bahtText"
+                        | "dollarText" => accept_date_form_mark(grandchild)?,
                         "lastRenderedPageBreak" => ignore_last_rendered_page_break(grandchild)?,
                         // Official (t480/t481): empty delText beside Hello is
                         // zero-px vs omitted (Word rejects non-empty delText
@@ -2900,8 +3006,9 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
-                                ea_layout.vert,
-                                ea_layout.combine,
+                                    ea_layout.vert,
+                                    ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2918,9 +3025,8 @@ pub(super) fn push_para_parts_with_fields(
                                 if leading_ptab_jc.is_some() || mid_ptab_jc.is_some() {
                                     return Err(unsupported());
                                 }
-                                let leading = !saw_text
-                                    && pending_text.is_empty()
-                                    && parts.is_empty();
+                                let leading =
+                                    !saw_text && pending_text.is_empty() && parts.is_empty();
                                 if leading {
                                     *leading_ptab_jc = Some(jc);
                                     *leading_ptab_leader = leader;
@@ -2976,9 +3082,7 @@ pub(super) fn push_para_parts_with_fields(
                         "ffData" => accept_empty_ff_data(grandchild)?,
                         // Official (t502/t587): empty movie, or movie with only
                         // r:id, beside Hello ≡ omitted (0-px).
-                        "movie" | "contentPart" | "ink" => {
-                            accept_content_part_or_ink(grandchild)?
-                        }
+                        "movie" | "contentPart" | "ink" => accept_content_part_or_ink(grandchild)?,
                         // Official (t502): empty in-run oMath (xmlns ok) ≡ omitted.
                         "oMath" => {
                             if open.is_some() || handled_field {
@@ -3033,8 +3137,9 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
-                                ea_layout.vert,
-                                ea_layout.combine,
+                                    ea_layout.vert,
+                                    ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -3082,8 +3187,9 @@ pub(super) fn push_para_parts_with_fields(
                                 false,
                                 false,
                                 None,
-                            false,
-                            false,
+                                false,
+                                false,
+                                false,
                             )?;
                         }
                         // Official (t381): an empty w:bdo w:val=rtl placed inside
@@ -3094,12 +3200,25 @@ pub(super) fn push_para_parts_with_fields(
                             if grandchild.element_children().next().is_some() {
                                 return Err(unsupported());
                             }
-                            if grandchild.attrs.iter().any(|(name, _)| local_of(name) != "val") {
+                            if grandchild
+                                .attrs
+                                .iter()
+                                .any(|(name, _)| local_of(name) != "val")
+                            {
                                 return Err(unsupported());
                             }
                             if grandchild.attr_local("val").unwrap_or("") != "rtl" {
                                 return Err(unsupported());
                             }
+                        }
+                        // Official (t496): in-run perm paints light gray brackets around Hello.
+                        "permStart" => {
+                            accept_perm_start_empty_edgrp(grandchild)?;
+                            in_perm = true;
+                        }
+                        "permEnd" => {
+                            accept_perm_end(grandchild)?;
+                            in_perm = false;
                         }
                         _ => return Err(unsupported()),
                     }
@@ -3143,7 +3262,11 @@ pub(super) fn push_para_parts_with_fields(
                     if !bdo_rtl_text_allowed(&pending_text) {
                         return Err(unsupported());
                     }
-                    pending_text = pending_text.chars().rev().map(bdo_rtl_mirror_char).collect();
+                    pending_text = pending_text
+                        .chars()
+                        .rev()
+                        .map(bdo_rtl_mirror_char)
+                        .collect();
                     reverse_next_run = false;
                 }
                 if dir_rtl_noop {
@@ -3213,8 +3336,9 @@ pub(super) fn push_para_parts_with_fields(
                         imprint,
                         shadow,
                         run_bdr,
-                    ea_layout.vert,
-                    ea_layout.combine,
+                        ea_layout.vert,
+                        ea_layout.combine,
+                        perm_brackets,
                     )?;
                 }
             }
@@ -3269,7 +3393,7 @@ pub(super) fn push_run_parts(
     let mut emboss = false;
     let mut imprint = false;
     let mut shadow = false;
-                let mut run_bdr = None;
+    let mut run_bdr = None;
     let mut pair_kern = false;
     let mut fit_text_twip = None;
     let mut ea_layout = EaLayout::default();
@@ -3366,6 +3490,7 @@ pub(super) fn push_run_parts(
                             run_bdr: None,
                             ea_vert: ea_layout.vert,
                             ea_combine: ea_layout.combine,
+                perm_brackets: false,
                         });
                     }
                     saw_text = false;
@@ -3387,9 +3512,7 @@ pub(super) fn push_run_parts(
                     DrawnPic::Float(img) => floats.push(attach_precede(img, parts, dpi)?),
                 }
             }
-            "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" => {
-                return Err(unsupported())
-            }
+            "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" => return Err(unsupported()),
             // Official (t574): w:sym font+char → that font glyph (00XX≡F0XX).
             "sym" => {
                 if saw_text {
@@ -3435,6 +3558,7 @@ pub(super) fn push_run_parts(
                             run_bdr: None,
                             ea_vert: ea_layout.vert,
                             ea_combine: ea_layout.combine,
+                perm_brackets: false,
                         });
                     }
                     saw_text = false;
@@ -3483,6 +3607,7 @@ pub(super) fn push_run_parts(
                     run_bdr: None,
                     ea_vert: ea_layout.vert,
                     ea_combine: ea_layout.combine,
+                perm_brackets: false,
                 });
             }
             // Official (t603): orphan monthLong/… paint local English calendar text.
@@ -3493,7 +3618,86 @@ pub(super) fn push_run_parts(
             }
             // Official (t581/t582): orphan date/time/dayOfWeek/number-form/script
             // bare|long|short ≡ omitted.
-            "month" | "day" | "year" | "monthLatin" | "yearLatin" | "dayOfWeek" | "dayOfWeekLatin" | "dayOfWeekEastAsia" | "dayOfWeekCS" | "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "rFonts" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => accept_date_form_mark(child)?,
+            "month"
+            | "day"
+            | "year"
+            | "monthLatin"
+            | "yearLatin"
+            | "dayOfWeek"
+            | "dayOfWeekLatin"
+            | "dayOfWeekEastAsia"
+            | "dayOfWeekCS"
+            | "hour"
+            | "minute"
+            | "amPm"
+            | "second"
+            | "milliseconds"
+            | "absolute"
+            | "ordinal"
+            | "ordinalText"
+            | "cardinalText"
+            | "hex"
+            | "ascii"
+            | "ansi"
+            | "eastAsia"
+            | "cs"
+            | "hAnsi"
+            | "hint"
+            | "rFonts"
+            | "yearMonth"
+            | "yearMonthDay"
+            | "yearMonthJapanese"
+            | "monthDay"
+            | "monthDayJapanese"
+            | "era"
+            | "aiueo"
+            | "iroha"
+            | "hyphen"
+            | "chineseCounting"
+            | "chineseCountingThousand"
+            | "chineseLegalSimplified"
+            | "koreanCounting"
+            | "koreanDigital"
+            | "koreanDigital2"
+            | "koreanLegal"
+            | "taiwaneseCounting"
+            | "taiwaneseCountingThousand"
+            | "taiwaneseDigital"
+            | "hebrew1"
+            | "hebrew2"
+            | "arabicAlpha"
+            | "arabicAbjad"
+            | "hindiVowels"
+            | "hindiConsonants"
+            | "hindiNumbers"
+            | "hindiCounting"
+            | "thaiLetters"
+            | "thaiNumbers"
+            | "thaiCounting"
+            | "vietnameseCounting"
+            | "russianLower"
+            | "russianUpper"
+            | "numberInDash"
+            | "decimalEnclosedCircle"
+            | "decimalFullWidth"
+            | "decimalHalfWidth"
+            | "ideographDigital"
+            | "ideographTraditional"
+            | "ideographZodiac"
+            | "ideographZodiacTraditional"
+            | "ideographLegalTraditional"
+            | "japaneseCounting"
+            | "japaneseDigitalTenThousand"
+            | "japaneseLegal"
+            | "chicago"
+            | "ganada"
+            | "chosung"
+            | "decimalEnclosedFullstop"
+            | "decimalEnclosedParen"
+            | "decimalEnclosedCircleChinese"
+            | "ideographEnclosedCircle"
+            | "bahtText"
+            | "dollarText" => accept_date_form_mark(child)?,
             // Official (t492): empty object/pict ≡ omitted.
             "object" | "pict" | "subDoc" => accept_empty_ole_like(child)?,
             // Official (t492): orphan fldChar separate|end ≡ omitted.
@@ -3556,6 +3760,7 @@ pub(super) fn push_run_parts(
                             run_bdr,
                             ea_vert: ea_layout.vert,
                             ea_combine: ea_layout.combine,
+                perm_brackets: false,
                         });
                     }
                     saw_text = false;
@@ -3643,6 +3848,7 @@ pub(super) fn push_run_parts(
                 run_bdr: None,
                 ea_vert: ea_layout.vert,
                 ea_combine: ea_layout.combine,
+                perm_brackets: false,
             });
         }
     }
@@ -3823,7 +4029,11 @@ pub(super) fn first_lead_for_two_body_text(
     before.saturating_add(top_pad)
 }
 
-pub(super) fn trailing_two_body_text_spacing(line: &PendingText, story: &[StoryItem], idx: usize) -> i64 {
+pub(super) fn trailing_two_body_text_spacing(
+    line: &PendingText,
+    story: &[StoryItem],
+    idx: usize,
+) -> i64 {
     if let Some(paras) = body_text_paras(story) {
         if idx + 1 < paras.len() {
             return official_two_text_inter_para_gap(paras[idx], paras[idx + 1]);
@@ -3832,7 +4042,9 @@ pub(super) fn trailing_two_body_text_spacing(line: &PendingText, story: &[StoryI
     line.after_twip.max(0)
 }
 
-pub(super) fn reject_unmeasured_body_contextual(sections: &[(Vec<StoryItem>, &Element)]) -> Result<(), Error> {
+pub(super) fn reject_unmeasured_body_contextual(
+    sections: &[(Vec<StoryItem>, &Element)],
+) -> Result<(), Error> {
     for (items, _) in sections {
         if !items.iter().any(|it| story_contextual_spacing(&it.para)) {
             continue;
@@ -3875,7 +4087,11 @@ pub(super) fn explicit_break_segments(text: &str) -> usize {
         .max(1)
 }
 
-pub(super) fn reject_if_word_wrap_off(off: bool, source: &str, rows: &[String]) -> Result<(), Error> {
+pub(super) fn reject_if_word_wrap_off(
+    off: bool,
+    source: &str,
+    rows: &[String],
+) -> Result<(), Error> {
     // Official typo: wordWrap on/off is pixel-identical on a short unwrapped
     // Hello. On a wrapping Latin line, val=0 still wraps but breaks mid-word
     // at the line extent (measured). Body text uses wrap_text_lines.
@@ -3954,8 +4170,7 @@ pub(super) fn reject_unmeasured_ppr_noops(
         let ok_line = matches!(
             flow.line,
             LineSpacing::Auto {
-                two_hundred_fortieths: 240 | 360 | 480 | 600 | 720 | 800 | 900 | 960
-                    | 1080 | 1200
+                two_hundred_fortieths: 240 | 360 | 480 | 600 | 720 | 800 | 900 | 960 | 1080 | 1200
             } | LineSpacing::AtLeast(240 | 360 | 480 | 720 | 960 | 1200 | 1440)
                 | LineSpacing::Exact(_)
         );
@@ -4044,10 +4259,36 @@ pub(super) fn bdo_rtl_text_allowed(text: &str) -> bool {
                 || is_east_asia_char(ch)
                 || matches!(
                     ch,
-                    '!' | ',' | '.' | '?' | ':' | ';' | '-' | '/' | '"' | '\''
-                        | '#' | '@' | '%' | '&' | '*' | '+' | '=' | '_' | '~'
-                        | '|' | '\\' | '^' | '$'
-                        | '(' | ')' | '<' | '>' | '[' | ']' | '{' | '}'
+                    '!' | ','
+                        | '.'
+                        | '?'
+                        | ':'
+                        | ';'
+                        | '-'
+                        | '/'
+                        | '"'
+                        | '\''
+                        | '#'
+                        | '@'
+                        | '%'
+                        | '&'
+                        | '*'
+                        | '+'
+                        | '='
+                        | '_'
+                        | '~'
+                        | '|'
+                        | '\\'
+                        | '^'
+                        | '$'
+                        | '('
+                        | ')'
+                        | '<'
+                        | '>'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
                 )
         })
 }
@@ -4207,6 +4448,54 @@ pub(super) fn accept_content_part_or_ink(el: &Element) -> Result<(), Error> {
 /// monthLong=December, monthShort=12, dayLong=Friday (weekday), dayShort=11,
 /// yearLong=2026, yearShort=26. Do not treat as omitted (unlike bare
 /// month/day/year form marks).
+/// Bare TIME field text from GetLocalTime. Format measured from official Word
+/// ExportAsFixedFormat (t654): h:mm AM/PM with a single space (e.g. "7:18 PM",
+/// "12:15 AM"). Do not paint the fldSimple cache.
+/// Measured official TIME default: h:mm AM/PM (single space, no hour pad).
+pub(super) fn format_time_hmm_ampm(hour: u32, minute: u32) -> Result<String, Error> {
+    if minute > 59 {
+        return Err(unsupported());
+    }
+    let (h12, ampm) = match hour {
+        0 => (12u32, "AM"),
+        1..=11 => (hour, "AM"),
+        12 => (12, "PM"),
+        13..=23 => (hour - 12, "PM"),
+        _ => return Err(unsupported()),
+    };
+    Ok(format!("{}:{:02} {}", h12, minute, ampm))
+}
+
+pub(super) fn time_field_text() -> Result<String, Error> {
+    let (hour, minute) = local_hm()?;
+    format_time_hmm_ampm(hour, minute)
+}
+
+fn local_hm() -> Result<(u32, u32), Error> {
+    #[cfg(windows)]
+    {
+        let mut time = DatePartSystemTime {
+            year: 0,
+            month: 0,
+            day_of_week: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        unsafe { GetLocalTimeDatePart(&mut time) };
+        if time.hour > 23 || time.minute > 59 {
+            return Err(unsupported());
+        }
+        Ok((u32::from(time.hour), u32::from(time.minute)))
+    }
+    #[cfg(not(windows))]
+    {
+        Err(unsupported())
+    }
+}
+
 pub(super) fn date_part_text(kind: &str) -> Result<String, Error> {
     let (year, month, day, wday) = local_ymd_wday()?;
     Ok(match kind {
@@ -4221,11 +4510,27 @@ pub(super) fn date_part_text(kind: &str) -> Result<String, Error> {
 }
 
 const MONTH_LONG: [&str; 12] = [
-    "January", "February", "March", "April", "May", "June", "July", "August",
-    "September", "October", "November", "December",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ];
 const WEEKDAY_LONG: [&str; 7] = [
-    "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
 ];
 
 /// Local Y-M-D + weekday (0=Sunday) for date-part paint. Windows uses
@@ -4283,7 +4588,9 @@ extern "system" {
 
 /// Empty date-part element (no attrs/children) → Ok; else NI.
 pub(super) fn accept_empty_date_part(el: &Element) -> Result<(), Error> {
-    if el.element_children().next().is_some() || !el.text_content().is_empty() || !el.attrs.is_empty()
+    if el.element_children().next().is_some()
+        || !el.text_content().is_empty()
+        || !el.attrs.is_empty()
     {
         return Err(unsupported());
     }
@@ -4724,10 +5031,7 @@ pub(super) enum PtabLeader {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PtabAction {
     LeftNoop,
-    Align {
-        jc: AlignPara,
-        leader: PtabLeader,
-    },
+    Align { jc: AlignPara, leader: PtabLeader },
 }
 
 pub(super) fn parse_ptab(el: &Element) -> Result<PtabAction, Error> {
@@ -4972,9 +5276,7 @@ pub(super) fn accept_range_mark_noop(el: &Element) -> Result<(), Error> {
     }
     match el.local_name() {
         "proofErr" if !saw_type => return Err(unsupported()),
-        "bookmarkStart" | "moveFromRangeStart" | "moveToRangeStart"
-            if !(saw_id && saw_name) =>
-        {
+        "bookmarkStart" | "moveFromRangeStart" | "moveToRangeStart" if !(saw_id && saw_name) => {
             return Err(unsupported())
         }
         "bookmarkEnd"
@@ -5079,3 +5381,19 @@ pub(super) fn accept_background_auto(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(test)]
+mod time_field_tests {
+    use super::format_time_hmm_ampm;
+
+    #[test]
+    fn time_format_matches_official_t654() {
+        // Official PDF creationDate 00:15:24+08 -> text "12:15 AM"
+        assert_eq!(format_time_hmm_ampm(0, 15).unwrap(), "12:15 AM");
+        // Fresh export 19:18:28+08 -> text "7:18 PM"
+        assert_eq!(format_time_hmm_ampm(19, 18).unwrap(), "7:18 PM");
+        assert_eq!(format_time_hmm_ampm(12, 0).unwrap(), "12:00 PM");
+        assert_eq!(format_time_hmm_ampm(1, 5).unwrap(), "1:05 AM");
+        assert!(format_time_hmm_ampm(24, 0).is_err());
+        assert!(format_time_hmm_ampm(0, 60).is_err());
+    }
+}

@@ -66,6 +66,9 @@ pub(super) fn parse_insert_shape(
             "y",
             "cx",
             "cy",
+            "flipH",
+            "flipV",
+            "rot",
             "prst",
             "sz",
             "color",
@@ -183,6 +186,9 @@ pub(super) fn parse_insert_shape(
         y,
         cx,
         cy,
+        flip_h: parse_opt_bool(obj, i, "flipH")?,
+        flip_v: parse_opt_bool(obj, i, "flipV")?,
+        rot: parse_signed_off_field(obj.get("rot"), i, "rot")?,
         prst,
         geom,
         format: crate::drawing_text::parse(obj, &format!("ops[{i}]"), false)?,
@@ -233,7 +239,9 @@ pub(super) fn parse_insert_connector(
     deny_keys(
         obj,
         i,
-        &["op", "id", "prst", "x", "y", "cx", "cy", "start", "end"],
+        &[
+            "op", "id", "prst", "x", "y", "cx", "cy", "flipH", "flipV", "rot", "start", "end",
+        ],
     )?;
     let id = require_id(obj, i)?;
     let (slide, on_notes, master) = connector::parse_insert_slide_id(&id, i)?.parts();
@@ -290,6 +298,9 @@ pub(super) fn parse_insert_connector(
         y,
         cx,
         cy,
+        flip_h: parse_opt_bool(obj, i, "flipH")?,
+        flip_v: parse_opt_bool(obj, i, "flipV")?,
+        rot: parse_signed_off_field(obj.get("rot"), i, "rot")?,
         start: parse_opt_cxn_bind(obj, i, "start")?,
         end: parse_opt_cxn_bind(obj, i, "end")?,
     })
@@ -433,6 +444,47 @@ pub(super) fn parse_set_shape_pos(
     })
 }
 
+pub(super) fn parse_set_shape_xfrm(
+    obj: &Map<String, Value>,
+    i: usize,
+) -> Result<SetShapeXfrmOp, Error> {
+    deny_keys(obj, i, &["op", "id", "flipH", "flipV", "rot"])?;
+    let id = require_id(obj, i)?;
+    let (target, placeholder, cxn, group) = if id.contains("/group:") {
+        (
+            None,
+            None,
+            None,
+            Some(super::super::group::parse_group_target(&id, i)?),
+        )
+    } else {
+        let (target, placeholder, cxn) = parse_shape_pos_host(&id, i)?;
+        (target, placeholder, cxn, None)
+    };
+    let flip_h = parse_opt_bool(obj, i, "flipH")?;
+    let flip_v = parse_opt_bool(obj, i, "flipV")?;
+    let rot = parse_signed_off_field(obj.get("rot"), i, "rot")?;
+    if flip_h.is_none() && flip_v.is_none() && rot.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setShapeXfrm".into(),
+                field: "flipH".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetShapeXfrmOp {
+        id,
+        target,
+        placeholder,
+        cxn,
+        group,
+        flip_h,
+        flip_v,
+        rot,
+    })
+}
+
 pub(super) fn parse_set_shape_size(
     obj: &Map<String, Value>,
     i: usize,
@@ -559,7 +611,7 @@ pub(super) fn parse_set_shape_line(
     obj: &Map<String, Value>,
     i: usize,
 ) -> Result<SetShapeLineOp, Error> {
-    deny_keys(obj, i, &["op", "id", "color", "width"])?;
+    deny_keys(obj, i, &["op", "id", "color", "width", "dash"])?;
     let id = require_id(obj, i)?;
     let (target, placeholder, cxn) = if id.starts_with("master:")
         || id.starts_with("notesMaster/")
@@ -579,25 +631,7 @@ pub(super) fn parse_set_shape_line(
             None,
         )
     };
-    if !obj.contains_key("color") {
-        return Err(Error::with_path(
-            ErrorKind::OpRequiresField {
-                op: "setShapeLine".into(),
-                field: "color".into(),
-            },
-            format!("ops[{i}].color"),
-        ));
-    }
-    let color = parse_color_field(obj, i, true, "setShapeLine")?;
-    let width = parse_emu_field(obj.get("width"), i, "width")?;
-    if color.is_none() && width.is_some() {
-        return Err(Error::with_path(
-            ErrorKind::UnknownField {
-                field: "width".into(),
-            },
-            format!("ops[{i}].width"),
-        ));
-    }
+    let (color, width, dash) = crate::op_fields::parse_shape_outline(obj, i)?;
     Ok(SetShapeLineOp {
         id,
         target,
@@ -605,6 +639,7 @@ pub(super) fn parse_set_shape_line(
         cxn,
         color,
         width,
+        dash,
     })
 }
 
@@ -1026,7 +1061,13 @@ pub(crate) fn parse_create_connector(v: &Value, prefix: &str) -> Result<CreateCo
             prefix.to_string(),
         )
     })?;
-    deny_keys_at(obj, prefix, &["prst", "x", "y", "cx", "cy", "start", "end"])?;
+    deny_keys_at(
+        obj,
+        prefix,
+        &[
+            "prst", "x", "y", "cx", "cy", "flipH", "flipV", "rot", "start", "end",
+        ],
+    )?;
     let prst = match obj.get("prst") {
         None => "straightConnector1".to_string(),
         Some(Value::String(s)) => {
@@ -1077,6 +1118,9 @@ pub(crate) fn parse_create_connector(v: &Value, prefix: &str) -> Result<CreateCo
         y,
         cx,
         cy,
+        flip_h: super::extras::parse_create_opt_bool(obj, prefix, "flipH")?,
+        flip_v: super::extras::parse_create_opt_bool(obj, prefix, "flipV")?,
+        rot: parse_signed_off_at(obj.get("rot"), &format!("{prefix}.rot"), "rot")?,
         start: parse_create_cxn_bind(obj.get("start"), &format!("{prefix}.start"))?,
         end: parse_create_cxn_bind(obj.get("end"), &format!("{prefix}.end"))?,
     })
@@ -1321,7 +1365,7 @@ fn parse_paint_object(
     deny_keys_at(
         obj,
         path,
-        &["type", "color", "alpha", "stops", "ang", "file"],
+        &["type", "color", "alpha", "stops", "ang", "file", "tile"],
     )?;
     let kind = match obj.get("type") {
         Some(Value::String(s)) => s.as_str(),
@@ -1376,28 +1420,11 @@ fn parse_paint_object(
                     format!("{path}.alpha"),
                 ));
             }
-            deny_unused(obj, path, &["type", "file"])?;
-            let file = match obj.get("file") {
-                Some(Value::String(s)) if !s.is_empty() => s.clone(),
-                Some(Value::String(_)) | None => {
-                    return Err(Error::with_path(
-                        ErrorKind::MissingField {
-                            field: "file".into(),
-                        },
-                        format!("{path}.file"),
-                    ));
-                }
-                Some(_) => {
-                    return Err(Error::with_path(
-                        ErrorKind::WrongType {
-                            field: "file".into(),
-                            expected: TypeName::NonEmptyString,
-                        },
-                        format!("{path}.file"),
-                    ));
-                }
-            };
-            Ok(ShapePaint::Blip { file })
+            let fill = crate::shape_tile::parse_picture_fill_map(obj, path)?;
+            Ok(ShapePaint::Blip {
+                file: fill.file,
+                tile: fill.tile,
+            })
         }
         _ => Err(Error::with_path(
             ErrorKind::InvalidShapeFillType,

@@ -30,6 +30,7 @@ pub struct InspectScope {
     pub fields: bool,
     pub tables: bool,
     pub connectors: bool,
+    pub groups: bool,
     pub timing: bool,
     pub masters: bool,
     pub notes_master: bool,
@@ -120,6 +121,7 @@ pub enum ShapePaint {
     },
     Blip {
         file: String,
+        tile: Option<crate::shape_tile::BlipTile>,
     },
 }
 
@@ -151,6 +153,9 @@ pub struct InsertShapeOp {
     pub y: Option<i64>,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub prst: String,
     pub geom: Option<Vec<super::super::geom::Path>>,
     pub format: Option<crate::drawing_text::TextFormat>,
@@ -177,6 +182,18 @@ pub struct SetShapePosOp {
 }
 
 #[derive(Debug, Clone)]
+pub struct SetShapeXfrmOp {
+    pub id: String,
+    pub target: Option<super::super::shape::ShapeTarget>,
+    pub placeholder: Option<super::super::master::PlaceholderId>,
+    pub cxn: Option<super::super::connector::CxnTarget>,
+    pub group: Option<super::super::shape::ShapeTarget>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
 pub struct SetShapeSizeOp {
     pub id: String,
     pub target: Option<super::super::shape::ShapeTarget>,
@@ -200,8 +217,9 @@ pub struct SetShapeLineOp {
     pub target: Option<super::super::shape::ShapeTarget>,
     pub placeholder: Option<super::super::master::PlaceholderId>,
     pub cxn: Option<super::super::connector::CxnTarget>,
-    pub color: Option<String>,
+    pub color: Option<crate::drawing_line::PlainColor>,
     pub width: Option<i64>,
+    pub dash: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -654,6 +672,37 @@ pub struct ReplacePictureOp {
     pub file: String,
 }
 
+/// `a:spPr/a:ln`。`Absent` 不改颜色，`Clear` 删掉整条边框，`Set` 写成纯色。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum LineColorIn {
+    #[default]
+    Absent,
+    Clear,
+    Set(crate::drawing_line::PictureLineColor),
+}
+
+/// 线宽、颜色、虚线。缺省表示这次不改。
+#[derive(Debug, Clone, Default)]
+pub struct PictureLine {
+    pub width: Option<i64>,
+    pub color: LineColorIn,
+    pub dash: Option<String>,
+}
+
+/// `a:gd` 的名字和公式，按原文写入。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeomGuide {
+    pub name: String,
+    pub fmla: String,
+}
+
+/// `a:prstGeom`。`None` 表示这次不改。
+#[derive(Debug, Clone, Default)]
+pub struct PictureGeom {
+    pub prst: Option<String>,
+    pub av_lst: Option<Vec<GeomGuide>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct InsertPictureOp {
     pub slide: usize,
@@ -665,6 +714,19 @@ pub struct InsertPictureOp {
     pub y: Option<i64>,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
+    pub src_l: Option<i64>,
+    pub src_t: Option<i64>,
+    pub src_r: Option<i64>,
+    pub src_b: Option<i64>,
+    pub fill_l: Option<i64>,
+    pub fill_t: Option<i64>,
+    pub fill_r: Option<i64>,
+    pub fill_b: Option<i64>,
+    pub line: PictureLine,
+    pub geom: PictureGeom,
     pub place: SpTreePlace,
 }
 
@@ -717,6 +779,49 @@ pub struct SetPicturePosOp {
     pub target: PicGeomTarget,
     pub x: Option<i64>,
     pub y: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureXfrmOp {
+    pub id: String,
+    pub target: picture::PicTarget,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureCropOp {
+    pub id: String,
+    pub target: picture::PicTarget,
+    pub src_l: Option<i64>,
+    pub src_t: Option<i64>,
+    pub src_r: Option<i64>,
+    pub src_b: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureFillRectOp {
+    pub id: String,
+    pub target: picture::PicTarget,
+    pub fill_l: Option<i64>,
+    pub fill_t: Option<i64>,
+    pub fill_r: Option<i64>,
+    pub fill_b: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureLineOp {
+    pub id: String,
+    pub target: picture::PicTarget,
+    pub line: PictureLine,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureGeomOp {
+    pub id: String,
+    pub target: picture::PicTarget,
+    pub geom: PictureGeom,
 }
 
 #[derive(Debug, Clone)]
@@ -822,6 +927,9 @@ pub struct CreateShape {
     pub fill: Option<ShapePaint>,
     pub line: Option<ShapeLine>,
     pub index: Option<usize>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -837,6 +945,9 @@ pub struct CreateConnector {
     pub y: Option<i64>,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub start: Option<CreateCxnBind>,
     pub end: Option<CreateCxnBind>,
 }
@@ -1406,6 +1517,9 @@ pub struct InsertConnectorOp {
     pub y: Option<i64>,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub start: Option<super::super::connector::CxnBind>,
     pub end: Option<super::super::connector::CxnBind>,
 }
@@ -1456,6 +1570,7 @@ pub enum PptxOp {
     Ungroup(UngroupOp),
     DeleteShape(DeleteShapeOp),
     SetShapePos(SetShapePosOp),
+    SetShapeXfrm(SetShapeXfrmOp),
     SetShapeSize(SetShapeSizeOp),
     SetShapeFill(SetShapeFillOp),
     SetPageBackground(SetPageBackgroundOp),
@@ -1475,6 +1590,11 @@ pub enum PptxOp {
     DeletePicture(DeletePictureOp),
     SetPictureSize(SetPictureSizeOp),
     SetPicturePos(SetPicturePosOp),
+    SetPictureXfrm(SetPictureXfrmOp),
+    SetPictureCrop(SetPictureCropOp),
+    SetPictureFillRect(SetPictureFillRectOp),
+    SetPictureLine(SetPictureLineOp),
+    SetPictureGeom(SetPictureGeomOp),
     InsertVideo(InsertMediaOp),
     InsertAudio(InsertMediaOp),
     DeleteMedia(DeleteMediaOp),

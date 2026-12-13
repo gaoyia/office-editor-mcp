@@ -200,6 +200,22 @@ pub struct PicInfo {
     pub kind: PicKind,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub rot: i64,
+    pub src_l: i64,
+    pub src_t: i64,
+    pub src_r: i64,
+    pub src_b: i64,
+    pub fill_l: i64,
+    pub fill_t: i64,
+    pub fill_r: i64,
+    pub fill_b: i64,
+    pub line_width: Option<i64>,
+    pub line_color: Option<Value>,
+    pub line_dash: Option<String>,
+    pub prst: Option<String>,
+    pub av_lst: Vec<(String, String)>,
     pub wrap: Option<WrapKind>,
     pub stable: bool,
     pub content_type: Option<String>,
@@ -277,6 +293,30 @@ pub fn pictures_json(pics: &[PicInfo]) -> Vec<Value> {
             m.insert("kind".into(), json!(p.kind.as_str()));
             m.insert("cx".into(), json!(p.cx));
             m.insert("cy".into(), json!(p.cy));
+            m.insert("flipH".into(), json!(p.flip_h));
+            m.insert("flipV".into(), json!(p.flip_v));
+            m.insert("rot".into(), json!(p.rot));
+            m.insert("srcL".into(), json!(p.src_l));
+            m.insert("srcT".into(), json!(p.src_t));
+            m.insert("srcR".into(), json!(p.src_r));
+            m.insert("srcB".into(), json!(p.src_b));
+            m.insert("fillL".into(), json!(p.fill_l));
+            m.insert("fillT".into(), json!(p.fill_t));
+            m.insert("fillR".into(), json!(p.fill_r));
+            m.insert("fillB".into(), json!(p.fill_b));
+            m.insert("lineWidth".into(), json!(p.line_width));
+            m.insert("lineColor".into(), json!(p.line_color));
+            m.insert("lineDash".into(), json!(p.line_dash));
+            m.insert("prst".into(), json!(p.prst));
+            m.insert(
+                "avLst".into(),
+                Value::Array(
+                    p.av_lst
+                        .iter()
+                        .map(|(name, fmla)| json!({ "name": name, "fmla": fmla }))
+                        .collect(),
+                ),
+            );
             m.insert("wrap".into(), json!(p.wrap.map(WrapKind::as_str)));
             m.insert("stable".into(), json!(p.stable));
             if let Some(ct) = &p.content_type {
@@ -891,6 +931,17 @@ pub fn add_media(
     })
 }
 
+/// 把光栅字节挂到宿主部件。形状填充不另写 SVG 原件。
+pub fn embed_raster(pkg: &mut Package, part: &str, image: &ImageFile) -> Result<String, Error> {
+    let media = next_media_part(pkg, &image.ext);
+    pkg.set(&media, image.bytes.clone())?;
+    let rid = add_image_rel(pkg, part, &media)?;
+    let mut cts = ContentTypes::from_package(pkg)?;
+    cts.ensure_default(&image.ext, &image.content_type);
+    cts.write_to(pkg)?;
+    Ok(rid)
+}
+
 /// 在段末写入一张图。行内只接受 `wrap` 为空；浮动必须带绕排。
 pub fn insert_prepared_drawing(
     p: &mut Element,
@@ -902,12 +953,613 @@ pub fn insert_prepared_drawing(
     kind: PicKind,
     wrap: Option<WrapKind>,
     pos: &WrapPos,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+    src_l: Option<i64>,
+    src_t: Option<i64>,
+    src_r: Option<i64>,
+    src_b: Option<i64>,
+    fill_l: Option<i64>,
+    fill_t: Option<i64>,
+    fill_r: Option<i64>,
+    fill_b: Option<i64>,
+    line: &super::request::PictureLine,
+    geom: &super::request::PictureGeom,
 ) -> Result<(), Error> {
     let name = format!("图片 {doc_pr}");
     let mut drawing = build_inline_drawing(doc_pr, &name, rid, svg_rid, cx, cy);
     apply_wrap(&mut drawing, kind, wrap, pos)?;
+    if let Some(xfrm) = crate::xml::find_by_local_mut(&mut drawing, "xfrm") {
+        write_xfrm_flags(xfrm, flip_h, flip_v, rot, false);
+    }
+    write_crop(&mut drawing, src_l, src_t, src_r, src_b, false);
+    write_fill(&mut drawing, fill_l, fill_t, fill_r, fill_b, false);
+    write_line(&mut drawing, line, "insertPicture")?;
+    write_geom(&mut drawing, geom);
     insert_drawing_into_para(p, drawing);
     Ok(())
+}
+
+fn read_xfrm_flags(host: &Element) -> (bool, bool, i64) {
+    let Some(xfrm) = host
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("xfrm"))
+        .or_else(|| crate::xml::find_by_local(host, "xfrm"))
+    else {
+        return (false, false, 0);
+    };
+    let rot = xfrm
+        .attr("rot")
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(0);
+    (
+        xfrm_flag(xfrm.attr("flipH")),
+        xfrm_flag(xfrm.attr("flipV")),
+        rot,
+    )
+}
+
+fn xfrm_flag(value: Option<&str>) -> bool {
+    match value {
+        Some(v) if v == "0" || v.eq_ignore_ascii_case("false") => false,
+        Some(_) => true,
+        None => false,
+    }
+}
+
+pub(crate) fn write_xfrm_flags(
+    xfrm: &mut Element,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+    clear: bool,
+) {
+    match flip_h {
+        Some(true) => xfrm.set_attr("flipH", "1"),
+        Some(false) if clear => xfrm.remove_attr("flipH"),
+        _ => {}
+    }
+    match flip_v {
+        Some(true) => xfrm.set_attr("flipV", "1"),
+        Some(false) if clear => xfrm.remove_attr("flipV"),
+        _ => {}
+    }
+    if let Some(n) = rot {
+        if n != 0 {
+            xfrm.set_attr("rot", n.to_string());
+        } else if clear {
+            xfrm.remove_attr("rot");
+        }
+    }
+}
+
+/// 只读该形状自己的 `spPr/a:xfrm`。不读外层组合，也不读 `bodyPr/@vert`。
+pub(crate) fn read_sp_pr_xfrm(host: &Element) -> (bool, bool, i64) {
+    let Some(xfrm) = host
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("xfrm"))
+    else {
+        return (false, false, 0);
+    };
+    let rot = xfrm
+        .attr("rot")
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(0);
+    (
+        xfrm_flag(xfrm.attr("flipH")),
+        xfrm_flag(xfrm.attr("flipV")),
+        rot,
+    )
+}
+
+/// 独立 drawing 先找到里面的 `wps:wsp`，再读它自己的 `a:xfrm`。
+pub(crate) fn read_shape_xfrm(host: &Element) -> (bool, bool, i64) {
+    if host.local_name() == "wsp" || host.child_by_local("spPr").is_some() {
+        return read_sp_pr_xfrm(host);
+    }
+    crate::xml::find_by_local(host, "wsp")
+        .map(read_sp_pr_xfrm)
+        .unwrap_or((false, false, 0))
+}
+
+/// 把翻转和旋转写到该对象自己的 `spPr/a:xfrm`。插入时 `false` 与 `0` 不写属性。
+pub(crate) fn write_sp_pr_xfrm(
+    host: &mut Element,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+    clear: bool,
+) {
+    let write_on = flip_h == Some(true) || flip_v == Some(true) || rot.is_some_and(|n| n != 0);
+    let clear_on = clear && (flip_h == Some(false) || flip_v == Some(false) || rot == Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    let Some(sp) = host.child_by_local_mut("spPr") else {
+        return;
+    };
+    if sp.child_by_local("xfrm").is_none() {
+        if !write_on {
+            return;
+        }
+        sp.children.insert(0, Node::Element(Element::new("a:xfrm")));
+    }
+    let Some(xfrm) = sp.child_by_local_mut("xfrm") else {
+        return;
+    };
+    write_xfrm_flags(xfrm, flip_h, flip_v, rot, clear);
+}
+
+/// 插入刚追加的那个 run。只改这一段里的 `a:xfrm`，不碰到前面的图。
+pub(crate) fn stamp_last_run_xfrm(
+    para: &mut Element,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+) {
+    if flip_h != Some(true) && flip_v != Some(true) && !rot.is_some_and(|n| n != 0) {
+        return;
+    }
+    let Some(run) = para.children.iter_mut().rev().find_map(|n| match n {
+        Node::Element(el) if el.local_name() == "r" => Some(el),
+        _ => None,
+    }) else {
+        return;
+    };
+    let Some(xfrm) = crate::xml::find_by_local_mut(run, "xfrm") else {
+        return;
+    };
+    write_xfrm_flags(xfrm, flip_h, flip_v, rot, false);
+}
+
+pub(crate) fn xfrm_attr_suffix(
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+) -> String {
+    let mut s = String::new();
+    if flip_h == Some(true) {
+        s.push_str(" flipH=\"1\"");
+    }
+    if flip_v == Some(true) {
+        s.push_str(" flipV=\"1\"");
+    }
+    if let Some(n) = rot.filter(|n| *n != 0) {
+        s.push_str(&format!(" rot=\"{n}\""));
+    }
+    s
+}
+
+fn read_crop(host: &Element) -> (i64, i64, i64, i64) {
+    let Some(rect) = host
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("srcRect"))
+        .or_else(|| crate::xml::find_by_local(host, "srcRect"))
+    else {
+        return (0, 0, 0, 0);
+    };
+    (
+        crop_edge(rect, "l"),
+        crop_edge(rect, "t"),
+        crop_edge(rect, "r"),
+        crop_edge(rect, "b"),
+    )
+}
+
+fn crop_edge(el: &Element, name: &str) -> i64 {
+    el.attr(name).and_then(|raw| raw.parse().ok()).unwrap_or(0)
+}
+
+fn write_crop(
+    host: &mut Element,
+    src_l: Option<i64>,
+    src_t: Option<i64>,
+    src_r: Option<i64>,
+    src_b: Option<i64>,
+    clear: bool,
+) {
+    let edges = [src_l, src_t, src_r, src_b];
+    let write_on = edges.iter().any(|n| n.is_some_and(|v| v != 0));
+    let clear_on = clear && edges.contains(&Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    if src_rect_mut(host, write_on).is_none() {
+        return;
+    }
+    write_crop_edge(host, "l", src_l, clear);
+    write_crop_edge(host, "t", src_t, clear);
+    write_crop_edge(host, "r", src_r, clear);
+    write_crop_edge(host, "b", src_b, clear);
+    drop_empty_src_rect(host);
+}
+
+fn write_crop_edge(host: &mut Element, name: &str, value: Option<i64>, clear: bool) {
+    let Some(n) = value else {
+        return;
+    };
+    let Some(el) = crate::xml::find_by_local_mut(host, "srcRect") else {
+        return;
+    };
+    if n != 0 {
+        el.set_attr(name, n.to_string());
+    } else if clear {
+        el.remove_attr(name);
+    }
+}
+
+fn src_rect_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
+    if crate::xml::find_by_local_mut(host, "srcRect").is_some() {
+        return crate::xml::find_by_local_mut(host, "srcRect");
+    }
+    if !create {
+        return None;
+    }
+    let fill = crate::xml::find_by_local_mut(host, "blipFill")?;
+    let at = fill
+        .children
+        .iter()
+        .position(|n| matches!(n, Node::Element(el) if el.local_name() == "blip"))
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    fill.children
+        .insert(at, Node::Element(Element::new("a:srcRect")));
+    fill.child_by_local_mut("srcRect")
+}
+
+fn drop_empty_src_rect(host: &mut Element) {
+    let Some(fill) = crate::xml::find_by_local_mut(host, "blipFill") else {
+        return;
+    };
+    let empty = fill
+        .child_by_local("srcRect")
+        .is_some_and(|el| el.attrs.is_empty());
+    if !empty {
+        return;
+    }
+    fill.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "srcRect"));
+}
+
+fn read_fill(host: &Element) -> (i64, i64, i64, i64) {
+    let rect = host
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("stretch"))
+        .and_then(|stretch| stretch.child_by_local("fillRect"))
+        .or_else(|| {
+            crate::xml::find_by_local(host, "blipFill")
+                .and_then(|fill| fill.child_by_local("stretch"))
+                .and_then(|stretch| stretch.child_by_local("fillRect"))
+        });
+    let Some(rect) = rect else {
+        return (0, 0, 0, 0);
+    };
+    (
+        crop_edge(rect, "l"),
+        crop_edge(rect, "t"),
+        crop_edge(rect, "r"),
+        crop_edge(rect, "b"),
+    )
+}
+
+/// 拉伸矩形写在 `a:stretch/a:fillRect`。四边都空时留下这个元素。
+/// 已有 `a:tile` 且没有 `a:stretch` 时不改填充方式。
+fn write_fill(
+    host: &mut Element,
+    fill_l: Option<i64>,
+    fill_t: Option<i64>,
+    fill_r: Option<i64>,
+    fill_b: Option<i64>,
+    clear: bool,
+) {
+    let edges = [fill_l, fill_t, fill_r, fill_b];
+    let write_on = edges.iter().any(|n| n.is_some_and(|v| v != 0));
+    let clear_on = clear && edges.contains(&Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    if fill_rect_mut(host, write_on).is_none() {
+        return;
+    }
+    write_fill_edge(host, "l", fill_l, clear);
+    write_fill_edge(host, "t", fill_t, clear);
+    write_fill_edge(host, "r", fill_r, clear);
+    write_fill_edge(host, "b", fill_b, clear);
+}
+
+fn write_fill_edge(host: &mut Element, name: &str, value: Option<i64>, clear: bool) {
+    let Some(n) = value else {
+        return;
+    };
+    let Some(el) = crate::xml::find_by_local_mut(host, "fillRect") else {
+        return;
+    };
+    if n != 0 {
+        el.set_attr(name, n.to_string());
+    } else if clear {
+        el.remove_attr(name);
+    }
+}
+
+fn fill_rect_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
+    if crate::xml::find_by_local(host, "stretch").is_some() {
+        if crate::xml::find_by_local(host, "fillRect").is_some() {
+            return crate::xml::find_by_local_mut(host, "fillRect");
+        }
+        if !create {
+            return None;
+        }
+        {
+            let stretch = crate::xml::find_by_local_mut(host, "stretch")?;
+            stretch.push_element(Element::new("a:fillRect"));
+        }
+        return crate::xml::find_by_local_mut(host, "fillRect");
+    }
+    if !create {
+        return None;
+    }
+    let tiled = crate::xml::find_by_local(host, "blipFill")
+        .is_some_and(|blip| blip.child_by_local("tile").is_some());
+    if tiled {
+        return None;
+    }
+    {
+        let blip = crate::xml::find_by_local_mut(host, "blipFill")?;
+        let mut stretch = Element::new("a:stretch");
+        stretch.push_element(Element::new("a:fillRect"));
+        blip.push_element(stretch);
+    }
+    crate::xml::find_by_local_mut(host, "fillRect")
+}
+
+fn read_line(host: &Element) -> (Option<i64>, Option<Value>, Option<String>) {
+    let ln = host
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("ln"))
+        .or_else(|| crate::xml::find_by_local(host, "spPr").and_then(|sp| sp.child_by_local("ln")));
+    let Some(ln) = ln else {
+        return (None, None, None);
+    };
+    if ln.child_by_local("noFill").is_some() && ln.child_by_local("solidFill").is_none() {
+        return (None, None, None);
+    }
+    let width = ln
+        .attr("w")
+        .and_then(|raw| raw.parse::<i64>().ok())
+        .filter(|n| *n > 0);
+    (width, read_line_color(ln), read_line_dash(ln))
+}
+
+fn read_line_color(ln: &Element) -> Option<Value> {
+    crate::drawing_line::read_line_color(ln)
+}
+
+fn read_line_dash(ln: &Element) -> Option<String> {
+    ln.child_by_local("prstDash")
+        .and_then(|dash| dash.attr("val"))
+        .map(str::to_string)
+}
+
+/// 边框写在 `a:spPr/a:ln`。没有颜色时不新建这条线。`Clear` 删掉已有的 `a:ln`。
+fn write_line(
+    host: &mut Element,
+    line: &super::request::PictureLine,
+    path: &str,
+) -> Result<(), Error> {
+    if matches!(line.color, super::request::LineColorIn::Clear) {
+        drop_picture_ln(host);
+        return Ok(());
+    }
+    let set_color = matches!(line.color, super::request::LineColorIn::Set(_));
+    let touches = set_color || line.width.is_some() || line.dash.is_some();
+    if !touches {
+        return Ok(());
+    }
+    if !set_color && !ln_has_color(host) {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureLine".into(),
+                field: "lineColor".into(),
+            },
+            path.to_string(),
+        ));
+    }
+    ensure_picture_ln(host);
+    if let super::request::LineColorIn::Set(color) = &line.color {
+        write_line_color(host, color);
+    }
+    if let Some(width) = line.width {
+        if let Some(ln) = picture_ln_mut(host) {
+            ln.set_attr("w", width.to_string());
+        }
+    }
+    if let Some(dash) = &line.dash {
+        write_line_dash(host, dash);
+    }
+    Ok(())
+}
+
+fn picture_ln_mut(host: &mut Element) -> Option<&mut Element> {
+    crate::xml::find_by_local_mut(host, "spPr")?.child_by_local_mut("ln")
+}
+
+fn ln_has_color(host: &Element) -> bool {
+    crate::xml::find_by_local(host, "spPr")
+        .and_then(|sp| sp.child_by_local("ln"))
+        .and_then(|ln| ln.child_by_local("solidFill"))
+        .is_some_and(|fill| {
+            fill.child_by_local("srgbClr").is_some() || fill.child_by_local("schemeClr").is_some()
+        })
+}
+
+fn drop_picture_ln(host: &mut Element) {
+    let Some(sp) = crate::xml::find_by_local_mut(host, "spPr") else {
+        return;
+    };
+    sp.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "ln"));
+}
+
+fn ensure_picture_ln(host: &mut Element) {
+    if picture_ln_mut(host).is_some() {
+        return;
+    }
+    let Some(sp) = crate::xml::find_by_local_mut(host, "spPr") else {
+        return;
+    };
+    let at = sp
+        .children
+        .iter()
+        .position(|n| {
+            matches!(n, Node::Element(el) if el.local_name() == "prstGeom" || el.local_name() == "custGeom")
+        })
+        .map(|i| i + 1)
+        .unwrap_or(sp.children.len());
+    sp.children.insert(at, Node::Element(Element::new("a:ln")));
+}
+
+fn write_line_color(host: &mut Element, color: &crate::drawing_line::PictureLineColor) {
+    let Some(ln) = picture_ln_mut(host) else {
+        return;
+    };
+    ln.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "noFill"));
+    let fill = crate::drawing_line::solid_fill(color);
+    if let Some(existing) = ln.child_by_local_mut("solidFill") {
+        *existing = fill;
+        return;
+    }
+    let at = ln
+        .children
+        .iter()
+        .position(|n| matches!(n, Node::Element(el) if el.local_name() == "prstDash"))
+        .unwrap_or(ln.children.len());
+    ln.children.insert(at, Node::Element(fill));
+}
+
+fn write_line_dash(host: &mut Element, dash: &str) {
+    let Some(ln) = picture_ln_mut(host) else {
+        return;
+    };
+    if let Some(el) = ln.child_by_local_mut("prstDash") {
+        el.set_attr("val", dash);
+        return;
+    }
+    ln.push_element(Element::new("a:prstDash").with_attr("val", dash));
+}
+
+/// 预设几何写在图片自己的 `a:prstGeom`。没有该元素时不新建，也不改 `a:custGeom`。
+fn read_geom(host: &Element) -> (Option<String>, Vec<(String, String)>) {
+    let Some(geom) = crate::xml::find_by_local(host, "prstGeom") else {
+        return (None, Vec::new());
+    };
+    let prst = geom
+        .attr_local("prst")
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let guides = geom
+        .child_by_local("avLst")
+        .map(|av| {
+            av.element_children()
+                .filter(|gd| gd.local_name() == "gd")
+                .filter_map(|gd| {
+                    let name = gd.attr_local("name")?.to_string();
+                    let fmla = gd.attr_local("fmla")?.to_string();
+                    Some((name, fmla))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (prst, guides)
+}
+
+/// 没点名的项不动。空的 `avLst` 清掉全部 `a:gd`，留下空元素。
+fn write_geom(host: &mut Element, geom: &super::request::PictureGeom) {
+    if geom.prst.is_none() && geom.av_lst.is_none() {
+        return;
+    }
+    let Some(el) = crate::xml::find_by_local_mut(host, "prstGeom") else {
+        return;
+    };
+    if let Some(prst) = &geom.prst {
+        el.set_attr("prst", prst);
+    }
+    let Some(guides) = &geom.av_lst else {
+        return;
+    };
+    el.children
+        .retain(|n| !matches!(n, Node::Element(child) if child.local_name() == "avLst"));
+    let mut av = Element::new("a:avLst");
+    for guide in guides {
+        av.push_element(
+            Element::new("a:gd")
+                .with_attr("name", &guide.name)
+                .with_attr("fmla", &guide.fmla),
+        );
+    }
+    el.push_element(av);
+}
+
+fn target_pic_mut<'a>(drawing: &'a mut Element, key: &PicKey) -> Option<&'a mut Element> {
+    let grouped = is_group_drawing(drawing);
+    let mut idx = 0usize;
+    crate::xml::search_mut(drawing, |el| {
+        if el.local_name() == "txbxContent" || el.local_name() == "object" {
+            return crate::xml::SearchMut::Skip;
+        }
+        if el.local_name() == "pic" && pic_has_blip(el) {
+            let hit = if grouped {
+                idx += 1;
+                matches_grouped(el, key, idx)
+            } else {
+                true
+            };
+            if hit {
+                return crate::xml::SearchMut::Hit;
+            }
+            return crate::xml::SearchMut::Skip;
+        }
+        crate::xml::SearchMut::down(el)
+    })
+}
+
+fn target_xfrm_mut<'a>(drawing: &'a mut Element, key: &PicKey) -> Option<&'a mut Element> {
+    if is_group_drawing(drawing) {
+        let mut idx = 0usize;
+        let pic = crate::xml::search_mut(drawing, |el| {
+            if el.local_name() == "txbxContent" || el.local_name() == "object" {
+                return crate::xml::SearchMut::Skip;
+            }
+            if el.local_name() == "pic" && pic_has_blip(el) {
+                idx += 1;
+                if matches_grouped(el, key, idx) {
+                    return crate::xml::SearchMut::Hit;
+                }
+                return crate::xml::SearchMut::Skip;
+            }
+            crate::xml::SearchMut::down(el)
+        })?;
+        return ensure_sp_xfrm(pic);
+    }
+    let pic = crate::xml::search_mut(drawing, |el| {
+        if el.local_name() == "txbxContent" || el.local_name() == "object" {
+            return crate::xml::SearchMut::Skip;
+        }
+        if el.local_name() == "pic" && pic_has_blip(el) {
+            return crate::xml::SearchMut::Hit;
+        }
+        crate::xml::SearchMut::down(el)
+    })?;
+    ensure_sp_xfrm(pic)
+}
+
+fn ensure_sp_xfrm(pic: &mut Element) -> Option<&mut Element> {
+    let sp = pic.child_by_local_mut("spPr")?;
+    if sp.child_by_local("xfrm").is_none() {
+        sp.children.insert(0, Node::Element(Element::new("a:xfrm")));
+    }
+    sp.child_by_local_mut("xfrm")
 }
 
 pub fn add_image_rel(pkg: &mut Package, part: &str, media_opc: &str) -> Result<String, Error> {
@@ -1001,6 +1653,11 @@ fn pic_info(
     let extent = frame.and_then(|f| f.child_by_local("extent"));
     let cx = parse_emu_attr(extent, "cx")?;
     let cy = parse_emu_attr(extent, "cy")?;
+    let (flip_h, flip_v, rot) = read_xfrm_flags(drawing);
+    let (src_l, src_t, src_r, src_b) = read_crop(drawing);
+    let (fill_l, fill_t, fill_r, fill_b) = read_fill(drawing);
+    let (line_width, line_color, line_dash) = read_line(drawing);
+    let (prst, av_lst) = read_geom(drawing);
     let wrap = if kind == PicKind::Anchor {
         frame.and_then(|f| {
             f.element_children()
@@ -1016,6 +1673,22 @@ fn pic_info(
         kind,
         cx,
         cy,
+        flip_h,
+        flip_v,
+        rot,
+        src_l,
+        src_t,
+        src_r,
+        src_b,
+        fill_l,
+        fill_t,
+        fill_r,
+        fill_b,
+        line_width,
+        line_color,
+        line_dash,
+        prst,
+        av_lst,
         wrap,
         stable,
         content_type: crate::image::inspect_content_type(
@@ -1169,6 +1842,11 @@ fn pic_info_grouped(
         None => (format!("{container_id}/pic:index:{index}"), false, None),
     };
     let (cx, cy) = xfrm_ext(pic).unwrap_or((None, None));
+    let (flip_h, flip_v, rot) = read_xfrm_flags(pic);
+    let (src_l, src_t, src_r, src_b) = read_crop(pic);
+    let (fill_l, fill_t, fill_r, fill_b) = read_fill(pic);
+    let (line_width, line_color, line_dash) = read_line(pic);
+    let (prst, av_lst) = read_geom(pic);
     let wrap = if kind == PicKind::Anchor {
         frame.and_then(|f| {
             f.element_children()
@@ -1184,6 +1862,22 @@ fn pic_info_grouped(
         kind,
         cx,
         cy,
+        flip_h,
+        flip_v,
+        rot,
+        src_l,
+        src_t,
+        src_r,
+        src_b,
+        fill_l,
+        fill_t,
+        fill_r,
+        fill_b,
+        line_width,
+        line_color,
+        line_dash,
+        prst,
+        av_lst,
         wrap,
         stable,
         content_type: crate::image::inspect_content_type(
@@ -1970,8 +2664,13 @@ use super::comments;
 use super::request::DeletePictureOp;
 use super::request::InsertPictureOp;
 use super::request::ReplacePictureOp;
+use super::request::SetPictureCropOp;
+use super::request::SetPictureFillRectOp;
+use super::request::SetPictureGeomOp;
+use super::request::SetPictureLineOp;
 use super::request::SetPictureSizeOp;
 use super::request::SetPictureWrapOp;
+use super::request::SetPictureXfrmOp;
 use super::textbox;
 use crate::xml::Document;
 use std::collections::HashMap;
@@ -2182,6 +2881,19 @@ pub(crate) fn apply_insert_pic(
         super::picture::PicKind::Inline,
         None,
         &super::picture::WrapPos::default(),
+        op.flip_h,
+        op.flip_v,
+        op.rot,
+        op.src_l,
+        op.src_t,
+        op.src_r,
+        op.src_b,
+        op.fill_l,
+        op.fill_t,
+        op.fill_r,
+        op.fill_b,
+        &op.line,
+        &op.geom,
     )?;
     dirty.insert(part_name, ());
     Ok(())
@@ -2258,6 +2970,146 @@ pub(crate) fn apply_pic_size(
             format!("ops[{i}].id"),
         ));
     }
+    dirty.insert(part_name, ());
+    Ok(())
+}
+pub(crate) fn apply_pic_xfrm(
+    pkg: &mut Package,
+    docs: &mut HashMap<String, Document>,
+    dirty: &mut HashMap<String, ()>,
+    doc_part: &str,
+    catalog: &[hf::HfPart],
+    op: &SetPictureXfrmOp,
+    i: usize,
+) -> Result<(), Error> {
+    reject_ink_pic(pkg, docs, doc_part, &op.target, &op.id, i)?;
+    let part_name = super::apply::part_for_pic(pkg, catalog, doc_part, &op.target, &op.id, i)?;
+    let doc = super::apply::load_part(pkg, docs, &part_name)?;
+    let drawing = find_target_drawing_mut(&mut doc.root, &op.target).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    let xfrm = target_xfrm_mut(drawing, op.target.key()).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    write_xfrm_flags(xfrm, op.flip_h, op.flip_v, op.rot, true);
+    dirty.insert(part_name, ());
+    Ok(())
+}
+pub(crate) fn apply_pic_crop(
+    pkg: &mut Package,
+    docs: &mut HashMap<String, Document>,
+    dirty: &mut HashMap<String, ()>,
+    doc_part: &str,
+    catalog: &[hf::HfPart],
+    op: &SetPictureCropOp,
+    i: usize,
+) -> Result<(), Error> {
+    reject_ink_pic(pkg, docs, doc_part, &op.target, &op.id, i)?;
+    let part_name = super::apply::part_for_pic(pkg, catalog, doc_part, &op.target, &op.id, i)?;
+    let doc = super::apply::load_part(pkg, docs, &part_name)?;
+    let drawing = find_target_drawing_mut(&mut doc.root, &op.target).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    let pic = target_pic_mut(drawing, op.target.key()).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    write_crop(pic, op.src_l, op.src_t, op.src_r, op.src_b, true);
+    dirty.insert(part_name, ());
+    Ok(())
+}
+pub(crate) fn apply_pic_fill(
+    pkg: &mut Package,
+    docs: &mut HashMap<String, Document>,
+    dirty: &mut HashMap<String, ()>,
+    doc_part: &str,
+    catalog: &[hf::HfPart],
+    op: &SetPictureFillRectOp,
+    i: usize,
+) -> Result<(), Error> {
+    reject_ink_pic(pkg, docs, doc_part, &op.target, &op.id, i)?;
+    let part_name = super::apply::part_for_pic(pkg, catalog, doc_part, &op.target, &op.id, i)?;
+    let doc = super::apply::load_part(pkg, docs, &part_name)?;
+    let drawing = find_target_drawing_mut(&mut doc.root, &op.target).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    let pic = target_pic_mut(drawing, op.target.key()).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    write_fill(pic, op.fill_l, op.fill_t, op.fill_r, op.fill_b, true);
+    dirty.insert(part_name, ());
+    Ok(())
+}
+pub(crate) fn apply_pic_line(
+    pkg: &mut Package,
+    docs: &mut HashMap<String, Document>,
+    dirty: &mut HashMap<String, ()>,
+    doc_part: &str,
+    catalog: &[hf::HfPart],
+    op: &SetPictureLineOp,
+    i: usize,
+) -> Result<(), Error> {
+    reject_ink_pic(pkg, docs, doc_part, &op.target, &op.id, i)?;
+    let part_name = super::apply::part_for_pic(pkg, catalog, doc_part, &op.target, &op.id, i)?;
+    let doc = super::apply::load_part(pkg, docs, &part_name)?;
+    let drawing = find_target_drawing_mut(&mut doc.root, &op.target).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    let pic = target_pic_mut(drawing, op.target.key()).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    write_line(pic, &op.line, &format!("ops[{i}].id"))?;
+    dirty.insert(part_name, ());
+    Ok(())
+}
+pub(crate) fn apply_pic_geom(
+    pkg: &mut Package,
+    docs: &mut HashMap<String, Document>,
+    dirty: &mut HashMap<String, ()>,
+    doc_part: &str,
+    catalog: &[hf::HfPart],
+    op: &SetPictureGeomOp,
+    i: usize,
+) -> Result<(), Error> {
+    reject_ink_pic(pkg, docs, doc_part, &op.target, &op.id, i)?;
+    let part_name = super::apply::part_for_pic(pkg, catalog, doc_part, &op.target, &op.id, i)?;
+    let doc = super::apply::load_part(pkg, docs, &part_name)?;
+    let drawing = find_target_drawing_mut(&mut doc.root, &op.target).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    let pic = target_pic_mut(drawing, op.target.key()).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    write_geom(pic, &op.geom);
     dirty.insert(part_name, ());
     Ok(())
 }

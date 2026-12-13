@@ -26,6 +26,9 @@ pub(crate) struct NewShape {
     pub(crate) fill: Option<ShapePaint>,
     pub(crate) line: Option<ShapeLine>,
     pub(crate) index: Option<usize>,
+    pub(crate) flip_h: Option<bool>,
+    pub(crate) flip_v: Option<bool>,
+    pub(crate) rot: Option<i64>,
 }
 
 impl NewShape {

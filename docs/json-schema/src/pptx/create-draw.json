@@ -218,6 +218,65 @@
           "type": "integer",
           "minimum": 1
         },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
+        },
+        "srcL": {
+          "type": "integer"
+        },
+        "srcT": {
+          "type": "integer"
+        },
+        "srcR": {
+          "type": "integer"
+        },
+        "srcB": {
+          "type": "integer"
+        },
+        "fillL": {
+          "type": "integer"
+        },
+        "fillT": {
+          "type": "integer"
+        },
+        "fillR": {
+          "type": "integer"
+        },
+        "fillB": {
+          "type": "integer"
+        },
+        "lineWidth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lineColor": {
+          "allOf": [{ "$ref": "#/$defs/pictureLineColor" }]
+        },
+        "lineDash": {
+          "enum": [
+            "solid", "dot", "dash", "lgDash", "dashDot", "lgDashDot", "lgDashDotDot",
+            "sysDash", "sysDot", "sysDashDot", "sysDashDotDot"
+          ]
+        },
+        "prst": { "$ref": "#/$defs/shapePrst" },
+        "avLst": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "fmla"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "fmla": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
         "hyperlink": {
           "$ref": "#/$defs/pptxObjectHyperlinkCreate"
         },
@@ -352,6 +411,15 @@
         "cy": {
           "type": "integer",
           "minimum": 1
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
         },
         "fill": {
           "$ref": "#/$defs/shapePaint"
@@ -701,6 +769,15 @@
         "cy": {
           "type": "integer",
           "minimum": 1
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
         },
         "start": {
           "$ref": "#/$defs/pptxCxnBindCreate"

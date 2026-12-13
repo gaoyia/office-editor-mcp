@@ -825,6 +825,9 @@ pub struct ShapeSpec {
     pub prst: String,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub hyperlink: Option<DrawingHlink>,
 }
 
@@ -985,6 +988,50 @@ pub fn parse_connectors(v: Option<&Value>, prefix: &str) -> Result<Vec<ShapeSpec
     )
 }
 
+pub(super) fn parse_create_bool(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+    field: &str,
+) -> Result<Option<bool>, Error> {
+    match obj.get(field) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::Boolean,
+            },
+            format!("{prefix}.{field}"),
+        )),
+    }
+}
+
+pub(super) fn parse_create_i64(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+    field: &str,
+) -> Result<Option<i64>, Error> {
+    match obj.get(field) {
+        None => Ok(None),
+        Some(Value::Number(n)) => n.as_i64().map(Some).ok_or_else(|| {
+            Error::with_path(
+                ErrorKind::WrongType {
+                    field: field.into(),
+                    expected: TypeName::Integer,
+                },
+                format!("{prefix}.{field}"),
+            )
+        }),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::Integer,
+            },
+            format!("{prefix}.{field}"),
+        )),
+    }
+}
+
 fn parse_preset_shapes(
     v: Option<&Value>,
     path: &str,
@@ -1000,7 +1047,11 @@ fn parse_preset_shapes(
     for (i, item) in arr.iter().enumerate() {
         let item_path = format!("{path}[{i}]");
         let obj = as_object(item, &item_path)?;
-        deny_keys_at(obj, &item_path, &["prst", "cx", "cy", "hyperlink"])?;
+        deny_keys_at(
+            obj,
+            &item_path,
+            &["prst", "cx", "cy", "flipH", "flipV", "rot", "hyperlink"],
+        )?;
         let cx = parse_emu(obj.get("cx"), &item_path, "cx")?;
         let cy = parse_emu(obj.get("cy"), &item_path, "cy")?;
         if cx.is_some() != cy.is_some() {
@@ -1030,6 +1081,9 @@ fn parse_preset_shapes(
             prst,
             cx,
             cy,
+            flip_h: parse_create_bool(obj, &item_path, "flipH")?,
+            flip_v: parse_create_bool(obj, &item_path, "flipV")?,
+            rot: parse_create_i64(obj, &item_path, "rot")?,
             hyperlink: parse_drawing_hlink(
                 obj.get("hyperlink"),
                 &format!("{item_path}.hyperlink"),

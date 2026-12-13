@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[cfg(windows)]
 #[test]
 pub(super) fn official_latin_tightwrap_shd_tabs_omath_bidivisual_off_noops() {
@@ -107,7 +106,10 @@ pub(super) fn demo_word_eal_vert_latin_hello_exports() {
         )
     });
     let (_, _, got) = decode_png(&export(&vert, "page:1").expect("eal vert Latin Hello"));
-    assert_ne!(got, plain, "vert=1 Latin Hello differs from horizontal plain");
+    assert_ne!(
+        got, plain,
+        "vert=1 Latin Hello differs from horizontal plain"
+    );
 }
 
 #[cfg(windows)]
@@ -1172,7 +1174,14 @@ pub(super) fn region_has_fill(
 }
 
 #[cfg(windows)]
-pub(super) fn region_has_light_text(rgb: &[u8], page_w: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> bool {
+pub(super) fn region_has_light_text(
+    rgb: &[u8],
+    page_w: u32,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+) -> bool {
     for y in y0..y1 {
         for x in x0..x1 {
             let p = pixel(rgb, page_w, x, y);
@@ -1887,7 +1896,11 @@ pub(super) fn demo_word_p24_combo_exports() {
 }
 
 #[cfg(windows)]
-pub(super) fn highlight_fill_box(rgb: &[u8], color: [u8; 3], tol: u8) -> Option<(u32, u32, u32, u32)> {
+pub(super) fn highlight_fill_box(
+    rgb: &[u8],
+    color: [u8; 3],
+    tol: u8,
+) -> Option<(u32, u32, u32, u32)> {
     let mut minx = 794u32;
     let mut miny = 1123u32;
     let mut maxx = 0u32;
@@ -2305,7 +2318,10 @@ pub(super) fn demo_word_underline_words_skips_spaces() {
             }
         }
     }
-    assert!(diff >= 4, "expected space-gap diffs near x~127, diff={diff}");
+    assert!(
+        diff >= 4,
+        "expected space-gap diffs near x~127, diff={diff}"
+    );
 }
 
 #[cfg(windows)]
@@ -2379,7 +2395,6 @@ pub(super) fn unmeasured_thick_underline_size_stays_ni() {
         ErrorCode::NotImplemented
     );
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -2483,11 +2498,12 @@ pub(super) fn demo_word_underline_wave_family_28pt_exports() {
                 }
             }
         }
-        assert!(diff >= 10, "{tag} 28pt: expected underline diffs, diff={diff}");
+        assert!(
+            diff >= 10,
+            "{tag} 28pt: expected underline diffs, diff={diff}"
+        );
     }
 }
-
-
 
 #[cfg(windows)]
 #[test]
@@ -2807,7 +2823,10 @@ pub(super) fn demo_word_strike_underline_highlight_spacing_export() {
     let (w, _, c) = decode_png(&export(&spaced, "page:1").unwrap());
     let ba = ink_box(&a, w, 1123);
     let bc = ink_box(&c, w, 1123);
-    assert!(bc.2 > ba.2, "spacing widens ink: spaced={bc:?} plain={ba:?}");
+    assert!(
+        bc.2 > ba.2,
+        "spacing widens ink: spaced={bc:?} plain={ba:?}"
+    );
     let src = create_text("ul-dotted-strike-hl-src", "Hello");
     let dotted_hl = replace_document_xml(
         &src,
@@ -2870,7 +2889,10 @@ pub(super) fn demo_word_em_highlight_spacing_exports() {
     let (_, _, b) = decode_png(&export(&comma_hl, "page:1").unwrap());
     let (_, sy, _, sh) = ink_box(&b, w, 1123);
     let (_, py, _, ph) = ink_box(&a, w, 1123);
-    assert!(sy < py, "comma+highlight marks extend above hl band: {sy} vs {py}");
+    assert!(
+        sy < py,
+        "comma+highlight marks extend above hl band: {sy} vs {py}"
+    );
     assert!(sh > ph, "comma+highlight taller ink: {sh} vs {ph}");
     let comma_spc = replace_document_xml(
         &src,
@@ -2888,7 +2910,10 @@ pub(super) fn demo_word_em_highlight_spacing_exports() {
     let (_, _, d) = decode_png(&export(&comma_spc, "page:1").unwrap());
     let bc = ink_box(&c, w, 1123);
     let bd = ink_box(&d, w, 1123);
-    assert!(bd.2 > bc.2, "spacing widens em ink: spaced={bd:?} plain={bc:?}");
+    assert!(
+        bd.2 > bc.2,
+        "spacing widens em ink: spaced={bd:?} plain={bc:?}"
+    );
 }
 
 #[cfg(windows)]
@@ -2922,7 +2947,6 @@ pub(super) fn demo_word_em_strike_underline_exports() {
     let bc = ink_box(&c, w, 1123);
     assert!(bc.3 >= ba.3, "strike+ul should not shrink em ink height");
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -2969,10 +2993,16 @@ pub(super) fn demo_word_em_caps_and_scale_exports() {
     let (_, _, circle_caps_rgb) = decode_png(&export(&circle_caps, "page:1").unwrap());
     let (_, cy, _, ch) = ink_box(&caps_rgb, w, 1123);
     let (_, ccy, _, cch) = ink_box(&comma_caps_rgb, w, 1123);
-    assert!(ccy < cy, "comma+caps marks extend above caps letters: {ccy} vs {cy}");
+    assert!(
+        ccy < cy,
+        "comma+caps marks extend above caps letters: {ccy} vs {cy}"
+    );
     assert!(cch > ch, "comma+caps taller than caps: {cch} vs {ch}");
     assert_ne!(comma_caps_rgb, caps_rgb, "comma+caps adds mark ink");
-    assert_ne!(comma_caps_rgb, comma_rgb, "comma+caps differs from plain comma");
+    assert_ne!(
+        comma_caps_rgb, comma_rgb,
+        "comma+caps differs from plain comma"
+    );
     let (_, dcy, _, dch) = ink_box(&dot_caps_rgb, w, 1123);
     assert!(dch > ch, "dot+caps taller than caps: {dch} vs {ch}");
     assert!(dcy >= cy, "dot+caps marks sit at/below caps baseline band");
@@ -3010,13 +3040,28 @@ pub(super) fn demo_word_em_caps_and_scale_exports() {
     let (_, _, ds150) = decode_png(&export(&dot_scale150, "page:1").unwrap());
     let (_sx, sy, sw, sh) = ink_box(&s150, w, 1123);
     let (_cx, cy2, cw, ch2) = ink_box(&cs150, w, 1123);
-    assert!(cy2 < sy, "comma+scale150 marks above scaled letters: {cy2} vs {sy}");
-    assert!(ch2 > sh, "comma+scale150 taller than scale150: {ch2} vs {sh}");
-    assert!(cw >= sw, "comma+scale150 not narrower than scale150: {cw} vs {sw}");
+    assert!(
+        cy2 < sy,
+        "comma+scale150 marks above scaled letters: {cy2} vs {sy}"
+    );
+    assert!(
+        ch2 > sh,
+        "comma+scale150 taller than scale150: {ch2} vs {sh}"
+    );
+    assert!(
+        cw >= sw,
+        "comma+scale150 not narrower than scale150: {cw} vs {sw}"
+    );
     assert_ne!(cs150, s150, "comma+scale150 adds mark ink");
     let (_, _, cw50, ch50) = ink_box(&cs50, w, 1123);
-    assert!(cw50 < sw, "comma+scale50 narrower than scale150 letters: {cw50} vs {sw}");
-    assert!(ch50 > sh.saturating_sub(2), "comma+scale50 keeps mark height");
+    assert!(
+        cw50 < sw,
+        "comma+scale50 narrower than scale150 letters: {cw50} vs {sw}"
+    );
+    assert!(
+        ch50 > sh.saturating_sub(2),
+        "comma+scale50 keeps mark height"
+    );
     let (_, dy, _, dh) = ink_box(&ds150, w, 1123);
     assert!(dh > sh, "dot+scale150 taller than scale150: {dh} vs {sh}");
     assert!(dy >= sy, "dot+scale150 marks at/below scaled baseline band");
@@ -3035,9 +3080,11 @@ pub(super) fn demo_word_em_caps_and_scale_exports() {
     );
     let (_, _, sc_rgb) = decode_png(&export(&sc_only, "page:1").unwrap());
     let (_, _, em_sc_rgb) = decode_png(&export(&small, "page:1").unwrap());
-    assert_ne!(em_sc_rgb, sc_rgb, "em+smallCaps adds mark ink over smallCaps");
+    assert_ne!(
+        em_sc_rgb, sc_rgb,
+        "em+smallCaps adds mark ink over smallCaps"
+    );
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -3123,7 +3170,6 @@ pub(super) fn demo_word_ul_em_more_sizes_exports() {
     assert!(rh > ph, "circle@16 taller: {rh} vs {ph}");
     assert!(ry <= py, "circle@16 reaches at/above letter top");
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -3527,11 +3573,7 @@ pub(super) fn demo_word_outline_caps_spacing_vert_align_exports() {
     // origin with the vertAlign body_sz shift table. em+vert and unlisted
     // body sizes stay NI. Wave+vert stays NI (covered elsewhere).
     let src = create_text("ocsv-src", "Hello");
-    for (pt, sz) in [
-        (11u32, 22u32),
-        (14, 28),
-        (28, 56),
-    ] {
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (28, 56)] {
         for vert in ["superscript", "subscript"] {
             let plain = replace_document_xml(
                 &src,
@@ -3733,7 +3775,10 @@ pub(super) fn demo_word_caps_strike_exports() {
                 ),
             );
             let (_, _, vb) = decode_png(&export(&doc, "page:1").unwrap());
-            assert_ne!(va, vb, "caps+strike+{vert} body {pt}pt differs from plain script");
+            assert_ne!(
+                va, vb,
+                "caps+strike+{vert} body {pt}pt differs from plain script"
+            );
         }
     }
     let ni = replace_document_xml(
@@ -3778,11 +3823,17 @@ pub(super) fn demo_word_vanish_vert_align_exports() {
     }
     // Official vanish+bdr/strike/w:150 omit the whole run (blank = vanish alone).
     for (tag, extra) in [
-        ("bdr", r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+        (
+            "bdr",
+            r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+        ),
         ("strike", r#"<w:strike/>"#),
         ("dstrike", r#"<w:dstrike/>"#),
         ("ww150", r#"<w:w w:val="150"/>"#),
-        ("strike-bdr", r#"<w:strike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+        (
+            "strike-bdr",
+            r#"<w:strike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+        ),
         ("caps", r#"<w:caps/>"#),
         ("spc120", r#"<w:spacing w:val="120"/>"#),
         ("spc-20", r#"<w:spacing w:val="-20"/>"#),
@@ -3793,9 +3844,7 @@ pub(super) fn demo_word_vanish_vert_align_exports() {
             &src,
             &format!("vanish-{tag}"),
             "<w:r><w:t>Hello</w:t></w:r>",
-            &format!(
-                r#"<w:r><w:rPr><w:vanish/>{extra}</w:rPr><w:t>Hello</w:t></w:r>"#
-            ),
+            &format!(r#"<w:r><w:rPr><w:vanish/>{extra}</w:rPr><w:t>Hello</w:t></w:r>"#),
         );
         let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
         assert_eq!(b, vanish_rgb, "vanish+{tag} must match vanish alone");
@@ -3895,7 +3944,6 @@ pub(super) fn demo_word_smallcaps_bold_italic_outline_exports() {
     }
 }
 
-
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_smallcaps_vert_align_exports() {
@@ -3956,71 +4004,266 @@ pub(super) fn demo_word_run_bdr_exports() {
         );
         let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
         for (tag, extra) in [
-            ("space1-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("space0-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="0" w:color="auto"/>"#),
-            ("space1-sz8", r#"<w:bdr w:val="single" w:sz="8" w:space="1" w:color="auto"/>"#),
-            ("space2-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="2" w:color="auto"/>"#),
-            ("space1-sz12", r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#),
-            ("space3-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="3" w:color="auto"/>"#),
-            ("space1-sz2", r#"<w:bdr w:val="single" w:sz="2" w:space="1" w:color="auto"/>"#),
-            ("space6-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="6" w:color="auto"/>"#),
-            ("space7-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="7" w:color="auto"/>"#),
-            ("space9-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="9" w:color="auto"/>"#),
-            ("space12-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="12" w:color="auto"/>"#),
-            ("space15-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="15" w:color="auto"/>"#),
-            ("space1-sz10", r#"<w:bdr w:val="single" w:sz="10" w:space="1" w:color="auto"/>"#),
-            ("space1-sz14", r#"<w:bdr w:val="single" w:sz="14" w:space="1" w:color="auto"/>"#),
-            ("space1-sz28", r#"<w:bdr w:val="single" w:sz="28" w:space="1" w:color="auto"/>"#),
-            ("space1-sz36", r#"<w:bdr w:val="single" w:sz="36" w:space="1" w:color="auto"/>"#),
-            ("red", r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="FF0000"/>"#),
-            ("bold", r#"<w:b/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("italic", r#"<w:i/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("caps", r#"<w:caps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("bold-caps", r#"<w:b/><w:caps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("italic-caps", r#"<w:i/><w:caps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("thick", r#"<w:bdr w:val="single" w:sz="24" w:space="1" w:color="auto"/>"#),
-            ("val-thick", r#"<w:bdr w:val="thick" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("val-thick-sz24", r#"<w:bdr w:val="thick" w:sz="24" w:space="1" w:color="auto"/>"#),
-            ("val-dashed", r#"<w:bdr w:val="dashed" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("val-dotted", r#"<w:bdr w:val="dotted" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("val-dashed-sz8", r#"<w:bdr w:val="dashed" w:sz="8" w:space="1" w:color="auto"/>"#),
-            ("val-dotted-sz12", r#"<w:bdr w:val="dotted" w:sz="12" w:space="1" w:color="auto"/>"#),
-            ("val-dotDash", r#"<w:bdr w:val="dotDash" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("val-dotDotDash", r#"<w:bdr w:val="dotDotDash" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("val-dotDash-sz8", r#"<w:bdr w:val="dotDash" w:sz="8" w:space="1" w:color="auto"/>"#),
-            ("val-dotDotDash-sz12", r#"<w:bdr w:val="dotDotDash" w:sz="12" w:space="1" w:color="auto"/>"#),
-            ("val-dashSmallGap", r#"<w:bdr w:val="dashSmallGap" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("val-dashSmallGap-sz8", r#"<w:bdr w:val="dashSmallGap" w:sz="8" w:space="1" w:color="auto"/>"#),
-            ("val-dashSmallGap-sz12", r#"<w:bdr w:val="dashSmallGap" w:sz="12" w:space="1" w:color="auto"/>"#),
-            ("val-double", r#"<w:bdr w:val="double" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("val-double-sz8", r#"<w:bdr w:val="double" w:sz="8" w:space="1" w:color="auto"/>"#),
-            ("val-double-sz12", r#"<w:bdr w:val="double" w:sz="12" w:space="1" w:color="auto"/>"#),
-            ("val-double-sz24", r#"<w:bdr w:val="double" w:sz="24" w:space="1" w:color="auto"/>"#),
-            ("spc120", r#"<w:spacing w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("spc-20", r#"<w:spacing w:val="-20"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("spc99", r#"<w:spacing w:val="99"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("spc80", r#"<w:spacing w:val="80"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("ww120", r#"<w:w w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("ww50", r#"<w:w w:val="50"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("spc20", r#"<w:spacing w:val="20"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("spc50", r#"<w:spacing w:val="50"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("spc140", r#"<w:spacing w:val="140"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("spc240", r#"<w:spacing w:val="240"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("ww25", r#"<w:w w:val="25"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("ww60", r#"<w:w w:val="60"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("ww110", r#"<w:w w:val="110"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("ww175", r#"<w:w w:val="175"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("ww250", r#"<w:w w:val="250"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("strike", r#"<w:strike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("dstrike", r#"<w:dstrike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("ul", r#"<w:u w:val="single"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("hl", r#"<w:highlight w:val="yellow"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("outline", r#"<w:outline/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("em", r#"<w:em w:val="dot"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("ww150", r#"<w:w w:val="150"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("vanish", r#"<w:vanish/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("super", r#"<w:vertAlign w:val="superscript"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
-            ("sub", r#"<w:vertAlign w:val="subscript"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            (
+                "space1-sz4",
+                r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "space0-sz4",
+                r#"<w:bdr w:val="single" w:sz="4" w:space="0" w:color="auto"/>"#,
+            ),
+            (
+                "space1-sz8",
+                r#"<w:bdr w:val="single" w:sz="8" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "space2-sz4",
+                r#"<w:bdr w:val="single" w:sz="4" w:space="2" w:color="auto"/>"#,
+            ),
+            (
+                "space1-sz12",
+                r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "space3-sz4",
+                r#"<w:bdr w:val="single" w:sz="4" w:space="3" w:color="auto"/>"#,
+            ),
+            (
+                "space1-sz2",
+                r#"<w:bdr w:val="single" w:sz="2" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "space6-sz4",
+                r#"<w:bdr w:val="single" w:sz="4" w:space="6" w:color="auto"/>"#,
+            ),
+            (
+                "space7-sz4",
+                r#"<w:bdr w:val="single" w:sz="4" w:space="7" w:color="auto"/>"#,
+            ),
+            (
+                "space9-sz4",
+                r#"<w:bdr w:val="single" w:sz="4" w:space="9" w:color="auto"/>"#,
+            ),
+            (
+                "space12-sz4",
+                r#"<w:bdr w:val="single" w:sz="4" w:space="12" w:color="auto"/>"#,
+            ),
+            (
+                "space15-sz4",
+                r#"<w:bdr w:val="single" w:sz="4" w:space="15" w:color="auto"/>"#,
+            ),
+            (
+                "space1-sz10",
+                r#"<w:bdr w:val="single" w:sz="10" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "space1-sz14",
+                r#"<w:bdr w:val="single" w:sz="14" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "space1-sz28",
+                r#"<w:bdr w:val="single" w:sz="28" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "space1-sz36",
+                r#"<w:bdr w:val="single" w:sz="36" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "red",
+                r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="FF0000"/>"#,
+            ),
+            (
+                "bold",
+                r#"<w:b/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "italic",
+                r#"<w:i/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "caps",
+                r#"<w:caps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "bold-caps",
+                r#"<w:b/><w:caps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "italic-caps",
+                r#"<w:i/><w:caps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "thick",
+                r#"<w:bdr w:val="single" w:sz="24" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-thick",
+                r#"<w:bdr w:val="thick" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-thick-sz24",
+                r#"<w:bdr w:val="thick" w:sz="24" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-dashed",
+                r#"<w:bdr w:val="dashed" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-dotted",
+                r#"<w:bdr w:val="dotted" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-dashed-sz8",
+                r#"<w:bdr w:val="dashed" w:sz="8" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-dotted-sz12",
+                r#"<w:bdr w:val="dotted" w:sz="12" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-dotDash",
+                r#"<w:bdr w:val="dotDash" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-dotDotDash",
+                r#"<w:bdr w:val="dotDotDash" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-dotDash-sz8",
+                r#"<w:bdr w:val="dotDash" w:sz="8" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-dotDotDash-sz12",
+                r#"<w:bdr w:val="dotDotDash" w:sz="12" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-dashSmallGap",
+                r#"<w:bdr w:val="dashSmallGap" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-dashSmallGap-sz8",
+                r#"<w:bdr w:val="dashSmallGap" w:sz="8" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-dashSmallGap-sz12",
+                r#"<w:bdr w:val="dashSmallGap" w:sz="12" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-double",
+                r#"<w:bdr w:val="double" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-double-sz8",
+                r#"<w:bdr w:val="double" w:sz="8" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-double-sz12",
+                r#"<w:bdr w:val="double" w:sz="12" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "val-double-sz24",
+                r#"<w:bdr w:val="double" w:sz="24" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "spc120",
+                r#"<w:spacing w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "spc-20",
+                r#"<w:spacing w:val="-20"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "spc99",
+                r#"<w:spacing w:val="99"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "spc80",
+                r#"<w:spacing w:val="80"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "ww120",
+                r#"<w:w w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "ww50",
+                r#"<w:w w:val="50"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "spc20",
+                r#"<w:spacing w:val="20"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "spc50",
+                r#"<w:spacing w:val="50"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "spc140",
+                r#"<w:spacing w:val="140"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "spc240",
+                r#"<w:spacing w:val="240"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "ww25",
+                r#"<w:w w:val="25"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "ww60",
+                r#"<w:w w:val="60"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "ww110",
+                r#"<w:w w:val="110"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "ww175",
+                r#"<w:w w:val="175"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "ww250",
+                r#"<w:w w:val="250"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "strike",
+                r#"<w:strike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "dstrike",
+                r#"<w:dstrike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "ul",
+                r#"<w:u w:val="single"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "hl",
+                r#"<w:highlight w:val="yellow"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "outline",
+                r#"<w:outline/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "em",
+                r#"<w:em w:val="dot"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "ww150",
+                r#"<w:w w:val="150"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "vanish",
+                r#"<w:vanish/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "super",
+                r#"<w:vertAlign w:val="superscript"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
+            (
+                "sub",
+                r#"<w:vertAlign w:val="subscript"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#,
+            ),
         ] {
             let doc = replace_document_xml(
                 &src,
@@ -4101,7 +4344,10 @@ pub(super) fn demo_word_run_bdr_val_thick_matches_single() {
             );
             let (_, _, a) = decode_png(&export(&single, "page:1").unwrap());
             let (_, _, b) = decode_png(&export(&thick, "page:1").unwrap());
-            assert_eq!(a, b, "val=thick matches val=single body {pt}pt sz={bsz} space={sp}");
+            assert_eq!(
+                a, b,
+                "val=thick matches val=single body {pt}pt sz={bsz} space={sp}"
+            );
         }
     }
 }
@@ -4250,12 +4496,17 @@ pub(super) fn demo_word_run_bdr_double_exports() {
                 ),
             );
             let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
-            assert_ne!(a, b, "run bdr double sz{bsz} body {pt}pt differs from plain");
-            assert_ne!(s, b, "run bdr double sz{bsz} body {pt}pt differs from single");
+            assert_ne!(
+                a, b,
+                "run bdr double sz{bsz} body {pt}pt differs from plain"
+            );
+            assert_ne!(
+                s, b,
+                "run bdr double sz{bsz} body {pt}pt differs from single"
+            );
         }
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -4301,13 +4552,21 @@ pub(super) fn demo_word_run_bdr_triple_exports() {
                 ),
             );
             let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
-            assert_ne!(a, b, "run bdr triple sz{bsz} body {pt}pt differs from plain");
-            assert_ne!(s, b, "run bdr triple sz{bsz} body {pt}pt differs from single");
-            assert_ne!(d, b, "run bdr triple sz{bsz} body {pt}pt differs from double");
+            assert_ne!(
+                a, b,
+                "run bdr triple sz{bsz} body {pt}pt differs from plain"
+            );
+            assert_ne!(
+                s, b,
+                "run bdr triple sz{bsz} body {pt}pt differs from single"
+            );
+            assert_ne!(
+                d, b,
+                "run bdr triple sz{bsz} body {pt}pt differs from double"
+            );
         }
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -4340,10 +4599,7 @@ pub(super) fn demo_word_run_bdr_thinthick_smallgap_exports() {
                     ),
                 );
                 let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
-                assert_ne!(
-                    a, b,
-                    "run bdr {val} sz{bsz} body {pt}pt differs from plain"
-                );
+                assert_ne!(a, b, "run bdr {val} sz{bsz} body {pt}pt differs from plain");
             }
         }
     }
@@ -4380,10 +4636,7 @@ pub(super) fn demo_word_run_bdr_thinthick_mediumgap_exports() {
                     ),
                 );
                 let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
-                assert_ne!(
-                    a, b,
-                    "run bdr {val} sz{bsz} body {pt}pt differs from plain"
-                );
+                assert_ne!(a, b, "run bdr {val} sz{bsz} body {pt}pt differs from plain");
             }
         }
     }
@@ -4421,10 +4674,7 @@ pub(super) fn demo_word_run_bdr_thinthick_largegap_exports() {
                     ),
                 );
                 let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
-                assert_ne!(
-                    a, b,
-                    "run bdr {val} sz{bsz} body {pt}pt differs from plain"
-                );
+                assert_ne!(a, b, "run bdr {val} sz{bsz} body {pt}pt differs from plain");
             }
         }
     }
@@ -4603,10 +4853,7 @@ pub(super) fn demo_word_run_bdr_outset_inset_exports() {
                     ),
                 );
                 let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
-                assert_ne!(
-                    a, b,
-                    "run bdr {val} sz{bsz} body {pt}pt differs from plain"
-                );
+                assert_ne!(a, b, "run bdr {val} sz{bsz} body {pt}pt differs from plain");
             }
         }
     }
@@ -4621,12 +4868,10 @@ pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
     // Mixed text per-run bdr (Hi + bdr Hello) measured; smallCaps spanning Mixed measured (t420u).
     let src = create_text("run-bdr-ni-src", "Hello");
-    let cases = [
-        (
-            "wave",
-            r#"<w:r><w:rPr><w:bdr w:val="wave" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
-        ),
-    ];
+    let cases = [(
+        "wave",
+        r#"<w:r><w:rPr><w:bdr w:val="wave" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    )];
     for (tag, xml) in cases {
         let doc = replace_document_xml(
             &src,
@@ -4635,10 +4880,7 @@ pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
             xml,
         );
         let res = export(&doc, "page:1");
-        assert!(
-            res.is_err(),
-            "run bdr NI case {tag} should be NI, got Ok"
-        );
+        assert!(res.is_err(), "run bdr NI case {tag} should be NI, got Ok");
         assert_eq!(
             res.unwrap_err().code(),
             ErrorCode::NotImplemented,
@@ -4704,7 +4946,6 @@ pub(super) fn smallcaps_run_bdr_exports_spanning_box() {
         );
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -4843,12 +5084,14 @@ pub(super) fn demo_tbl_tc_borders_theme_color_and_outset_exports() {
     for (tag, theme_xml, hex_xml) in pairs {
         let doc = rewrite_document_xml(&src, &format!("tblb-theme-{tag}"), |xml| {
             let start = xml.find("<w:tblBorders>").expect("tblBorders");
-            let end = xml.find("</w:tblBorders>").expect("tblBorders end") + "</w:tblBorders>".len();
+            let end =
+                xml.find("</w:tblBorders>").expect("tblBorders end") + "</w:tblBorders>".len();
             format!("{}{}{}", &xml[..start], theme_xml, &xml[end..])
         });
         let exp = rewrite_document_xml(&src, &format!("tblb-hex-{tag}"), |xml| {
             let start = xml.find("<w:tblBorders>").expect("tblBorders");
-            let end = xml.find("</w:tblBorders>").expect("tblBorders end") + "</w:tblBorders>".len();
+            let end =
+                xml.find("</w:tblBorders>").expect("tblBorders end") + "</w:tblBorders>".len();
             format!("{}{}{}", &xml[..start], hex_xml, &xml[end..])
         });
         let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
@@ -4978,7 +5221,8 @@ pub(super) fn demo_word_border_shadow_frame_noop_exports() {
     // frame=0|1|false|true|off|on are zero-px vs omitted on run bdr / pBdr /
     // pgBorders / tblBorders. shadow=1|true|on paints → stay NI.
     let src = create_text("bdr-sf-src", "Hello");
-    let plain_rpr = r#"<w:sz w:val="22"/><w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#;
+    let plain_rpr =
+        r#"<w:sz w:val="22"/><w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#;
     let plain = inject_run_rpr(&src, "bdr-sf-plain", plain_rpr, "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
     for (tag, extra) in [
@@ -4998,8 +5242,10 @@ pub(super) fn demo_word_border_shadow_frame_noop_exports() {
         let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
         assert_eq!(got, plain_rgb, "run bdr {tag} typo-identical to plain");
     }
-    for (tag, extra) in [("shadow1", r#" w:shadow="1""#), ("shadow-true", r#" w:shadow="true""#)]
-    {
+    for (tag, extra) in [
+        ("shadow1", r#" w:shadow="1""#),
+        ("shadow-true", r#" w:shadow="true""#),
+    ] {
         let rpr = format!(
             r#"<w:sz w:val="22"/><w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#
         );
@@ -5165,7 +5411,10 @@ pub(super) fn demo_page_borders_display_all_zorder_noop_exports() {
         ("display-all", r#" w:display="all""#),
         ("z-front", r#" w:zOrder="front""#),
         ("z-back", r#" w:zOrder="back""#),
-        ("display-all-z-front", r#" w:display="all" w:zOrder="front""#),
+        (
+            "display-all-z-front",
+            r#" w:display="all" w:zOrder="front""#,
+        ),
     ] {
         let block = format!(
             concat!(
@@ -5207,9 +5456,15 @@ pub(super) fn demo_page_borders_display_all_zorder_noop_exports() {
         });
         let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
         if expect_borders {
-            assert_eq!(got, plain_rgb, "pgBorders display={tag} page 1 draws borders");
+            assert_eq!(
+                got, plain_rgb,
+                "pgBorders display={tag} page 1 draws borders"
+            );
         } else {
-            assert_eq!(got, plain_text_rgb, "pgBorders display={tag} page 1 has no borders");
+            assert_eq!(
+                got, plain_text_rgb,
+                "pgBorders display={tag} page 1 has no borders"
+            );
         }
     }
 }
@@ -5224,17 +5479,47 @@ pub(super) fn demo_word_effect_position_kern0_noop_exports() {
     let plain = inject_run_rpr(&src, "fx-pos-plain", r#"<w:sz w:val="22"/>"#, "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
     for (tag, rpr) in [
-        ("effect-none", r#"<w:sz w:val="22"/><w:effect w:val="none"/>"#),
-        ("effect-antsBlack", r#"<w:sz w:val="22"/><w:effect w:val="antsBlack"/>"#),
-        ("effect-antsRed", r#"<w:sz w:val="22"/><w:effect w:val="antsRed"/>"#),
-        ("effect-blinkBackground", r#"<w:sz w:val="22"/><w:effect w:val="blinkBackground"/>"#),
-        ("effect-lights", r#"<w:sz w:val="22"/><w:effect w:val="lights"/>"#),
-        ("effect-shimmer", r#"<w:sz w:val="22"/><w:effect w:val="shimmer"/>"#),
-        ("effect-sparkle", r#"<w:sz w:val="22"/><w:effect w:val="sparkle"/>"#),
+        (
+            "effect-none",
+            r#"<w:sz w:val="22"/><w:effect w:val="none"/>"#,
+        ),
+        (
+            "effect-antsBlack",
+            r#"<w:sz w:val="22"/><w:effect w:val="antsBlack"/>"#,
+        ),
+        (
+            "effect-antsRed",
+            r#"<w:sz w:val="22"/><w:effect w:val="antsRed"/>"#,
+        ),
+        (
+            "effect-blinkBackground",
+            r#"<w:sz w:val="22"/><w:effect w:val="blinkBackground"/>"#,
+        ),
+        (
+            "effect-lights",
+            r#"<w:sz w:val="22"/><w:effect w:val="lights"/>"#,
+        ),
+        (
+            "effect-shimmer",
+            r#"<w:sz w:val="22"/><w:effect w:val="shimmer"/>"#,
+        ),
+        (
+            "effect-sparkle",
+            r#"<w:sz w:val="22"/><w:effect w:val="sparkle"/>"#,
+        ),
         ("position-0", r#"<w:sz w:val="22"/><w:position w:val="0"/>"#),
-        ("position-20", r#"<w:sz w:val="22"/><w:position w:val="20"/>"#),
-        ("position--20", r#"<w:sz w:val="22"/><w:position w:val="-20"/>"#),
-        ("position-100", r#"<w:sz w:val="22"/><w:position w:val="100"/>"#),
+        (
+            "position-20",
+            r#"<w:sz w:val="22"/><w:position w:val="20"/>"#,
+        ),
+        (
+            "position--20",
+            r#"<w:sz w:val="22"/><w:position w:val="-20"/>"#,
+        ),
+        (
+            "position-100",
+            r#"<w:sz w:val="22"/><w:position w:val="100"/>"#,
+        ),
         ("kern-0", r#"<w:sz w:val="22"/><w:kern w:val="0"/>"#),
     ] {
         let doc = inject_run_rpr(&src, &format!("fx-pos-{tag}"), rpr, "Hello");
@@ -5264,19 +5549,55 @@ pub(super) fn demo_word_opentype_noop_and_kern_above_sz_exports() {
     let plain = inject_run_rpr(&src, "ot-plain", r#"<w:sz w:val="22"/>"#, "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
     for (tag, rpr) in [
-        ("lig-none", r#"<w:sz w:val="22"/><w:ligatures w:val="none"/>"#),
-        ("lig-standard", r#"<w:sz w:val="22"/><w:ligatures w:val="standard"/>"#),
+        (
+            "lig-none",
+            r#"<w:sz w:val="22"/><w:ligatures w:val="none"/>"#,
+        ),
+        (
+            "lig-standard",
+            r#"<w:sz w:val="22"/><w:ligatures w:val="standard"/>"#,
+        ),
         ("lig-all", r#"<w:sz w:val="22"/><w:ligatures w:val="all"/>"#),
-        ("lig-historical", r#"<w:sz w:val="22"/><w:ligatures w:val="historical"/>"#),
-        ("lig-contextual", r#"<w:sz w:val="22"/><w:ligatures w:val="contextual"/>"#),
-        ("lig-discretional", r#"<w:sz w:val="22"/><w:ligatures w:val="discretional"/>"#),
-        ("lig-historicalDiscretional", r#"<w:sz w:val="22"/><w:ligatures w:val="historicalDiscretional"/>"#),
-        ("numForm-lining", r#"<w:sz w:val="22"/><w:numForm w:val="lining"/>"#),
-        ("numForm-old", r#"<w:sz w:val="22"/><w:numForm w:val="old"/>"#),
-        ("numSpacing-tabular", r#"<w:sz w:val="22"/><w:numSpacing w:val="tabular"/>"#),
-        ("numSpacing-proportional", r#"<w:sz w:val="22"/><w:numSpacing w:val="proportional"/>"#),
-        ("cntxtAlts-on", r#"<w:sz w:val="22"/><w:cntxtAlts w:val="1"/>"#),
-        ("cntxtAlts-off", r#"<w:sz w:val="22"/><w:cntxtAlts w:val="0"/>"#),
+        (
+            "lig-historical",
+            r#"<w:sz w:val="22"/><w:ligatures w:val="historical"/>"#,
+        ),
+        (
+            "lig-contextual",
+            r#"<w:sz w:val="22"/><w:ligatures w:val="contextual"/>"#,
+        ),
+        (
+            "lig-discretional",
+            r#"<w:sz w:val="22"/><w:ligatures w:val="discretional"/>"#,
+        ),
+        (
+            "lig-historicalDiscretional",
+            r#"<w:sz w:val="22"/><w:ligatures w:val="historicalDiscretional"/>"#,
+        ),
+        (
+            "numForm-lining",
+            r#"<w:sz w:val="22"/><w:numForm w:val="lining"/>"#,
+        ),
+        (
+            "numForm-old",
+            r#"<w:sz w:val="22"/><w:numForm w:val="old"/>"#,
+        ),
+        (
+            "numSpacing-tabular",
+            r#"<w:sz w:val="22"/><w:numSpacing w:val="tabular"/>"#,
+        ),
+        (
+            "numSpacing-proportional",
+            r#"<w:sz w:val="22"/><w:numSpacing w:val="proportional"/>"#,
+        ),
+        (
+            "cntxtAlts-on",
+            r#"<w:sz w:val="22"/><w:cntxtAlts w:val="1"/>"#,
+        ),
+        (
+            "cntxtAlts-off",
+            r#"<w:sz w:val="22"/><w:cntxtAlts w:val="0"/>"#,
+        ),
         ("kern-48", r#"<w:sz w:val="22"/><w:kern w:val="48"/>"#),
         ("kern-200", r#"<w:sz w:val="22"/><w:kern w:val="200"/>"#),
     ] {
@@ -5314,14 +5635,8 @@ pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
     let src = create_text("sect-noop-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     for (tag, inject) in [
-        (
-            "cols-1-space",
-            r#"<w:cols w:num="1" w:space="720"/>"#,
-        ),
-        (
-            "cols-1-equal",
-            r#"<w:cols w:num="1" w:equalWidth="1"/>"#,
-        ),
+        ("cols-1-space", r#"<w:cols w:num="1" w:space="720"/>"#),
+        ("cols-1-equal", r#"<w:cols w:num="1" w:equalWidth="1"/>"#),
         (
             "docGrid-default",
             r#"<w:docGrid w:type="default" w:linePitch="360"/>"#,
@@ -5336,20 +5651,34 @@ pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
         let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
         assert_eq!(got, plain_rgb, "{tag} typo-identical to plain");
     }
-    let kashida = inject_ppr_child(&src, "sect-noop-kashida", r#"<w:jc w:val="mediumKashida"/>"#);
+    let kashida = inject_ppr_child(
+        &src,
+        "sect-noop-kashida",
+        r#"<w:jc w:val="mediumKashida"/>"#,
+    );
     let left = inject_ppr_child(&src, "sect-noop-left", r#"<w:jc w:val="left"/>"#);
     let (_, _, a) = decode_png(&export(&kashida, "page:1").unwrap());
     let (_, _, b) = decode_png(&export(&left, "page:1").unwrap());
     assert_eq!(a, b, "mediumKashida typo-identical to left");
     let valign = rewrite_document_xml(&src, "sect-vAlign-center", |xml| {
         let at = xml.rfind("</w:sectPr>").expect("body sectPr");
-        format!("{}{}{}", &xml[..at], r#"<w:vAlign w:val="center"/>"#, &xml[at..])
+        format!(
+            "{}{}{}",
+            &xml[..at],
+            r#"<w:vAlign w:val="center"/>"#,
+            &xml[at..]
+        )
     });
     let (_, _, valign_rgb) = decode_png(&export(&valign, "page:1").unwrap());
     assert_ne!(valign_rgb, plain_rgb, "vAlign=center shifts Hello band");
     let valign_b = rewrite_document_xml(&src, "sect-vAlign-bottom", |xml| {
         let at = xml.rfind("</w:sectPr>").expect("body sectPr");
-        format!("{}{}{}", &xml[..at], r#"<w:vAlign w:val="bottom"/>"#, &xml[at..])
+        format!(
+            "{}{}{}",
+            &xml[..at],
+            r#"<w:vAlign w:val="bottom"/>"#,
+            &xml[at..]
+        )
     });
     let (_, _, valign_b_rgb) = decode_png(&export(&valign_b, "page:1").unwrap());
     assert_ne!(valign_b_rgb, plain_rgb, "vAlign=bottom shifts Hello band");
@@ -5364,7 +5693,10 @@ pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
         )
     });
     let (_, _, grid_rgb) = decode_png(&export(&grid, "page:1").unwrap());
-    assert_ne!(grid_rgb, plain_rgb, "docGrid type=lines+linePitch shifts the first line");
+    assert_ne!(
+        grid_rgb, plain_rgb,
+        "docGrid type=lines+linePitch shifts the first line"
+    );
     let lac = rewrite_document_xml(&src, "sect-docGrid-linesAndChars", |xml| {
         let at = xml.rfind("</w:sectPr>").expect("body sectPr");
         format!(
@@ -5375,7 +5707,10 @@ pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
         )
     });
     let (_, _, lac_rgb) = decode_png(&export(&lac, "page:1").unwrap());
-    assert_eq!(lac_rgb, grid_rgb, "Latin linesAndChars+linePitch ≡ type=lines+same pitch");
+    assert_eq!(
+        lac_rgb, grid_rgb,
+        "Latin linesAndChars+linePitch ≡ type=lines+same pitch"
+    );
     // Official (t543): sz28/sz56 single-para type=lines+linePitch paints.
     for (sz, pitch) in [(28u32, 240i64), (28, 360), (56, 240), (56, 480)] {
         let sized = inject_run_rpr(
@@ -5385,15 +5720,16 @@ pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
             "Hello",
         );
         let (_, _, plain_sz) = decode_png(&export(&sized, "page:1").unwrap());
-        let grid_sz = rewrite_document_xml(&sized, &format!("sect-docGrid-sz{sz}-p{pitch}"), |xml| {
-            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
-            format!(
-                "{}{}{}",
-                &xml[..at],
-                format!(r#"<w:docGrid w:type="lines" w:linePitch="{pitch}"/>"#),
-                &xml[at..]
-            )
-        });
+        let grid_sz =
+            rewrite_document_xml(&sized, &format!("sect-docGrid-sz{sz}-p{pitch}"), |xml| {
+                let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+                format!(
+                    "{}{}{}",
+                    &xml[..at],
+                    format!(r#"<w:docGrid w:type="lines" w:linePitch="{pitch}"/>"#),
+                    &xml[at..]
+                )
+            });
         let (_, _, got) = decode_png(&export(&grid_sz, "page:1").unwrap());
         assert_ne!(
             got, plain_sz,
@@ -5683,40 +6019,112 @@ pub(super) fn demo_word_month_day_year_long_short_exports() {
         ("day-short", r#"<w:day w:val="short"/><w:t>Hello</w:t>"#),
         ("year-long", r#"<w:year w:val="long"/><w:t>Hello</w:t>"#),
         ("year-short", r#"<w:year w:val="short"/><w:t>Hello</w:t>"#),
-        ("monthLatin-long", r#"<w:monthLatin w:val="long"/><w:t>Hello</w:t>"#),
-        ("monthLatin-short", r#"<w:monthLatin w:val="short"/><w:t>Hello</w:t>"#),
-        ("yearLatin-long", r#"<w:yearLatin w:val="long"/><w:t>Hello</w:t>"#),
-        ("yearLatin-short", r#"<w:yearLatin w:val="short"/><w:t>Hello</w:t>"#),
+        (
+            "monthLatin-long",
+            r#"<w:monthLatin w:val="long"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "monthLatin-short",
+            r#"<w:monthLatin w:val="short"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "yearLatin-long",
+            r#"<w:yearLatin w:val="long"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "yearLatin-short",
+            r#"<w:yearLatin w:val="short"/><w:t>Hello</w:t>"#,
+        ),
         ("dayOfWeek-bare", r#"<w:dayOfWeek/><w:t>Hello</w:t>"#),
-        ("dayOfWeek-long", r#"<w:dayOfWeek w:val="long"/><w:t>Hello</w:t>"#),
-        ("dayOfWeek-short", r#"<w:dayOfWeek w:val="short"/><w:t>Hello</w:t>"#),
-        ("dayOfWeekLatin-long", r#"<w:dayOfWeekLatin w:val="long"/><w:t>Hello</w:t>"#),
-        ("dayOfWeekEastAsia-short", r#"<w:dayOfWeekEastAsia w:val="short"/><w:t>Hello</w:t>"#),
+        (
+            "dayOfWeek-long",
+            r#"<w:dayOfWeek w:val="long"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "dayOfWeek-short",
+            r#"<w:dayOfWeek w:val="short"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "dayOfWeekLatin-long",
+            r#"<w:dayOfWeekLatin w:val="long"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "dayOfWeekEastAsia-short",
+            r#"<w:dayOfWeekEastAsia w:val="short"/><w:t>Hello</w:t>"#,
+        ),
         ("dayOfWeekCS-bare", r#"<w:dayOfWeekCS/><w:t>Hello</w:t>"#),
         ("hour-long", r#"<w:hour w:val="long"/><w:t>Hello</w:t>"#),
-        ("minute-short", r#"<w:minute w:val="short"/><w:t>Hello</w:t>"#),
+        (
+            "minute-short",
+            r#"<w:minute w:val="short"/><w:t>Hello</w:t>"#,
+        ),
         ("amPm-long", r#"<w:amPm w:val="long"/><w:t>Hello</w:t>"#),
-        ("second-short", r#"<w:second w:val="short"/><w:t>Hello</w:t>"#),
-        ("milliseconds-long", r#"<w:milliseconds w:val="long"/><w:t>Hello</w:t>"#),
-        ("absolute-short", r#"<w:absolute w:val="short"/><w:t>Hello</w:t>"#),
-        ("ordinal-long", r#"<w:ordinal w:val="long"/><w:t>Hello</w:t>"#),
-        ("ordinalText-short", r#"<w:ordinalText w:val="short"/><w:t>Hello</w:t>"#),
-        ("cardinalText-long", r#"<w:cardinalText w:val="long"/><w:t>Hello</w:t>"#),
+        (
+            "second-short",
+            r#"<w:second w:val="short"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "milliseconds-long",
+            r#"<w:milliseconds w:val="long"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "absolute-short",
+            r#"<w:absolute w:val="short"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "ordinal-long",
+            r#"<w:ordinal w:val="long"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "ordinalText-short",
+            r#"<w:ordinalText w:val="short"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "cardinalText-long",
+            r#"<w:cardinalText w:val="long"/><w:t>Hello</w:t>"#,
+        ),
         ("hex-short", r#"<w:hex w:val="short"/><w:t>Hello</w:t>"#),
         ("ascii-long", r#"<w:ascii w:val="long"/><w:t>Hello</w:t>"#),
         ("ansi-short", r#"<w:ansi w:val="short"/><w:t>Hello</w:t>"#),
-        ("eastAsia-long", r#"<w:eastAsia w:val="long"/><w:t>Hello</w:t>"#),
+        (
+            "eastAsia-long",
+            r#"<w:eastAsia w:val="long"/><w:t>Hello</w:t>"#,
+        ),
         ("cs-short", r#"<w:cs w:val="short"/><w:t>Hello</w:t>"#),
-        ("yearMonth-long", r#"<w:yearMonth w:val="long"/><w:t>Hello</w:t>"#),
+        (
+            "yearMonth-long",
+            r#"<w:yearMonth w:val="long"/><w:t>Hello</w:t>"#,
+        ),
         ("era-short", r#"<w:era w:val="short"/><w:t>Hello</w:t>"#),
-        ("chineseCounting-long", r#"<w:chineseCounting w:val="long"/><w:t>Hello</w:t>"#),
-        ("russianLower-short", r#"<w:russianLower w:val="short"/><w:t>Hello</w:t>"#),
-        ("numberInDash-long", r#"<w:numberInDash w:val="long"/><w:t>Hello</w:t>"#),
-        ("ideographZodiac-short", r#"<w:ideographZodiac w:val="short"/><w:t>Hello</w:t>"#),
-        ("bahtText-long", r#"<w:bahtText w:val="long"/><w:t>Hello</w:t>"#),
-        ("dollarText-short", r#"<w:dollarText w:val="short"/><w:t>Hello</w:t>"#),
+        (
+            "chineseCounting-long",
+            r#"<w:chineseCounting w:val="long"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "russianLower-short",
+            r#"<w:russianLower w:val="short"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "numberInDash-long",
+            r#"<w:numberInDash w:val="long"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "ideographZodiac-short",
+            r#"<w:ideographZodiac w:val="short"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "bahtText-long",
+            r#"<w:bahtText w:val="long"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "dollarText-short",
+            r#"<w:dollarText w:val="short"/><w:t>Hello</w:t>"#,
+        ),
         ("hAnsi-long", r#"<w:hAnsi w:val="long"/><w:t>Hello</w:t>"#),
-        ("rFonts-short", r#"<w:rFonts w:val="short"/><w:t>Hello</w:t>"#),
+        (
+            "rFonts-short",
+            r#"<w:rFonts w:val="short"/><w:t>Hello</w:t>"#,
+        ),
     ];
     for (tag, to) in cases {
         let doc = rewrite_document_xml(&src, &format!("t582-{tag}"), |xml| {
@@ -5748,7 +6156,12 @@ pub(super) fn demo_word_w14_textfill_nofill_exports() {
             edit(&xml)
         })
     };
-    let white = inject_run_rpr(&src, "t581-tf-white", r#"<w:color w:val="FFFFFF"/>"#, "Hello");
+    let white = inject_run_rpr(
+        &src,
+        "t581-tf-white",
+        r#"<w:color w:val="FFFFFF"/>"#,
+        "Hello",
+    );
     let (_, _, white_rgb) = decode_png(&export(&white, "page:1").unwrap());
     let empty = create_text("t581-tf-empty", "");
     let (_, _, empty_rgb) = decode_png(&export(&empty, "page:1").unwrap());
@@ -5805,7 +6218,12 @@ pub(super) fn demo_word_w14_textfill_nofill_exports() {
             1,
         )
     });
-    let red = inject_run_rpr(&src, "t582-tf-color-red", r#"<w:color w:val="FF0000"/>"#, "Hello");
+    let red = inject_run_rpr(
+        &src,
+        "t582-tf-color-red",
+        r#"<w:color w:val="FF0000"/>"#,
+        "Hello",
+    );
     let (_, _, solid_rgb) = decode_png(&export(&solid, "page:1").unwrap());
     let (_, _, red_rgb) = decode_png(&export(&red, "page:1").unwrap());
     assert_eq!(solid_rgb, red_rgb, "textFill solidFill ≡ w:color");
@@ -5850,7 +6268,12 @@ pub(super) fn demo_word_w14_textfill_nofill_exports() {
             1,
         )
     });
-    let eq_lum50 = inject_run_rpr(&src, "t598-eq-lum50", r#"<w:color w:val="000080"/>"#, "Hello");
+    let eq_lum50 = inject_run_rpr(
+        &src,
+        "t598-eq-lum50",
+        r#"<w:color w:val="000080"/>"#,
+        "Hello",
+    );
     let (_, _, lum50_rgb) = decode_png(&export(&lum50, "page:1").unwrap());
     let (_, _, eq_lum50_rgb) = decode_png(&export(&eq_lum50, "page:1").unwrap());
     assert_eq!(lum50_rgb, eq_lum50_rgb, "srgbClr+lumMod50000 ≡ #000080");
@@ -5867,7 +6290,12 @@ pub(super) fn demo_word_w14_textfill_nofill_exports() {
             1,
         )
     });
-    let eq_off = inject_run_rpr(&src, "t598-eq-lum50-off", r#"<w:color w:val="8080FF"/>"#, "Hello");
+    let eq_off = inject_run_rpr(
+        &src,
+        "t598-eq-lum50-off",
+        r#"<w:color w:val="8080FF"/>"#,
+        "Hello",
+    );
     let (_, _, lum50_off_rgb) = decode_png(&export(&lum50_off, "page:1").unwrap());
     let (_, _, eq_off_rgb) = decode_png(&export(&eq_off, "page:1").unwrap());
     assert_eq!(lum50_off_rgb, eq_off_rgb, "srgbClr+lumMod+lumOff ≡ #8080FF");
@@ -5897,10 +6325,11 @@ pub(super) fn demo_word_textfill_schemeclr_lum_exports() {
     );
     let (_, _, a_rgb) = decode_png(&export(&accent, "page:1").unwrap());
     let (_, _, al_rgb) = decode_png(&export(&accent_lum, "page:1").unwrap());
-    assert_ne!(a_rgb, al_rgb, "schemeClr+lumMod50000 must change accent1 ink");
+    assert_ne!(
+        a_rgb, al_rgb,
+        "schemeClr+lumMod50000 must change accent1 ink"
+    );
 }
-
-
 
 #[cfg(windows)]
 #[test]
@@ -5998,8 +6427,14 @@ pub(super) fn two_column_long_line_wraps_inside_the_first_column() {
     let mut images = Vec::new();
     for (tag, frag) in [
         ("cols2-wrap", r#"<w:cols w:num="2" w:space="720"/>"#),
-        ("cols2-wrap-sep0", r#"<w:cols w:num="2" w:space="720" w:sep="0"/>"#),
-        ("cols2-wrap-sep1", r#"<w:cols w:num="2" w:space="720" w:sep="1"/>"#),
+        (
+            "cols2-wrap-sep0",
+            r#"<w:cols w:num="2" w:space="720" w:sep="0"/>"#,
+        ),
+        (
+            "cols2-wrap-sep1",
+            r#"<w:cols w:num="2" w:space="720" w:sep="1"/>"#,
+        ),
     ] {
         let doc = rewrite_document_xml(&src, tag, |xml| {
             let at = xml.rfind("</w:sectPr>").expect("body sectPr");
@@ -6061,7 +6496,10 @@ pub(super) fn demo_word_lnnum0_and_endnote_sectend_exports() {
         )
     });
     let (_, _, num_rgb) = decode_png(&export(&painted, "page:1").unwrap());
-    assert_ne!(num_rgb, plain_rgb, "lnNumType countBy=1 paints a left-margin line number");
+    assert_ne!(
+        num_rgb, plain_rgb,
+        "lnNumType countBy=1 paints a left-margin line number"
+    );
 }
 
 #[cfg(windows)]
@@ -6074,14 +6512,26 @@ pub(super) fn demo_word_tcmar_zero_and_empty_deltext_exports() {
     let (_, _, plain_rgb) = decode_png(&export(&table, "page:1").unwrap());
     for (tag, inject) in [
         ("empty", r#"<w:tcMar/>"#),
-        ("top0", r#"<w:tcMar><w:top w:w="0" w:type="dxa"/></w:tcMar>"#),
-        ("bottom0", r#"<w:tcMar><w:bottom w:w="0" w:type="dxa"/></w:tcMar>"#),
-        ("right0", r#"<w:tcMar><w:right w:w="0" w:type="dxa"/></w:tcMar>"#),
+        (
+            "top0",
+            r#"<w:tcMar><w:top w:w="0" w:type="dxa"/></w:tcMar>"#,
+        ),
+        (
+            "bottom0",
+            r#"<w:tcMar><w:bottom w:w="0" w:type="dxa"/></w:tcMar>"#,
+        ),
+        (
+            "right0",
+            r#"<w:tcMar><w:right w:w="0" w:type="dxa"/></w:tcMar>"#,
+        ),
         (
             "top-bottom-right0",
             r#"<w:tcMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tcMar>"#,
         ),
-        ("left0", r#"<w:tcMar><w:left w:w="0" w:type="dxa"/></w:tcMar>"#),
+        (
+            "left0",
+            r#"<w:tcMar><w:left w:w="0" w:type="dxa"/></w:tcMar>"#,
+        ),
     ] {
         let doc = rewrite_document_xml(&table, &format!("t485-{tag}"), |xml| {
             xml.replacen(
@@ -6096,7 +6546,11 @@ pub(super) fn demo_word_tcmar_zero_and_empty_deltext_exports() {
     let src = create_text("t481-del-src", "Hello");
     let (_, _, text_rgb) = decode_png(&export(&src, "page:1").unwrap());
     let empty_del = rewrite_document_xml(&src, "t481-del-empty", |xml| {
-        xml.replacen("<w:t>Hello</w:t>", "<w:delText></w:delText><w:t>Hello</w:t>", 1)
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:delText></w:delText><w:t>Hello</w:t>",
+            1,
+        )
     });
     let (_, _, got) = decode_png(&export(&empty_del, "page:1").unwrap());
     assert_eq!(got, text_rgb, "empty delText ≡ plain");
@@ -6213,11 +6667,17 @@ pub(super) fn demo_word_empty_instr_annotation_omathpara_exports() {
     for (tag, repl) in [
         (
             "delInstrText-empty",
-            ("<w:t>Hello</w:t>", "<w:delInstrText></w:delInstrText><w:t>Hello</w:t>"),
+            (
+                "<w:t>Hello</w:t>",
+                "<w:delInstrText></w:delInstrText><w:t>Hello</w:t>",
+            ),
         ),
         (
             "instrText-empty",
-            ("<w:t>Hello</w:t>", "<w:instrText></w:instrText><w:t>Hello</w:t>"),
+            (
+                "<w:t>Hello</w:t>",
+                "<w:instrText></w:instrText><w:t>Hello</w:t>",
+            ),
         ),
         (
             "annotationRef",
@@ -6225,7 +6685,9 @@ pub(super) fn demo_word_empty_instr_annotation_omathpara_exports() {
         ),
     ] {
         let (from, to) = repl;
-        let doc = rewrite_document_xml(&src, &format!("t491-{tag}"), |xml| xml.replacen(from, to, 1));
+        let doc = rewrite_document_xml(&src, &format!("t491-{tag}"), |xml| {
+            xml.replacen(from, to, 1)
+        });
         let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
         assert_eq!(got, plain_rgb, "{tag} ≡ plain");
     }
@@ -6269,7 +6731,9 @@ pub(super) fn demo_word_empty_ole_fldchar_hyperlink_omath_exports() {
             r#"<w:fldChar w:fldCharType="end"/><w:t>Hello</w:t>"#,
         ),
     ] {
-        let doc = rewrite_document_xml(&src, &format!("t492-{tag}"), |xml| xml.replacen(from, to, 1));
+        let doc = rewrite_document_xml(&src, &format!("t492-{tag}"), |xml| {
+            xml.replacen(from, to, 1)
+        });
         let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
         assert_eq!(got, plain_rgb, "{tag} ≡ plain");
     }
@@ -6656,11 +7120,7 @@ pub(super) fn demo_word_object_style_progid_contentpart_ink_fittext_printtwo_exp
         assert_eq!(got, plain_rgb, "{tag} ≡ plain");
     }
     let doc = rewrite_document_xml(&src, "t503-printTwoOnOne0", |xml| {
-        xml.replacen(
-            "<w:sectPr>",
-            r#"<w:sectPr><w:printTwoOnOne w:val="0"/>"#,
-            1,
-        )
+        xml.replacen("<w:sectPr>", r#"<w:sectPr><w:printTwoOnOne w:val="0"/>"#, 1)
     });
     let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("printTwoOnOne0: {e:?}"));
     let (_, _, got) = decode_png(&png);
@@ -6768,11 +7228,7 @@ pub(super) fn demo_word_ffdata_sect_fittext_ealayout_tc_divid_exports() {
     assert_eq!(got, plain_rgb, "fitText-id ≡ plain");
 
     let eal = rewrite_document_xml(&src, "t505-eal-empty", |xml| {
-        xml.replacen(
-            "<w:r>",
-            "<w:r><w:rPr><w:eastAsianLayout/></w:rPr>",
-            1,
-        )
+        xml.replacen("<w:r>", "<w:r><w:rPr><w:eastAsianLayout/></w:rPr>", 1)
     });
     let png = export(&eal, "page:1").unwrap_or_else(|e| panic!("eal: {e:?}"));
     let (_, _, got) = decode_png(&png);
@@ -6825,11 +7281,7 @@ pub(super) fn demo_word_ffdata_label_tabindex_checkbox_textinput_eal_partial_exp
         ("eal-combine0", "<w:eastAsianLayout w:combine=\"0\"/>"),
     ] {
         let doc = rewrite_document_xml(&src, &format!("t506-{tag}"), |xml| {
-            xml.replacen(
-                "<w:r>",
-                &format!("<w:r><w:rPr>{inner}</w:rPr>"),
-                1,
-            )
+            xml.replacen("<w:r>", &format!("<w:r><w:rPr>{inner}</w:rPr>"), 1)
         });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
         let (_, _, got) = decode_png(&png);
@@ -6857,7 +7309,11 @@ pub(super) fn demo_word_ffdata_more_pgborders_firstpage_eal_id_spacing_stylsets_
         assert_eq!(got, plain_rgb, "{tag} ≡ plain");
     }
     let eal = rewrite_document_xml(&src, "t507-eal-id", |xml| {
-        xml.replacen("<w:r>", "<w:r><w:rPr><w:eastAsianLayout w:id=\"0\"/></w:rPr>", 1)
+        xml.replacen(
+            "<w:r>",
+            "<w:r><w:rPr><w:eastAsianLayout w:id=\"0\"/></w:rPr>",
+            1,
+        )
     });
     let png = export(&eal, "page:1").unwrap_or_else(|e| panic!("eal-id: {e:?}"));
     assert_eq!(decode_png(&png).2, plain_rgb, "eal-id ≡ plain");
@@ -6874,7 +7330,10 @@ pub(super) fn demo_word_ffdata_more_pgborders_firstpage_eal_id_spacing_stylsets_
             let mut out = xml.to_string();
             if let Some(gt) = out[i..].find('>') {
                 let at = i + gt + 1;
-                out.insert_str(at, "<w:pPr><w:spacing w:beforeLines=\"0\" w:afterLines=\"0\"/></w:pPr>");
+                out.insert_str(
+                    at,
+                    "<w:pPr><w:spacing w:beforeLines=\"0\" w:afterLines=\"0\"/></w:pPr>",
+                );
                 return out;
             }
         }
@@ -6953,7 +7412,10 @@ pub(super) fn demo_word_footnote_ref_orphan_exports() {
     let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
     assert_eq!(got, rgb_1h, "endnoteRef+Hello ≡ 1Hello");
 
-    let doc = with_ref("t583-fnref-alone", r#"<w:p><w:r><w:footnoteRef/></w:r></w:p>"#);
+    let doc = with_ref(
+        "t583-fnref-alone",
+        r#"<w:p><w:r><w:footnoteRef/></w:r></w:p>"#,
+    );
     let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
     assert_eq!(got, rgb_1, "footnoteRef alone ≡ 1");
 
@@ -7010,7 +7472,10 @@ pub(super) fn demo_word_textfill_schemeclr_exports() {
             dark += 1;
         }
     }
-    assert_eq!(dark, 0, "schemeClr lt1 should be white ink, dark={dark} wh={w}x{h}");
+    assert_eq!(
+        dark, 0,
+        "schemeClr lt1 should be white ink, dark={dark} wh={w}x{h}"
+    );
 }
 
 #[cfg(windows)]
@@ -7035,8 +7500,14 @@ pub(super) fn demo_word_track_change_optional_id_exports() {
         r#"<w:p><w:ins w:author="a" w:date="2020-01-01T00:00:00Z"><w:r><w:t>Hello</w:t></w:r></w:ins></w:p>"#,
     );
     assert_eq!(decode_png(&export(&ins, "page:1").unwrap()).2, plain_rgb);
-    let ins_bare = with_body("t584-ins-bare", r#"<w:p><w:ins><w:r><w:t>Hello</w:t></w:r></w:ins></w:p>"#);
-    assert_eq!(decode_png(&export(&ins_bare, "page:1").unwrap()).2, plain_rgb);
+    let ins_bare = with_body(
+        "t584-ins-bare",
+        r#"<w:p><w:ins><w:r><w:t>Hello</w:t></w:r></w:ins></w:p>"#,
+    );
+    assert_eq!(
+        decode_png(&export(&ins_bare, "page:1").unwrap()).2,
+        plain_rgb
+    );
     let del = with_body(
         "t584-del-noid",
         r#"<w:p><w:del w:author="a" w:date="2020-01-01T00:00:00Z"><w:r><w:delText>Hello</w:delText></w:r></w:del></w:p>"#,
@@ -7181,7 +7652,10 @@ pub(super) fn demo_word_w14_shadow0_props3d_bevel_outline_nofill_exports() {
         "shadow0 ≡ plain"
     );
     for (tag, xml) in [
-        ("props3d-bevel", r#"<w14:props3d><w14:bevel/></w14:props3d>"#),
+        (
+            "props3d-bevel",
+            r#"<w14:props3d><w14:bevel/></w14:props3d>"#,
+        ),
         (
             "outline-nofill",
             r#"<w14:textOutline w14:w="0"><w14:noFill/></w14:textOutline>"#,
@@ -7452,13 +7926,16 @@ pub(super) fn demo_word_lig_standard_ctx_hist_exports() {
     // Latin "office" (same paint). Lib accepts as no-op like standard (exports).
     let office = create_text("t592-office", "office");
     let (_, _, office_rgb) = decode_png(&export(&office, "page:1").unwrap());
-    for val in ["standardContextual", "standardHistorical", "standard", "all"] {
+    for val in [
+        "standardContextual",
+        "standardHistorical",
+        "standard",
+        "all",
+    ] {
         let doc = inject_run_rpr(
             &office,
             &format!("t592-lig-{val}"),
-            &format!(
-                r#"<w14:ligatures w14:val="{val}"/>"#
-            ),
+            &format!(r#"<w14:ligatures w14:val="{val}"/>"#),
             "office",
         );
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"));
@@ -7477,18 +7954,9 @@ pub(super) fn demo_word_props3d_textoutline0_perm_ed_none_exports() {
     let src = create_text("t591-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     for (tag, xml) in [
-        (
-            "props3d-empty",
-            r#"<w14:props3d/>"#,
-        ),
-        (
-            "textOutline-w0",
-            r#"<w14:textOutline w14:w="0"/>"#,
-        ),
-        (
-            "bdr-none-sz",
-            r#"<w:bdr w:val="none" w:sz="24"/>"#,
-        ),
+        ("props3d-empty", r#"<w14:props3d/>"#),
+        ("textOutline-w0", r#"<w14:textOutline w14:w="0"/>"#),
+        ("bdr-none-sz", r#"<w:bdr w:val="none" w:sz="24"/>"#),
         (
             "bdr-none-color",
             r#"<w:bdr w:val="none" w:color="FF0000"/>"#,
@@ -7520,11 +7988,9 @@ pub(super) fn demo_word_props3d_textoutline0_perm_ed_none_exports() {
                 let opts = zip::write::SimpleFileOptions::default();
                 if name == "word/document.xml" {
                     let xml = String::from_utf8(data).unwrap();
-                    let injected = xml.replacen(
-                        "<w:r>",
-                        r#"<w:permStart w:id="1"/><w:r>"#,
-                        1,
-                    ).replacen("</w:r>", r#"</w:r><w:permEnd w:id="1"/>"#, 1);
+                    let injected = xml
+                        .replacen("<w:r>", r#"<w:permStart w:id="1"/><w:r>"#, 1)
+                        .replacen("</w:r>", r#"</w:r><w:permEnd w:id="1"/>"#, 1);
                     zout.start_file(name, opts).unwrap();
                     zout.write_all(injected.as_bytes()).unwrap();
                 } else {
@@ -7551,11 +8017,9 @@ pub(super) fn demo_word_props3d_textoutline0_perm_ed_none_exports() {
                 let opts = zip::write::SimpleFileOptions::default();
                 if name == "word/document.xml" {
                     let xml = String::from_utf8(data).unwrap();
-                    let injected = xml.replacen(
-                        "<w:r>",
-                        r#"<w:permStart w:id="1" w:ed="editor1"/><w:r>"#,
-                        1,
-                    ).replacen("</w:r>", r#"</w:r><w:permEnd w:id="1"/>"#, 1);
+                    let injected = xml
+                        .replacen("<w:r>", r#"<w:permStart w:id="1" w:ed="editor1"/><w:r>"#, 1)
+                        .replacen("</w:r>", r#"</w:r><w:permEnd w:id="1"/>"#, 1);
                     zout.start_file(name, opts).unwrap();
                     zout.write_all(injected.as_bytes()).unwrap();
                 } else {
@@ -7611,10 +8075,7 @@ pub(super) fn demo_word_fittext_compress_exports() {
                 break;
             }
         }
-        assert!(
-            matched,
-            "fit-{fit} should match a nearby w:w (pred≈{pred})"
-        );
+        assert!(matched, "fit-{fit} should match a nearby w:w (pred≈{pred})");
         let _ = matched_pct;
     }
 }
@@ -7672,8 +8133,14 @@ pub(super) fn demo_word_run_bdr_nil_with_attrs_exports() {
     let src = create_text("t585-bdr-nil-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     for (tag, bdr) in [
-        ("nil-24", r#"<w:bdr w:val="nil" w:sz="24" w:space="1" w:color="000000"/>"#),
-        ("nil-red", r#"<w:bdr w:val="nil" w:sz="12" w:space="4" w:color="FF0000"/>"#),
+        (
+            "nil-24",
+            r#"<w:bdr w:val="nil" w:sz="24" w:space="1" w:color="000000"/>"#,
+        ),
+        (
+            "nil-red",
+            r#"<w:bdr w:val="nil" w:sz="12" w:space="4" w:color="FF0000"/>"#,
+        ),
     ] {
         let doc = inject_run_rpr(&src, &format!("t585-bdr-{tag}"), bdr, "Hello");
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
@@ -7755,12 +8222,8 @@ pub(super) fn demo_word_conflict_ins_and_perm_end_exports() {
     });
     assert_eq!(decode_png(&export(&pbef, "page:1").unwrap()).2, plain_rgb);
     let pair = rewrite_document_xml(&src, "t585-perm-pair", |xml| {
-        xml.replacen(
-            "<w:r>",
-            "<w:permStart w:id=\"0\" w:edGrp=\"\"/><w:r>",
-            1,
-        )
-        .replacen("</w:r>", "</w:r><w:permEnd w:id=\"0\"/>", 1)
+        xml.replacen("<w:r>", "<w:permStart w:id=\"0\" w:edGrp=\"\"/><w:r>", 1)
+            .replacen("</w:r>", "</w:r><w:permEnd w:id=\"0\"/>", 1)
     });
     // Must export; not claimed typo-identical to plain (official ~37 @96).
     let _ = export(&pair, "page:1").unwrap_or_else(|e| panic!("perm-pair: {e:?}"));
@@ -7798,7 +8261,10 @@ pub(super) fn demo_word_body_separator_exports() {
     assert_eq!(y0, 106, "continuationSeparator top, got {y0}");
     assert_eq!(bh, 1, "solid 1px rule, got {bh}");
     // Letter content width @96 with 1" margins: 794-192=602.
-    assert_eq!(bw, 602, "continuationSeparator full content width, got {bw}");
+    assert_eq!(
+        bw, 602,
+        "continuationSeparator full content width, got {bw}"
+    );
 
     let sep_h = with_body(
         "t584-sep-hello",
@@ -7823,10 +8289,22 @@ pub(super) fn demo_word_stylistic_set_bare_exports() {
     let src = create_text("t583-styset-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     for (tag, open) in [
-        ("id1", r#"<w:r><w:rPr><w14:stylisticSet w14:id="1"/></w:rPr>"#),
-        ("id1-on", r#"<w:r><w:rPr><w14:stylisticSet w14:id="1" w14:val="1"/></w:rPr>"#),
-        ("id1-off", r#"<w:r><w:rPr><w14:stylisticSet w14:id="1" w14:val="0"/></w:rPr>"#),
-        ("id20", r#"<w:r><w:rPr><w14:stylisticSet w14:id="20"/></w:rPr>"#),
+        (
+            "id1",
+            r#"<w:r><w:rPr><w14:stylisticSet w14:id="1"/></w:rPr>"#,
+        ),
+        (
+            "id1-on",
+            r#"<w:r><w:rPr><w14:stylisticSet w14:id="1" w14:val="1"/></w:rPr>"#,
+        ),
+        (
+            "id1-off",
+            r#"<w:r><w:rPr><w14:stylisticSet w14:id="1" w14:val="0"/></w:rPr>"#,
+        ),
+        (
+            "id20",
+            r#"<w:r><w:rPr><w14:stylisticSet w14:id="20"/></w:rPr>"#,
+        ),
     ] {
         let doc = rewrite_document_xml(&src, &format!("t583-styset-{tag}"), |xml| {
             let xml = if xml.contains("xmlns:w14=") {
@@ -7851,14 +8329,14 @@ pub(super) fn demo_word_perm_start_empty_edgrp_exports() {
     let src = create_text("t509-perm-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     let doc = rewrite_document_xml(&src, "t509-perm", |xml| {
-        xml.replacen(
-            "<w:r>",
-            "<w:permStart w:id=\"0\" w:edGrp=\"\"/><w:r>",
-            1,
-        )
+        xml.replacen("<w:r>", "<w:permStart w:id=\"0\" w:edGrp=\"\"/><w:r>", 1)
     });
     let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("perm: {e:?}"));
-    assert_eq!(decode_png(&png).2, plain_rgb, "permStart empty edGrp ≡ plain");
+    assert_eq!(
+        decode_png(&png).2,
+        plain_rgb,
+        "permStart empty edGrp ≡ plain"
+    );
 }
 
 #[cfg(windows)]
@@ -7930,7 +8408,10 @@ pub(super) fn demo_word_ffdata_tabs_eal_tblstyle_more_exports() {
         if let Some(i) = xml.find(re) {
             let mut out = xml.to_string();
             if let Some(gt) = out[i..].find('>') {
-                out.insert_str(i + gt + 1, "<w:pPr><w:tabs><w:tab w:val=\"clear\" w:pos=\"0\"/></w:tabs></w:pPr>");
+                out.insert_str(
+                    i + gt + 1,
+                    "<w:pPr><w:tabs><w:tab w:val=\"clear\" w:pos=\"0\"/></w:tabs></w:pPr>",
+                );
                 return out;
             }
         }
@@ -7940,7 +8421,10 @@ pub(super) fn demo_word_ffdata_tabs_eal_tblstyle_more_exports() {
 
     let tbl_src = create_table("t512-tbl-src", vec![vec!["Hello"]]);
     let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
-    for (tag, inner) in [("empty", "<w:tblStyle w:val=\"\"/>"), ("TableGrid", "<w:tblStyle w:val=\"TableGrid\"/>")] {
+    for (tag, inner) in [
+        ("empty", "<w:tblStyle w:val=\"\"/>"),
+        ("TableGrid", "<w:tblStyle w:val=\"TableGrid\"/>"),
+    ] {
         let doc = rewrite_document_xml(&tbl_src, &format!("t512-tblStyle-{tag}"), |xml| {
             xml.replacen("</w:tblPr>", &format!("{inner}</w:tblPr>"), 1)
         });
@@ -7948,7 +8432,6 @@ pub(super) fn demo_word_ffdata_tabs_eal_tblstyle_more_exports() {
         assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{tag} ≡ plain");
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -7993,8 +8476,14 @@ pub(super) fn demo_word_ffdata_eal_tabs_docgrid_tblstyle_more_exports() {
         assert_eq!(decode_png(&png).2, plain_rgb, "eal-{tag} ≡ plain");
     }
     for (tag, inner) in [
-        ("clear720", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\"/></w:tabs>"),
-        ("left0", "<w:tabs><w:tab w:val=\"left\" w:pos=\"0\"/></w:tabs>"),
+        (
+            "clear720",
+            "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\"/></w:tabs>",
+        ),
+        (
+            "left0",
+            "<w:tabs><w:tab w:val=\"left\" w:pos=\"0\"/></w:tabs>",
+        ),
     ] {
         let doc = rewrite_document_xml(&src, &format!("t513-tabs-{tag}"), |xml| {
             let re = "<w:p";
@@ -8011,7 +8500,11 @@ pub(super) fn demo_word_ffdata_eal_tabs_docgrid_tblstyle_more_exports() {
         assert_eq!(decode_png(&png).2, plain_rgb, "tabs-{tag} ≡ plain");
     }
     let dg = rewrite_document_xml(&src, "t513-docGrid-words", |xml| {
-        xml.replacen("<w:sectPr>", "<w:sectPr><w:docGrid w:type=\"words\" w:linePitch=\"360\"/>", 1)
+        xml.replacen(
+            "<w:sectPr>",
+            "<w:sectPr><w:docGrid w:type=\"words\" w:linePitch=\"360\"/>",
+            1,
+        )
     });
     assert_eq!(
         decode_png(&export(&dg, "page:1").unwrap_or_else(|e| panic!("docGrid: {e:?}"))).2,
@@ -8022,12 +8515,19 @@ pub(super) fn demo_word_ffdata_eal_tabs_docgrid_tblstyle_more_exports() {
     let tbl_src = create_table("t513-tbl-src", vec![vec!["Hello"]]);
     let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
     let tn = rewrite_document_xml(&tbl_src, "t513-tblStyle-TableNormal", |xml| {
-        xml.replacen("</w:tblPr>", "<w:tblStyle w:val=\"TableNormal\"/></w:tblPr>", 1)
+        xml.replacen(
+            "</w:tblPr>",
+            "<w:tblStyle w:val=\"TableNormal\"/></w:tblPr>",
+            1,
+        )
     });
     let png = export(&tn, "page:1").unwrap_or_else(|e| panic!("TableNormal: {e:?}"));
-    assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle TableNormal ≡ plain");
+    assert_eq!(
+        decode_png(&png).2,
+        tbl_plain,
+        "tblStyle TableNormal ≡ plain"
+    );
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8053,14 +8553,30 @@ pub(super) fn demo_word_ffdata_eal_tabs_hour_customxml_tblstyle_more_exports() {
         assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
     }
     let eal = rewrite_document_xml(&src, "t514-eal-alone", |xml| {
-        xml.replacen("<w:r>", "<w:r><w:rPr><w:eastAsianLayout w:combineBrackets=\"round\"/></w:rPr>", 1)
+        xml.replacen(
+            "<w:r>",
+            "<w:r><w:rPr><w:eastAsianLayout w:combineBrackets=\"round\"/></w:rPr>",
+            1,
+        )
     });
     assert_eq!(decode_png(&export(&eal, "page:1").unwrap()).2, plain_rgb);
     for (tag, inner) in [
-        ("ctr0", "<w:tabs><w:tab w:val=\"center\" w:pos=\"0\"/></w:tabs>"),
-        ("right0", "<w:tabs><w:tab w:val=\"right\" w:pos=\"0\"/></w:tabs>"),
-        ("dec0", "<w:tabs><w:tab w:val=\"decimal\" w:pos=\"0\"/></w:tabs>"),
-        ("clear-lead", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"none\"/></w:tabs>"),
+        (
+            "ctr0",
+            "<w:tabs><w:tab w:val=\"center\" w:pos=\"0\"/></w:tabs>",
+        ),
+        (
+            "right0",
+            "<w:tabs><w:tab w:val=\"right\" w:pos=\"0\"/></w:tabs>",
+        ),
+        (
+            "dec0",
+            "<w:tabs><w:tab w:val=\"decimal\" w:pos=\"0\"/></w:tabs>",
+        ),
+        (
+            "clear-lead",
+            "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"none\"/></w:tabs>",
+        ),
         ("pStyle-empty", "<w:pStyle w:val=\"\"/>"),
     ] {
         let doc = rewrite_document_xml(&src, &format!("t514-{tag}"), |xml| {
@@ -8092,15 +8608,21 @@ pub(super) fn demo_word_ffdata_eal_tabs_hour_customxml_tblstyle_more_exports() {
 
     let tbl_src = create_table("t514-tbl-src", vec![vec!["Hello"]]);
     let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
-    for (tag, val) in [("TableSimple1", "TableSimple1"), ("LightShading", "LightShading")] {
+    for (tag, val) in [
+        ("TableSimple1", "TableSimple1"),
+        ("LightShading", "LightShading"),
+    ] {
         let doc = rewrite_document_xml(&tbl_src, &format!("t514-tblStyle-{tag}"), |xml| {
-            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+            xml.replacen(
+                "</w:tblPr>",
+                &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
+                1,
+            )
         });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{tag}: {e:?}"));
         assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{tag} ≡ plain");
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8111,8 +8633,14 @@ pub(super) fn demo_word_tabs_second_tblstyle_more_exports() {
     let src = create_text("t515-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     for (tag, inner) in [
-        ("clear-dot", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"dot\"/></w:tabs>"),
-        ("left-none", "<w:tabs><w:tab w:val=\"left\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>"),
+        (
+            "clear-dot",
+            "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"dot\"/></w:tabs>",
+        ),
+        (
+            "left-none",
+            "<w:tabs><w:tab w:val=\"left\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>",
+        ),
     ] {
         let doc = rewrite_document_xml(&src, &format!("t515-{tag}"), |xml| {
             let re = "<w:p";
@@ -8148,13 +8676,16 @@ pub(super) fn demo_word_tabs_second_tblstyle_more_exports() {
         "TableGridLight",
     ] {
         let doc = rewrite_document_xml(&tbl_src, &format!("t515-tblStyle-{val}"), |xml| {
-            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+            xml.replacen(
+                "</w:tblPr>",
+                &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
+                1,
+            )
         });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
         assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8164,12 +8695,30 @@ pub(super) fn demo_word_tabs_leaders_ms_tblstyle_grid_exports() {
     let src = create_text("t516-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     for (tag, inner) in [
-        ("clear-hy", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"hyphen\"/></w:tabs>"),
-        ("clear-us", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"underscore\"/></w:tabs>"),
-        ("clear-md", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"middleDot\"/></w:tabs>"),
-        ("ctr-none", "<w:tabs><w:tab w:val=\"center\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>"),
-        ("right-none", "<w:tabs><w:tab w:val=\"right\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>"),
-        ("dec-none", "<w:tabs><w:tab w:val=\"decimal\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>"),
+        (
+            "clear-hy",
+            "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"hyphen\"/></w:tabs>",
+        ),
+        (
+            "clear-us",
+            "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"underscore\"/></w:tabs>",
+        ),
+        (
+            "clear-md",
+            "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"middleDot\"/></w:tabs>",
+        ),
+        (
+            "ctr-none",
+            "<w:tabs><w:tab w:val=\"center\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>",
+        ),
+        (
+            "right-none",
+            "<w:tabs><w:tab w:val=\"right\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>",
+        ),
+        (
+            "dec-none",
+            "<w:tabs><w:tab w:val=\"decimal\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>",
+        ),
     ] {
         let doc = rewrite_document_xml(&src, &format!("t516-{tag}"), |xml| {
             let re = "<w:p";
@@ -8207,13 +8756,16 @@ pub(super) fn demo_word_tabs_leaders_ms_tblstyle_grid_exports() {
         "DarkList",
     ] {
         let doc = rewrite_document_xml(&tbl_src, &format!("t516-tblStyle-{val}"), |xml| {
-            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+            xml.replacen(
+                "</w:tblPr>",
+                &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
+                1,
+            )
         });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
         assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8230,13 +8782,21 @@ pub(super) fn demo_word_empty_marks_tabs_bookmark_tblstyle_spacing_exports() {
         ("card", "<w:cardinalText/><w:t>Hello</w:t>"),
         ("hex", "<w:hex/><w:t>Hello</w:t>"),
     ] {
-        let doc = rewrite_document_xml(&src, &format!("t517-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let doc = rewrite_document_xml(&src, &format!("t517-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
         assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
     }
     for (tag, inner) in [
-        ("left-dot", "<w:tabs><w:tab w:val=\"left\" w:pos=\"0\" w:leader=\"dot\"/></w:tabs>"),
-        ("ctr-dot", "<w:tabs><w:tab w:val=\"center\" w:pos=\"0\" w:leader=\"dot\"/></w:tabs>"),
+        (
+            "left-dot",
+            "<w:tabs><w:tab w:val=\"left\" w:pos=\"0\" w:leader=\"dot\"/></w:tabs>",
+        ),
+        (
+            "ctr-dot",
+            "<w:tabs><w:tab w:val=\"center\" w:pos=\"0\" w:leader=\"dot\"/></w:tabs>",
+        ),
     ] {
         let doc = rewrite_document_xml(&src, &format!("t517-{tag}"), |xml| {
             let re = "<w:p";
@@ -8269,17 +8829,24 @@ pub(super) fn demo_word_empty_marks_tabs_bookmark_tblstyle_spacing_exports() {
         "TableGridAccent1",
     ] {
         let doc = rewrite_document_xml(&tbl_src, &format!("t517-tblStyle-{val}"), |xml| {
-            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+            xml.replacen(
+                "</w:tblPr>",
+                &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
+                1,
+            )
         });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
         assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
     }
     let sp = rewrite_document_xml(&tbl_src, "t517-cellSpacing-nil", |xml| {
-        xml.replacen("</w:tblPr>", "<w:tblCellSpacing w:w=\"0\" w:type=\"nil\"/></w:tblPr>", 1)
+        xml.replacen(
+            "</w:tblPr>",
+            "<w:tblCellSpacing w:w=\"0\" w:type=\"nil\"/></w:tblPr>",
+            1,
+        )
     });
     assert_eq!(decode_png(&export(&sp, "page:1").unwrap()).2, tbl_plain);
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8309,7 +8876,9 @@ pub(super) fn demo_word_tabs_hyphen_font_marks_tblstyle_more_exports() {
         ("ea", "<w:eastAsia/><w:t>Hello</w:t>"),
         ("cs", "<w:cs/><w:t>Hello</w:t>"),
     ] {
-        let doc = rewrite_document_xml(&src, &format!("t519-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let doc = rewrite_document_xml(&src, &format!("t519-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
         assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
     }
@@ -8324,13 +8893,16 @@ pub(super) fn demo_word_tabs_hyphen_font_marks_tblstyle_more_exports() {
         "ColorfulGridAccent1",
     ] {
         let doc = rewrite_document_xml(&tbl_src, &format!("t519-tblStyle-{val}"), |xml| {
-            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+            xml.replacen(
+                "</w:tblPr>",
+                &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
+                1,
+            )
         });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
         assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8343,7 +8915,9 @@ pub(super) fn demo_word_hansi_hint_tblstyle_accent_spacing_exports() {
         ("hAnsi", "<w:hAnsi/><w:t>Hello</w:t>"),
         ("hint", "<w:hint/><w:t>Hello</w:t>"),
     ] {
-        let doc = rewrite_document_xml(&src, &format!("t520-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let doc = rewrite_document_xml(&src, &format!("t520-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
         assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
     }
@@ -8358,17 +8932,24 @@ pub(super) fn demo_word_hansi_hint_tblstyle_accent_spacing_exports() {
         "DarkListAccent3",
     ] {
         let doc = rewrite_document_xml(&tbl_src, &format!("t520-tblStyle-{val}"), |xml| {
-            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+            xml.replacen(
+                "</w:tblPr>",
+                &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
+                1,
+            )
         });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
         assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
     }
     let sp = rewrite_document_xml(&tbl_src, "t520-cellSpacing-auto", |xml| {
-        xml.replacen("</w:tblPr>", "<w:tblCellSpacing w:w=\"0\" w:type=\"auto\"/></w:tblPr>", 1)
+        xml.replacen(
+            "</w:tblPr>",
+            "<w:tblCellSpacing w:w=\"0\" w:type=\"auto\"/></w:tblPr>",
+            1,
+        )
     });
     assert_eq!(decode_png(&export(&sp, "page:1").unwrap()).2, tbl_plain);
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8383,7 +8964,9 @@ pub(super) fn demo_word_month_day_year_rfonts_bidi_heavy_tblstyle_exports() {
         ("year", "<w:year/><w:t>Hello</w:t>"),
         ("rFonts", "<w:rFonts/><w:t>Hello</w:t>"),
     ] {
-        let doc = rewrite_document_xml(&src, &format!("t521-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let doc = rewrite_document_xml(&src, &format!("t521-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
         assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
     }
@@ -8407,13 +8990,16 @@ pub(super) fn demo_word_month_day_year_rfonts_bidi_heavy_tblstyle_exports() {
         "TableGridAccent6",
     ] {
         let doc = rewrite_document_xml(&tbl_src, &format!("t521-tblStyle-{val}"), |xml| {
-            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+            xml.replacen(
+                "</w:tblPr>",
+                &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
+                1,
+            )
         });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
         assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8440,13 +9026,16 @@ pub(super) fn demo_word_pgborders_allpages_tblstyle_more_exports() {
         "TableWeb1Accent6",
     ] {
         let d = rewrite_document_xml(&tbl_src, &format!("t522-tblStyle-{val}"), |xml| {
-            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+            xml.replacen(
+                "</w:tblPr>",
+                &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
+                1,
+            )
         });
         let png = export(&d, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
         assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8459,8 +9048,14 @@ pub(super) fn demo_word_monthlatin_docgrid_lines_tblstyle_more_exports() {
         ("monthLatin", "<w:monthLatin/><w:t>Hello</w:t>"),
         ("yearLatin", "<w:yearLatin/><w:t>Hello</w:t>"),
     ] {
-        let doc = rewrite_document_xml(&src, &format!("t523-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
-        assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb, "{tag}");
+        let doc = rewrite_document_xml(&src, &format!("t523-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        assert_eq!(
+            decode_png(&export(&doc, "page:1").unwrap()).2,
+            plain_rgb,
+            "{tag}"
+        );
     }
     let grid = rewrite_document_xml(&src, "t523-docGrid-lines", |xml| {
         xml.replacen("<w:sectPr>", "<w:sectPr><w:docGrid w:type=\"lines\"/>", 1)
@@ -8477,7 +9072,11 @@ pub(super) fn demo_word_monthlatin_docgrid_lines_tblstyle_more_exports() {
         "TableClassic4Accent6",
     ] {
         let d = rewrite_document_xml(&tbl_src, &format!("t523-tblStyle-{val}"), |xml| {
-            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+            xml.replacen(
+                "</w:tblPr>",
+                &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
+                1,
+            )
         });
         assert_eq!(
             decode_png(&export(&d, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"))).2,
@@ -8486,7 +9085,6 @@ pub(super) fn demo_word_monthlatin_docgrid_lines_tblstyle_more_exports() {
         );
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8502,8 +9100,14 @@ pub(super) fn demo_word_datemarks_hyphen_tblstyle_light_exports() {
         ("iroha", "<w:iroha/><w:t>Hello</w:t>"),
         ("hyphen", "<w:hyphen/><w:t>Hello</w:t>"),
     ] {
-        let doc = rewrite_document_xml(&src, &format!("t524-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
-        assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb, "{tag}");
+        let doc = rewrite_document_xml(&src, &format!("t524-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        assert_eq!(
+            decode_png(&export(&doc, "page:1").unwrap()).2,
+            plain_rgb,
+            "{tag}"
+        );
     }
     let tbl_src = create_table("t524-tbl-src", vec![vec!["Hello"]]);
     let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
@@ -8516,7 +9120,11 @@ pub(super) fn demo_word_datemarks_hyphen_tblstyle_light_exports() {
         "ColorfulGridAccent2",
     ] {
         let d = rewrite_document_xml(&tbl_src, &format!("t524-tblStyle-{val}"), |xml| {
-            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+            xml.replacen(
+                "</w:tblPr>",
+                &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
+                1,
+            )
         });
         assert_eq!(
             decode_png(&export(&d, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"))).2,
@@ -8525,7 +9133,6 @@ pub(super) fn demo_word_datemarks_hyphen_tblstyle_light_exports() {
         );
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8540,19 +9147,36 @@ pub(super) fn demo_word_numfmt_marks_tblstyle_more_exports() {
         ("ideographZodiac", "<w:ideographZodiac/><w:t>Hello</w:t>"),
         ("japaneseLegal", "<w:japaneseLegal/><w:t>Hello</w:t>"),
     ] {
-        let doc = rewrite_document_xml(&src, &format!("t525-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
-        assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb, "{tag}");
+        let doc = rewrite_document_xml(&src, &format!("t525-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        assert_eq!(
+            decode_png(&export(&doc, "page:1").unwrap()).2,
+            plain_rgb,
+            "{tag}"
+        );
     }
     let tbl_src = create_table("t525-tbl-src", vec![vec!["Hello"]]);
     let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
-    for val in ["MediumShading2Accent1", "MediumGrid2Accent1", "MediumGrid3Accent1"] {
+    for val in [
+        "MediumShading2Accent1",
+        "MediumGrid2Accent1",
+        "MediumGrid3Accent1",
+    ] {
         let d = rewrite_document_xml(&tbl_src, &format!("t525-tblStyle-{val}"), |xml| {
-            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+            xml.replacen(
+                "</w:tblPr>",
+                &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
+                1,
+            )
         });
-        assert_eq!(decode_png(&export(&d, "page:1").unwrap()).2, tbl_plain, "{val}");
+        assert_eq!(
+            decode_png(&export(&d, "page:1").unwrap()).2,
+            tbl_plain,
+            "{val}"
+        );
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8565,22 +9189,37 @@ pub(super) fn demo_word_chicago_baht_tblstyle_exports() {
         ("ganada", "<w:ganada/><w:t>Hello</w:t>"),
         ("bahtText", "<w:bahtText/><w:t>Hello</w:t>"),
         ("dollarText", "<w:dollarText/><w:t>Hello</w:t>"),
-        ("decimalEnclosedParen", "<w:decimalEnclosedParen/><w:t>Hello</w:t>"),
+        (
+            "decimalEnclosedParen",
+            "<w:decimalEnclosedParen/><w:t>Hello</w:t>",
+        ),
     ] {
-        let doc = rewrite_document_xml(&src, &format!("t526-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
-        assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb, "{tag}");
+        let doc = rewrite_document_xml(&src, &format!("t526-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        assert_eq!(
+            decode_png(&export(&doc, "page:1").unwrap()).2,
+            plain_rgb,
+            "{tag}"
+        );
     }
     let tbl_src = create_table("t526-tbl-src", vec![vec!["Hello"]]);
     let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
     for val in ["MediumList2Accent1"] {
         let d = rewrite_document_xml(&tbl_src, &format!("t526-tblStyle-{val}"), |xml| {
-            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+            xml.replacen(
+                "</w:tblPr>",
+                &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
+                1,
+            )
         });
-        assert_eq!(decode_png(&export(&d, "page:1").unwrap()).2, tbl_plain, "{val}");
+        assert_eq!(
+            decode_png(&export(&d, "page:1").unwrap()).2,
+            tbl_plain,
+            "{val}"
+        );
     }
 }
-
-
 
 #[cfg(windows)]
 #[test]
@@ -8592,9 +9231,18 @@ pub(super) fn demo_word_rpr_shadow_paint_exports() {
     let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
     for (tag, rpr) in [
         ("shadow11", r#"<w:shadow/>"#),
-        ("shadow-sz16", r#"<w:sz w:val="16"/><w:szCs w:val="16"/><w:shadow/>"#),
-        ("shadow-sz28", r#"<w:sz w:val="28"/><w:szCs w:val="28"/><w:shadow/>"#),
-        ("shadow-sz56", r#"<w:sz w:val="56"/><w:szCs w:val="56"/><w:shadow/>"#),
+        (
+            "shadow-sz16",
+            r#"<w:sz w:val="16"/><w:szCs w:val="16"/><w:shadow/>"#,
+        ),
+        (
+            "shadow-sz28",
+            r#"<w:sz w:val="28"/><w:szCs w:val="28"/><w:shadow/>"#,
+        ),
+        (
+            "shadow-sz56",
+            r#"<w:sz w:val="56"/><w:szCs w:val="56"/><w:shadow/>"#,
+        ),
     ] {
         let doc = rewrite_document_xml(&plain, &format!("t539-{tag}"), |xml| {
             xml.replacen(
@@ -8603,9 +9251,8 @@ pub(super) fn demo_word_rpr_shadow_paint_exports() {
                 1,
             )
         });
-        let (_, _, rgb) = decode_png(
-            &export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}")),
-        );
+        let (_, _, rgb) =
+            decode_png(&export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}")));
         assert_ne!(rgb, plain_rgb, "{tag} should paint differently from plain");
     }
 }
@@ -8642,22 +9289,19 @@ pub(super) fn demo_word_shd_stripe_cross_exports() {
                 1,
             )
         });
-        let (_, _, rgb) = decode_png(
-            &export(&run, "page:1").unwrap_or_else(|e| panic!("run {val}: {e:?}")),
-        );
+        let (_, _, rgb) =
+            decode_png(&export(&run, "page:1").unwrap_or_else(|e| panic!("run {val}: {e:?}")));
         assert_ne!(rgb, plain_rgb, "run {val} should paint");
         let para = inject_ppr_child(
             &plain,
             &format!("t597-p-{val}"),
             &format!(r#"<w:shd w:val="{val}" w:color="000000" w:fill="FFFF00"/>"#),
         );
-        let (_, _, rgb) = decode_png(
-            &export(&para, "page:1").unwrap_or_else(|e| panic!("para {val}: {e:?}")),
-        );
+        let (_, _, rgb) =
+            decode_png(&export(&para, "page:1").unwrap_or_else(|e| panic!("para {val}: {e:?}")));
         assert_ne!(rgb, plain_rgb, "para {val} should paint");
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8690,13 +9334,11 @@ pub(super) fn demo_word_tc_shd_stripe_cross_exports() {
                 1,
             )
         });
-        let (_, _, rgb) = decode_png(
-            &export(&doc, "page:1").unwrap_or_else(|e| panic!("tc {val}: {e:?}")),
-        );
+        let (_, _, rgb) =
+            decode_png(&export(&doc, "page:1").unwrap_or_else(|e| panic!("tc {val}: {e:?}")));
         assert_ne!(rgb, plain_rgb, "tc {val} should paint");
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8715,13 +9357,14 @@ pub(super) fn demo_word_tc_text_direction_vertical_exports() {
                 1,
             )
         });
-        let (_, _, rgb) = decode_png(
-            &export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}")),
+        let (_, _, rgb) =
+            decode_png(&export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}")));
+        assert_ne!(
+            rgb, horiz,
+            "{val} should paint differently from horizontal Hi"
         );
-        assert_ne!(rgb, horiz, "{val} should paint differently from horizontal Hi");
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8749,10 +9392,13 @@ pub(super) fn demo_word_east_asian_layout_vert_combine_exports() {
             1,
         )
     });
-    let (_, _, c) = decode_png(&export(&comb, "page:1").unwrap_or_else(|e| panic!("combine: {e:?}")));
-    assert_ne!(c, ab, "combine=1 should paint differently from full-size AB");
+    let (_, _, c) =
+        decode_png(&export(&comb, "page:1").unwrap_or_else(|e| panic!("combine: {e:?}")));
+    assert_ne!(
+        c, ab,
+        "combine=1 should paint differently from full-size AB"
+    );
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8783,7 +9429,6 @@ pub(super) fn demo_word_ruby_empty_rt_exports() {
     assert_ne!(rgb, plain_rgb, "empty-rt ruby with hpsBase=24 should paint");
 }
 
-
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_date_part_long_short_exports() {
@@ -8801,7 +9446,11 @@ pub(super) fn demo_word_date_part_long_short_exports() {
         "yearShort",
     ] {
         let doc = rewrite_document_xml(&src, &format!("t603-{tag}"), |xml| {
-            xml.replacen("<w:t>Hello</w:t>", &format!("<w:{tag}/><w:t>Hello</w:t>"), 1)
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                &format!("<w:{tag}/><w:t>Hello</w:t>"),
+                1,
+            )
         });
         let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
     }
@@ -8823,7 +9472,6 @@ pub(super) fn demo_word_perm_edgrp_everyone_exports() {
     let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("edgrp: {e:?}"));
 }
 
-
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_snap_to_chars_exports() {
@@ -8834,16 +9482,13 @@ pub(super) fn demo_word_snap_to_chars_exports() {
         let doc = rewrite_document_xml(&src, &format!("t603-snap-{tag}"), |xml| {
             xml.replacen(
                 "<w:sectPr>",
-                &format!(
-                    "<w:sectPr><w:docGrid w:type=\"snapToChars\" w:linePitch=\"{pitch}\"/>"
-                ),
+                &format!("<w:sectPr><w:docGrid w:type=\"snapToChars\" w:linePitch=\"{pitch}\"/>"),
                 1,
             )
         });
         let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("snap {tag}: {e:?}"));
     }
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8889,7 +9534,12 @@ pub(super) fn demo_word_offset_from_text_mar360_exports() {
                     1,
                 )
             } else {
-                format!("{}{}{}", &xml[..at + "<w:sectPr>".len()], borders, &xml[at + "<w:sectPr>".len()..])
+                format!(
+                    "{}{}{}",
+                    &xml[..at + "<w:sectPr>".len()],
+                    borders,
+                    &xml[at + "<w:sectPr>".len()..]
+                )
             };
             if !xml.contains("pgBorders") {
                 // fallback insert after sectPr open
@@ -8927,7 +9577,6 @@ pub(super) fn demo_word_tc_border_partial_shadow_exports() {
     });
     let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("partial shadow: {e:?}"));
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -8977,7 +9626,6 @@ pub(super) fn demo_word_pbdr_wave_family_exports() {
     }
 }
 
-
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_tc_border_dash_shadow_exports() {
@@ -9004,22 +9652,16 @@ pub(super) fn demo_word_tc_border_dash_shadow_exports() {
     let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("dash-shadow: {e:?}"));
 }
 
-
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_pgnum_fmt_decimal_attr_exports() {
     // Official (t604): w:pgNum w:fmt="decimal" ≡ bare pgNum (0-px vs plain-1).
     let src = create_text("t604-pgnum-plain", "Hello");
     let doc = rewrite_document_xml(&src, "t604-pgnum-attr", |xml| {
-        xml.replacen(
-            "<w:t>Hello</w:t>",
-            r#"<w:pgNum w:fmt="decimal"/>"#,
-            1,
-        )
+        xml.replacen("<w:t>Hello</w:t>", r#"<w:pgNum w:fmt="decimal"/>"#, 1)
     });
     let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("pgNum attr: {e:?}"));
 }
-
 
 #[cfg(windows)]
 #[test]

@@ -23,6 +23,8 @@ pub struct InspectScope {
     pub connectors: bool,
     /// 为 true 时列出无框形状。
     pub shapes: bool,
+    /// 为 true 时列出组合。
+    pub groups: bool,
     /// 为 true 时列出墨迹画布。
     pub ink_canvases: bool,
     /// 为 true 时展开框内段落。
@@ -248,6 +250,37 @@ pub struct ReplacePictureOp {
     pub file: String,
 }
 
+/// `a:spPr/a:ln`。`Absent` 不改颜色，`Clear` 删掉整条边框，`Set` 写成纯色。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum LineColorIn {
+    #[default]
+    Absent,
+    Clear,
+    Set(crate::drawing_line::PictureLineColor),
+}
+
+/// 线宽、颜色、虚线。缺省表示这次不改。
+#[derive(Debug, Clone, Default)]
+pub struct PictureLine {
+    pub width: Option<i64>,
+    pub color: LineColorIn,
+    pub dash: Option<String>,
+}
+
+/// `a:gd` 的名字和公式，按原文写入。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeomGuide {
+    pub name: String,
+    pub fmla: String,
+}
+
+/// `a:prstGeom`。`None` 表示这次不改。
+#[derive(Debug, Clone, Default)]
+pub struct PictureGeom {
+    pub prst: Option<String>,
+    pub av_lst: Option<Vec<GeomGuide>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct InsertPictureOp {
     pub id: String,
@@ -255,6 +288,19 @@ pub struct InsertPictureOp {
     pub file: String,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
+    pub src_l: Option<i64>,
+    pub src_t: Option<i64>,
+    pub src_r: Option<i64>,
+    pub src_b: Option<i64>,
+    pub fill_l: Option<i64>,
+    pub fill_t: Option<i64>,
+    pub fill_r: Option<i64>,
+    pub fill_b: Option<i64>,
+    pub line: PictureLine,
+    pub geom: PictureGeom,
 }
 
 #[derive(Debug, Clone)]
@@ -272,6 +318,49 @@ pub struct SetPictureSizeOp {
 }
 
 #[derive(Debug, Clone)]
+pub struct SetPictureXfrmOp {
+    pub id: String,
+    pub target: PicTarget,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureCropOp {
+    pub id: String,
+    pub target: PicTarget,
+    pub src_l: Option<i64>,
+    pub src_t: Option<i64>,
+    pub src_r: Option<i64>,
+    pub src_b: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureFillRectOp {
+    pub id: String,
+    pub target: PicTarget,
+    pub fill_l: Option<i64>,
+    pub fill_t: Option<i64>,
+    pub fill_r: Option<i64>,
+    pub fill_b: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureLineOp {
+    pub id: String,
+    pub target: PicTarget,
+    pub line: PictureLine,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureGeomOp {
+    pub id: String,
+    pub target: PicTarget,
+    pub geom: PictureGeom,
+}
+
+#[derive(Debug, Clone)]
 pub struct SetPictureWrapOp {
     pub id: String,
     pub target: PicTarget,
@@ -286,6 +375,9 @@ pub struct InsertTextBoxOp {
     pub host: para::HostPara,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub text: String,
 }
 
@@ -348,6 +440,9 @@ pub struct InsertShapeOp {
     pub host: para::HostPara,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub prst: String,
 }
 
@@ -374,18 +469,45 @@ pub struct SetShapePosOp {
 }
 
 #[derive(Debug, Clone)]
+pub enum DocxShapePaint {
+    Color(Option<String>),
+    Blip {
+        file: String,
+        tile: Option<crate::shape_tile::BlipTile>,
+    },
+}
+
+#[derive(Debug, Clone)]
 pub struct SetShapeFillOp {
     pub id: String,
     pub target: TxbxTarget,
-    pub color: Option<String>,
+    pub paint: DocxShapePaint,
+}
+
+#[derive(Debug, Clone)]
+pub enum ShapeXfrmTarget {
+    TextBox(TxbxTarget),
+    Shape(TxbxTarget),
+    Connector(TxbxTarget),
+    Group(TxbxTarget),
+}
+
+#[derive(Debug, Clone)]
+pub struct SetShapeXfrmOp {
+    pub id: String,
+    pub target: ShapeXfrmTarget,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
 pub struct SetShapeLineOp {
     pub id: String,
     pub target: TxbxTarget,
-    pub color: Option<String>,
+    pub color: Option<crate::drawing_line::PlainColor>,
     pub width: Option<i64>,
+    pub dash: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -394,6 +516,9 @@ pub struct InsertConnectorOp {
     pub host: para::HostPara,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub prst: String,
 }
 
@@ -1352,6 +1477,11 @@ pub enum DocxOp {
     InsertPicture(InsertPictureOp),
     DeletePicture(DeletePictureOp),
     SetPictureSize(SetPictureSizeOp),
+    SetPictureXfrm(SetPictureXfrmOp),
+    SetPictureCrop(SetPictureCropOp),
+    SetPictureFillRect(SetPictureFillRectOp),
+    SetPictureLine(SetPictureLineOp),
+    SetPictureGeom(SetPictureGeomOp),
     SetPictureWrap(SetPictureWrapOp),
     InsertTextBox(InsertTextBoxOp),
     DeleteTextBox(DeleteTextBoxOp),
@@ -1369,6 +1499,7 @@ pub enum DocxOp {
     SetShapePos(SetShapePosOp),
     SetShapeFill(SetShapeFillOp),
     SetShapeLine(SetShapeLineOp),
+    SetShapeXfrm(SetShapeXfrmOp),
     GroupShapes(GroupShapesOp),
     Ungroup(UngroupOp),
     InsertPara(InsertParaOp),

@@ -8,6 +8,7 @@ use crate::xml::{Document, Element, Node};
 use super::picture;
 use super::request::{
     InsertConnectorOp, SetConnectorOp, SetShapeLineOp, SetShapePosOp, SetShapeSizeOp,
+    SetShapeXfrmOp,
 };
 use super::shape::{self, ShapeKey};
 use super::DML_NS;
@@ -174,6 +175,14 @@ fn node_json(el: &Element, root: &Element, host: &str, index: usize) -> Value {
     obj.insert("y".into(), y);
     obj.insert("cx".into(), cx);
     obj.insert("cy".into(), cy);
+    let (flip_h, flip_v, rot) = shape::read_sp_xfrm(el);
+    obj.insert("flipH".into(), json!(flip_h));
+    obj.insert("flipV".into(), json!(flip_v));
+    obj.insert("rot".into(), json!(rot));
+    let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(el);
+    obj.insert("lineWidth".into(), line_width);
+    obj.insert("lineColor".into(), line_color);
+    obj.insert("lineDash".into(), line_dash);
     obj.insert("stable".into(), json!(stable));
     Value::Object(obj)
 }
@@ -295,7 +304,7 @@ pub fn insert(
     picture::ensure_xmlns(&mut doc.root, "a", DML_NS);
     let cnv = picture::next_cnv_id(&doc.root);
     let name = format!("连接线 {cnv}");
-    let cxn = build_cxn(
+    let mut cxn = build_cxn(
         cnv,
         &name,
         &op.prst,
@@ -306,6 +315,7 @@ pub fn insert(
         start.as_ref(),
         end.as_ref(),
     );
+    shape::write_sp_xfrm(&mut cxn, op.flip_h, op.flip_v, op.rot, false);
     picture::insert_into_sp_tree(&mut doc.root, cxn)?;
     Ok(())
 }
@@ -610,6 +620,18 @@ pub fn set_pos(doc: &mut Document, op: &SetShapePosOp, op_index: usize) -> Resul
     Ok(())
 }
 
+pub fn set_xfrm(doc: &mut Document, op: &SetShapeXfrmOp, op_index: usize) -> Result<(), Error> {
+    let target = op.cxn.as_ref().expect("连接线");
+    let el = find_mut(&mut doc.root, &target.key).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::ConnectorNotFound { id: op.id.clone() },
+            format!("ops[{op_index}].id"),
+        )
+    })?;
+    shape::write_sp_xfrm(el, op.flip_h, op.flip_v, op.rot, true);
+    Ok(())
+}
+
 pub fn set_size(doc: &mut Document, op: &SetShapeSizeOp, op_index: usize) -> Result<(), Error> {
     let target = op.cxn.as_ref().expect("连接线");
     let el = find_mut(&mut doc.root, &target.key).ok_or_else(|| {
@@ -630,7 +652,7 @@ pub fn set_line(doc: &mut Document, op: &SetShapeLineOp, op_index: usize) -> Res
             format!("ops[{op_index}].id"),
         )
     })?;
-    shape::apply_line(el, op.color.as_deref(), op.width);
+    shape::apply_line(el, op.color.as_ref(), op.width, op.dash.as_deref());
     Ok(())
 }
 

@@ -11,8 +11,8 @@ use super::ole;
 use super::picture::{self, AnchorKind, EditAs};
 use super::request::{
     DeleteConnectorOp, DeleteShapeOp, DeleteTextBoxOp, InsertConnectorOp, InsertShapeOp,
-    InsertTextBoxOp, SetShapeFormatOp, SetShapeRunsOp, SetShapeTextOp, SetTextBoxAnchorOp,
-    SetTextBoxSizeOp,
+    InsertTextBoxOp, SetShapeFillOp, SetShapeFormatOp, SetShapeLineOp, SetShapeRunsOp,
+    SetShapeTextOp, SetShapeXfrmOp, SetTextBoxAnchorOp, SetTextBoxSizeOp,
 };
 
 pub const DEFAULT_CX: i64 = 1_828_800;
@@ -274,6 +274,17 @@ pub(crate) fn object_json(
     };
     let mut m = geom_map(anchor, akind, id, raw_id, name, stable)?;
     let stable_v = m.remove("stable").unwrap_or(json!(stable));
+    let (flip_h, flip_v, rot) = picture::read_host_xfrm(el);
+    m.insert("flipH".into(), json!(flip_h));
+    m.insert("flipV".into(), json!(flip_v));
+    m.insert("rot".into(), json!(rot));
+    let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(el);
+    m.insert("lineWidth".into(), line_width);
+    m.insert("lineColor".into(), line_color);
+    m.insert("lineDash".into(), line_dash);
+    if kind != DrawObjKind::Connector {
+        m.insert("fill".into(), crate::shape_tile::read_fill_mode(el));
+    }
     if with_prst {
         m.insert("prst".into(), json!(prst_of(el)));
     }
@@ -364,6 +375,7 @@ pub fn insert_textbox(
             crate::drawing_text::apply(tx, fmt);
         }
     }
+    picture::apply_pic_xfrm(&mut sp, &op.xfrm, false);
     if let Some(rel) = op.rel {
         let drawing_part =
             super::chart_drawing::ensure_user_shapes(pkg, sheet_part, &sheet_doc.root)?;
@@ -417,6 +429,7 @@ pub fn insert_shape(
             crate::drawing_text::apply(tx, fmt);
         }
     }
+    picture::apply_pic_xfrm(&mut sp, &op.xfrm, false);
     if let Some(rel) = op.rel {
         let drawing_part =
             super::chart_drawing::ensure_user_shapes(pkg, sheet_part, &sheet_doc.root)?;
@@ -457,7 +470,8 @@ pub fn insert_connector(
     let cy = op.cy.unwrap_or(DEFAULT_CY);
     let cnv = picture::next_cnv_id(pkg, sheet_part, &sheet_doc.root)?;
     let name = format!("连接线 {cnv}");
-    let sp = build_cxn_sp(cnv, &name, cx, cy, &op.prst);
+    let mut sp = build_cxn_sp(cnv, &name, cx, cy, &op.prst);
+    picture::apply_pic_xfrm(&mut sp, &op.xfrm, false);
     if let Some(rel) = op.rel {
         let drawing_part =
             super::chart_drawing::ensure_user_shapes(pkg, sheet_part, &sheet_doc.root)?;
@@ -814,6 +828,112 @@ pub fn set_shape_format(
         ));
     };
     crate::drawing_text::apply(tx, &op.format);
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_shape_fill(
+    pkg: &mut Package,
+    sheet_root: &Element,
+    sheet_part: &str,
+    op: &SetShapeFillOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let is_obj = op.kind.matcher();
+    let drawing_part = find_drawing_for(pkg, sheet_part, sheet_root, is_obj, &op.target.key)
+        .ok_or_else(|| Error::with_path(op.kind.not_found(op.id.clone()), path.clone()))?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    if find_object_mut(&mut doc.root, is_obj, &op.target.key).is_none() {
+        return Err(Error::with_path(op.kind.not_found(op.id.clone()), path));
+    }
+    let image = picture::read_image(&op.file)
+        .map_err(|err| err.at(format!("ops[{op_index}].fill.file")))?;
+    let (rid, _) = picture::write_picture_media(pkg, &drawing_part, &image)?;
+    picture::ensure_xmlns(&mut doc.root, "r", super::REL_NS);
+    let sp = find_object_mut(&mut doc.root, is_obj, &op.target.key)
+        .ok_or_else(|| Error::with_path(op.kind.not_found(op.id.clone()), path))?;
+    replace_blip(sp, &rid, op.tile.as_ref());
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+fn replace_blip(host: &mut Element, rid: &str, tile: Option<&crate::shape_tile::BlipTile>) {
+    let sp = match host.child_by_local_mut("spPr") {
+        Some(sp) => sp,
+        None => {
+            let qname = host
+                .name
+                .split_once(':')
+                .map(|(prefix, _)| format!("{prefix}:spPr"))
+                .unwrap_or_else(|| "xdr:spPr".to_string());
+            host.push_element(Element::new(qname));
+            host.child_by_local_mut("spPr").expect("刚插入的 spPr")
+        }
+    };
+    crate::shape_tile::replace_fill(sp, crate::shape_tile::blip_fill(rid, tile));
+}
+
+pub fn set_shape_line(
+    pkg: &mut Package,
+    sheet_root: &Element,
+    sheet_part: &str,
+    op: &SetShapeLineOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let is_obj = op.kind.matcher();
+    let drawing_part = find_drawing_for(pkg, sheet_part, sheet_root, is_obj, &op.target.key)
+        .ok_or_else(|| Error::with_path(op.kind.not_found(op.id.clone()), path.clone()))?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let sp = find_object_mut(&mut doc.root, is_obj, &op.target.key)
+        .ok_or_else(|| Error::with_path(op.kind.not_found(op.id.clone()), path))?;
+    replace_outline(sp, op.color.as_ref(), op.width, op.dash.as_deref());
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+fn replace_outline(
+    host: &mut Element,
+    color: Option<&crate::drawing_line::PlainColor>,
+    width: Option<i64>,
+    dash: Option<&str>,
+) {
+    let sp = match host.child_by_local_mut("spPr") {
+        Some(sp) => sp,
+        None => {
+            let qname = host
+                .name
+                .split_once(':')
+                .map(|(prefix, _)| format!("{prefix}:spPr"))
+                .unwrap_or_else(|| "xdr:spPr".to_string());
+            host.push_element(Element::new(qname));
+            host.child_by_local_mut("spPr").expect("刚插入的 spPr")
+        }
+    };
+    sp.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "ln"));
+    sp.push_element(crate::drawing_line::write_outline(color, width, dash));
+}
+
+pub fn set_shape_xfrm(
+    pkg: &mut Package,
+    sheet_root: &Element,
+    sheet_part: &str,
+    op: &SetShapeXfrmOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    if op.is_group {
+        return super::group::set_group_xfrm(pkg, sheet_root, sheet_part, op, op_index);
+    }
+    let path = format!("ops[{op_index}].id");
+    let is_obj = op.kind.matcher();
+    let drawing_part = find_drawing_for(pkg, sheet_part, sheet_root, is_obj, &op.target.key)
+        .ok_or_else(|| Error::with_path(op.kind.not_found(op.id.clone()), path.clone()))?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let sp = find_object_mut(&mut doc.root, is_obj, &op.target.key)
+        .ok_or_else(|| Error::with_path(op.kind.not_found(op.id.clone()), path))?;
+    picture::apply_pic_xfrm(sp, &op.xfrm, true);
     super::list_pin::write_part(pkg, &drawing_part, &doc)?;
     Ok(())
 }

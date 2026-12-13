@@ -97,6 +97,9 @@ pub fn create(presentation: &Value) -> Result<Vec<u8>, Error> {
                 fill: None,
                 line: None,
                 index: None,
+                flip_h: None,
+                flip_v: None,
+                rot: None,
             });
         }
     }
@@ -557,6 +560,9 @@ fn attach_connectors(pkg: &mut Package, slides: &[NewSlide]) -> Result<(), Error
                 y: c.y,
                 cx: c.cx,
                 cy: c.cy,
+                flip_h: c.flip_h,
+                flip_v: c.flip_v,
+                rot: c.rot,
                 start,
                 end,
             };
