@@ -674,7 +674,7 @@ pub enum LineColorIn {
     #[default]
     Absent,
     Clear,
-    Set(String),
+    Set(crate::drawing_line::PictureLineColor),
 }
 
 /// 线宽、颜色、虚线。缺省表示这次不改。

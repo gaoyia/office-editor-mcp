@@ -366,7 +366,7 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 跨格式 op（图、图表、SmartArt、批注、超链接、文本框、表格插删行列、`setProps`、`setProtection`、`setShapeText` 等）仍写在本文。
 
 不认识的 `op` 报 `UnsupportedOp`，不要忽略。xlsx 认 `setCell`、`setCellStyle`、`setHeaderFooterText`、`replacePicture`、`replaceLegacyPicture`、`deleteLegacyPicture`、`insertPicture`、
-`deletePicture`、`setPictureSize`、`setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
+`deletePicture`、`setPictureSize`、`setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
 `deleteChart`、`setChartTitle`、`setChartSeries`、`addChartSeries`、`deleteChartSeries`、`setChartType`、`setChartAxisTitle`、
 `setChartLegend`、`setChartDataLabels`、`insertTrendline`、`setTrendline`、`deleteTrendline`、`insertErrorBars`、
 `setErrorBars`、`deleteErrorBars`、`setChartSeriesAxis`、`setChartSize`、`setChartAnchor`；
@@ -391,7 +391,7 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 docx 认 `setParaText`、`setHeaderFooterDistance`、`setPageMargin`、`setPageSize`、`setColumns`、`setVerticalAlign`、
 `setLineNumbering`、`setDocGrid`、`setRtlGutter`、`setMirrorMargins`、`setGutterAtTop`、`setHeaderFooterLink`、
 `insertHeaderFooter`、`setTitlePage`、`setEvenAndOddHeaders`、图片 op（含 `setPictureWrap`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`，
-不含 `setPictureAnchor`）、文本框 op、组合与连接线 op（`insertConnector`、`deleteConnector`、`groupShapes`、`ungroup`）、
+不含 `setPictureAnchor`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`）、文本框 op、组合与连接线 op（`insertConnector`、`deleteConnector`、`groupShapes`、`ungroup`）、
 无框形状 op（`insertShape`、`deleteShape`、`setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`、`setShapeXfrm`；
 不含 `setShapeGeom`、`setConnector`、`setShapeFormat`）、`insertPara` / `deletePara`、
 表格 op（`insertTable`、`deleteTable`、`insertRow`、`deleteRow`、`insertCol`、`deleteCol`、`mergeCells`、`splitCells`、
@@ -419,7 +419,7 @@ pptx 认 `setShapeText`、`setShapeFormat`、形状管理 op（`insertShape`、`
 `setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`、`setShapeGeom`、`setShapeXfrm`）、`setPageBackground`、表格 op（`insertTable`、`deleteTable`、`insertRow`、`deleteRow`、
 `insertCol`、`deleteCol`、`setTableCellText`、`setTableCellFill`、`setTableCellBorders`、`setTableCellInset`、`setTableCellPr`、`setTableStyleRef`、`setTablePos`、`setTableSize`、`setTableColWidths`、`setTableTrHeight`；
 不含 `mergeCells`、`splitCells`）、`setNotesText`、批注 op（`insertComment`、`deleteComment`、`replyComment`、`setCommentText`、
-`setCommentMeta`、`setCommentDone`）、`replacePicture`、`insertPicture`、`deletePicture`、`setPictureSize`、`setPicturePos`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`、
+`setCommentMeta`、`setCommentDone`）、`replacePicture`、`insertPicture`、`deletePicture`、`setPictureSize`、`setPicturePos`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`（不含 `setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`）、
 以及图表 op（`insertChart`、`deleteChart`、`setChartTitle`、`setChartSeries`、`addChartSeries`、`deleteChartSeries`、
 `setChartType`、`setChartAxisTitle`、`setChartLegend`、`setChartDataLabels`、`insertTrendline`、`setTrendline`、
 `deleteTrendline`、`insertErrorBars`、`setErrorBars`、`deleteErrorBars`、`setChartSeriesAxis`、`setChartSize`、`setChartPos`；
@@ -854,6 +854,82 @@ docx 扩展名变了就写新的 `/word/media/imageN.*`；xlsx 写新的 `/xl/me
   - xlsx 的工作表图、图表工作表图、页眉图同一套
   - docx 的行内图和浮动图同一套
   - pptx 往批注或回复插图时出现报 `InvalidField`（那里没有 `a:fillRect`）
+- **`bright` / `contrast`**
+  - 仅 xlsx，可选，整数
+  - 写在图片 `a:blip/a:lum` 的 `bright`、`contrast` 上
+  - `100000` 为 100%。范围是 `-100000` 到 `100000`，含两端
+  - `0` 或省略不写该属性。两项都没有时不写 `a:lum`
+  - 小于 `-100000` 或大于 `100000` 报 `InvalidField`
+  - 不写带百分号的字符串，也不写 Office 扩展里的另一套校正
+  - docx / pptx 上出现报 `InvalidField`
+- **`grayscale`**
+  - 仅 xlsx，可选，布尔
+  - `true` 写空的 `a:grayscl`
+  - `false` 或省略不写该元素
+  - docx / pptx 上出现报 `InvalidField`
+- **`biLevel`**
+  - 仅 xlsx，可选，整数
+  - 写在 `a:biLevel/@thresh`。范围是 `0` 到 `100000`，含两端
+  - `0` 也写。省略不写该元素
+  - docx / pptx 上出现报 `InvalidField`
+- **`duotone`**
+  - 仅 xlsx，可选，长度恰好为 2 的数组
+  - 两项都是六位 RGB、主题色槽位，或带 `scheme` 与可选 `lumMod`、`lumOff` 的对象
+  - 按顺序写成 `a:duotone` 下的两个 `EG_ColorChoice`
+  - 省略不写该元素。不是两项报 `InvalidField`
+  - docx / pptx 上出现报 `InvalidField`
+- **`hsl`**
+  - 仅 xlsx，可选，对象
+  - `hue` 是整数，`0` 以上、小于 `21600000`，单位与 `rot` 相同，写在 `a:hsl/@hue`
+  - `sat`、`lum` 是整数，`-100000` 到 `100000`，写在 `a:hsl/@sat`、`a:hsl/@lum`
+  - 对象里没写的属性不写。三项都没有时报 `InvalidField`
+  - `0` 或省略不写该属性。三项都没有非 0 值时不写 `a:hsl`
+  - docx / pptx 上出现报 `InvalidField`
+- **`tint`**
+  - 仅 xlsx，可选，对象。这是着色，不是色温
+  - `hue` 与 `hsl.hue` 同一范围，写在 `a:tint/@hue`
+  - `amt` 是整数，`-100000` 到 `100000`，写在 `a:tint/@amt`
+  - 对象里没写的属性不写。两项都没有时报 `InvalidField`
+  - `0` 或省略不写该属性。两项都是 `0` 时不写 `a:tint`
+  - docx / pptx 上出现报 `InvalidField`
+- **`shadow`**
+  - 仅 xlsx，可选，对象
+  - 写在图片 `spPr/a:effectLst`。一次只写 `a:outerShdw`、`a:innerShdw`、`a:prstShdw` 之一
+  - `kind` 必填，取 `outer`、`inner`、`preset`
+  - `color` 必填。取值与 `lineColor` 相同，写成该元素下的一个颜色。不写 `a:alpha`
+  - `outer` 还可带 `blurRad`、`dist`、`dir`、`sx`、`sy`、`kx`、`ky`、`algn`、`rotWithShape`
+  - `blurRad`、`dist` 是 EMU，`0` 到 `27273042316900`。`0` 或省略不写
+  - `dir` 与 `rot` 同一套角度，`0` 到 `21599999`。`0` 或省略不写
+  - `sx`、`sy` 是整数，`100000` 为 100%。缺省 `100000`。等于缺省或省略不写
+  - `kx`、`ky` 大于 `-5400000`、小于 `5400000`。`0` 或省略不写
+  - `algn` 取 `tl`、`t`、`tr`、`l`、`ctr`、`r`、`bl`、`b`、`br`。缺省 `b`。等于缺省或省略不写
+  - `rotWithShape` 缺省 `true`。`true` 或省略不写。`false` 写 `0`
+  - `inner` 只接受 `blurRad`、`dist`、`dir`
+  - `preset` 的 `prst` 必填，取 `shdw1` 到 `shdw20`。还可带 `dist`、`dir`
+  - 省略整个对象不写阴影。已有 `a:effectDag` 时再给 `shadow` 报 `InvalidField`
+  - docx / pptx 上出现报 `InvalidField`
+- **`reflection`**
+  - 仅 xlsx，可选，对象
+  - 写在图片 `spPr/a:effectLst/a:reflection`。不改已有阴影
+  - `blurRad`、`dist` 是 EMU，`0` 到 `27273042316900`。缺省 `0`。等于缺省或省略不写
+  - `stA`、`endA`、`stPos`、`endPos` 是整数，`0` 到 `100000`。`100000` 为 100%
+  - `stA` 缺省 `100000`，`endA` 缺省 `0`，`stPos` 缺省 `0`，`endPos` 缺省 `100000`。等于缺省或省略不写
+  - `dir` 与 `rot` 同一套角度，`0` 到 `21599999`。缺省 `0`
+  - `fadeDir` 同一套角度。缺省 `5400000`。等于缺省或省略不写
+  - `sx`、`sy` 是整数，`100000` 为 100%。缺省 `100000`。可以是负数
+  - `kx`、`ky` 大于 `-5400000`、小于 `5400000`。缺省 `0`
+  - `algn` 取 `tl`、`t`、`tr`、`l`、`ctr`、`r`、`bl`、`b`、`br`。缺省 `b`
+  - `rotWithShape` 缺省 `true`。`false` 写 `0`
+  - 空对象写成没有属性的 `a:reflection`。省略整个对象不写
+  - 已有 `a:effectDag` 时再给 `reflection` 报 `InvalidField`
+  - docx / pptx 上出现报 `InvalidField`
+- **`glow`**
+  - 仅 xlsx，可选，对象
+  - 写在图片 `spPr/a:effectLst/a:glow`。不改已有阴影和映像
+  - `color` 必填。取值与 `lineColor` 相同，写成该元素下的一个颜色。不写 `a:alpha`
+  - `rad` 是 EMU，`0` 到 `27273042316900`。缺省 `0`。等于缺省或省略不写
+  - 省略整个对象不写。已有 `a:effectDag` 时再给 `glow` 报 `InvalidField`
+  - docx / pptx 上出现报 `InvalidField`
 - **`lineWidth`**
   - 可选，正整数，EMU
   - 写在图片 `a:ln/@w`
@@ -865,7 +941,10 @@ docx 扩展名变了就写新的 `/word/media/imageN.*`；xlsx 写新的 `/xl/me
 - **`lineColor`**
   - 可选
   - 六位十六进制 RGB，或主题色槽位 `bg1`、`tx1`、`bg2`、`tx2`、`accent1` 到 `accent6`、`hlink`、`folHlink`、`phClr`、`dk1`、`lt1`、`dk2`、`lt2`
-  - RGB 写成 `a:srgbClr/@val`，大写。槽位写成没有子元素的 `a:schemeClr/@val`
+  - RGB 写成 `a:srgbClr/@val`，大写。槽位字符串写成没有子元素的 `a:schemeClr/@val`
+  - 也可以是对象。`scheme` 是上面的槽位。`lumMod`、`lumOff` 可选，整数，`100000` 为 100%，写在 `a:lumMod/@val`、`a:lumOff/@val`
+  - 对象里没写的变换不写子元素。两个都不写时，与槽位字符串相同
+  - `lumMod` 小于 `0` 报 `InvalidField`。`lumOff` 可以是负数
   - 有颜色才写 `a:ln`
   - pptx 往批注或回复插图时出现报 `InvalidField`
 - **`lineDash`**
@@ -889,7 +968,7 @@ docx 扩展名变了就写新的 `/word/media/imageN.*`；xlsx 写新的 `/xl/me
   - 省略或空数组写空的 `a:avLst`
   - pptx 往批注或回复插图时出现报 `InvalidField`
 
-三项旋转翻转都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`。不改 `cx` / `cy`。四边裁剪都省略或为 `0` 时不写 `a:srcRect`。四边拉伸都省略或为 `0` 时，`a:fillRect` 仍在，但没有 `l`、`t`、`r`、`b`。三项边框都省略时不写 `a:ln`。不给 `prst` 时仍写 `rect` 和空的 `a:avLst`。
+三项旋转翻转都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`。不改 `cx` / `cy`。四边裁剪都省略或为 `0` 时不写 `a:srcRect`。四边拉伸都省略或为 `0` 时，`a:fillRect` 仍在，但没有 `l`、`t`、`r`、`b`。亮度和对比度都省略或为 `0` 时不写 `a:lum`。灰度、黑白、双色一次只能打开一种，多开报 `InvalidField`。三项边框都省略时不写 `a:ln`。不给 `prst` 时仍写 `rect` 和空的 `a:avLst`。
 
 docx：找不到该段落报 `IdNotFound`。`id` 不是段落 id 报 `InvalidId`。
 `cx` / `cy` 都省略时，位图按像素尺寸、96 dpi 换算成 EMU（`px × 914400 / 96`）；读不出尺寸则用 1 英寸见方（`914400`）。
@@ -1142,7 +1221,7 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 
 ### setPictureLine
 
-改已有图片的 `a:spPr/a:ln`。不写颜色变换、复合线、箭头和渐变线。
+改已有图片的 `a:spPr/a:ln`。颜色变换只写主题色的 `lumMod` 与 `lumOff`。不写 `alpha`、复合线、箭头和渐变线。
 
 ```json
 {
@@ -1195,6 +1274,151 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 - 两项至少给一个，否则报 `InvalidField`。没点名的项保持原值。
 - 空的 `avLst` 删掉全部 `a:gd`，留下空的 `a:avLst`。
 - pptx 批注内图、视频 id、音频 id 没有这层可写的图片 `a:prstGeom`，报 `InvalidId`。
+- 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
+
+### setPictureLum
+
+改已有 xlsx 图片的 `a:blip/a:lum`。不写饱和度、色调、重新着色，也不写 Office 扩展里的另一套校正。
+
+```json
+{
+  "schemaVersion": 1,
+  "action": "apply",
+  "path": "C:\\data\\book.xlsx",
+  "ops": [
+    {
+      "op": "setPictureLum",
+      "id": "sheet:Sheet1/pic:1",
+      "bright": 20000
+    }
+  ]
+}
+```
+
+- `op` 必须是 `"setPictureLum"`。
+- `id` 必须是 xlsx 图 id。工作表图、图表工作表 Chart Drawing 图和页眉图同一套。
+- `bright` / `contrast` 可选，整数，单位与 `insertPicture` 相同。
+- 非 `0` 写入对应属性。`0` 删掉该属性。两项都回到 `0` 时去掉 `a:lum`。
+- 两项至少给一个，否则报 `InvalidField`。没点名的项保持原值。
+- 小于 `-100000` 或大于 `100000` 报 `InvalidField`。
+- docx / pptx 上发此 op 报 `InvalidField`。
+- 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
+
+### setPictureColor
+
+改已有 xlsx 图片 `a:blip` 上的灰度、黑白、双色、`a:hsl` 和 `a:tint`。不改 `a:lum`，不写 `a:clrChange`、`a:clrRepl`，也不写 Office 扩展。
+
+```json
+{
+  "schemaVersion": 1,
+  "action": "apply",
+  "path": "C:\\data\\book.xlsx",
+  "ops": [
+    {
+      "op": "setPictureColor",
+      "id": "sheet:Sheet1/pic:1",
+      "grayscale": true
+    }
+  ]
+}
+```
+
+- `op` 必须是 `"setPictureColor"`。
+- `id` 必须是 xlsx 图 id。工作表图、图表工作表 Chart Drawing 图和页眉图同一套。
+- `grayscale`、`biLevel`、`duotone`、`hsl`、`tint` 的取值与 `insertPicture` 相同。
+- 五项至少给一个，否则报 `InvalidField`。没点名的项保持原值。
+- `grayscale` 为 `false` 或 `null` 时删掉 `a:grayscl`。`biLevel`、`duotone`、`hsl`、`tint` 为 `null` 时删掉对应元素。
+- 灰度、黑白、双色一次只能打开一种。打开一种时，另外两种元素删掉。两种都打开报 `InvalidField`。
+- `hsl`、`tint` 只改对象里点名的属性。`0` 删掉该属性。结果没有非 0 属性时删掉元素。
+- docx / pptx 上发此 op 报 `InvalidField`。
+- 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
+
+### setPictureShadow
+
+改已有 xlsx 图片 `spPr/a:effectLst` 上的阴影。一次只留一种。不改 `a:xfrm/@rot`，不写发光、映像、柔化边缘、棱台和三维旋转。
+
+```json
+{
+  "schemaVersion": 1,
+  "action": "apply",
+  "path": "C:\\data\\book.xlsx",
+  "ops": [
+    {
+      "op": "setPictureShadow",
+      "id": "sheet:Sheet1/pic:1",
+      "shadow": {
+        "kind": "outer",
+        "color": "000000",
+        "dist": 95250
+      }
+    }
+  ]
+}
+```
+
+- `op` 必须是 `"setPictureShadow"`。
+- `id` 必须是 xlsx 图 id。工作表图、图表工作表 Chart Drawing 图和页眉图同一套。
+- `shadow` 必须给出。对象的字段与 `insertPicture` 的 `shadow` 相同。
+- `null` 删掉三种阴影元素。`a:effectLst` 因此没有子元素时，把 `a:effectLst` 也删掉。
+- 给出对象时换掉原来的阴影。另外两种阴影元素删掉。没点名的属性按缺省处理，不留在包里。
+- 图上已有 `a:effectDag` 时报 `InvalidField`，不另写 `a:effectLst`。
+- docx / pptx 上发此 op 报 `InvalidField`。
+- 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
+
+### setPictureReflection
+
+改已有 xlsx 图片 `spPr/a:effectLst/a:reflection`。不改阴影、发光、柔化边缘、棱台和三维旋转。
+
+```json
+{
+  "schemaVersion": 1,
+  "action": "apply",
+  "path": "C:\\data\\book.xlsx",
+  "ops": [
+    {
+      "op": "setPictureReflection",
+      "id": "sheet:Sheet1/pic:1",
+      "reflection": { "sy": -100000, "stA": 50000 }
+    }
+  ]
+}
+```
+
+- `op` 必须是 `"setPictureReflection"`。
+- `id` 必须是 xlsx 图 id。工作表图、图表工作表 Chart Drawing 图和页眉图同一套。
+- `reflection` 必须给出。对象的字段与 `insertPicture` 的 `reflection` 相同。
+- `null` 删掉 `a:reflection`。`a:effectLst` 因此没有子元素时，把 `a:effectLst` 也删掉。
+- 给出对象时换掉原来的映像。没点名的属性按缺省处理，不留在包里。
+- 图上已有 `a:effectDag` 时报 `InvalidField`，不另写 `a:effectLst`。
+- docx / pptx 上发此 op 报 `InvalidField`。
+- 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
+
+### setPictureGlow
+
+改已有 xlsx 图片 `spPr/a:effectLst/a:glow`。不改阴影、映像、柔化边缘、棱台和三维旋转。
+
+```json
+{
+  "schemaVersion": 1,
+  "action": "apply",
+  "path": "C:\\data\\book.xlsx",
+  "ops": [
+    {
+      "op": "setPictureGlow",
+      "id": "sheet:Sheet1/pic:1",
+      "glow": { "color": "00B0F0", "rad": 127000 }
+    }
+  ]
+}
+```
+
+- `op` 必须是 `"setPictureGlow"`。
+- `id` 必须是 xlsx 图 id。工作表图、图表工作表 Chart Drawing 图和页眉图同一套。
+- `glow` 必须给出。对象的字段与 `insertPicture` 的 `glow` 相同。
+- `null` 删掉 `a:glow`。`a:effectLst` 因此没有子元素时，把 `a:effectLst` 也删掉。
+- 给出对象时换掉原来的发光。没点名的 `rad` 按缺省处理，不留在包里。
+- 图上已有 `a:effectDag` 时报 `InvalidField`，不另写 `a:effectLst`。
+- docx / pptx 上发此 op 报 `InvalidField`。
 - 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
 
 ### setOleSize

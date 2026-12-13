@@ -71,6 +71,16 @@ pub(crate) fn parse_picture(
                 | "fillT"
                 | "fillR"
                 | "fillB"
+                | "bright"
+                | "contrast"
+                | "grayscale"
+                | "biLevel"
+                | "duotone"
+                | "hsl"
+                | "tint"
+                | "shadow"
+                | "reflection"
+                | "glow"
                 | "lineWidth"
                 | "lineColor"
                 | "lineDash"
@@ -196,6 +206,11 @@ pub(crate) fn parse_picture(
         locks: super::picture::parse_picture_locks_at(obj, prefix)?,
         crop: super::picture::parse_picture_crop_at(obj, prefix)?,
         fill: super::picture::parse_picture_fill_at(obj, prefix)?,
+        lum: super::picture::parse_picture_lum_at(obj, prefix)?,
+        color: super::picture::parse_picture_color_at(obj, prefix, "create")?,
+        shadow: super::picture::parse_picture_shadow_at(obj, prefix)?,
+        reflection: super::picture::parse_picture_reflection_at(obj, prefix)?,
+        glow: super::picture::parse_picture_glow_at(obj, prefix)?,
         line: {
             let line = super::picture::parse_picture_line_at(obj, prefix)?;
             super::picture::reject_line_without_color(&line, "create", prefix)?;

@@ -1050,6 +1050,28 @@ fn picture_line_writes_width_color_and_dash_then_drops_the_line() {
         .0;
     assert!(!pic_xml.contains("<a:ln"), "{pic_xml}");
 
+    let lum = tmp("line-lum").with_extension("pptx");
+    apply(
+        &turned,
+        &lum,
+        json!([{
+            "op": "setPictureLine",
+            "id": &pic_id,
+            "lineColor": { "scheme": "accent1", "lumMod": 60000 }
+        }]),
+    )
+    .unwrap();
+    let lum_pic = &inspect_pics(&lum)["slides"][0]["pictures"][0];
+    assert_eq!(lum_pic["lineColor"]["scheme"], "accent1");
+    assert_eq!(lum_pic["lineColor"]["lumMod"], 60000);
+    assert!(lum_pic["lineColor"]["lumOff"].is_null());
+    assert_eq!(lum_pic["lineWidth"], 12700);
+    let lum_xml = String::from_utf8(part_bytes(&lum, "ppt/slides/slide1.xml")).unwrap();
+    assert!(
+        lum_xml.contains("<a:schemeClr val=\"accent1\"><a:lumMod val=\"60000\"/></a:schemeClr>"),
+        "{lum_xml}"
+    );
+
     let err = apply(
         &plain,
         &tmp("line-empty").with_extension("pptx"),

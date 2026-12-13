@@ -1370,6 +1370,11 @@ pub struct InsertPictureOp {
     pub locks: PictureLocks,
     pub crop: PictureCrop,
     pub fill: PictureFill,
+    pub lum: PictureLum,
+    pub color: PictureColor,
+    pub shadow: FieldIn<PictureShadow>,
+    pub reflection: FieldIn<PictureReflection>,
+    pub glow: FieldIn<PictureGlow>,
     pub line: PictureLine,
     pub geom: PictureGeom,
 }
@@ -1398,6 +1403,98 @@ pub struct PictureCrop {
     pub src_b: Option<i64>,
 }
 
+/// `a:blip/a:lum` 的亮度与对比度。`None` 表示这次不改。`100000` 为 100%。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PictureLum {
+    pub bright: Option<i64>,
+    pub contrast: Option<i64>,
+}
+
+/// 点名、清空，或写成新值。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum FieldIn<T> {
+    #[default]
+    Absent,
+    Clear,
+    Set(T),
+}
+
+/// `a:hsl` 上点名的属性。`None` 表示这次不改。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HslPatch {
+    pub hue: Option<i64>,
+    pub sat: Option<i64>,
+    pub lum: Option<i64>,
+}
+
+/// `a:tint` 上点名的属性。`None` 表示这次不改。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TintPatch {
+    pub hue: Option<i64>,
+    pub amt: Option<i64>,
+}
+
+/// 外阴影、内阴影或预设阴影。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureShadowKind {
+    Outer,
+    Inner,
+    Preset,
+}
+
+/// `spPr/a:effectLst` 上的一种阴影。缺省属性是 `None`，写入时省略。
+#[derive(Debug, Clone)]
+pub struct PictureShadow {
+    pub kind: PictureShadowKind,
+    pub color: crate::drawing_line::PictureLineColor,
+    pub blur_rad: Option<i64>,
+    pub dist: Option<i64>,
+    pub dir: Option<i64>,
+    pub sx: Option<i64>,
+    pub sy: Option<i64>,
+    pub kx: Option<i64>,
+    pub ky: Option<i64>,
+    pub algn: Option<String>,
+    pub rot_with_shape: Option<bool>,
+    pub prst: Option<String>,
+}
+
+/// `a:reflection`。缺省属性是 `None`，写入时省略。
+#[derive(Debug, Clone, Default)]
+pub struct PictureReflection {
+    pub blur_rad: Option<i64>,
+    pub dist: Option<i64>,
+    pub st_a: Option<i64>,
+    pub st_pos: Option<i64>,
+    pub end_a: Option<i64>,
+    pub end_pos: Option<i64>,
+    pub dir: Option<i64>,
+    pub fade_dir: Option<i64>,
+    pub sx: Option<i64>,
+    pub sy: Option<i64>,
+    pub kx: Option<i64>,
+    pub ky: Option<i64>,
+    pub algn: Option<String>,
+    pub rot_with_shape: Option<bool>,
+}
+
+/// `a:glow`。`rad` 缺省是 `None`，写入时省略。
+#[derive(Debug, Clone)]
+pub struct PictureGlow {
+    pub color: crate::drawing_line::PictureLineColor,
+    pub rad: Option<i64>,
+}
+
+/// 灰度、黑白、双色、色相饱和度与着色。
+#[derive(Debug, Clone, Default)]
+pub struct PictureColor {
+    pub grayscale: FieldIn<()>,
+    pub bi_level: FieldIn<i64>,
+    pub duotone: FieldIn<Vec<crate::drawing_line::PictureLineColor>>,
+    pub hsl: FieldIn<HslPatch>,
+    pub tint: FieldIn<TintPatch>,
+}
+
 /// `a:stretch/a:fillRect` 四边。`None` 表示这次不改。`100000` 为 100%。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PictureFill {
@@ -1413,7 +1510,7 @@ pub enum LineColorIn {
     #[default]
     Absent,
     Clear,
-    Set(String),
+    Set(crate::drawing_line::PictureLineColor),
 }
 
 /// 线宽、颜色、虚线。`None` 表示这次不改。
@@ -1495,6 +1592,41 @@ pub struct SetPictureGeomOp {
     pub id: String,
     pub target: SheetPicId,
     pub geom: PictureGeom,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureLumOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub lum: PictureLum,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureColorOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub color: PictureColor,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureShadowOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub shadow: FieldIn<PictureShadow>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureReflectionOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub reflection: FieldIn<PictureReflection>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureGlowOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub glow: FieldIn<PictureGlow>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -2024,6 +2156,11 @@ pub enum XlsxOp {
     SetPictureFillRect(SetPictureFillRectOp),
     SetPictureLine(SetPictureLineOp),
     SetPictureGeom(SetPictureGeomOp),
+    SetPictureLum(SetPictureLumOp),
+    SetPictureColor(SetPictureColorOp),
+    SetPictureShadow(SetPictureShadowOp),
+    SetPictureReflection(SetPictureReflectionOp),
+    SetPictureGlow(SetPictureGlowOp),
     SetPictureAnchor(SetPictureAnchorOp),
     InsertChart(InsertChartOp),
     InsertChartSheet(InsertChartSheetOp),

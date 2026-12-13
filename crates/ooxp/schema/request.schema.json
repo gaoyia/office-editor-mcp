@@ -1882,34 +1882,9 @@
           "minimum": 1
         },
         "lineColor": {
-          "anyOf": [
+          "allOf": [
             {
-              "type": "null"
-            },
-            {
-              "type": "string",
-              "pattern": "^[0-9A-Fa-f]{6}$"
-            },
-            {
-              "enum": [
-                "bg1",
-                "tx1",
-                "bg2",
-                "tx2",
-                "accent1",
-                "accent2",
-                "accent3",
-                "accent4",
-                "accent5",
-                "accent6",
-                "hlink",
-                "folHlink",
-                "phClr",
-                "dk1",
-                "lt1",
-                "dk2",
-                "lt2"
-              ]
+              "$ref": "#/$defs/pictureLineColor"
             }
           ]
         },
@@ -9011,34 +8986,9 @@
           "minimum": 1
         },
         "lineColor": {
-          "anyOf": [
+          "allOf": [
             {
-              "type": "null"
-            },
-            {
-              "type": "string",
-              "pattern": "^[0-9A-Fa-f]{6}$"
-            },
-            {
-              "enum": [
-                "bg1",
-                "tx1",
-                "bg2",
-                "tx2",
-                "accent1",
-                "accent2",
-                "accent3",
-                "accent4",
-                "accent5",
-                "accent6",
-                "hlink",
-                "folHlink",
-                "phClr",
-                "dk1",
-                "lt1",
-                "dk2",
-                "lt2"
-              ]
+              "$ref": "#/$defs/pictureLineColor"
             }
           ]
         },
@@ -17158,6 +17108,143 @@
           "description": "三家图片。a:fillRect/@b。100000 为 100%。0 或省略不写。pptx 批注图不认。",
           "descriptionEn": "Pictures in all three formats. a:fillRect/@b. 100000 is 100%. 0 or omitted does not write the attribute. A pptx comment picture rejects it."
         },
+        "bright": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000,
+          "description": "仅 xlsx。a:lum/@bright。100000 为 100%。0 或省略不写。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. a:lum/@bright. 100000 is 100%. 0 or omitted does not write the attribute. docx and pptx reject it."
+        },
+        "contrast": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000,
+          "description": "仅 xlsx。a:lum/@contrast。100000 为 100%。0 或省略不写。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. a:lum/@contrast. 100000 is 100%. 0 or omitted does not write the attribute. docx and pptx reject it."
+        },
+        "grayscale": {
+          "type": "boolean",
+          "description": "仅 xlsx。true 写空的 a:grayscl。false 或省略不写。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. true writes an empty a:grayscl. false or omitted does not write it. docx and pptx reject it."
+        },
+        "biLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "仅 xlsx。a:biLevel/@thresh。0 也写。省略不写。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. a:biLevel/@thresh. 0 is written. Omitted does not write the element. docx and pptx reject it."
+        },
+        "duotone": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "仅 xlsx。恰好两种颜色，写成 a:duotone。省略不写。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. Exactly two colors, written as a:duotone. Omitted does not write the element. docx and pptx reject it.",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/pictureLineColor"
+              }
+            ]
+          }
+        },
+        "hsl": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "仅 xlsx。a:hsl 的 hue、sat、lum。0 或省略不写该属性。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. hue, sat, and lum on a:hsl. 0 or omitted does not write that attribute. docx and pptx reject it.",
+          "anyOf": [
+            {
+              "required": [
+                "hue"
+              ]
+            },
+            {
+              "required": [
+                "sat"
+              ]
+            },
+            {
+              "required": [
+                "lum"
+              ]
+            }
+          ],
+          "properties": {
+            "hue": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21599999
+            },
+            "sat": {
+              "type": "integer",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "lum": {
+              "type": "integer",
+              "minimum": -100000,
+              "maximum": 100000
+            }
+          }
+        },
+        "tint": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "仅 xlsx。a:tint 的 hue、amt。这是着色。0 或省略不写该属性。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. hue and amt on a:tint. This is a tint, not a color temperature. 0 or omitted does not write that attribute. docx and pptx reject it.",
+          "anyOf": [
+            {
+              "required": [
+                "hue"
+              ]
+            },
+            {
+              "required": [
+                "amt"
+              ]
+            }
+          ],
+          "properties": {
+            "hue": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21599999
+            },
+            "amt": {
+              "type": "integer",
+              "minimum": -100000,
+              "maximum": 100000
+            }
+          }
+        },
+        "shadow": {
+          "description": "仅 xlsx。外阴影、内阴影或预设阴影，写在 spPr/a:effectLst。一次一种。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. An outer, inner, or preset shadow on spPr/a:effectLst. Only one at a time. docx and pptx reject it.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureShadow"
+            }
+          ]
+        },
+        "reflection": {
+          "description": "仅 xlsx。a:reflection。缺省属性不写。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. a:reflection. Default attributes are omitted. docx and pptx reject it.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureReflection"
+            }
+          ]
+        },
+        "glow": {
+          "description": "仅 xlsx。a:glow。颜色必填，rad 缺省不写。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. a:glow. color is required and a default rad is omitted. docx and pptx reject it.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureGlow"
+            }
+          ]
+        },
         "lineWidth": {
           "type": "integer",
           "minimum": 1,
@@ -17165,36 +17252,11 @@
           "descriptionEn": "Pictures in all three formats. a:ln/@w, a positive integer in EMUs. Omitted does not write the attribute. Without a color this returns InvalidField. A pptx comment picture rejects it."
         },
         "lineColor": {
-          "description": "三家图片。六位 RGB 或主题色槽位。有颜色才写 a:ln。pptx 批注图不认。",
-          "descriptionEn": "Pictures in all three formats. A 6-digit RGB value or a scheme color slot. a:ln is written only when a color is present. A pptx comment picture rejects it.",
-          "anyOf": [
+          "description": "三家图片。六位 RGB、主题色槽位，或带 scheme 与可选 lumMod、lumOff 的对象。100000 为 100%。有颜色才写 a:ln。pptx 批注图不认。",
+          "descriptionEn": "Pictures in all three formats. A 6-digit RGB value, a scheme slot, or an object with scheme plus optional lumMod and lumOff. 100000 is 100%. a:ln is written only when a color is present. A pptx comment picture rejects it.",
+          "allOf": [
             {
-              "type": "null"
-            },
-            {
-              "type": "string",
-              "pattern": "^[0-9A-Fa-f]{6}$"
-            },
-            {
-              "enum": [
-                "bg1",
-                "tx1",
-                "bg2",
-                "tx2",
-                "accent1",
-                "accent2",
-                "accent3",
-                "accent4",
-                "accent5",
-                "accent6",
-                "hlink",
-                "folHlink",
-                "phClr",
-                "dk1",
-                "lt1",
-                "dk2",
-                "lt2"
-              ]
+              "$ref": "#/$defs/pictureLineColor"
             }
           ]
         },
@@ -17523,8 +17585,8 @@
     "setPictureLineOp": {
       "description": "改图片边框。",
       "descriptionEn": "Change a picture line.",
-      "limits": "三家图片。lineWidth、lineColor、lineDash 至少给一个，否则报 InvalidField。lineWidth 是正整数 EMU，写 a:ln/@w。lineColor 是六位 RGB 或主题色槽位；RGB 写 a:srgbClr，槽位写没有子元素的 a:schemeClr。lineDash 是 ST_PresetLineDashVal，写 a:prstDash/@val。没点名的项保持原值。只有线宽或只有虚线、图上还没有可保留的纯色时报 InvalidField。lineColor 为 null 时删除 a:ln；此时再给线宽或虚线报 InvalidField。pptx 批注内图、视频 id、音频 id 报 InvalidId。对非图 id 报 InvalidId。",
-      "limitsEn": "Pictures in all three formats. Give at least one of lineWidth, lineColor, and lineDash, or InvalidField is returned. lineWidth is a positive integer in EMUs on a:ln/@w. lineColor is a 6-digit RGB value or a scheme slot; RGB is a:srgbClr and a slot is a:schemeClr with no children. lineDash is ST_PresetLineDashVal on a:prstDash/@val. Unnamed fields stay. Width or dash alone returns InvalidField when the picture has no solid color to keep. lineColor null deletes a:ln; width or dash alongside that null returns InvalidField. A pptx comment picture, video id, or audio id returns InvalidId. A non-picture id returns InvalidId.",
+      "limits": "三家图片。lineWidth、lineColor、lineDash 至少给一个，否则报 InvalidField。lineWidth 是正整数 EMU，写 a:ln/@w。lineColor 是六位 RGB、主题色槽位，或带 scheme 与可选 lumMod、lumOff 的对象。RGB 写 a:srgbClr。槽位写 a:schemeClr。lumMod、lumOff 写子元素，100000 为 100%。没写的变换不出现。lineDash 是 ST_PresetLineDashVal，写 a:prstDash/@val。没点名的项保持原值。只有线宽或只有虚线、图上还没有可保留的纯色时报 InvalidField。lineColor 为 null 时删除 a:ln；此时再给线宽或虚线报 InvalidField。pptx 批注内图、视频 id、音频 id 报 InvalidId。对非图 id 报 InvalidId。",
+      "limitsEn": "Pictures in all three formats. Give at least one of lineWidth, lineColor, and lineDash, or InvalidField is returned. lineWidth is a positive integer in EMUs on a:ln/@w. lineColor is a 6-digit RGB value, a scheme slot, or an object with scheme plus optional lumMod and lumOff. RGB is a:srgbClr and a slot is a:schemeClr. lumMod and lumOff are child elements; 100000 is 100%. An omitted transform is not written. lineDash is ST_PresetLineDashVal on a:prstDash/@val. Unnamed fields stay. Width or dash alone returns InvalidField when the picture has no solid color to keep. lineColor null deletes a:ln; width or dash alongside that null returns InvalidField. A pptx comment picture, video id, or audio id returns InvalidId. A non-picture id returns InvalidId.",
       "type": "object",
       "required": [
         "op",
@@ -17544,34 +17606,9 @@
           "minimum": 1
         },
         "lineColor": {
-          "anyOf": [
+          "allOf": [
             {
-              "type": "null"
-            },
-            {
-              "type": "string",
-              "pattern": "^[0-9A-Fa-f]{6}$"
-            },
-            {
-              "enum": [
-                "bg1",
-                "tx1",
-                "bg2",
-                "tx2",
-                "accent1",
-                "accent2",
-                "accent3",
-                "accent4",
-                "accent5",
-                "accent6",
-                "hlink",
-                "folHlink",
-                "phClr",
-                "dk1",
-                "lt1",
-                "dk2",
-                "lt2"
-              ]
+              "$ref": "#/$defs/pictureLineColor"
             }
           ]
         },
@@ -17663,6 +17700,643 @@
           "required": [
             "avLst"
           ]
+        }
+      ]
+    },
+    "setPictureLumOp": {
+      "description": "改 xlsx 图片的亮度与对比度。",
+      "descriptionEn": "Change the brightness and contrast of an xlsx picture.",
+      "limits": "bright 与 contrast 至少给一个，否则报 InvalidField。整数，100000 为 100%，范围 -100000 到 100000。非 0 写在 a:blip/a:lum 上。0 删掉该属性。两项都回到 0 时去掉 a:lum。没点名的项保持。不写扩展校正。docx / pptx 报 InvalidField。",
+      "limitsEn": "Give at least one of bright and contrast, or InvalidField is returned. Integers, 100000 is 100%, from -100000 through 100000. A non-zero value is written on a:blip/a:lum. 0 removes that attribute. a:lum is removed when both are 0. Unnamed fields stay. Extension corrections are not written. docx and pptx return InvalidField.",
+      "type": "object",
+      "required": [
+        "op",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "setPictureLum"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bright": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        "contrast": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "bright"
+          ]
+        },
+        {
+          "required": [
+            "contrast"
+          ]
+        }
+      ]
+    },
+    "setPictureColorOp": {
+      "description": "改 xlsx 图片的灰度、黑白、双色、色相饱和度与着色。",
+      "descriptionEn": "Change grayscale, bilevel, duotone, HSL, and tint on an xlsx picture.",
+      "limits": "五项至少给一个，否则报 InvalidField。灰度、黑白、双色一次只能打开一种。打开一种时另外两种删掉。null 删掉对应元素。grayscale 为 false 也删掉 a:grayscl。hsl 与 tint 只改点名的属性，0 删掉该属性。不改 a:lum。docx / pptx 报 InvalidField。",
+      "limitsEn": "Give at least one of the five fields, or InvalidField is returned. Only one of grayscale, bilevel, and duotone can be turned on. Turning one on removes the other two. null removes that element. grayscale false also removes a:grayscl. hsl and tint change only named attributes, and 0 removes that attribute. a:lum stays. docx and pptx return InvalidField.",
+      "type": "object",
+      "required": [
+        "op",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "setPictureColor"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "grayscale": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "biLevel": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            }
+          ]
+        },
+        "duotone": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/pictureLineColor"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "hsl": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "hue"
+                  ]
+                },
+                {
+                  "required": [
+                    "sat"
+                  ]
+                },
+                {
+                  "required": [
+                    "lum"
+                  ]
+                }
+              ],
+              "properties": {
+                "hue": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 21599999
+                },
+                "sat": {
+                  "type": "integer",
+                  "minimum": -100000,
+                  "maximum": 100000
+                },
+                "lum": {
+                  "type": "integer",
+                  "minimum": -100000,
+                  "maximum": 100000
+                }
+              }
+            }
+          ]
+        },
+        "tint": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "anyOf": [
+                {
+                  "required": [
+                    "hue"
+                  ]
+                },
+                {
+                  "required": [
+                    "amt"
+                  ]
+                }
+              ],
+              "properties": {
+                "hue": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 21599999
+                },
+                "amt": {
+                  "type": "integer",
+                  "minimum": -100000,
+                  "maximum": 100000
+                }
+              }
+            }
+          ]
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "grayscale"
+          ]
+        },
+        {
+          "required": [
+            "biLevel"
+          ]
+        },
+        {
+          "required": [
+            "duotone"
+          ]
+        },
+        {
+          "required": [
+            "hsl"
+          ]
+        },
+        {
+          "required": [
+            "tint"
+          ]
+        }
+      ]
+    },
+    "pictureShadow": {
+      "description": "图片阴影。kind 决定写外阴影、内阴影或预设阴影。color 与边框颜色同一套。缺省属性不写进包。",
+      "descriptionEn": "Picture shadow. kind selects an outer, inner, or preset shadow. color uses the same values as a picture line. Default attributes are omitted from the package.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "color"
+          ],
+          "properties": {
+            "kind": {
+              "const": "outer"
+            },
+            "color": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/pictureLineColor"
+                }
+              ]
+            },
+            "blurRad": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 27273042316900
+            },
+            "dist": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 27273042316900
+            },
+            "dir": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21599999
+            },
+            "sx": {
+              "type": "integer"
+            },
+            "sy": {
+              "type": "integer"
+            },
+            "kx": {
+              "type": "integer",
+              "minimum": -5399999,
+              "maximum": 5399999
+            },
+            "ky": {
+              "type": "integer",
+              "minimum": -5399999,
+              "maximum": 5399999
+            },
+            "algn": {
+              "enum": [
+                "tl",
+                "t",
+                "tr",
+                "l",
+                "ctr",
+                "r",
+                "bl",
+                "b",
+                "br"
+              ]
+            },
+            "rotWithShape": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "color"
+          ],
+          "properties": {
+            "kind": {
+              "const": "inner"
+            },
+            "color": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/pictureLineColor"
+                }
+              ]
+            },
+            "blurRad": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 27273042316900
+            },
+            "dist": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 27273042316900
+            },
+            "dir": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21599999
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "color",
+            "prst"
+          ],
+          "properties": {
+            "kind": {
+              "const": "preset"
+            },
+            "color": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/pictureLineColor"
+                }
+              ]
+            },
+            "prst": {
+              "enum": [
+                "shdw1",
+                "shdw2",
+                "shdw3",
+                "shdw4",
+                "shdw5",
+                "shdw6",
+                "shdw7",
+                "shdw8",
+                "shdw9",
+                "shdw10",
+                "shdw11",
+                "shdw12",
+                "shdw13",
+                "shdw14",
+                "shdw15",
+                "shdw16",
+                "shdw17",
+                "shdw18",
+                "shdw19",
+                "shdw20"
+              ]
+            },
+            "dist": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 27273042316900
+            },
+            "dir": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21599999
+            }
+          }
+        }
+      ]
+    },
+    "setPictureShadowOp": {
+      "description": "改 xlsx 图片的外阴影、内阴影或预设阴影。",
+      "descriptionEn": "Change the outer, inner, or preset shadow of an xlsx picture.",
+      "limits": "shadow 必须给出，否则报 InvalidField。null 删掉三种阴影。对象换掉原来的阴影。已有 a:effectDag 时报 InvalidField。docx / pptx 报 InvalidField。",
+      "limitsEn": "shadow is required, or InvalidField is returned. null removes all three shadow elements. An object replaces the previous shadow. An existing a:effectDag returns InvalidField. docx and pptx return InvalidField.",
+      "type": "object",
+      "required": [
+        "op",
+        "id",
+        "shadow"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "setPictureShadow"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "shadow": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/pictureShadow"
+            }
+          ]
+        }
+      }
+    },
+    "pictureReflection": {
+      "description": "图片映像。缺省属性不写进包。空对象写成没有属性的 a:reflection。",
+      "descriptionEn": "Picture reflection. Default attributes are omitted from the package. An empty object writes a:reflection with no attributes.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "blurRad": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 27273042316900
+        },
+        "dist": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 27273042316900
+        },
+        "stA": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "stPos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "endA": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "endPos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "dir": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 21599999
+        },
+        "fadeDir": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 21599999
+        },
+        "sx": {
+          "type": "integer"
+        },
+        "sy": {
+          "type": "integer"
+        },
+        "kx": {
+          "type": "integer",
+          "minimum": -5399999,
+          "maximum": 5399999
+        },
+        "ky": {
+          "type": "integer",
+          "minimum": -5399999,
+          "maximum": 5399999
+        },
+        "algn": {
+          "enum": [
+            "tl",
+            "t",
+            "tr",
+            "l",
+            "ctr",
+            "r",
+            "bl",
+            "b",
+            "br"
+          ]
+        },
+        "rotWithShape": {
+          "type": "boolean"
+        }
+      }
+    },
+    "setPictureReflectionOp": {
+      "description": "改 xlsx 图片的映像。",
+      "descriptionEn": "Change the reflection of an xlsx picture.",
+      "limits": "reflection 必须给出，否则报 InvalidField。null 删掉 a:reflection。对象换掉原来的映像。已有 a:effectDag 时报 InvalidField。docx / pptx 报 InvalidField。",
+      "limitsEn": "reflection is required, or InvalidField is returned. null removes a:reflection. An object replaces the previous reflection. An existing a:effectDag returns InvalidField. docx and pptx return InvalidField.",
+      "type": "object",
+      "required": [
+        "op",
+        "id",
+        "reflection"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "setPictureReflection"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reflection": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/pictureReflection"
+            }
+          ]
+        }
+      }
+    },
+    "pictureGlow": {
+      "description": "图片发光。颜色必填。rad 缺省不写进包。",
+      "descriptionEn": "Picture glow. color is required. A default rad is omitted from the package.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "color"
+      ],
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/pictureLineColor"
+        },
+        "rad": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 27273042316900
+        }
+      }
+    },
+    "setPictureGlowOp": {
+      "description": "改 xlsx 图片的发光。",
+      "descriptionEn": "Change the glow of an xlsx picture.",
+      "limits": "glow 必须给出，否则报 InvalidField。null 删掉 a:glow。对象换掉原来的发光。已有 a:effectDag 时报 InvalidField。docx / pptx 报 InvalidField。",
+      "limitsEn": "glow is required, or InvalidField is returned. null removes a:glow. An object replaces the previous glow. An existing a:effectDag returns InvalidField. docx and pptx return InvalidField.",
+      "type": "object",
+      "required": [
+        "op",
+        "id",
+        "glow"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "setPictureGlow"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "glow": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/pictureGlow"
+            }
+          ]
+        }
+      }
+    },
+    "pictureLineColor": {
+      "description": "图片边框颜色。字符串是六位 RGB 或主题色槽位。对象带 scheme，以及可选的 lumMod、lumOff。100000 为 100%。",
+      "descriptionEn": "Picture line color. A string is a 6-digit RGB value or a scheme slot. An object carries scheme plus optional lumMod and lumOff. 100000 is 100%.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]{6}$"
+        },
+        {
+          "enum": [
+            "bg1",
+            "tx1",
+            "bg2",
+            "tx2",
+            "accent1",
+            "accent2",
+            "accent3",
+            "accent4",
+            "accent5",
+            "accent6",
+            "hlink",
+            "folHlink",
+            "phClr",
+            "dk1",
+            "lt1",
+            "dk2",
+            "lt2"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scheme"
+          ],
+          "properties": {
+            "scheme": {
+              "enum": [
+                "bg1",
+                "tx1",
+                "bg2",
+                "tx2",
+                "accent1",
+                "accent2",
+                "accent3",
+                "accent4",
+                "accent5",
+                "accent6",
+                "hlink",
+                "folHlink",
+                "phClr",
+                "dk1",
+                "lt1",
+                "dk2",
+                "lt2"
+              ]
+            },
+            "lumMod": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "lumOff": {
+              "type": "integer"
+            }
+          }
         }
       ]
     },
@@ -21206,39 +21880,131 @@
         "fillB": {
           "type": "integer"
         },
+        "bright": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        "contrast": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        "grayscale": {
+          "type": "boolean"
+        },
+        "biLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "duotone": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/pictureLineColor"
+              }
+            ]
+          }
+        },
+        "hsl": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "hue"
+              ]
+            },
+            {
+              "required": [
+                "sat"
+              ]
+            },
+            {
+              "required": [
+                "lum"
+              ]
+            }
+          ],
+          "properties": {
+            "hue": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21599999
+            },
+            "sat": {
+              "type": "integer",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "lum": {
+              "type": "integer",
+              "minimum": -100000,
+              "maximum": 100000
+            }
+          }
+        },
+        "tint": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "hue"
+              ]
+            },
+            {
+              "required": [
+                "amt"
+              ]
+            }
+          ],
+          "properties": {
+            "hue": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21599999
+            },
+            "amt": {
+              "type": "integer",
+              "minimum": -100000,
+              "maximum": 100000
+            }
+          }
+        },
+        "shadow": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureShadow"
+            }
+          ]
+        },
+        "reflection": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureReflection"
+            }
+          ]
+        },
+        "glow": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureGlow"
+            }
+          ]
+        },
         "lineWidth": {
           "type": "integer",
           "minimum": 1
         },
         "lineColor": {
-          "anyOf": [
+          "allOf": [
             {
-              "type": "null"
-            },
-            {
-              "type": "string",
-              "pattern": "^[0-9A-Fa-f]{6}$"
-            },
-            {
-              "enum": [
-                "bg1",
-                "tx1",
-                "bg2",
-                "tx2",
-                "accent1",
-                "accent2",
-                "accent3",
-                "accent4",
-                "accent5",
-                "accent6",
-                "hlink",
-                "folHlink",
-                "phClr",
-                "dk1",
-                "lt1",
-                "dk2",
-                "lt2"
-              ]
+              "$ref": "#/$defs/pictureLineColor"
             }
           ]
         },
@@ -21372,39 +22138,131 @@
         "fillB": {
           "type": "integer"
         },
+        "bright": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        "contrast": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        "grayscale": {
+          "type": "boolean"
+        },
+        "biLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "duotone": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/pictureLineColor"
+              }
+            ]
+          }
+        },
+        "hsl": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "hue"
+              ]
+            },
+            {
+              "required": [
+                "sat"
+              ]
+            },
+            {
+              "required": [
+                "lum"
+              ]
+            }
+          ],
+          "properties": {
+            "hue": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21599999
+            },
+            "sat": {
+              "type": "integer",
+              "minimum": -100000,
+              "maximum": 100000
+            },
+            "lum": {
+              "type": "integer",
+              "minimum": -100000,
+              "maximum": 100000
+            }
+          }
+        },
+        "tint": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "hue"
+              ]
+            },
+            {
+              "required": [
+                "amt"
+              ]
+            }
+          ],
+          "properties": {
+            "hue": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 21599999
+            },
+            "amt": {
+              "type": "integer",
+              "minimum": -100000,
+              "maximum": 100000
+            }
+          }
+        },
+        "shadow": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureShadow"
+            }
+          ]
+        },
+        "reflection": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureReflection"
+            }
+          ]
+        },
+        "glow": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/pictureGlow"
+            }
+          ]
+        },
         "lineWidth": {
           "type": "integer",
           "minimum": 1
         },
         "lineColor": {
-          "anyOf": [
+          "allOf": [
             {
-              "type": "null"
-            },
-            {
-              "type": "string",
-              "pattern": "^[0-9A-Fa-f]{6}$"
-            },
-            {
-              "enum": [
-                "bg1",
-                "tx1",
-                "bg2",
-                "tx2",
-                "accent1",
-                "accent2",
-                "accent3",
-                "accent4",
-                "accent5",
-                "accent6",
-                "hlink",
-                "folHlink",
-                "phClr",
-                "dk1",
-                "lt1",
-                "dk2",
-                "lt2"
-              ]
+              "$ref": "#/$defs/pictureLineColor"
             }
           ]
         },
@@ -27898,6 +28756,9 @@
           "$ref": "#/$defs/setPictureAnchorOp"
         },
         {
+          "$ref": "#/$defs/setPictureColorOp"
+        },
+        {
           "$ref": "#/$defs/setPictureCropOp"
         },
         {
@@ -27907,13 +28768,25 @@
           "$ref": "#/$defs/setPictureGeomOp"
         },
         {
+          "$ref": "#/$defs/setPictureGlowOp"
+        },
+        {
           "$ref": "#/$defs/setPictureLineOp"
         },
         {
           "$ref": "#/$defs/setPictureLocksOp"
         },
         {
+          "$ref": "#/$defs/setPictureLumOp"
+        },
+        {
           "$ref": "#/$defs/setPicturePosOp"
+        },
+        {
+          "$ref": "#/$defs/setPictureReflectionOp"
+        },
+        {
+          "$ref": "#/$defs/setPictureShadowOp"
         },
         {
           "$ref": "#/$defs/setPictureSizeOp"
@@ -28541,6 +29414,9 @@
           "$ref": "#/$defs/setPictureAnchorOp"
         },
         {
+          "$ref": "#/$defs/setPictureColorOp"
+        },
+        {
           "$ref": "#/$defs/setPictureCropOp"
         },
         {
@@ -28550,10 +29426,22 @@
           "$ref": "#/$defs/setPictureGeomOp"
         },
         {
+          "$ref": "#/$defs/setPictureGlowOp"
+        },
+        {
           "$ref": "#/$defs/setPictureLineOp"
         },
         {
           "$ref": "#/$defs/setPictureLocksOp"
+        },
+        {
+          "$ref": "#/$defs/setPictureLumOp"
+        },
+        {
+          "$ref": "#/$defs/setPictureReflectionOp"
+        },
+        {
+          "$ref": "#/$defs/setPictureShadowOp"
         },
         {
           "$ref": "#/$defs/setPictureSizeOp"
