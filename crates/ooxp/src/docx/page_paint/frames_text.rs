@@ -2649,6 +2649,7 @@ pub(super) fn place_text_row(
                 top_twip,
                 content_w,
                 dpi,
+                line.vert_align
             )?;
         } else {
             place_em_marks(page, line, row, left_twip, y, content_w, dpi)?;
@@ -2675,7 +2676,91 @@ pub(super) fn place_em_marks_on_run(
     y: i64,
     content_w: i64,
     dpi: RenderDpi,
+    vert_align: VertAlign,
 ) -> Result<(), Error> {
+    let script_comma = matches!(em, EmKind::Comma)
+        && matches!(vert_align, VertAlign::Super | VertAlign::Sub);
+    if script_comma {
+        // Official Super/Sub comma (ExportAsFixedFormat PDF): MS Mincho U+3001,
+        // mark_sz_hp = paint_sz - ceil(paint_sz/18), PDF Tm baseline = script
+        // letter baseline - mark_sz/2 pt (screen: subtract delta). GDI MS Mincho
+        // U+3001 ink may end above otmAscent baseline; place so ink bottom equals
+        // that PDF Tm using typo_ink_bottom_from_baseline (signed).
+        let units = (paint_sz + 17) / 18;
+        let mark_sz = paint_sz.saturating_sub(units).max(8);
+        let mark_fonts = RunFonts {
+            ascii: "MS Mincho".into(),
+            east_asia: "MS Mincho".into(),
+            cs: String::new(),
+            cs_on: false,
+        };
+        let glyph = '\u{3001}';
+        let letter_face = open_run_face(paint_sz, dpi, &fonts.ascii, bold, italic)?;
+        let mark_face = open_run_face(mark_sz, dpi, &mark_fonts.east_asia, false, false)?;
+        let Some(ink_cx_px) = mark_face.typo_ink_center_x(glyph) else {
+            return Err(unsupported());
+        };
+        let Some(mark_ink_bot) = mark_face.typo_ink_bottom_from_baseline(glyph) else {
+            return Err(unsupported());
+        };
+        let dpi_f = dpi.get();
+        let ink_cx_twip = (ink_cx_px * 1440.0 / dpi_f).round() as i64;
+        let letter_top_px = f64::from(twip_px_unclamped(y, dpi)?);
+        let letter_ascent = letter_face.typo_ascent_px();
+        let mark_ascent = mark_face.typo_ascent_px();
+        let delta_px = f64::from(mark_sz) / 2.0 * dpi_f / 72.0;
+        let mark_ink_bottom_px = letter_top_px + letter_ascent - delta_px;
+        let mark_baseline_px = mark_ink_bottom_px - mark_ink_bot;
+        let mark_top_px = mark_baseline_px - mark_ascent;
+        let mark_top = (mark_top_px * 1440.0 / dpi_f).round() as i64;
+        let mut x = left_twip;
+        for ch in row.chars() {
+            if ch == '\t' || ch == '\n' || ch == '\u{0c}' || ch == '\u{0e}' {
+                return Err(unsupported());
+            }
+            let g = ch.to_string();
+            let adv = typo_width_twip_scaled(&g, paint_sz, fonts, dpi, bold, italic, w_scale_pct)?;
+            if !ch.is_whitespace() {
+                let mark_left = x + adv / 2 - ink_cx_twip;
+                page.texts.push(TextLine {
+                    text: glyph.to_string(),
+                    sz: mark_sz,
+                    left_twip: mark_left,
+                    paint_origin_x: -1.0,
+                    top_twip: mark_top,
+                    body_w_twip: content_w,
+                    fonts: mark_fonts.clone(),
+                    color,
+                    bold: false,
+                    italic: false,
+                    super_script: false,
+                    vert_align: VertAlign::Baseline,
+                    body_sz: mark_sz,
+                    char_spacing_twip: 0,
+                    pair_kern: false,
+                    w_scale_pct,
+                    underline: UnderlineKind::None,
+                    underline_color: None,
+                    strike: StrikeKind::None,
+                    outline: false,
+                    outline_width_pt: 0.14,
+                    outline_color: [0, 0, 0],
+                    outline_fill_under: false,
+                    outline_algn_inset: false,
+                    outline_cmpd_dbl: false,
+                    emboss: false,
+                    imprint: false,
+                    shadow: false,
+                    justify: JustifyPaint::None,
+                    justify_gap_twip: 0,
+                    justify_rem: 0,
+                    auto_space: AutoSpace::default(),
+                });
+            }
+            x = x.saturating_add(adv);
+        }
+        return Ok(());
+    }
     let (font, glyph, dy_twip) = match em {
         EmKind::None => return Ok(()),
         EmKind::Dot | EmKind::UnderDot => ("宋体", '．', i64::from(body_sz) * 10 * 5 / 13),
@@ -4427,6 +4512,7 @@ pub(super) fn place_mixed_line(
                             .saturating_add(bdr_content_inset),
                         *body_w_twip,
                         dpi,
+                        *vert_align
                     )?;
                 }
             }

@@ -352,6 +352,17 @@ mod win {
             (above.max(0.0), below.max(0.0))
         }
 
+        /// Signed distance from typo baseline to the glyph ink bottom, in pixels.
+        /// Positive = below the baseline; negative = ink ends above the baseline.
+        /// Uses GetGlyphOutline black box (same source as typo_ink_vertical).
+        pub fn typo_ink_bottom_from_baseline(&self, ch: char) -> Option<f64> {
+            let m = self.metrics(ch)?;
+            if m.black_box_x == 0 || m.black_box_y == 0 {
+                return None;
+            }
+            Some(f64::from(m.black_box_y as i32) - f64::from(m.glyph_origin_y))
+        }
+
         /// Horizontal ink-center of `ch` relative to the typo origin, in pixels.
         /// None when the glyph has no ink.
         pub fn typo_ink_center_x(&self, ch: char) -> Option<f64> {
@@ -3783,6 +3794,13 @@ impl Face {
         match &self.inner {
             FaceInner::Gdi(face) => face.typo_ink_vertical(text),
             FaceInner::Soft(face) => face.typo_ink_vertical(text),
+        }
+    }
+
+    pub fn typo_ink_bottom_from_baseline(&self, ch: char) -> Option<f64> {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.typo_ink_bottom_from_baseline(ch),
+            FaceInner::Soft(face) => face.typo_ink_bottom_from_baseline(ch),
         }
     }
 

@@ -131,6 +131,19 @@ impl Face {
 
     /// Horizontal ink-center of `ch` relative to the typo origin, in pixels.
     /// None when the glyph has no ink.
+    /// Signed distance from typo baseline to glyph ink bottom (px).
+    /// Positive = below baseline; negative = ink ends above baseline.
+    pub fn typo_ink_bottom_from_baseline(&self, ch: char) -> Option<f64> {
+        let m = self.font.metrics(ch, self.px);
+        if m.width == 0 || m.height == 0 {
+            return None;
+        }
+        // Soft metrics: ymin is typically <= 0 (below baseline is more negative).
+        // ink bottom relative to baseline = -ymin for the bottom edge when ymin<0,
+        // or height+ymin relationship matching typo_ink_vertical's bot = -ymin.
+        Some(-f64::from(m.ymin))
+    }
+
     pub fn typo_ink_center_x(&self, ch: char) -> Option<f64> {
         let m = self.font.metrics(ch, self.px);
         if m.width == 0 || m.height == 0 {
