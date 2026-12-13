@@ -304,11 +304,6 @@ pub(super) fn parse_set_pic_fill(
     })
 }
 
-const LINE_SCHEME: &[&str] = &[
-    "bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
-    "hlink", "folHlink", "phClr", "dk1", "lt1", "dk2", "lt2",
-];
-
 const LINE_DASH: &[&str] = &[
     "solid",
     "dot",
@@ -363,16 +358,10 @@ fn parse_picture_line(
     let color = match obj.get("lineColor") {
         None => LineColorIn::Absent,
         Some(Value::Null) => LineColorIn::Clear,
-        Some(Value::String(s)) => LineColorIn::Set(normalize_line_color(s, prefix)?),
-        Some(_) => {
-            return Err(Error::with_path(
-                ErrorKind::WrongType {
-                    field: "lineColor".into(),
-                    expected: TypeName::String,
-                },
-                format!("{prefix}.lineColor"),
-            ));
-        }
+        Some(value) => LineColorIn::Set(crate::drawing_line::parse_line_color(
+            value,
+            &format!("{prefix}.lineColor"),
+        )?),
     };
     let dash = match obj.get("lineDash") {
         None => None,
@@ -416,21 +405,6 @@ fn parse_picture_line(
         }
     }
     Ok(PictureLine { width, color, dash })
-}
-
-fn normalize_line_color(raw: &str, prefix: &str) -> Result<String, Error> {
-    if raw.len() == 6 && raw.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Ok(raw.to_ascii_uppercase());
-    }
-    if LINE_SCHEME.contains(&raw) {
-        return Ok(raw.to_string());
-    }
-    Err(Error::with_path(
-        ErrorKind::InvalidPictureLine {
-            field: "lineColor".into(),
-        },
-        format!("{prefix}.lineColor"),
-    ))
 }
 
 pub(super) fn parse_set_pic_line(

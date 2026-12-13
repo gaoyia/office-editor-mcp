@@ -418,18 +418,7 @@
           "minimum": 1
         },
         "lineColor": {
-          "anyOf": [
-            { "type": "null" },
-            { "type": "string", "pattern": "^[0-9A-Fa-f]{6}$" },
-            {
-              "enum": [
-                "bg1", "tx1", "bg2", "tx2",
-                "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
-                "hlink", "folHlink", "phClr",
-                "dk1", "lt1", "dk2", "lt2"
-              ]
-            }
-          ]
+          "allOf": [{ "$ref": "#/$defs/pictureLineColor" }]
         },
         "lineDash": {
           "enum": [
@@ -546,18 +535,7 @@
           "minimum": 1
         },
         "lineColor": {
-          "anyOf": [
-            { "type": "null" },
-            { "type": "string", "pattern": "^[0-9A-Fa-f]{6}$" },
-            {
-              "enum": [
-                "bg1", "tx1", "bg2", "tx2",
-                "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
-                "hlink", "folHlink", "phClr",
-                "dk1", "lt1", "dk2", "lt2"
-              ]
-            }
-          ]
+          "allOf": [{ "$ref": "#/$defs/pictureLineColor" }]
         },
         "lineDash": {
           "enum": [

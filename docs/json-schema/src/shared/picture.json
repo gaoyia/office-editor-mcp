@@ -310,20 +310,9 @@
           "descriptionEn": "Pictures in all three formats. a:ln/@w, a positive integer in EMUs. Omitted does not write the attribute. Without a color this returns InvalidField. A pptx comment picture rejects it."
         },
         "lineColor": {
-          "description": "三家图片。六位 RGB 或主题色槽位。有颜色才写 a:ln。pptx 批注图不认。",
-          "descriptionEn": "Pictures in all three formats. A 6-digit RGB value or a scheme color slot. a:ln is written only when a color is present. A pptx comment picture rejects it.",
-          "anyOf": [
-            { "type": "null" },
-            { "type": "string", "pattern": "^[0-9A-Fa-f]{6}$" },
-            {
-              "enum": [
-                "bg1", "tx1", "bg2", "tx2",
-                "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
-                "hlink", "folHlink", "phClr",
-                "dk1", "lt1", "dk2", "lt2"
-              ]
-            }
-          ]
+          "description": "三家图片。六位 RGB、主题色槽位，或带 scheme 与可选 lumMod、lumOff 的对象。100000 为 100%。有颜色才写 a:ln。pptx 批注图不认。",
+          "descriptionEn": "Pictures in all three formats. A 6-digit RGB value, a scheme slot, or an object with scheme plus optional lumMod and lumOff. 100000 is 100%. a:ln is written only when a color is present. A pptx comment picture rejects it.",
+          "allOf": [{ "$ref": "#/$defs/pictureLineColor" }]
         },
         "lineDash": {
           "description": "三家图片。a:prstDash/@val。省略不写。没有颜色时报 InvalidField。pptx 批注图不认。",
@@ -632,8 +621,8 @@
     "setPictureLineOp": {
       "description": "改图片边框。",
       "descriptionEn": "Change a picture line.",
-      "limits": "三家图片。lineWidth、lineColor、lineDash 至少给一个，否则报 InvalidField。lineWidth 是正整数 EMU，写 a:ln/@w。lineColor 是六位 RGB 或主题色槽位；RGB 写 a:srgbClr，槽位写没有子元素的 a:schemeClr。lineDash 是 ST_PresetLineDashVal，写 a:prstDash/@val。没点名的项保持原值。只有线宽或只有虚线、图上还没有可保留的纯色时报 InvalidField。lineColor 为 null 时删除 a:ln；此时再给线宽或虚线报 InvalidField。pptx 批注内图、视频 id、音频 id 报 InvalidId。对非图 id 报 InvalidId。",
-      "limitsEn": "Pictures in all three formats. Give at least one of lineWidth, lineColor, and lineDash, or InvalidField is returned. lineWidth is a positive integer in EMUs on a:ln/@w. lineColor is a 6-digit RGB value or a scheme slot; RGB is a:srgbClr and a slot is a:schemeClr with no children. lineDash is ST_PresetLineDashVal on a:prstDash/@val. Unnamed fields stay. Width or dash alone returns InvalidField when the picture has no solid color to keep. lineColor null deletes a:ln; width or dash alongside that null returns InvalidField. A pptx comment picture, video id, or audio id returns InvalidId. A non-picture id returns InvalidId.",
+      "limits": "三家图片。lineWidth、lineColor、lineDash 至少给一个，否则报 InvalidField。lineWidth 是正整数 EMU，写 a:ln/@w。lineColor 是六位 RGB、主题色槽位，或带 scheme 与可选 lumMod、lumOff 的对象。RGB 写 a:srgbClr。槽位写 a:schemeClr。lumMod、lumOff 写子元素，100000 为 100%。没写的变换不出现。lineDash 是 ST_PresetLineDashVal，写 a:prstDash/@val。没点名的项保持原值。只有线宽或只有虚线、图上还没有可保留的纯色时报 InvalidField。lineColor 为 null 时删除 a:ln；此时再给线宽或虚线报 InvalidField。pptx 批注内图、视频 id、音频 id 报 InvalidId。对非图 id 报 InvalidId。",
+      "limitsEn": "Pictures in all three formats. Give at least one of lineWidth, lineColor, and lineDash, or InvalidField is returned. lineWidth is a positive integer in EMUs on a:ln/@w. lineColor is a 6-digit RGB value, a scheme slot, or an object with scheme plus optional lumMod and lumOff. RGB is a:srgbClr and a slot is a:schemeClr. lumMod and lumOff are child elements; 100000 is 100%. An omitted transform is not written. lineDash is ST_PresetLineDashVal on a:prstDash/@val. Unnamed fields stay. Width or dash alone returns InvalidField when the picture has no solid color to keep. lineColor null deletes a:ln; width or dash alongside that null returns InvalidField. A pptx comment picture, video id, or audio id returns InvalidId. A non-picture id returns InvalidId.",
       "type": "object",
       "required": [
         "op",
@@ -653,18 +642,7 @@
           "minimum": 1
         },
         "lineColor": {
-          "anyOf": [
-            { "type": "null" },
-            { "type": "string", "pattern": "^[0-9A-Fa-f]{6}$" },
-            {
-              "enum": [
-                "bg1", "tx1", "bg2", "tx2",
-                "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
-                "hlink", "folHlink", "phClr",
-                "dk1", "lt1", "dk2", "lt2"
-              ]
-            }
-          ]
+          "allOf": [{ "$ref": "#/$defs/pictureLineColor" }]
         },
         "lineDash": {
           "enum": [
@@ -707,6 +685,39 @@
       "anyOf": [
         { "required": ["prst"] },
         { "required": ["avLst"] }
+      ]
+    },
+    "pictureLineColor": {
+      "description": "图片边框颜色。字符串是六位 RGB 或主题色槽位。对象带 scheme，以及可选的 lumMod、lumOff。100000 为 100%。",
+      "descriptionEn": "Picture line color. A string is a 6-digit RGB value or a scheme slot. An object carries scheme plus optional lumMod and lumOff. 100000 is 100%.",
+      "anyOf": [
+        { "type": "null" },
+        { "type": "string", "pattern": "^[0-9A-Fa-f]{6}$" },
+        {
+          "enum": [
+            "bg1", "tx1", "bg2", "tx2",
+            "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+            "hlink", "folHlink", "phClr",
+            "dk1", "lt1", "dk2", "lt2"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scheme"],
+          "properties": {
+            "scheme": {
+              "enum": [
+                "bg1", "tx1", "bg2", "tx2",
+                "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+                "hlink", "folHlink", "phClr",
+                "dk1", "lt1", "dk2", "lt2"
+              ]
+            },
+            "lumMod": { "type": "integer", "minimum": 0 },
+            "lumOff": { "type": "integer" }
+          }
+        }
       ]
     }
   }

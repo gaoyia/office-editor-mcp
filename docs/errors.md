@@ -345,7 +345,9 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - `setPictureLine` 的 `lineWidth` / `lineColor` / `lineDash` 一个都不给报 `InvalidField`
 - `lineColor` 为 `null` 时再给 `lineWidth` 或 `lineDash` 报 `InvalidField`
 - 只有线宽或只有虚线、又没有可保留的纯色，报 `InvalidField`
-- `lineColor` 不是六位 RGB 或主题色槽位、`lineDash` 不是预设虚线、`lineWidth` 不是正整数，报 `InvalidField`
+- `lineColor` 不是六位 RGB、主题色槽位，或带 `scheme` 与可选 `lumMod` / `lumOff` 的对象，报 `InvalidField`
+- `lineColor.lumMod` 小于 `0` 报 `InvalidField`
+- `lineDash` 不是预设虚线、`lineWidth` 不是正整数，报 `InvalidField`
 - `setPictureGeom` 的 `prst` / `avLst` 一个都不给报 `InvalidField`
 - `prst` 不是可写预设几何名报 `InvalidField`
 - pptx 往批注或回复插图时出现 `prst` / `avLst` 报 `InvalidField`

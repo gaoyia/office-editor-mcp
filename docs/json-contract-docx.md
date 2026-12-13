@@ -1291,7 +1291,7 @@ xlsx / pptx 的 `scope.tables` 不是同一件事：xlsx 仍拒绝；pptx 展开
   `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。读 `pic:spPr/a:xfrm`。`"0"` 与 `false` 读成 `false`。不把翻转折进 `rot`。
   `srcL` / `srcT` / `srcR` / `srcB` 读 `pic:blipFill/a:srcRect` 的 `l` / `t` / `r` / `b`。缺元素、缺属性或无法解析则为 `0`。
   `fillL` / `fillT` / `fillR` / `fillB` 读 `pic:blipFill/a:stretch/a:fillRect` 的 `l` / `t` / `r` / `b`。缺元素、缺属性或无法解析则为 `0`。已有 `a:tile`、没有 `a:stretch` 时四边为 `0`。
-  `lineWidth` / `lineColor` / `lineDash` 读 `pic:spPr/a:ln`。没有 `a:ln`，或只有 `a:noFill`、没有纯色时，三项为 `null`。`lineWidth` 只保留正整数。RGB 读成大写。主题色槽位原样读出。带颜色变换的颜色读成 `null`。
+  `lineWidth` / `lineColor` / `lineDash` 读 `pic:spPr/a:ln`。没有 `a:ln`，或只有 `a:noFill`、没有纯色时，三项为 `null`。`lineWidth` 只保留正整数。RGB 读成大写。没有 `lumMod`、`lumOff` 的主题色槽位原样读出。只有这两项时读成对象，字段顺序是 `scheme`、`lumMod`、`lumOff`，没写的那一项为 `null`。其它颜色变换仍读成 `null`。
   `prst` 读 `pic:spPr/a:prstGeom/@prst`。缺则为 `null`。
   `avLst` 是 `a:gd` 的 `name` 与 `fmla`，按原顺序。没有 `gd` 时为空数组。
   有 `asvg:svgBlip` 时再跟 `contentType`，值为 `image/svg+xml`。

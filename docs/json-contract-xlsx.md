@@ -1261,7 +1261,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
   `fillL` / `fillT` / `fillR` / `fillB` 读 `a:stretch/a:fillRect` 的 `l` / `t` / `r` / `b`。缺元素、缺属性或无法解析则为 `0`。
   `lineWidth`、`lineColor`、`lineDash` 读 `a:spPr/a:ln`。没有 `a:ln`，或这条线是 `a:noFill`，三项为 `null`。
   `lineWidth` 是 `@w` 的正整数，缺或无法解析为 `null`。
-  `lineColor` 是没有子元素的 `a:srgbClr`（六位，读成大写）或 `a:schemeClr` 槽位。颜色带了子元素时为 `null`。
+  `lineColor` 是没有子元素的 `a:srgbClr`（六位，读成大写）或 `a:schemeClr` 槽位。只有 `lumMod`、`lumOff` 时读成对象，字段顺序是 `scheme`、`lumMod`、`lumOff`，没写的那一项为 `null`。其它子元素仍为 `null`。
   `lineDash` 是 `a:prstDash/@val`，缺则为 `null`。
   `prst` 是 `a:prstGeom/@prst`。缺则为 `null`。
   `avLst` 是 `a:gd` 的 `name` 与 `fmla`，按原顺序。没有 `gd` 时为空数组。

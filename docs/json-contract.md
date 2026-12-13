@@ -865,7 +865,10 @@ docx 扩展名变了就写新的 `/word/media/imageN.*`；xlsx 写新的 `/xl/me
 - **`lineColor`**
   - 可选
   - 六位十六进制 RGB，或主题色槽位 `bg1`、`tx1`、`bg2`、`tx2`、`accent1` 到 `accent6`、`hlink`、`folHlink`、`phClr`、`dk1`、`lt1`、`dk2`、`lt2`
-  - RGB 写成 `a:srgbClr/@val`，大写。槽位写成没有子元素的 `a:schemeClr/@val`
+  - RGB 写成 `a:srgbClr/@val`，大写。槽位字符串写成没有子元素的 `a:schemeClr/@val`
+  - 也可以是对象。`scheme` 是上面的槽位。`lumMod`、`lumOff` 可选，整数，`100000` 为 100%，写在 `a:lumMod/@val`、`a:lumOff/@val`
+  - 对象里没写的变换不写子元素。两个都不写时，与槽位字符串相同
+  - `lumMod` 小于 `0` 报 `InvalidField`。`lumOff` 可以是负数
   - 有颜色才写 `a:ln`
   - pptx 往批注或回复插图时出现报 `InvalidField`
 - **`lineDash`**
@@ -1142,7 +1145,7 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 
 ### setPictureLine
 
-改已有图片的 `a:spPr/a:ln`。不写颜色变换、复合线、箭头和渐变线。
+改已有图片的 `a:spPr/a:ln`。颜色变换只写主题色的 `lumMod` 与 `lumOff`。不写 `alpha`、复合线、箭头和渐变线。
 
 ```json
 {

@@ -1617,7 +1617,9 @@ fn picture_line_writes_width_color_and_dash_then_drops_the_line() {
     });
     let pic = &inspect_pics(&tinted)["sheets"][0]["pictures"][0];
     assert_eq!(pic["lineWidth"], 10000);
-    assert!(pic["lineColor"].is_null());
+    assert_eq!(pic["lineColor"]["scheme"], "accent1");
+    assert_eq!(pic["lineColor"]["lumMod"], 50000);
+    assert!(pic["lineColor"]["lumOff"].is_null());
     assert_eq!(pic["lineDash"], "sysDot");
     let widened = tmp("line-lum-w").with_extension("xlsx");
     apply(
@@ -1646,6 +1648,44 @@ fn picture_line_writes_width_color_and_dash_then_drops_the_line() {
     assert!(pic["lineWidth"].is_null());
     assert!(pic["lineColor"].is_null());
     assert!(pic["lineDash"].is_null());
+
+    let lum_write = tmp("line-lum-write").with_extension("xlsx");
+    apply(
+        &scheme,
+        &lum_write,
+        json!([{
+            "op": "setPictureLine",
+            "id": "sheet:Sheet1/pic:1",
+            "lineColor": { "scheme": "accent1", "lumMod": 60000 }
+        }]),
+    )
+    .unwrap();
+    let pic = &inspect_pics(&lum_write)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["lineColor"]["scheme"], "accent1");
+    assert_eq!(pic["lineColor"]["lumMod"], 60000);
+    assert!(pic["lineColor"]["lumOff"].is_null());
+    assert_eq!(
+        object_keys(&pic["lineColor"]),
+        ["scheme", "lumMod", "lumOff"]
+    );
+    let xml = drawing_xml(&lum_write).pop().unwrap().1;
+    assert!(
+        xml.contains("<a:schemeClr val=\"accent1\"><a:lumMod val=\"60000\"/></a:schemeClr>"),
+        "{xml}"
+    );
+    assert_eq!(pic["lineWidth"], 12700);
+    assert_eq!(pic["lineDash"], "solid");
+    let err = apply(
+        &scheme,
+        &tmp("line-lum-neg").with_extension("xlsx"),
+        json!([{
+            "op": "setPictureLine",
+            "id": "sheet:Sheet1/pic:1",
+            "lineColor": { "scheme": "accent1", "lumMod": -1 }
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
 
     let doc = tmp("line-docx").with_extension("docx");
     run(&json!({

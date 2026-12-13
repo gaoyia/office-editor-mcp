@@ -754,6 +754,27 @@ fn picture_line_writes_width_color_and_dash_then_drops_the_line() {
     assert!(cleared_pic["lineWidth"].is_null());
     assert!(cleared_pic["lineColor"].is_null());
 
+    let lum = tmp("line-lum");
+    apply(
+        &turned,
+        &lum,
+        json!([{
+            "op": "setPictureLine",
+            "id": &pic_id,
+            "lineColor": { "scheme": "accent1", "lumMod": 60000 }
+        }]),
+    );
+    let lum_pic = &listed(&lum)["paragraphs"][0]["pictures"][0];
+    assert_eq!(lum_pic["lineColor"]["scheme"], "accent1");
+    assert_eq!(lum_pic["lineColor"]["lumMod"], 60000);
+    assert!(lum_pic["lineColor"]["lumOff"].is_null());
+    assert_eq!(lum_pic["lineWidth"], 12700);
+    let lum_xml = part_text(&lum, "word/document.xml");
+    assert!(
+        lum_xml.contains("<a:schemeClr val=\"accent1\"><a:lumMod val=\"60000\"/></a:schemeClr>"),
+        "{lum_xml}"
+    );
+
     let err = apply_err(&plain, json!([{ "op": "setPictureLine", "id": &pic_id }]));
     assert_eq!(err.code(), ErrorCode::InvalidField);
     let err = apply_err(

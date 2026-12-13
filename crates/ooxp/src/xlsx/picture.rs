@@ -452,7 +452,7 @@ pub struct PicInfo {
     pub fill_r: i64,
     pub fill_b: i64,
     pub line_width: Option<i64>,
-    pub line_color: Option<String>,
+    pub line_color: Option<Value>,
     pub line_dash: Option<String>,
     pub prst: Option<String>,
     pub av_lst: Vec<(String, String)>,
@@ -3148,19 +3148,13 @@ fn ensure_picture_ln(host: &mut Element) {
     sp.children.insert(at, Node::Element(Element::new("a:ln")));
 }
 
-fn write_line_color(host: &mut Element, color: &str) {
+fn write_line_color(host: &mut Element, color: &crate::drawing_line::PictureLineColor) {
     let Some(ln) = picture_ln_mut(host) else {
         return;
     };
     ln.children
         .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "noFill"));
-    let mut fill = Element::new("a:solidFill");
-    let clr = if color.len() == 6 && color.chars().all(|c| c.is_ascii_hexdigit()) {
-        Element::new("a:srgbClr").with_attr("val", color)
-    } else {
-        Element::new("a:schemeClr").with_attr("val", color)
-    };
-    fill.push_element(clr);
+    let fill = crate::drawing_line::solid_fill(color);
     if let Some(existing) = ln.child_by_local_mut("solidFill") {
         *existing = fill;
         return;
@@ -3260,7 +3254,7 @@ fn read_pic_geom(pic: &Element) -> (Option<String>, Vec<(String, String)>) {
     (prst, guides)
 }
 
-fn read_pic_line(pic: &Element) -> (Option<i64>, Option<String>, Option<String>) {
+fn read_pic_line(pic: &Element) -> (Option<i64>, Option<Value>, Option<String>) {
     let Some(ln) = pic
         .child_by_local("spPr")
         .and_then(|sp| sp.child_by_local("ln"))
@@ -3277,29 +3271,8 @@ fn read_pic_line(pic: &Element) -> (Option<i64>, Option<String>, Option<String>)
     (width, read_line_color(ln), read_line_dash(ln))
 }
 
-fn read_line_color(ln: &Element) -> Option<String> {
-    let fill = ln.child_by_local("solidFill")?;
-    if let Some(srgb) = fill.child_by_local("srgbClr") {
-        if srgb.children.iter().any(|n| matches!(n, Node::Element(_))) {
-            return None;
-        }
-        let val = srgb.attr("val")?;
-        if val.len() == 6 && val.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Some(val.to_ascii_uppercase());
-        }
-        return None;
-    }
-    if let Some(scheme) = fill.child_by_local("schemeClr") {
-        if scheme
-            .children
-            .iter()
-            .any(|n| matches!(n, Node::Element(_)))
-        {
-            return None;
-        }
-        return scheme.attr("val").map(|s| s.to_string());
-    }
-    None
+fn read_line_color(ln: &Element) -> Option<Value> {
+    crate::drawing_line::read_line_color(ln)
 }
 
 fn read_line_dash(ln: &Element) -> Option<String> {
