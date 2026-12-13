@@ -543,6 +543,7 @@ Word 16.0 把连接线写成 `wps:wsp`，不是独立 `cxnSp`。
 `k` 只在该宿主段内从 1 计，`stable` 为 `false`。页眉页脚形状挂在它所在的页眉或页脚段落上。
 注内、批注内、框内不编形状。原因与连接线相同：Word 16.0 不把浮动形状写进这些容器。
 `insertShape` 的 `id` 必须是正文或页眉页脚段落 id。`deleteShape` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` 的 `id` 必须是形状 id。
+`setShapeXfrm` 的 `id` 可以是文本框 id、无框形状 id 或连接线 id。
 `groupShapes` 的 `id` 必须是 `docx:document` 或页眉/页脚容器 id。`ungroup` 的 `id` 必须是该组合内一个图 / 文本框 / 连接线 / 无框形状 id。
 `groupShapes` 不收墨迹画布成员；对墨迹 id 发 `groupShapes` 报 `InvalidId`。
 
@@ -1300,12 +1301,13 @@ xlsx / pptx 的 `scope.tables` 不是同一件事：xlsx 仍拒绝；pptx 展开
   最后始终跟 `hyperlink`（`null` 或对象，字段顺序 `kind`、`rId`、`url`、`anchor`、`tooltip`），见上文 DrawingML 链。
 - `scope.textBoxes` 为 `true` 时，每个页眉、页脚节点带 `textBoxes`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `textBoxes`。否则这些节点上都没有该字段。
   只给 `textBoxes`、不给 `from` / `maxParas`：只展开页眉页脚容器上的框。
-  每个框的字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`wrap`、`textAnchor`、`link`、
+  每个框的字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`wrap`、`textAnchor`、`link`、
   `paraCount`、`pictureCount`、`chartCount`、`smartArtCount`、`tableCount`、`hyperlinkCount`、`bookmarkCount`、`fieldCount`、`tocCount`、`captionCount`、`crossRefCount`、`indexCount`、`indexEntryCount`、`citationCount`、`bibliographyCount`、`mathCount`、`rubyCount`、`contentControlCount`、`stable`、`hyperlink`，
   有框内段名单时再跟 `paragraphs`，有框内图名单时再跟 `pictures`，给了 `scope.charts` 时再跟 `charts`，给了 `scope.smartArt` 时再跟 `smartArts`，给了 `scope.tables` 时再跟 `tables`，
   给了 `scope.hyperlinks` 时再跟 `hyperlinks`，给了 `scope.bookmarks` 时再跟 `bookmarks`，给了 `scope.fields` 时再跟 `fields`，
   给了 `scope.maths` 时再跟 `maths`，给了 `scope.rubies` 时再跟 `rubies`，给了 `scope.contentControls` 时再跟 `contentControls`。
   `hyperlink` 为 `null` 或对象（字段顺序 `kind`、`rId`、`url`、`anchor`、`tooltip`），见上文 DrawingML 链。
+  `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。只读该 `wps:wsp` 的 `wps:spPr/a:xfrm`。`"0"` 与 `false` 读成 `false`。不把翻转折进 `rot`。不把 `wps:bodyPr/@vert` 写成 `rot`。
   `textAnchor` 取 `wps:bodyPr/@anchor`：`t` / `ctr` / `b` / `just` / `dist`。缺属性为 `null`。不认识报 `XmlBroken`。
   `chartCount` / `smartArtCount` 始终出现，只计该框 `w:txbxContent` 内、再遇嵌套 `w:txbxContent` 停住之后的图表与 SmartArt。框内图表与 SmartArt 不挂到文档根，也不挂到宿主段落。
   `tableCount` 始终出现，只计该框 `w:txbxContent` 内、再遇嵌套 `w:txbxContent` 停住之后的 `w:tbl`（含嵌套表）。
@@ -1313,13 +1315,13 @@ xlsx / pptx 的 `scope.tables` 不是同一件事：xlsx 仍拒绝；pptx 展开
   注内 / 批注内的框这几项计数为 `0`，也不带对应名单。框内这些对象不挂到文档根，也不挂到宿主段落。
 - `scope.connectors` 为 `true` 时，每个页眉、页脚节点带 `connectors`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `connectors`。否则这些节点上都没有该字段。
   只给 `connectors`、不给 `from` / `maxParas`：只展开页眉页脚容器上的连接线。
-  每条字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`wrap`、`prst`、`stable`、`hyperlink`。
-  `kind` / `cx` / `cy` / `wrap` / `docPrId` / `name` / `stable` 规则与图相同。`prst` 取 `a:prstGeom/@prst`，没有则为 `null`。不报 `text`。组合里的连接线要展开。
+  每条字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`wrap`、`prst`、`stable`、`hyperlink`。
+  `kind` / `cx` / `cy` / `wrap` / `docPrId` / `name` / `stable` 规则与图相同。`flipH` / `flipV` / `rot` 规则与文本框相同，只读该连接线自己的 `a:xfrm`。`prst` 取 `a:prstGeom/@prst`，没有则为 `null`。不报 `text`。组合里的连接线要展开。
   `hyperlink` 为 `null` 或对象，见上文 DrawingML 链。
 - `scope.shapes` 为 `true` 时，每个页眉、页脚节点带 `shapes`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `shapes`。否则这些节点上都没有该字段。
   只给 `shapes`、不给 `from` / `maxParas`：只展开页眉页脚容器上的无框形状。
-  每条字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`wrap`、`prst`、`stable`、`hyperlink`。
-  `kind` / `cx` / `cy` / `wrap` / `docPrId` / `name` / `stable` 规则与图相同。`prst` 取 `a:prstGeom/@prst`，没有则为 `null`。不报 `text`。不报 fill / line。
+  每条字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`wrap`、`prst`、`stable`、`hyperlink`。
+  `kind` / `cx` / `cy` / `wrap` / `docPrId` / `name` / `stable` 规则与图相同。`flipH` / `flipV` / `rot` 规则与文本框相同，只读该形状自己的 `a:xfrm`。`prst` 取 `a:prstGeom/@prst`，没有则为 `null`。不报 `text`。不报 fill / line。
   组合里符合条件的子形状要展开。注内、批注内、框内不列出。
   `hyperlink` 为 `null` 或对象，见上文 DrawingML 链。
 - `scope.inkCanvases` 为 `true` 时，每个页眉、页脚节点带 `inkCanvases`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `inkCanvases`。否则这些节点上都没有该字段。
@@ -2198,6 +2200,7 @@ pptx 母版 `theme.fonts` 同一套字段。pptx 页级 `themeOverride` 挂在�
 | `textBoxes[].text` | 框内第一段可见文本，可空。省略当作 `""` |
 | `textBoxes[].cx` | 可选。宽度，EMU。省略为 `1828800` |
 | `textBoxes[].cy` | 可选。高度，EMU。省略为 `914400` |
+| `textBoxes[].flipH` / `flipV` / `rot` | 可选。与 `setShapeXfrm` 相同。`false` 与 `0` 不写属性 |
 | `textBoxes[].hyperlink` | 可选。`url` 与 `anchor` 恰好一个，可选 `tooltip`。不要 `text`。规则与 DrawingML `insertHyperlink` 相同 |
 | `textBoxes[].tables` | 可选。框内表列表。字段与 `document.tables` 相同。`after` 相对该框骨架段落。省略 `after` 或 `after` 等于框内现有段数（骨架为 1）时插到框末。`after` 为 0 报 `InvalidField` |
 | `textBoxes[].hyperlinks` | 可选。作用在框内第一段。规则与 `paragraphs[].hyperlinks` 相同 |
@@ -2293,8 +2296,10 @@ pptx 母版 `theme.fonts` 同一套字段。pptx 页级 `themeOverride` 挂在�
 | `maths[].kind` | 可选。`inline` 或 `display` |
 
 | `shapes[].prst` / `cx` / `cy` | 可选。与 `insertShape` 相同 |
+| `shapes[].flipH` / `flipV` / `rot` | 可选。与 `setShapeXfrm` 相同。`false` 与 `0` 不写属性 |
 | `shapes[].hyperlink` | 可选。规则与 `pictures[].hyperlink` 相同 |
 | `connectors[].prst` / `cx` / `cy` | 可选。与 `insertConnector` 相同 |
+| `connectors[].flipH` / `flipV` / `rot` | 可选。与 `setShapeXfrm` 相同。`false` 与 `0` 不写属性 |
 | `connectors[].hyperlink` | 可选。规则与 `pictures[].hyperlink` 相同 |
 | `rubies[].base` / `rt` | 必须非空。其余字段与 `insertRuby` 相同 |
 | `citations[].tag` | 必须。与 `insertCitation` 相同 |
@@ -4602,6 +4607,11 @@ xlsx / pptx 上发此 op 报 `InvalidField`。create 给了 `document.eastAsianS
   - EMU，正整数
   - 必须成对出现或成对省略
   - 都省略时默认 `1828800` × `762000`
+- **`flipH` / `flipV` / `rot`**
+  - 可选
+  - 与 `setShapeXfrm` 相同
+  - `false` 与 `0` 不写属性
+  - 三项都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`
 
 `id` 必须是段落 id。对连接线 id、图 id、框 id、容器 id、框内段落 id 或 `section:{n}` 发此 op 报 `InvalidId`。找不到该段报 `IdNotFound`。
 对注内或批注内段落发此 op 报 `InvalidField`（`GraphicInRestrictedStory`）：Word 不能把图形对象放到脚注、尾注或批注里。对框内段落发此 op 报 `InvalidId`。
@@ -4640,6 +4650,11 @@ pptx 见 [pptx 分册](json-contract-pptx.md#deleteconnector)。
   - EMU，正整数
   - 必须成对出现或成对省略
   - 都省略时默认 `1828800` × `914400`
+- **`flipH` / `flipV` / `rot`**
+  - 可选
+  - 与 `setShapeXfrm` 相同
+  - `false` 与 `0` 不写属性
+  - 三项都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`
 
 `id` 必须是段落 id。对形状 id、连接线 id、图 id、框 id、容器 id、框内段落 id 或 `section:{n}` 发此 op 报 `InvalidId`。找不到该段报 `IdNotFound`。
 对注内或批注内段落发此 op 报 `InvalidField`（`GraphicInRestrictedStory`）。对框内段落发此 op 报 `InvalidId`。

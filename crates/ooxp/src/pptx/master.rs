@@ -607,6 +607,24 @@ pub fn set_pos(
     })
 }
 
+pub fn set_xfrm(
+    pkg: &mut Package,
+    pres_part: &str,
+    pres_root: &Element,
+    ph: &PlaceholderId,
+    id: &str,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+    op_index: usize,
+) -> Result<(), Error> {
+    apply_on_placeholder(pkg, pres_part, pres_root, ph, id, op_index, |sp| {
+        notes::reject_slide_image(sp, op_index)?;
+        shape::write_sp_xfrm(sp, flip_h, flip_v, rot, true);
+        Ok(())
+    })
+}
+
 pub fn set_size(
     pkg: &mut Package,
     pres_part: &str,
@@ -1044,6 +1062,10 @@ fn placeholder_json(sp: &Element, host: &str, index: usize) -> Value {
     obj.insert("y".into(), y);
     obj.insert("cx".into(), cx);
     obj.insert("cy".into(), cy);
+    let (flip_h, flip_v, rot) = shape::read_sp_xfrm(sp);
+    obj.insert("flipH".into(), json!(flip_h));
+    obj.insert("flipV".into(), json!(flip_v));
+    obj.insert("rot".into(), json!(rot));
     obj.insert("text".into(), json!(crate::drawing_text::visible_text(sp)));
     crate::drawing_text::insert_inspect(&mut obj, sp.child_by_local("txBody"));
     obj.insert("stable".into(), json!(stable));

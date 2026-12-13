@@ -24,6 +24,9 @@ pub struct CxnInfo {
     pub kind: PicKind,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub rot: i64,
     pub wrap: Option<WrapKind>,
     pub prst: Option<String>,
     pub stable: bool,
@@ -84,6 +87,9 @@ pub fn connectors_json(cxns: &[CxnInfo]) -> Vec<Value> {
                 "kind": c.kind.as_str(),
                 "cx": c.cx,
                 "cy": c.cy,
+                "flipH": c.flip_h,
+                "flipV": c.flip_v,
+                "rot": c.rot,
                 "wrap": c.wrap.map(WrapKind::as_str),
                 "prst": c.prst,
                 "stable": c.stable,
@@ -208,6 +214,7 @@ fn cxn_from_drawing(
     let (doc_pr_id, name) = doc_pr(drawing);
     let (id, stable) = cxn_id(host, &doc_pr_id, index);
     let prst = prst_of_drawing(drawing);
+    let (flip_h, flip_v, rot) = picture::read_shape_xfrm(drawing);
     Ok(CxnInfo {
         id,
         doc_pr_id,
@@ -215,6 +222,9 @@ fn cxn_from_drawing(
         kind,
         cx,
         cy,
+        flip_h,
+        flip_v,
+        rot,
         wrap,
         prst,
         stable,
@@ -238,6 +248,7 @@ fn cxn_from_wsp(
         let name = name.or(outer_name);
         let (id, stable) = cxn_id(host, &doc_pr_id, index);
         let (cx, cy) = cxn_extent(wsp, drawing)?;
+        let (flip_h, flip_v, rot) = picture::read_shape_xfrm(wsp);
         return Ok(CxnInfo {
             id,
             doc_pr_id,
@@ -245,6 +256,9 @@ fn cxn_from_wsp(
             kind,
             cx,
             cy,
+            flip_h,
+            flip_v,
+            rot,
             wrap,
             prst: prst_of(wsp),
             stable,
@@ -253,6 +267,7 @@ fn cxn_from_wsp(
     }
     let (id, stable) = cxn_id(host, &doc_pr_id, index);
     let (cx, cy) = cxn_extent(wsp, drawing)?;
+    let (flip_h, flip_v, rot) = picture::read_shape_xfrm(wsp);
     Ok(CxnInfo {
         id,
         doc_pr_id,
@@ -260,6 +275,9 @@ fn cxn_from_wsp(
         kind,
         cx,
         cy,
+        flip_h,
+        flip_v,
+        rot,
         wrap,
         prst: prst_of(wsp),
         stable,
@@ -492,6 +510,16 @@ fn find_group_cxn_wsp_in<'a>(
         }
         crate::xml::SearchMut::down(el)
     })
+}
+
+pub fn with_wsp_mut<T>(
+    host: &mut Element,
+    key: &TxbxKey,
+    f: impl FnOnce(&mut Element) -> T,
+) -> Option<T> {
+    let mut index = 0usize;
+    let wsp = find_cxn_wsp_mut(host, key, &mut index)?;
+    Some(f(wsp))
 }
 
 fn find_first_cxn_wsp_mut(el: &mut Element) -> Option<&mut Element> {
@@ -972,6 +1000,7 @@ pub(crate) fn apply_insert_connector(
         )
     })?;
     super::connector::insert_connector(p, doc_pr, cx, cy, &op.prst);
+    picture::stamp_last_run_xfrm(p, op.flip_h, op.flip_v, op.rot);
     dirty.insert(part_name, ());
     Ok(())
 }

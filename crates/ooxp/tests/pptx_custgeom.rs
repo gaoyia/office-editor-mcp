@@ -185,7 +185,10 @@ fn insert_connector_writes_st_cxn() {
     assert_eq!(cxn["end"]["id"], "slide:1/shape:3");
     assert_eq!(
         object_keys(cxn),
-        ["id", "cNvPrId", "name", "prst", "start", "end", "x", "y", "cx", "cy", "stable"]
+        [
+            "id", "cNvPrId", "name", "prst", "start", "end", "x", "y", "cx", "cy", "flipH",
+            "flipV", "rot", "stable",
+        ]
     );
     let xml = part(&out, "ppt/slides/slide1.xml");
     assert!(xml.contains("<a:stCxn id=\"2\" idx=\"0\"/>"));

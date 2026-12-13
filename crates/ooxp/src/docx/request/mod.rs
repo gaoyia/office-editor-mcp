@@ -361,7 +361,6 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<DocxOp>, Error> {
             || op_name == "setNotesText"
             || op_name == "setPictureAnchor"
             || op_name == "setPictureLocks"
-            || op_name == "setShapeXfrm"
             || op_name == "setChartAnchor"
             || op_name == "setModel3dAnchor"
             || op_name == "setHeaderFooterText"
@@ -622,6 +621,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<DocxOp>, Error> {
             "setShapePos" => out.push(DocxOp::SetShapePos(parse_set_shape_pos(obj, i)?)),
             "setShapeFill" => out.push(DocxOp::SetShapeFill(parse_set_shape_fill(obj, i)?)),
             "setShapeLine" => out.push(DocxOp::SetShapeLine(parse_set_shape_line(obj, i)?)),
+            "setShapeXfrm" => out.push(DocxOp::SetShapeXfrm(parse_set_shape_xfrm(obj, i)?)),
             "groupShapes" => out.push(DocxOp::GroupShapes(parse_group_shapes(obj, i)?)),
             "ungroup" => out.push(DocxOp::Ungroup(parse_ungroup(obj, i)?)),
             "insertPara" => out.push(DocxOp::InsertPara(parse_insert_para(obj, i)?)),

@@ -1119,6 +1119,9 @@ pub(crate) fn parse_create_shape(v: &Value, prefix: &str) -> Result<CreateShape,
             "y",
             "cx",
             "cy",
+            "flipH",
+            "flipV",
+            "rot",
             "fill",
             "line",
             "index",
@@ -1354,6 +1357,13 @@ pub(crate) fn parse_create_shape(v: &Value, prefix: &str) -> Result<CreateShape,
         fill,
         line,
         index,
+        flip_h: parse_create_opt_bool(obj, prefix, "flipH")?,
+        flip_v: parse_create_opt_bool(obj, prefix, "flipV")?,
+        rot: crate::op_fields::parse_signed_off_at(
+            obj.get("rot"),
+            &format!("{prefix}.rot"),
+            "rot",
+        )?,
     })
 }
 

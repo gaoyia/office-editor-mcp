@@ -353,11 +353,10 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - pptx 往批注或回复插图时出现 `lineWidth` / `lineColor` / `lineDash` 报 `InvalidField`
 - pptx 往批注或回复插图时出现 `srcL` / `srcT` / `srcR` / `srcB` 报 `InvalidField`
 - `setPictureXfrm` 的 `flipH` / `flipV` / `rot` 一个都不给报 `InvalidField`
-- `setShapeXfrm` 的 `id` 必须是 xlsx 文本框 id、形状 id 或连接线 id
+- `setShapeXfrm` 的 `id` 必须是文本框 id、形状 id 或连接线 id
 - 对图 id 发 `setShapeXfrm` 报 `InvalidId`
 - `setShapeXfrm` 的 `flipH` / `flipV` / `rot` 一个都不给报 `InvalidField`
-- docx / pptx 上发 `setShapeXfrm` 报 `InvalidField`
-- docx / pptx 的 `insertTextBox` / `insertShape` / `insertConnector` 出现 `flipH` / `flipV` / `rot` 报 `InvalidField`
+- pptx 上发 `insertTextBox` 报 `InvalidField`
 - xlsx `twoCell` 图的 `setPictureSize` 出现 `cx` / `cy`、或 `oneCell` / `absolute` 上出现 `to`，报 `InvalidField`
 - `setPictureAnchor` 互转缺 `posX` / `posY` / `from` / `to` / `cx` / `cy` 时报 `InvalidField`，不写文件
 - 读不到图片 `file` 报 `Io`
@@ -471,7 +470,7 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - `setShapeFormat` 的 `textOutline` 缺 `color` 或 `width`，报 `InvalidField`
 - `setShapeFormat` 的 `sz` 大于 400000 报 `TruncatedLimit`
 - 非法六位十六进制 `color` 报 `InvalidField`
-- docx 认 `insertConnector` / `deleteConnector` / `insertShape` / `deleteShape` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` / `groupShapes` / `ungroup`
+- docx 认 `insertConnector` / `deleteConnector` / `insertShape` / `deleteShape` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` / `setShapeXfrm` / `groupShapes` / `ungroup`
 - docx 上发 `setShapeGeom` / `setConnector` / `setShapeFormat` 报 `InvalidField`
 - xlsx 上发 `groupShapes` / `ungroup` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` / `setShapeGeom` / `setConnector` 报 `InvalidField`
 - xlsx 认 `insertShape` / `deleteShape` / `insertConnector` / `deleteConnector` / `setShapeFormat`

@@ -423,6 +423,15 @@
           "type": "integer",
           "minimum": 1
         },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
+        },
         "fill": {
           "$ref": "#/$defs/shapePaint"
         },
@@ -771,6 +780,15 @@
         "cy": {
           "type": "integer",
           "minimum": 1
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
         },
         "start": {
           "$ref": "#/$defs/pptxCxnBindCreate"

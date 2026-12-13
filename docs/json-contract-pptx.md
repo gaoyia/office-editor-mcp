@@ -1017,8 +1017,9 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   不把预览图放进树。xlsx / docx 的 `scope` 里出现 `zooms` 报 `InvalidField`。
 - `scope.connectors` 为 `true` 时，每页带 `connectors`。没有连接线时为空数组。不依赖 `scope.slide`。
   每条字段顺序：`id`、`cNvPrId`、`name`、`prst`，有 `a:stCxn` 时再跟 `start`，有 `a:endCxn` 时再跟 `end`，
-  然后 `x`、`y`、`cx`、`cy`、`stable`。`cNvPrId` / `name` / `stable` 规则与图相同。
-  `prst` 取 `a:prstGeom/@prst`，没有则为 `null`。`x` / `y` / `cx` / `cy` 取 `p:spPr/a:xfrm`。组合里的 `p:cxnSp` 要展开。
+  然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`stable`。`cNvPrId` / `name` / `stable` 规则与图相同。
+  `prst` 取 `a:prstGeom/@prst`，没有则为 `null`。`x` / `y` / `cx` / `cy` 取 `p:spPr/a:xfrm`。
+  `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。只读该连接符自己的 `p:spPr/a:xfrm`。`"0"` 与 `false` 读成 `false`。不把翻转折进 `rot`。组合里的 `p:cxnSp` 要展开。
   `start` / `end` 字段顺序：`id`、`site`。`id` 是同宿主上 `cNvPr/@id` 对得上的形状或连接线 inspect id。
   对不上时仍写成 `{host}/shape:{该 cNvPr id}`。`site` 为 `@idx` 加 1。没有对应元素则不要出现该键。
   docx 也认 `scope.connectors`，见 [docx 分册](json-contract-docx.md#scope)。
@@ -1137,13 +1138,13 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   版式 `timing` 的 id 为 `master:{n}/layout:{k}/anim:{m}`，`target` 对应该版式形状 id（占位符或装饰形）。
   `animCount` 只计该 slideLayout 的 `<p:timing>`。`name` 取该 slideLayout 的 `p:cSld/@name`，没有则为 `null`。
   `kind` 取 `p:sldLayout/@type` 原文，没有则为 `null`。create 写出的那份空白版式 `kind` 为 `blank`、名为「空白」。
-  占位符字段顺序：`id`、`shapeId`、`name`、`type`、`idx`、`x`、`y`、`cx`、`cy`、`text`，
+  占位符字段顺序：`id`、`shapeId`、`name`、`type`、`idx`、`x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`。
   `id` 为 `master:{n}/shape:{cNvPrId}` 或 `master:{n}/layout:{k}/shape:{cNvPrId}`；
   没有 `cNvPr/@id` 则为 `…/shape:index:{i}`，`stable` 为 `false`，`{i}` 只在该母版或该版式被收入的占位符内从 1 计。
   `type` 取 `p:ph/@type`，缺则为 `null`。`idx` 取 `p:ph/@idx` 原文，缺则为 `null`。几何与 `text` 规则与幻灯片形状相同；没有 `txBody` 则 `text` 为 `""`。
   装饰形字段顺序与幻灯片形状相同：`id`、`shapeId`、`name`、`prst`，有 `a:custGeom` 时再跟 `geom`，
-  然后 `x`、`y`、`cx`、`cy`、`text`，
+  然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`。
   装饰形 `id` 同一套 `…/shape:{cNvPrId}`。没有 `cNvPr/@id` 则为 `…/shape:index:{i}`，`{i}` 只在该宿主被收入的装饰形内从 1 计，不和占位符的 `index` 混编。
   没有 `txBody` 则 `text` 为 `""`。不把这些 `p:sp` 抄进各页。
@@ -1163,7 +1164,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   根上 `animCount` 与各页 `animCount` 仍只计该页幻灯片 XML，不含备注与母版。
   备注形状判定与幻灯片形状相同（带 `p:txBody` 的 `p:sp`），id 为 `slide:{n}/notes/shape:…`。
   字段顺序与幻灯片形状相同：`id`、`shapeId`、`name`、`prst`，有 `a:custGeom` 时再跟 `geom`，
-  然后 `x`、`y`、`cx`、`cy`、`text`，
+  然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`。
   备注形状一次倒出，不用 `maxShapes`。
 - `scope.comments` 为 `true` 时，每页带 `comments`。没有现代批注时为空数组。不依赖 `scope.slide`。按该页 `p188:cmLst` 里 `p188:cm` 的文档顺序。
@@ -1210,7 +1211,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   没有该关系或部件不在包内则为 `null`。有则字段与 [docx themeOverride](json-contract-docx.md#响应) 相同。
   版式不带 `themeOverride`。根上不要带 `themeOverride`。不把映射或覆盖色算成最终 RGB。
 - `shapeId` 是 `cNvPr/@id` 的原文。走 `shape:index:{k}` 时为 `null`。
-  每条字段顺序：`id`、`shapeId`、`name`、`prst`，有 `a:custGeom` 时再跟 `geom`，然后 `x`、`y`、`cx`、`cy`、`text`，
+  每条字段顺序：`id`、`shapeId`、`name`、`prst`，有 `a:custGeom` 时再跟 `geom`，然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`。
 - 形状上的 `name` 取 `cNvPr/@name` 的原文。没有则为 `null`。
 - `prst` 取该 `p:sp` 的 `p:spPr/a:prstGeom/@prst`。没有 `prstGeom`（例如 `custGeom`）则为 `null`。
@@ -1225,6 +1226,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   - 其它子元素：`type` 为本地名；有 `a:pt` 则再跟 `pts`
   `x` / `y` / `pts[].x` / `pts[].y` 解析失败则为 `null`。create 给了 `shapes[].geom` 时按下文 create 写入。
 - `x` / `y` 取 `p:spPr/a:xfrm/a:off` 的 EMU；`cx` / `cy` 取 `a:ext`。缺对应属性则为 `null`。备注形状同样。
+- `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。只读该形状自己的 `p:spPr/a:xfrm`。`"0"` 与 `false` 读成 `false`。不把翻转折进 `rot`。不把 `a:bodyPr/@vert` 写成 `rot`。占位符与备注形状同样。
 - `text` 是可见纯文本：该形状 `p:txBody` 内、位于 `a:r` 里的 `a:t` 按文档顺序拼接；`a:br` 变成 `\n`。不含 run 级样式。
   `a:fld` 是应用程序更新的生成文本（§21.1.2.2.4），域里的 `a:t` 是缓存，不进入。`mc:AlternateContent` 只取一支，判定见上文 pptx 那节。
 - `sz` / `color` / `textFill` / `textOutline` / `bold` / `italic` / `underline` / `font` / `eastAsiaFont` / `align` / `textAnchor` / `spcBef` / `spcAft` / `lnSpc` / `runs`
@@ -1401,6 +1403,10 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
 - **`shapes[].prst` / `x` / `y` / `cx` / `cy` / `fill` / `line` / `index`**
   - 可选
   - 规则与 `insertShape` 相同
+- **`shapes[].flipH` / `flipV` / `rot`**
+  - 可选
+  - 与 `setShapeXfrm` 相同
+  - `false` 与 `0` 不写属性
   - `x` / `y` 允许负数，必须成对
   - `cx` / `cy` 必须成对
   - 这些字段都省略时，文本框字节与原来一致
@@ -1649,6 +1655,10 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
 - **`connectors[].x` / `y` / `cx` / `cy`**
   - 可选
   - 规则与 `insertConnector` 相同
+- **`connectors[].flipH` / `flipV` / `rot`**
+  - 可选
+  - 与 `setShapeXfrm` 相同
+  - `false` 与 `0` 不写属性
 - **`connectors[].start` / `connectors[].end`**
   - 可选
   - 对象，必须有 `shape`，可选 `site`
@@ -2655,6 +2665,11 @@ docx 见 [docx 分册](json-contract-docx.md#setthemeoverride)。xlsx 见 [xlsx 
   - 尺寸，EMU，正整数
   - 必须成对出现或成对省略
   - 都省略时默认 `1828800` × `914400`（2 英寸 × 1 英寸）
+- **`flipH` / `flipV` / `rot`**
+  - 可选
+  - 与 `setShapeXfrm` 相同
+  - `false` 与 `0` 不写属性
+  - 三项都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`
 - **`fill`**
   - 可选
   - 字符串、`null` 或对象，规则与 `setShapeFill` 的 `color` / `fill` 相同
@@ -2772,6 +2787,11 @@ xlsx 的 `insertShape` 出现 `geom` 报 `InvalidField`。
   - 尺寸，EMU，正整数
   - 必须成对出现或成对省略
   - 都省略时默认 `1828800` × `762000`
+- **`flipH` / `flipV` / `rot`**
+  - 可选
+  - 与 `setShapeXfrm` 相同
+  - `false` 与 `0` 不写属性
+  - 三项都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`
 - **`start` / `end`**
   - 可选
   - 对象，字段顺序：`id`、`site`

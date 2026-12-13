@@ -124,6 +124,9 @@ pub(crate) fn empty_slide() -> NewSlide {
             fill: None,
             line: None,
             index: None,
+            flip_h: None,
+            flip_v: None,
+            rot: None,
         }],
         pictures: Vec::new(),
         videos: Vec::new(),
@@ -160,5 +163,8 @@ pub(crate) fn parse_shape(v: &Value, slide: usize, i: usize) -> Result<NewShape,
         fill: sh.fill,
         line: sh.line,
         index: sh.index,
+        flip_h: sh.flip_h,
+        flip_v: sh.flip_v,
+        rot: sh.rot,
     })
 }

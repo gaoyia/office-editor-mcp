@@ -850,6 +850,9 @@ fn push_story_ops(
                     host: shape_host.clone(),
                     cx: s.cx,
                     cy: s.cy,
+                    flip_h: s.flip_h,
+                    flip_v: s.flip_v,
+                    rot: s.rot,
                     prst: s.prst.clone(),
                 }));
                 if let Some(h) = &s.hyperlink {
@@ -864,6 +867,9 @@ fn push_story_ops(
                     host: shape_host.clone(),
                     cx: s.cx,
                     cy: s.cy,
+                    flip_h: s.flip_h,
+                    flip_v: s.flip_v,
+                    rot: s.rot,
                     prst: s.prst.clone(),
                 }));
                 if let Some(h) = &s.hyperlink {

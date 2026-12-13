@@ -997,7 +997,7 @@ fn xfrm_flag(value: Option<&str>) -> bool {
     }
 }
 
-fn write_xfrm_flags(
+pub(crate) fn write_xfrm_flags(
     xfrm: &mut Element,
     flip_h: Option<bool>,
     flip_v: Option<bool>,
@@ -1021,6 +1021,103 @@ fn write_xfrm_flags(
             xfrm.remove_attr("rot");
         }
     }
+}
+
+/// 只读该形状自己的 `spPr/a:xfrm`。不读外层组合，也不读 `bodyPr/@vert`。
+pub(crate) fn read_sp_pr_xfrm(host: &Element) -> (bool, bool, i64) {
+    let Some(xfrm) = host
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("xfrm"))
+    else {
+        return (false, false, 0);
+    };
+    let rot = xfrm
+        .attr("rot")
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(0);
+    (
+        xfrm_flag(xfrm.attr("flipH")),
+        xfrm_flag(xfrm.attr("flipV")),
+        rot,
+    )
+}
+
+/// 独立 drawing 先找到里面的 `wps:wsp`，再读它自己的 `a:xfrm`。
+pub(crate) fn read_shape_xfrm(host: &Element) -> (bool, bool, i64) {
+    if host.local_name() == "wsp" || host.child_by_local("spPr").is_some() {
+        return read_sp_pr_xfrm(host);
+    }
+    crate::xml::find_by_local(host, "wsp")
+        .map(read_sp_pr_xfrm)
+        .unwrap_or((false, false, 0))
+}
+
+/// 把翻转和旋转写到该对象自己的 `spPr/a:xfrm`。插入时 `false` 与 `0` 不写属性。
+pub(crate) fn write_sp_pr_xfrm(
+    host: &mut Element,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+    clear: bool,
+) {
+    let write_on = flip_h == Some(true) || flip_v == Some(true) || rot.is_some_and(|n| n != 0);
+    let clear_on = clear && (flip_h == Some(false) || flip_v == Some(false) || rot == Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    let Some(sp) = host.child_by_local_mut("spPr") else {
+        return;
+    };
+    if sp.child_by_local("xfrm").is_none() {
+        if !write_on {
+            return;
+        }
+        sp.children.insert(0, Node::Element(Element::new("a:xfrm")));
+    }
+    let Some(xfrm) = sp.child_by_local_mut("xfrm") else {
+        return;
+    };
+    write_xfrm_flags(xfrm, flip_h, flip_v, rot, clear);
+}
+
+/// 插入刚追加的那个 run。只改这一段里的 `a:xfrm`，不碰到前面的图。
+pub(crate) fn stamp_last_run_xfrm(
+    para: &mut Element,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+) {
+    if flip_h != Some(true) && flip_v != Some(true) && !rot.is_some_and(|n| n != 0) {
+        return;
+    }
+    let Some(run) = para.children.iter_mut().rev().find_map(|n| match n {
+        Node::Element(el) if el.local_name() == "r" => Some(el),
+        _ => None,
+    }) else {
+        return;
+    };
+    let Some(xfrm) = crate::xml::find_by_local_mut(run, "xfrm") else {
+        return;
+    };
+    write_xfrm_flags(xfrm, flip_h, flip_v, rot, false);
+}
+
+pub(crate) fn xfrm_attr_suffix(
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+) -> String {
+    let mut s = String::new();
+    if flip_h == Some(true) {
+        s.push_str(" flipH=\"1\"");
+    }
+    if flip_v == Some(true) {
+        s.push_str(" flipV=\"1\"");
+    }
+    if let Some(n) = rot.filter(|n| *n != 0) {
+        s.push_str(&format!(" rot=\"{n}\""));
+    }
+    s
 }
 
 fn read_crop(host: &Element) -> (i64, i64, i64, i64) {

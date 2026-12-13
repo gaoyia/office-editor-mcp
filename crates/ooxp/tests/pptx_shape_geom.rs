@@ -123,6 +123,9 @@ fn insert_ellipse_has_prst_and_fill() {
             "y",
             "cx",
             "cy",
+            "flipH",
+            "flipV",
+            "rot",
             "text",
             "sz",
             "color",
@@ -186,7 +189,10 @@ fn insert_connector_lists_and_mutates() {
     assert_eq!(cxn["y"], 4064000);
     assert_eq!(
         object_keys(cxn),
-        ["id", "cNvPrId", "name", "prst", "x", "y", "cx", "cy", "stable"]
+        [
+            "id", "cNvPrId", "name", "prst", "x", "y", "cx", "cy", "flipH", "flipV", "rot",
+            "stable"
+        ]
     );
     let xml = part(&out, "ppt/slides/slide1.xml");
     assert!(xml.contains("<p:cxnSp"));

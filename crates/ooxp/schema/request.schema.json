@@ -2007,6 +2007,15 @@
           "type": "integer",
           "minimum": 1
         },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
+        },
         "hyperlink": {
           "$ref": "#/$defs/docxDrawingHlinkCreate"
         },
@@ -2204,6 +2213,15 @@
           "type": "integer",
           "minimum": 1
         },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
+        },
         "hyperlink": {
           "$ref": "#/$defs/docxDrawingHlinkCreate"
         }
@@ -2223,6 +2241,15 @@
         "cy": {
           "type": "integer",
           "minimum": 1
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
         },
         "hyperlink": {
           "$ref": "#/$defs/docxDrawingHlinkCreate"
@@ -9189,6 +9216,15 @@
           "type": "integer",
           "minimum": 1
         },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
+        },
         "fill": {
           "$ref": "#/$defs/shapePaint"
         },
@@ -9537,6 +9573,15 @@
         "cy": {
           "type": "integer",
           "minimum": 1
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
         },
         "start": {
           "$ref": "#/$defs/pptxCxnBindCreate"
@@ -11090,8 +11135,8 @@
     "setShapeXfrmOp": {
       "description": "改形状、文本框或连接线的翻转和旋转。",
       "descriptionEn": "Change the flip and rotation of a shape, text box, or connector.",
-      "limits": "仅 xlsx。id 必须是文本框、形状或连接线 id。对图 id 报 InvalidId。flipH、flipV、rot 至少给一个，否则报 InvalidField。true 写 \"1\"，false 删掉该属性。rot 为 0 删掉该属性，非 0 写入。没点名的字段保持原值。不改 off / ext，不改 a:bodyPr/@vert。docx / pptx 上发此 op 报 InvalidField。",
-      "limitsEn": "xlsx only. id must be a text box, shape, or connector id. A picture id returns InvalidId. Give at least one of flipH, flipV, and rot, or InvalidField is returned. true writes \"1\"; false removes that attribute. rot 0 removes the attribute; any other integer is written. Unnamed fields stay. off / ext and a:bodyPr/@vert stay. This op on docx / pptx returns InvalidField.",
+      "limits": "xlsx、docx、pptx。id 必须是文本框、形状或连接线 id。对图 id 报 InvalidId。flipH、flipV、rot 至少给一个，否则报 InvalidField。true 写 \"1\"，false 删掉该属性。rot 为 0 删掉该属性，非 0 写入。没点名的字段保持原值。不改 off / ext，不改环绕，不改 a:bodyPr/@vert。",
+      "limitsEn": "xlsx, docx, and pptx. id must be a text box, shape, or connector id. A picture id returns InvalidId. Give at least one of flipH, flipV, and rot, or InvalidField is returned. true writes \"1\"; false removes that attribute. rot 0 removes the attribute; any other integer is written. Unnamed fields stay. off / ext, wrapping, and a:bodyPr/@vert stay.",
       "type": "object",
       "required": [
         "op",
@@ -29127,6 +29172,9 @@
           "$ref": "#/$defs/setShapeSizeOp"
         },
         {
+          "$ref": "#/$defs/setShapeXfrmOp"
+        },
+        {
           "$ref": "#/$defs/setSmartArtColorsOp"
         },
         {
@@ -29576,6 +29624,9 @@
         },
         {
           "$ref": "#/$defs/setShapeTextOp"
+        },
+        {
+          "$ref": "#/$defs/setShapeXfrmOp"
         },
         {
           "$ref": "#/$defs/setShowPrOp"

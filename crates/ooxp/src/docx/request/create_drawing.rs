@@ -38,6 +38,9 @@ pub(crate) fn parse_boxes(v: Option<&Value>, prefix: &str) -> Result<Vec<NewBox>
                 "text"
                     | "cx"
                     | "cy"
+                    | "flipH"
+                    | "flipV"
+                    | "rot"
                     | "hyperlink"
                     | "tables"
                     | "hyperlinks"
@@ -101,6 +104,9 @@ pub(crate) fn parse_boxes(v: Option<&Value>, prefix: &str) -> Result<Vec<NewBox>
             text,
             cx,
             cy,
+            flip_h: super::doc_extra::parse_create_bool(obj, &item_path, "flipH")?,
+            flip_v: super::doc_extra::parse_create_bool(obj, &item_path, "flipV")?,
+            rot: super::doc_extra::parse_create_i64(obj, &item_path, "rot")?,
             doc_pr: 0,
             inner_para: 0,
             hyperlink,

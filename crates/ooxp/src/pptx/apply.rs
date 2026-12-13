@@ -86,6 +86,9 @@ fn apply_pkg(bytes: &[u8], ops: &[PptxOp]) -> Result<crate::opc::Package, Error>
             PptxOp::SetShapePos(op) => {
                 shape::op_set_shape_pos(&mut pkg, &pres_part, &pres, &slides, op, i)?;
             }
+            PptxOp::SetShapeXfrm(op) => {
+                shape::op_set_shape_xfrm(&mut pkg, &pres_part, &pres, &slides, op, i)?;
+            }
             PptxOp::SetShapeSize(op) => {
                 shape::op_set_shape_size(&mut pkg, &pres_part, &pres, &slides, op, i)?;
             }

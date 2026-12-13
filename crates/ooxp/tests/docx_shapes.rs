@@ -153,6 +153,9 @@ fn insert_rect_and_ellipse_then_delete() {
             "kind",
             "cx",
             "cy",
+            "flipH",
+            "flipV",
+            "rot",
             "wrap",
             "prst",
             "stable",
@@ -429,4 +432,145 @@ fn shape_ops_not_for_xlsx() {
     .unwrap_err();
     assert!(!xout.exists());
     assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn shape_xfrm_writes_flip_and_rotation() {
+    let src = create_docx("xfrm");
+    let tree = inspect(&src, json!({ "from": 1, "maxParas": 10 }));
+    let para = body_para(&tree, 1).to_string();
+    let inserted = seq_path("xfrm-ins", "docx");
+    apply(
+        &src,
+        &inserted,
+        json!([{
+            "op": "insertShape",
+            "id": para,
+            "prst": "ellipse",
+            "cx": 914400,
+            "cy": 914400,
+            "flipH": true,
+            "rot": 5400000
+        }]),
+    );
+    let listed = inspect(
+        &inserted,
+        json!({ "from": 1, "maxParas": 10, "shapes": true, "textBoxes": true, "connectors": true }),
+    );
+    let sh = &listed["paragraphs"][1]["shapes"][0];
+    assert_eq!(sh["flipH"], true);
+    assert_eq!(sh["flipV"], false);
+    assert_eq!(sh["rot"], 5400000);
+    let xml = part_text(&inserted, "word/document.xml");
+    assert!(xml.contains("flipH=\"1\""));
+    assert!(xml.contains("rot=\"5400000\""));
+    assert!(!xml.contains("vert="));
+    let id = sh["id"].as_str().unwrap().to_string();
+
+    let cleared = seq_path("xfrm-clear", "docx");
+    apply(
+        &inserted,
+        &cleared,
+        json!([{
+            "op": "setShapeXfrm",
+            "id": id,
+            "flipH": false,
+            "rot": 0
+        }]),
+    );
+    let after = &inspect(
+        &cleared,
+        json!({ "from": 1, "maxParas": 10, "shapes": true }),
+    )["paragraphs"][1]["shapes"][0];
+    assert_eq!(after["flipH"], false);
+    assert_eq!(after["rot"], 0);
+    let cleared_xml = part_text(&cleared, "word/document.xml");
+    assert!(!cleared_xml.contains("flipH"));
+    assert!(!cleared_xml.contains("rot="));
+
+    let bare = seq_path("xfrm-bare", "docx");
+    apply(&src, &bare, json!([{ "op": "insertShape", "id": para }]));
+    let bare_xml = part_text(&bare, "word/document.xml");
+    let start = bare_xml.find("<a:xfrm>").expect("新建形状有 xfrm");
+    let end = start + bare_xml[start..].find("</a:xfrm>").unwrap();
+    let xfrm = &bare_xml[start..end];
+    assert!(xfrm.contains("<a:off"));
+    assert!(xfrm.contains("<a:ext"));
+    assert!(!xfrm.contains("flip"));
+    assert!(!xfrm.contains("rot"));
+
+    let boxed = seq_path("xfrm-box", "docx");
+    apply(
+        &src,
+        &boxed,
+        json!([{
+            "op": "insertTextBox",
+            "id": para,
+            "flipV": true,
+            "rot": 0
+        }]),
+    );
+    let box_tree = inspect(
+        &boxed,
+        json!({ "from": 1, "maxParas": 10, "textBoxes": true }),
+    );
+    let box_ = &box_tree["paragraphs"][1]["textBoxes"][0];
+    assert_eq!(box_["flipV"], true);
+    assert_eq!(box_["rot"], 0);
+    let box_xml = part_text(&boxed, "word/document.xml");
+    assert!(box_xml.contains("flipV=\"1\""));
+    assert!(!box_xml.contains("rot="));
+
+    let err = apply_err(&inserted, json!([{ "op": "setShapeXfrm", "id": id }]));
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply_err(
+        &inserted,
+        json!([{ "op": "setShapeXfrm", "id": para, "flipH": true }]),
+    );
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn create_shape_writes_flip_and_rotation() {
+    let path = seq_path("xfrm-create", "docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": path.to_string_lossy(),
+        "format": "docx",
+        "document": {
+            "paragraphs": [{
+                "text": "hello",
+                "shapes": [{
+                    "prst": "ellipse",
+                    "cx": 914400,
+                    "cy": 914400,
+                    "flipH": true,
+                    "flipV": false,
+                    "rot": 5400000
+                }],
+                "textBoxes": [{ "flipV": false, "rot": 0 }],
+                "connectors": [{ "prst": "straightConnector1", "flipH": false, "rot": 0 }]
+            }]
+        }
+    })
+    .to_string())
+    .unwrap();
+    let tree = inspect(
+        &path,
+        json!({ "from": 1, "maxParas": 10, "shapes": true, "textBoxes": true, "connectors": true }),
+    );
+    let sh = &tree["paragraphs"][0]["shapes"][0];
+    assert_eq!(sh["flipH"], true);
+    assert_eq!(sh["flipV"], false);
+    assert_eq!(sh["rot"], 5400000);
+    assert_eq!(tree["paragraphs"][0]["textBoxes"][0]["flipV"], false);
+    assert_eq!(tree["paragraphs"][0]["connectors"][0]["rot"], 0);
+    let xml = part_text(&path, "word/document.xml");
+    assert!(xml.contains("flipH=\"1\""));
+    assert!(xml.contains("rot=\"5400000\""));
+    let boxes = xml.matches("<a:xfrm").count();
+    assert!(boxes >= 3, "形状、文本框、连接线各有 xfrm");
+    assert_eq!(xml.matches("flipH").count(), 1);
+    assert_eq!(xml.matches("rot=").count(), 1);
 }

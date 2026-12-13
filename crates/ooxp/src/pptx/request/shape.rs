@@ -66,6 +66,9 @@ pub(super) fn parse_insert_shape(
             "y",
             "cx",
             "cy",
+            "flipH",
+            "flipV",
+            "rot",
             "prst",
             "sz",
             "color",
@@ -183,6 +186,9 @@ pub(super) fn parse_insert_shape(
         y,
         cx,
         cy,
+        flip_h: parse_opt_bool(obj, i, "flipH")?,
+        flip_v: parse_opt_bool(obj, i, "flipV")?,
+        rot: parse_signed_off_field(obj.get("rot"), i, "rot")?,
         prst,
         geom,
         format: crate::drawing_text::parse(obj, &format!("ops[{i}]"), false)?,
@@ -233,7 +239,9 @@ pub(super) fn parse_insert_connector(
     deny_keys(
         obj,
         i,
-        &["op", "id", "prst", "x", "y", "cx", "cy", "start", "end"],
+        &[
+            "op", "id", "prst", "x", "y", "cx", "cy", "flipH", "flipV", "rot", "start", "end",
+        ],
     )?;
     let id = require_id(obj, i)?;
     let (slide, on_notes, master) = connector::parse_insert_slide_id(&id, i)?.parts();
@@ -290,6 +298,9 @@ pub(super) fn parse_insert_connector(
         y,
         cx,
         cy,
+        flip_h: parse_opt_bool(obj, i, "flipH")?,
+        flip_v: parse_opt_bool(obj, i, "flipV")?,
+        rot: parse_signed_off_field(obj.get("rot"), i, "rot")?,
         start: parse_opt_cxn_bind(obj, i, "start")?,
         end: parse_opt_cxn_bind(obj, i, "end")?,
     })
@@ -430,6 +441,36 @@ pub(super) fn parse_set_shape_pos(
         cxn,
         x,
         y,
+    })
+}
+
+pub(super) fn parse_set_shape_xfrm(
+    obj: &Map<String, Value>,
+    i: usize,
+) -> Result<SetShapeXfrmOp, Error> {
+    deny_keys(obj, i, &["op", "id", "flipH", "flipV", "rot"])?;
+    let id = require_id(obj, i)?;
+    let (target, placeholder, cxn) = parse_shape_pos_host(&id, i)?;
+    let flip_h = parse_opt_bool(obj, i, "flipH")?;
+    let flip_v = parse_opt_bool(obj, i, "flipV")?;
+    let rot = parse_signed_off_field(obj.get("rot"), i, "rot")?;
+    if flip_h.is_none() && flip_v.is_none() && rot.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setShapeXfrm".into(),
+                field: "flipH".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetShapeXfrmOp {
+        id,
+        target,
+        placeholder,
+        cxn,
+        flip_h,
+        flip_v,
+        rot,
     })
 }
 
@@ -1026,7 +1067,13 @@ pub(crate) fn parse_create_connector(v: &Value, prefix: &str) -> Result<CreateCo
             prefix.to_string(),
         )
     })?;
-    deny_keys_at(obj, prefix, &["prst", "x", "y", "cx", "cy", "start", "end"])?;
+    deny_keys_at(
+        obj,
+        prefix,
+        &[
+            "prst", "x", "y", "cx", "cy", "flipH", "flipV", "rot", "start", "end",
+        ],
+    )?;
     let prst = match obj.get("prst") {
         None => "straightConnector1".to_string(),
         Some(Value::String(s)) => {
@@ -1077,6 +1124,9 @@ pub(crate) fn parse_create_connector(v: &Value, prefix: &str) -> Result<CreateCo
         y,
         cx,
         cy,
+        flip_h: super::extras::parse_create_opt_bool(obj, prefix, "flipH")?,
+        flip_v: super::extras::parse_create_opt_bool(obj, prefix, "flipV")?,
+        rot: parse_signed_off_at(obj.get("rot"), &format!("{prefix}.rot"), "rot")?,
         start: parse_create_cxn_bind(obj.get("start"), &format!("{prefix}.start"))?,
         end: parse_create_cxn_bind(obj.get("end"), &format!("{prefix}.end"))?,
     })

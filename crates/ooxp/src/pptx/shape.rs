@@ -9,7 +9,7 @@ use crate::xml::{Document, Element, Node};
 use super::picture;
 use super::request::{
     InsertShapeOp, SetShapeFillOp, SetShapeFormatOp, SetShapeGeomOp, SetShapeLineOp, SetShapePosOp,
-    SetShapeSizeOp, ShapeLine, ShapePaint,
+    SetShapeSizeOp, SetShapeXfrmOp, ShapeLine, ShapePaint,
 };
 use super::DML_NS;
 
@@ -257,6 +257,10 @@ pub fn shape_node_json(sp: &Element, host: &str, index: usize) -> Value {
     sh.insert("y".into(), y);
     sh.insert("cx".into(), cx);
     sh.insert("cy".into(), cy);
+    let (flip_h, flip_v, rot) = read_sp_xfrm(sp);
+    sh.insert("flipH".into(), json!(flip_h));
+    sh.insert("flipV".into(), json!(flip_v));
+    sh.insert("rot".into(), json!(rot));
     sh.insert("text".into(), json!(crate::drawing_text::visible_text(sp)));
     crate::drawing_text::insert_inspect(&mut sh, sp.child_by_local("txBody"));
     sh.insert("stable".into(), json!(stable));
@@ -283,6 +287,76 @@ pub(crate) fn geometry_json(sp: &Element) -> (Value, Value, Value, Value) {
         json_i64_attr(ext, "cx"),
         json_i64_attr(ext, "cy"),
     )
+}
+
+pub(crate) fn read_sp_xfrm(el: &Element) -> (bool, bool, i64) {
+    let Some(xfrm) = el
+        .child_by_local("spPr")
+        .and_then(|p| p.child_by_local("xfrm"))
+    else {
+        return (false, false, 0);
+    };
+    let rot = xfrm
+        .attr("rot")
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(0);
+    (
+        xfrm_flag(xfrm.attr("flipH")),
+        xfrm_flag(xfrm.attr("flipV")),
+        rot,
+    )
+}
+
+fn xfrm_flag(value: Option<&str>) -> bool {
+    match value {
+        Some(v) if v == "0" || v.eq_ignore_ascii_case("false") => false,
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// 写到该对象自己的 `spPr/a:xfrm`。插入时 `false` 与 `0` 不增加属性。
+pub(crate) fn write_sp_xfrm(
+    host: &mut Element,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+    clear: bool,
+) {
+    let write_on = flip_h == Some(true) || flip_v == Some(true) || rot.is_some_and(|n| n != 0);
+    let clear_on = clear && (flip_h == Some(false) || flip_v == Some(false) || rot == Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    let Some(sp) = host.child_by_local_mut("spPr") else {
+        return;
+    };
+    if sp.child_by_local("xfrm").is_none() {
+        if !write_on {
+            return;
+        }
+        sp.children.insert(0, Node::Element(Element::new("a:xfrm")));
+    }
+    let Some(xfrm) = sp.child_by_local_mut("xfrm") else {
+        return;
+    };
+    match flip_h {
+        Some(true) => xfrm.set_attr("flipH", "1"),
+        Some(false) if clear => xfrm.remove_attr("flipH"),
+        _ => {}
+    }
+    match flip_v {
+        Some(true) => xfrm.set_attr("flipV", "1"),
+        Some(false) if clear => xfrm.remove_attr("flipV"),
+        _ => {}
+    }
+    if let Some(n) = rot {
+        if n != 0 {
+            xfrm.set_attr("rot", n.to_string());
+        } else if clear {
+            xfrm.remove_attr("rot");
+        }
+    }
 }
 
 fn json_i64_attr(el: Option<&Element>, name: &str) -> Value {
@@ -526,6 +600,7 @@ pub fn insert_shape(
         op.fill.as_ref(),
         op.line.as_ref(),
     );
+    write_sp_xfrm(&mut sp, op.flip_h, op.flip_v, op.rot, false);
     if let Some(tx) = sp.child_by_local_mut("txBody") {
         crate::drawing_text::set_txbody_text(tx, &op.text);
         if let Some(fmt) = &op.format {
@@ -1212,6 +1287,60 @@ pub(crate) fn op_set_shape_pos(
     }
     set_shape_pos(&mut doc, op, i)?;
     super::apply::write_shape_host(pkg, pres_part, &pres.root, slides, target, doc)?;
+    Ok(())
+}
+
+pub(crate) fn op_set_shape_xfrm(
+    pkg: &mut crate::opc::Package,
+    pres_part: &str,
+    pres: &crate::xml::Document,
+    slides: &[super::shape::SlideMeta],
+    op: &SetShapeXfrmOp,
+    i: usize,
+) -> Result<(), crate::error::Error> {
+    if let Some(ph) = &op.placeholder {
+        super::master::set_xfrm(
+            pkg, pres_part, &pres.root, ph, &op.id, op.flip_h, op.flip_v, op.rot, i,
+        )?;
+        return Ok(());
+    }
+    if let Some(cxn) = &op.cxn {
+        let part = super::apply::host_xml_part(
+            pkg,
+            pres_part,
+            &pres.root,
+            slides,
+            cxn.slide,
+            cxn.on_notes,
+            cxn.master,
+            ErrorKind::ConnectorNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )?;
+        let mut doc = super::list_pin::parse_part(pkg, &part)?;
+        super::connector::set_xfrm(&mut doc, op, i)?;
+        super::list_pin::write_part(pkg, &part, &doc)?;
+        return Ok(());
+    }
+    let target = op.target.as_ref().expect("幻灯片形状");
+    let mut doc =
+        super::apply::open_shape_host(pkg, pres_part, &pres.root, slides, target, &op.id, i)?;
+    if target.on_notes {
+        reject_notes_image(&doc.root, &target.key, i)?;
+    }
+    set_shape_xfrm(&mut doc, op, i)?;
+    super::apply::write_shape_host(pkg, pres_part, &pres.root, slides, target, doc)?;
+    Ok(())
+}
+
+fn set_shape_xfrm(doc: &mut Document, op: &SetShapeXfrmOp, op_index: usize) -> Result<(), Error> {
+    let target = op.target.as_ref().expect("幻灯片形状");
+    let sp = find_shape_mut(&mut doc.root, &target.key).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::ShapeNotFound { id: op.id.clone() },
+            format!("ops[{op_index}].id"),
+        )
+    })?;
+    write_sp_xfrm(sp, op.flip_h, op.flip_v, op.rot, true);
     Ok(())
 }
 

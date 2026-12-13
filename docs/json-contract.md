@@ -392,8 +392,8 @@ docx 认 `setParaText`、`setHeaderFooterDistance`、`setPageMargin`、`setPageS
 `setLineNumbering`、`setDocGrid`、`setRtlGutter`、`setMirrorMargins`、`setGutterAtTop`、`setHeaderFooterLink`、
 `insertHeaderFooter`、`setTitlePage`、`setEvenAndOddHeaders`、图片 op（含 `setPictureWrap`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`，
 不含 `setPictureAnchor`）、文本框 op、组合与连接线 op（`insertConnector`、`deleteConnector`、`groupShapes`、`ungroup`）、
-无框形状 op（`insertShape`、`deleteShape`、`setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`；
-不含 `setShapeGeom`、`setConnector`、`setShapeFormat`、`setShapeXfrm`）、`insertPara` / `deletePara`、
+无框形状 op（`insertShape`、`deleteShape`、`setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`、`setShapeXfrm`；
+不含 `setShapeGeom`、`setConnector`、`setShapeFormat`）、`insertPara` / `deletePara`、
 表格 op（`insertTable`、`deleteTable`、`insertRow`、`deleteRow`、`insertCol`、`deleteCol`、`mergeCells`、`splitCells`、
 `setTableStyle`、`setTableFloat`、`setTableWidth`、`setTableAlign`、`setTableRowHeight`、`setTableCellMar`、`setTableBorders`、`setCellFormat`、`setCellBorders`）、
 修订 op（`acceptRevision`、`rejectRevision`）、超链接与书签 op（`insertHyperlink`、`setHyperlink`、`deleteHyperlink`、`insertBookmark`、
@@ -416,7 +416,7 @@ docx 认 `setParaText`、`setHeaderFooterDistance`、`setPageMargin`、`setPageS
 以及 `insertWatermark` / `deleteWatermark`、以及 `setThemeColors` / `setThemeFonts` / `setThemeFmt` / `setThemeExtraSchemes` / `setThemeObjectDefaults` / `setThemeOverride`、
 以及 `setProps` / `setCustomProp` / `deleteCustomProp`。
 pptx 认 `setShapeText`、`setShapeFormat`、形状管理 op（`insertShape`、`insertConnector`、`deleteConnector`、`setConnector`、`groupShapes`、`ungroup`、`deleteShape`、
-`setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`、`setShapeGeom`；不含 `setShapeXfrm`）、`setPageBackground`、表格 op（`insertTable`、`deleteTable`、`insertRow`、`deleteRow`、
+`setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`、`setShapeGeom`、`setShapeXfrm`）、`setPageBackground`、表格 op（`insertTable`、`deleteTable`、`insertRow`、`deleteRow`、
 `insertCol`、`deleteCol`、`setTableCellText`、`setTableCellFill`、`setTableCellBorders`、`setTableCellInset`、`setTableCellPr`、`setTableStyleRef`、`setTablePos`、`setTableSize`、`setTableColWidths`、`setTableTrHeight`；
 不含 `mergeCells`、`splitCells`）、`setNotesText`、批注 op（`insertComment`、`deleteComment`、`replyComment`、`setCommentText`、
 `setCommentMeta`、`setCommentDone`）、`replacePicture`、`insertPicture`、`deletePicture`、`setPictureSize`、`setPicturePos`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`、
@@ -1030,7 +1030,7 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 
 ### setShapeXfrm
 
-改已有 xlsx 形状、文本框或连接线 `a:xfrm` 上的翻转和旋转。不改 `off` / `ext`，不改锚点，不改 `a:bodyPr/@vert`。
+改已有形状、文本框或连接线 `a:xfrm` 上的翻转和旋转。不改 `off` / `ext`，不改锚点，不改环绕，不改 `a:bodyPr/@vert`。
 
 ```json
 {
@@ -1049,12 +1049,11 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 ```
 
 - `op` 必须是 `"setShapeXfrm"`。
-- `id` 必须是 xlsx 文本框 id、形状 id 或连接线 id。
+- `id` 必须是文本框 id、形状 id 或连接线 id。xlsx 是工作表上的这三类。docx 是文本框、无框形状或连接线。pptx 是形状（含文本框与占位符）或连接符。
 - `flipH` / `flipV` 可选，布尔。`true` 写 `"1"`。`false` 删掉该属性。
 - `rot` 可选，整数，单位与 `insertPicture` 的 `rot` 相同。非 0 写入。`0` 删掉该属性。
 - 三项至少给一个，否则报 `InvalidField`。没点名的字段保持原值。
 - 不把翻转折进 `rot`。不把正文方向 `a:bodyPr/@vert` 写成 `rot`。
-- docx / pptx 上发此 op 报 `InvalidField`。
 - 对图 id 或其它 id 发此 op 报 `InvalidId`。找不到该对象报 `IdNotFound`。
 
 ### setPictureLocks
@@ -1262,7 +1261,7 @@ docx 上 `setMathSize` / `setMathAnchor` / `setMathPos` 报 `InvalidField`。
 | `from` | xlsx 必须。左上角单元格，A1。docx 上出现报 `InvalidField` |
 | `to` / `anchor` / 偏移 | xlsx 可选。规则与 `insertPicture` 相同。docx 上出现报 `InvalidField` |
 | `sz` 等格式字段 | xlsx 可选。与 `setShapeFormat` 相同。docx 上出现报未知字段 |
-| `flipH` / `flipV` / `rot` | 仅 xlsx 可选。与 `setShapeXfrm` 相同。`false` 与 `0` 不写属性。docx / pptx 上出现报 `InvalidField` |
+| `flipH` / `flipV` / `rot` | xlsx 与 docx 可选。与 `setShapeXfrm` 相同。`false` 与 `0` 不写属性。pptx 没有此 op，发 `insertTextBox` 报 `InvalidField` |
 
 `id` 必须是段落 id，对图 id、框 id、容器 id、框内段落 id 或 `section:{n}` 报 `InvalidId`。找不到该段报 `IdNotFound`。
 `cx` / `cy` 都省略时用 2 英寸宽、1 英寸高（`1828800` / `914400`）。只给一个时报 `InvalidField`。
@@ -1274,7 +1273,7 @@ Word 16.0 另存探测：选中框内再 AddTextbox、以框内 Range 作 Anchor
 锚点字段对齐 `insertPicture`：`from` 必填，可选 `anchor` / `to` / `cx` / `cy` 与偏移。缺 `cx` / `cy` 时用 `1828800` × `914400`。
 写入 `xdr:sp`，`xdr:cNvSpPr/@txBox="1"`，可见字在 `xdr:txBody`。`xdr:cNvPr/@name` 写成「文本框 {cnv}」。
 xlsx 可带 DrawingML 文字格式字段，规则与 `setShapeFormat` 相同。xlsx 的 `anchor` 仍是单元格锚点，框内垂直对齐只用 `textAnchor`。
-xlsx 还可带 `flipH` / `flipV` / `rot`。三项都省略，或 `false` 与 `0` 时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`。不改 `a:bodyPr`。
+xlsx 与 docx 还可带 `flipH` / `flipV` / `rot`。三项都省略，或 `false` 与 `0` 时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`。不改 `a:bodyPr`。
 docx 上这些格式键仍是未知字段。`kind` / `wrap` 出现报 `InvalidField`。pptx 上发此 op 报 `InvalidField`。
 
 ### deleteTextBox

@@ -882,14 +882,14 @@ fn shape_xfrm_round_trips_flip_and_rotation() {
         json!([{ "op": "setShapeXfrm", "id": "para:1", "flipH": true }]),
     )
     .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::InvalidField);
+    assert_eq!(err.code(), ErrorCode::InvalidId);
     let err = apply(
         &doc,
         &tmp("xfrm-docx-ins").with_extension("docx"),
-        json!([{ "op": "insertShape", "id": "para:1", "flipH": true }]),
+        json!([{ "op": "insertShape", "id": "para:1/pic:1", "flipH": true }]),
     )
     .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::InvalidField);
+    assert_eq!(err.code(), ErrorCode::InvalidId);
 
     let ppt = tmp("xfrm-pptx").with_extension("pptx");
     run(&json!({
@@ -904,19 +904,19 @@ fn shape_xfrm_round_trips_flip_and_rotation() {
     let err = apply(
         &ppt,
         &tmp("xfrm-pptx-out").with_extension("pptx"),
-        json!([{ "op": "setShapeXfrm", "id": "slide:1/shape:1", "rot": 60000 }]),
+        json!([{ "op": "setShapeXfrm", "id": "slide:1/pic:1", "rot": 60000 }]),
     )
     .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::InvalidField);
+    assert_eq!(err.code(), ErrorCode::InvalidId);
     let err = apply(
         &ppt,
         &tmp("xfrm-pptx-ins").with_extension("pptx"),
         json!([{
             "op": "insertConnector",
-            "id": "slide:1",
+            "id": "slide:1/pic:1",
             "flipV": true
         }]),
     )
     .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::InvalidField);
+    assert_eq!(err.code(), ErrorCode::InvalidId);
 }

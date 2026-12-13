@@ -373,6 +373,9 @@ pub struct InsertTextBoxOp {
     pub host: para::HostPara,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub text: String,
 }
 
@@ -435,6 +438,9 @@ pub struct InsertShapeOp {
     pub host: para::HostPara,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub prst: String,
 }
 
@@ -468,6 +474,22 @@ pub struct SetShapeFillOp {
 }
 
 #[derive(Debug, Clone)]
+pub enum ShapeXfrmTarget {
+    TextBox(TxbxTarget),
+    Shape(TxbxTarget),
+    Connector(TxbxTarget),
+}
+
+#[derive(Debug, Clone)]
+pub struct SetShapeXfrmOp {
+    pub id: String,
+    pub target: ShapeXfrmTarget,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
 pub struct SetShapeLineOp {
     pub id: String,
     pub target: TxbxTarget,
@@ -481,6 +503,9 @@ pub struct InsertConnectorOp {
     pub host: para::HostPara,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub prst: String,
 }
 
@@ -1461,6 +1486,7 @@ pub enum DocxOp {
     SetShapePos(SetShapePosOp),
     SetShapeFill(SetShapeFillOp),
     SetShapeLine(SetShapeLineOp),
+    SetShapeXfrm(SetShapeXfrmOp),
     GroupShapes(GroupShapesOp),
     Ungroup(UngroupOp),
     InsertPara(InsertParaOp),

@@ -249,6 +249,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<PptxOp>, Error> {
             "ungroup" => PptxOp::Ungroup(parse_ungroup(obj, i)?),
             "deleteShape" => PptxOp::DeleteShape(parse_delete_shape(obj, i)?),
             "setShapePos" => PptxOp::SetShapePos(parse_set_shape_pos(obj, i)?),
+            "setShapeXfrm" => PptxOp::SetShapeXfrm(parse_set_shape_xfrm(obj, i)?),
             "setShapeSize" => PptxOp::SetShapeSize(parse_set_shape_size(obj, i)?),
             "setShapeFill" => PptxOp::SetShapeFill(parse_set_shape_fill(obj, i)?),
             "setPageBackground" => PptxOp::SetPageBackground(parse_set_page_background(obj, i)?),
@@ -446,7 +447,6 @@ fn is_foreign_op(op_name: &str) -> bool {
             | "setPictureWrap"
             | "setPictureAnchor"
             | "setPictureLocks"
-            | "setShapeXfrm"
             | "setModel3dWrap"
             | "setModel3dAnchor"
             | "setMathAnchor"

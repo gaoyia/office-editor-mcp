@@ -485,6 +485,11 @@ fn apply_pkg(bytes: &[u8], ops: &[DocxOp]) -> Result<crate::opc::Package, Error>
                     &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
                 )?;
             }
+            DocxOp::SetShapeXfrm(op) => {
+                super::shape::apply_set_shape_xfrm(
+                    &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
+                )?;
+            }
             DocxOp::GroupShapes(op) => {
                 super::group::apply_group_shapes(
                     &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,

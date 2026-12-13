@@ -33,6 +33,9 @@ pub struct TxbxInfo {
     pub kind: PicKind,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub rot: i64,
     pub wrap: Option<WrapKind>,
     pub stable: bool,
     pub para_count: usize,
@@ -172,6 +175,9 @@ pub fn textboxes_json(
             "kind": b.kind.as_str(),
             "cx": b.cx,
             "cy": b.cy,
+            "flipH": b.flip_h,
+            "flipV": b.flip_v,
+            "rot": b.rot,
             "wrap": b.wrap.map(WrapKind::as_str),
             "textAnchor": text_anchor,
             "link": {
@@ -382,6 +388,7 @@ fn txbx_from_drawing(drawing: &Element, host: &str, index: usize) -> Result<Txbx
     let content = find_txbx_content(drawing);
     let counts = content_counts(content, &id)?;
     let (story_id, seq) = story_of(drawing);
+    let (flip_h, flip_v, rot) = picture::read_shape_xfrm(drawing);
     Ok(TxbxInfo {
         id,
         doc_pr_id,
@@ -389,6 +396,9 @@ fn txbx_from_drawing(drawing: &Element, host: &str, index: usize) -> Result<Txbx
         kind,
         cx,
         cy,
+        flip_h,
+        flip_v,
+        rot,
         wrap,
         stable,
         para_count: counts.paras,
@@ -422,6 +432,7 @@ fn txbx_from_wsp(
     let content = find_txbx_content(wsp);
     let counts = content_counts(content, &id)?;
     let (story_id, seq) = story_of(wsp);
+    let (flip_h, flip_v, rot) = picture::read_shape_xfrm(wsp);
     Ok(TxbxInfo {
         id,
         doc_pr_id,
@@ -429,6 +440,9 @@ fn txbx_from_wsp(
         kind,
         cx: extent.0,
         cy: extent.1,
+        flip_h,
+        flip_v,
+        rot,
         wrap,
         stable,
         para_count: counts.paras,
@@ -1678,14 +1692,21 @@ fn is_empty_run(el: &Element) -> bool {
     el.local_name() == "r" && el.element_children().all(|c| c.local_name() == "rPr")
 }
 
-pub fn textbox_ac_xml(doc_pr: u32, cx: i64, cy: i64, text: &str, para_id: &str) -> String {
+pub fn textbox_ac_xml(
+    doc_pr: u32,
+    cx: i64,
+    cy: i64,
+    text: &str,
+    para_id: &str,
+    xfrm: &str,
+) -> String {
     let run = if text.is_empty() {
         String::new()
     } else {
         super::para::visible_run_xml(text)
     };
     format!(
-        r#"<mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:align>left</wp:align></wp:positionH><wp:positionV relativeFrom="margin"><wp:align>top</wp:align></wp:positionV><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="{doc_pr}" name="文本框 {doc_pr}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="{WPS_NS}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="6350"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></wps:spPr><wps:txbx><w:txbxContent><w:p w14:paraId="{para_id}" w14:textId="{para_id}">{run}</w:p></w:txbxContent></wps:txbx><wps:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict/></mc:Fallback></mc:AlternateContent>"#
+        r#"<mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:align>left</wp:align></wp:positionH><wp:positionV relativeFrom="margin"><wp:align>top</wp:align></wp:positionV><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="{doc_pr}" name="文本框 {doc_pr}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="{WPS_NS}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm{xfrm}><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="6350"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></wps:spPr><wps:txbx><w:txbxContent><w:p w14:paraId="{para_id}" w14:textId="{para_id}">{run}</w:p></w:txbxContent></wps:txbx><wps:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict/></mc:Fallback></mc:AlternateContent>"#
     )
 }
 
@@ -2147,6 +2168,7 @@ pub(crate) fn apply_insert_txbx(
         )
     })?;
     super::textbox::insert_textbox(p, doc_pr, cx, cy, &op.text, &para_id);
+    picture::stamp_last_run_xfrm(p, op.flip_h, op.flip_v, op.rot);
     dirty.insert(part_name, ());
     Ok(())
 }

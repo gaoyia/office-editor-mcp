@@ -151,6 +151,9 @@ pub struct InsertShapeOp {
     pub y: Option<i64>,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub prst: String,
     pub geom: Option<Vec<super::super::geom::Path>>,
     pub format: Option<crate::drawing_text::TextFormat>,
@@ -174,6 +177,17 @@ pub struct SetShapePosOp {
     pub cxn: Option<super::super::connector::CxnTarget>,
     pub x: Option<i64>,
     pub y: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetShapeXfrmOp {
+    pub id: String,
+    pub target: Option<super::super::shape::ShapeTarget>,
+    pub placeholder: Option<super::super::master::PlaceholderId>,
+    pub cxn: Option<super::super::connector::CxnTarget>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -909,6 +923,9 @@ pub struct CreateShape {
     pub fill: Option<ShapePaint>,
     pub line: Option<ShapeLine>,
     pub index: Option<usize>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -924,6 +941,9 @@ pub struct CreateConnector {
     pub y: Option<i64>,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub start: Option<CreateCxnBind>,
     pub end: Option<CreateCxnBind>,
 }
@@ -1493,6 +1513,9 @@ pub struct InsertConnectorOp {
     pub y: Option<i64>,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub start: Option<super::super::connector::CxnBind>,
     pub end: Option<super::super::connector::CxnBind>,
 }
@@ -1543,6 +1566,7 @@ pub enum PptxOp {
     Ungroup(UngroupOp),
     DeleteShape(DeleteShapeOp),
     SetShapePos(SetShapePosOp),
+    SetShapeXfrm(SetShapeXfrmOp),
     SetShapeSize(SetShapeSizeOp),
     SetShapeFill(SetShapeFillOp),
     SetPageBackground(SetPageBackgroundOp),

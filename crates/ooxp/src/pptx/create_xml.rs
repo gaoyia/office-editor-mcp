@@ -41,7 +41,15 @@ pub(crate) fn slide_xml(shapes: &[NewShape], path: &str) -> Result<String, Error
             let id = i as u32 + 2;
             let name = format!("文本框 {}", i + 1);
             let y = 685800 + i as i64 * 914400;
-            text_box_xml(id, &name, 838200, y, &sh.text, sh.format.as_ref())
+            text_box_xml(
+                id,
+                &name,
+                838200,
+                y,
+                &sh.text,
+                sh.format.as_ref(),
+                &xfrm_attrs(sh.flip_h, sh.flip_v, sh.rot),
+            )
         };
         let at = match sh.index {
             None => frags.len(),
@@ -93,8 +101,9 @@ fn custom_shape_xml(i: usize, sh: &NewShape) -> String {
         Some(Some(v)) => format!(r#" anchor="{v}""#),
         _ => String::new(),
     };
+    let xfrm = xfrm_attrs(sh.flip_h, sh.flip_v, sh.rot);
     format!(
-        r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{}"/><p:cNvSpPr{tx}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{geom}{}{}</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720"{body_anchor}/><a:lstStyle/>{paras}</p:txBody></p:sp>"#,
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{}"/><p:cNvSpPr{tx}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm{xfrm}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>{geom}{}{}</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720"{body_anchor}/><a:lstStyle/>{paras}</p:txBody></p:sp>"#,
         xml::escape_attr(&name),
         fill_markup(sh, is_box),
         line_markup(sh, is_box),
@@ -164,6 +173,20 @@ fn grad_markup(ang: i64, stops: &[(i64, String)], alpha: Option<u32>) -> String 
     )
 }
 
+fn xfrm_attrs(flip_h: Option<bool>, flip_v: Option<bool>, rot: Option<i64>) -> String {
+    let mut s = String::new();
+    if flip_h == Some(true) {
+        s.push_str(" flipH=\"1\"");
+    }
+    if flip_v == Some(true) {
+        s.push_str(" flipV=\"1\"");
+    }
+    if let Some(n) = rot.filter(|n| *n != 0) {
+        s.push_str(&format!(" rot=\"{n}\""));
+    }
+    s
+}
+
 pub(crate) fn text_box_xml(
     id: u32,
     name: &str,
@@ -171,6 +194,7 @@ pub(crate) fn text_box_xml(
     y: i64,
     text: &str,
     format: Option<&crate::drawing_text::TextFormat>,
+    xfrm: &str,
 ) -> String {
     let paras = text_paragraphs(text, format);
     let body_anchor = match format.and_then(|f| f.text_anchor.as_ref()) {
@@ -178,7 +202,7 @@ pub(crate) fn text_box_xml(
         _ => String::new(),
     };
     format!(
-        r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="10515600" cy="800100"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720"{body_anchor}/><a:lstStyle/>{paras}</p:txBody></p:sp>"#,
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm{xfrm}><a:off x="{x}" y="{y}"/><a:ext cx="10515600" cy="800100"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720"{body_anchor}/><a:lstStyle/>{paras}</p:txBody></p:sp>"#,
         xml::escape_attr(name),
     )
 }
