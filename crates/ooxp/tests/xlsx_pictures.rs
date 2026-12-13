@@ -203,6 +203,9 @@ fn insert_inspect_replace_size_anchor_delete_export() {
             "fillT",
             "fillR",
             "fillB",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
             "stable",
             "hyperlink"
         ]
@@ -337,6 +340,9 @@ fn insert_two_cell_and_reject_size() {
             "fillT",
             "fillR",
             "fillB",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
             "stable",
             "hyperlink"
         ]
@@ -1410,6 +1416,240 @@ fn picture_fill_rect_keeps_the_empty_element_when_edges_return_to_zero() {
             "op": "setPictureFillRect",
             "id": "para:1",
             "fillL": 1000
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_line_writes_width_color_and_dash_then_drops_the_line() {
+    let png = write_png("line", PNG_1X1);
+    let plain = tmp("line-plain").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{ "file": png.to_string_lossy(), "from": "B2" }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&plain).pop().unwrap().1;
+    assert!(!xml.contains("<a:ln"), "{xml}");
+    let pic = &inspect_pics(&plain)["sheets"][0]["pictures"][0];
+    assert!(pic["lineWidth"].is_null());
+    assert!(pic["lineColor"].is_null());
+    assert!(pic["lineDash"].is_null());
+
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": tmp("line-bare").with_extension("xlsx").to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "lineWidth": 12700
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let lined = tmp("line-on").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": lined.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "lineWidth": 12700,
+                "lineColor": "ff0000",
+                "lineDash": "dash"
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&lined).pop().unwrap().1;
+    assert!(xml.contains("w=\"12700\""), "{xml}");
+    assert!(
+        xml.contains("<a:srgbClr val=\"FF0000\"/>") || xml.contains("<a:srgbClr val=\"FF0000\">"),
+        "{xml}"
+    );
+    assert!(xml.contains("val=\"dash\""), "{xml}");
+    let solid_at = xml.find("<a:solidFill").unwrap();
+    let dash_at = xml.find("<a:prstDash").unwrap();
+    assert!(solid_at < dash_at, "{xml}");
+    let pic = &inspect_pics(&lined)["sheets"][0]["pictures"][0];
+    let cx = pic["cx"].clone();
+    assert_eq!(pic["lineWidth"], 12700);
+    assert_eq!(pic["lineColor"], "FF0000");
+    assert_eq!(pic["lineDash"], "dash");
+
+    let dashed = tmp("line-dash").with_extension("xlsx");
+    apply(
+        &lined,
+        &dashed,
+        json!([{
+            "op": "setPictureLine",
+            "id": "sheet:Sheet1/pic:1",
+            "lineDash": "solid"
+        }]),
+    )
+    .unwrap();
+    let pic = &inspect_pics(&dashed)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["lineWidth"], 12700);
+    assert_eq!(pic["lineColor"], "FF0000");
+    assert_eq!(pic["lineDash"], "solid");
+    assert_eq!(pic["cx"], cx);
+
+    let scheme = tmp("line-scheme").with_extension("xlsx");
+    apply(
+        &dashed,
+        &scheme,
+        json!([{
+            "op": "setPictureLine",
+            "id": "sheet:Sheet1/pic:1",
+            "lineColor": "accent1"
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&scheme).pop().unwrap().1;
+    assert!(
+        xml.contains("<a:schemeClr val=\"accent1\"/>")
+            || xml.contains("<a:schemeClr val=\"accent1\">"),
+        "{xml}"
+    );
+    assert!(!xml.contains("srgbClr"), "{xml}");
+    let pic = &inspect_pics(&scheme)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["lineColor"], "accent1");
+    assert_eq!(pic["lineWidth"], 12700);
+    assert_eq!(pic["lineDash"], "solid");
+
+    let err = apply(
+        &plain,
+        &tmp("line-width-only").with_extension("xlsx"),
+        json!([{
+            "op": "setPictureLine",
+            "id": "sheet:Sheet1/pic:1",
+            "lineWidth": 12700
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    assert!(!drawing_xml(&plain).pop().unwrap().1.contains("<a:ln"));
+
+    let err = apply(
+        &scheme,
+        &tmp("line-null-width").with_extension("xlsx"),
+        json!([{
+            "op": "setPictureLine",
+            "id": "sheet:Sheet1/pic:1",
+            "lineColor": null,
+            "lineWidth": 6350
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let err = apply(
+        &scheme,
+        &tmp("line-bad-dash").with_extension("xlsx"),
+        json!([{
+            "op": "setPictureLine",
+            "id": "sheet:Sheet1/pic:1",
+            "lineDash": "dashDotDot"
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let cleared = tmp("line-clear").with_extension("xlsx");
+    apply(
+        &scheme,
+        &cleared,
+        json!([{
+            "op": "setPictureLine",
+            "id": "sheet:Sheet1/pic:1",
+            "lineColor": null
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&cleared).pop().unwrap().1;
+    assert!(!xml.contains("<a:ln"), "{xml}");
+    let pic = &inspect_pics(&cleared)["sheets"][0]["pictures"][0];
+    assert!(pic["lineWidth"].is_null());
+    assert!(pic["lineColor"].is_null());
+    assert!(pic["lineDash"].is_null());
+
+    let tinted = tmp("line-lum").with_extension("xlsx");
+    std::fs::copy(&plain, &tinted).unwrap();
+    rewrite_part(&tinted, "xl/drawings/drawing1.xml", |bytes| {
+        let text = String::from_utf8(bytes).unwrap();
+        text.replace(
+            "</xdr:spPr>",
+            "<a:ln w=\"10000\"><a:solidFill><a:schemeClr val=\"accent1\"><a:lumMod val=\"50000\"/></a:schemeClr></a:solidFill><a:prstDash val=\"sysDot\"/></a:ln></xdr:spPr>",
+        )
+        .into_bytes()
+    });
+    let pic = &inspect_pics(&tinted)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["lineWidth"], 10000);
+    assert!(pic["lineColor"].is_null());
+    assert_eq!(pic["lineDash"], "sysDot");
+    let widened = tmp("line-lum-w").with_extension("xlsx");
+    apply(
+        &tinted,
+        &widened,
+        json!([{
+            "op": "setPictureLine",
+            "id": "sheet:Sheet1/pic:1",
+            "lineWidth": 20000
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&widened).pop().unwrap().1;
+    assert!(xml.contains("w=\"20000\""), "{xml}");
+    assert!(xml.contains("<a:lumMod val=\"50000\"/>"), "{xml}");
+    assert!(xml.contains("val=\"sysDot\""), "{xml}");
+
+    let none = tmp("line-none").with_extension("xlsx");
+    std::fs::copy(&plain, &none).unwrap();
+    rewrite_part(&none, "xl/drawings/drawing1.xml", |bytes| {
+        let text = String::from_utf8(bytes).unwrap();
+        text.replace("</xdr:spPr>", "<a:ln><a:noFill/></a:ln></xdr:spPr>")
+            .into_bytes()
+    });
+    let pic = &inspect_pics(&none)["sheets"][0]["pictures"][0];
+    assert!(pic["lineWidth"].is_null());
+    assert!(pic["lineColor"].is_null());
+    assert!(pic["lineDash"].is_null());
+
+    let doc = tmp("line-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &doc,
+        &tmp("line-docx-out").with_extension("docx"),
+        json!([{
+            "op": "setPictureLine",
+            "id": "para:1",
+            "lineColor": "FF0000"
         }]),
     )
     .unwrap_err();

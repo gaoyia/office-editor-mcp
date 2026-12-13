@@ -330,16 +330,21 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
   - `setPictureLocks`
   - `setPictureCrop`
   - `setPictureFillRect`
+  - `setPictureLine`
   - `setPicturePos`
 - 对段落 id、工作表 id、页眉槽位 id、单元格 id、容器 id、`section:{n}` 或 `slide:{n}`（没有 `/pic:`）发这些 op 报 `InvalidId`
 - pptx 批注内图对 `setPictureSize` / `setPicturePos` 报 `InvalidId`
 - pptx 的 `setPictureSize` / `setPicturePos` 也认视频 id 与音频 id；找不到报 `IdNotFound`
 - 对图 id 发 `setMedia` 仍报 `InvalidId`
-- xlsx 上发 `setPictureWrap`、docx / pptx 上发 `setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop` 或 `setPictureFillRect`、docx / xlsx 上发 `setPicturePos` 报 `InvalidField`
+- xlsx 上发 `setPictureWrap`、docx / pptx 上发 `setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop`、`setPictureFillRect` 或 `setPictureLine`、docx / xlsx 上发 `setPicturePos` 报 `InvalidField`
 - `setPictureLocks` 的 `noChangeAspect` / `preferRelativeResize` 一个都不给报 `InvalidField`
 - `setPictureCrop` 的 `srcL` / `srcT` / `srcR` / `srcB` 一个都不给报 `InvalidField`
 - `setPictureFillRect` 的 `fillL` / `fillT` / `fillR` / `fillB` 一个都不给报 `InvalidField`
-- docx / pptx 的 `insertPicture` 出现 `fillL` / `fillT` / `fillR` / `fillB` 报 `InvalidField`
+- `setPictureLine` 的 `lineWidth` / `lineColor` / `lineDash` 一个都不给报 `InvalidField`
+- `lineColor` 为 `null` 时再给 `lineWidth` 或 `lineDash` 报 `InvalidField`
+- 只有线宽或只有虚线、又没有可保留的纯色，报 `InvalidField`
+- `lineColor` 不是六位 RGB 或主题色槽位、`lineDash` 不是预设虚线、`lineWidth` 不是正整数，报 `InvalidField`
+- docx / pptx 的 `insertPicture` 出现 `fillL` / `fillT` / `fillR` / `fillB` 或 `lineWidth` / `lineColor` / `lineDash` 报 `InvalidField`
 - docx / pptx 的 `insertPicture` 出现 `srcL` / `srcT` / `srcR` / `srcB` 报 `InvalidField`
 - `setPictureXfrm` 的 `flipH` / `flipV` / `rot` 一个都不给报 `InvalidField`
 - xlsx `twoCell` 图的 `setPictureSize` 出现 `cx` / `cy`、或 `oneCell` / `absolute` 上出现 `to`，报 `InvalidField`

@@ -1269,6 +1269,9 @@ pub(super) fn render(kind: &ErrorKind) -> String {
             "Text boxes in a link chain must be in the same part".into()
         }
         ErrorKind::InvalidHexColor => "color must be a 6-digit RGB hex value or null".into(),
+        ErrorKind::InvalidPictureLine { field } => {
+            format!("{field} is not an accepted picture-line value")
+        }
         ErrorKind::NeedShapeFormatField => {
             "setShapeFormat requires at least one of sz, color, textFill, textOutline, bold, italic, underline, font, eastAsiaFont, align, textAnchor, spcBef, spcAft, lnSpc, spc, or kern".into()
         }

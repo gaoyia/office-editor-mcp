@@ -11,9 +11,9 @@ use crate::xml::{Document, Element, Node, DEFAULT_DECL};
 use super::a1;
 use super::hf;
 use super::request::{
-    DeletePictureOp, HfSlot, InsertPictureOp, PictureCrop, PictureFill, PictureLocks, PictureXfrm,
-    ReplacePictureOp, SetPictureAnchorOp, SetPictureCropOp, SetPictureFillRectOp,
-    SetPictureLocksOp, SetPictureSizeOp, SetPictureXfrmOp,
+    DeletePictureOp, HfSlot, InsertPictureOp, LineColorIn, PictureCrop, PictureFill, PictureLine,
+    PictureLocks, PictureXfrm, ReplacePictureOp, SetPictureAnchorOp, SetPictureCropOp,
+    SetPictureFillRectOp, SetPictureLineOp, SetPictureLocksOp, SetPictureSizeOp, SetPictureXfrmOp,
 };
 use super::REL_NS;
 
@@ -450,6 +450,9 @@ pub struct PicInfo {
     pub fill_t: i64,
     pub fill_r: i64,
     pub fill_b: i64,
+    pub line_width: Option<i64>,
+    pub line_color: Option<String>,
+    pub line_dash: Option<String>,
     pub edit_as: Option<EditAs>,
     pub stable: bool,
     pub content_type: Option<String>,
@@ -657,6 +660,9 @@ fn pic_to_json(p: &PicInfo) -> Value {
     m.insert("fillT".into(), json!(p.fill_t));
     m.insert("fillR".into(), json!(p.fill_r));
     m.insert("fillB".into(), json!(p.fill_b));
+    m.insert("lineWidth".into(), json!(p.line_width));
+    m.insert("lineColor".into(), json!(p.line_color));
+    m.insert("lineDash".into(), json!(p.line_dash));
     m.insert("stable".into(), json!(p.stable));
     if let Some(ct) = &p.content_type {
         m.insert("contentType".into(), json!(ct));
@@ -811,6 +817,7 @@ pub fn insert_picture(
         apply_pic_locks(&mut pic, &op.locks, false);
         apply_pic_crop(&mut pic, &op.crop, false);
         apply_pic_fill(&mut pic, &op.fill, false);
+        apply_pic_line(&mut pic, &op.line, file_field)?;
         if let Some(svg) = svg_rid {
             crate::svg::set_svg_blip(&mut pic, &svg);
         }
@@ -850,6 +857,7 @@ pub fn insert_picture(
     apply_pic_locks(&mut anchor, &op.locks, false);
     apply_pic_crop(&mut anchor, &op.crop, false);
     apply_pic_fill(&mut anchor, &op.fill, false);
+    apply_pic_line(&mut anchor, &op.line, file_field)?;
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut anchor, &svg);
     }
@@ -1087,6 +1095,30 @@ pub fn set_picture_fill(
         hf_el: hf_el.as_ref(),
     };
     if !update_fill(&mut doc.root, &search, &op.fill) {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_line(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureLineOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_line(&mut doc.root, &search, &op.line, &path)? {
         return Err(Error::with_path(
             ErrorKind::PictureNotFound { id: op.id.clone() },
             path,
@@ -1669,6 +1701,7 @@ pub(crate) fn pic_info_at(
     let (no_change_aspect, prefer_relative_resize) = read_pic_locks(pic);
     let (src_l, src_t, src_r, src_b) = read_pic_crop(pic);
     let (fill_l, fill_t, fill_r, fill_b) = read_pic_fill(pic);
+    let (line_width, line_color, line_dash) = read_pic_line(pic);
     let cell = matches!(kind, AnchorKind::TwoCell | AnchorKind::OneCell);
     Ok(PicInfo {
         id,
@@ -1722,6 +1755,9 @@ pub(crate) fn pic_info_at(
         fill_t,
         fill_r,
         fill_b,
+        line_width,
+        line_color,
+        line_dash,
         edit_as: if kind == AnchorKind::TwoCell {
             Some(parse_edit_as(anchor.attr("editAs")))
         } else {
@@ -2968,6 +3004,190 @@ fn fill_rect_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
         blip.push_element(stretch);
     }
     find_local_mut(host, "fillRect")
+}
+
+fn update_line(
+    root: &mut Element,
+    search: &PicSearch<'_>,
+    line: &PictureLine,
+    path: &str,
+) -> Result<bool, Error> {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_line(anchor, line, path)?;
+        Ok(true)
+    })
+}
+
+/// 边框写在 `a:spPr/a:ln`。没有颜色时不新建这条线。`Clear` 删掉已有的 `a:ln`。
+pub(crate) fn apply_pic_line(
+    host: &mut Element,
+    line: &PictureLine,
+    path: &str,
+) -> Result<(), Error> {
+    if matches!(line.color, LineColorIn::Clear) {
+        drop_picture_ln(host);
+        return Ok(());
+    }
+    let set_color = matches!(line.color, LineColorIn::Set(_));
+    let touches = set_color || line.width.is_some() || line.dash.is_some();
+    if !touches {
+        return Ok(());
+    }
+    if !set_color && !ln_has_color(host) {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureLine".into(),
+                field: "lineColor".into(),
+            },
+            path,
+        ));
+    }
+    ensure_picture_ln(host);
+    if let LineColorIn::Set(color) = &line.color {
+        write_line_color(host, color);
+    }
+    if let Some(width) = line.width {
+        if let Some(ln) = picture_ln_mut(host) {
+            ln.set_attr("w", width.to_string());
+        }
+    }
+    if let Some(dash) = &line.dash {
+        write_line_dash(host, dash);
+    }
+    Ok(())
+}
+
+fn picture_ln_mut(host: &mut Element) -> Option<&mut Element> {
+    find_local_mut(host, "spPr")?.child_by_local_mut("ln")
+}
+
+fn ln_has_color(host: &Element) -> bool {
+    crate::xml::find_by_local(host, "spPr")
+        .and_then(|sp| sp.child_by_local("ln"))
+        .and_then(|ln| ln.child_by_local("solidFill"))
+        .is_some_and(|fill| {
+            fill.child_by_local("srgbClr").is_some() || fill.child_by_local("schemeClr").is_some()
+        })
+}
+
+fn drop_picture_ln(host: &mut Element) {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return;
+    };
+    sp.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "ln"));
+}
+
+fn ensure_picture_ln(host: &mut Element) {
+    if picture_ln_mut(host).is_some() {
+        return;
+    }
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return;
+    };
+    let at = sp
+        .children
+        .iter()
+        .position(|n| {
+            matches!(n, Node::Element(el) if el.local_name() == "prstGeom" || el.local_name() == "custGeom")
+        })
+        .map(|i| i + 1)
+        .unwrap_or(sp.children.len());
+    sp.children.insert(at, Node::Element(Element::new("a:ln")));
+}
+
+fn write_line_color(host: &mut Element, color: &str) {
+    let Some(ln) = picture_ln_mut(host) else {
+        return;
+    };
+    ln.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "noFill"));
+    let mut fill = Element::new("a:solidFill");
+    let clr = if color.len() == 6 && color.chars().all(|c| c.is_ascii_hexdigit()) {
+        Element::new("a:srgbClr").with_attr("val", color)
+    } else {
+        Element::new("a:schemeClr").with_attr("val", color)
+    };
+    fill.push_element(clr);
+    if let Some(existing) = ln.child_by_local_mut("solidFill") {
+        *existing = fill;
+        return;
+    }
+    let at = ln
+        .children
+        .iter()
+        .position(|n| matches!(n, Node::Element(el) if el.local_name() == "prstDash"))
+        .unwrap_or(ln.children.len());
+    ln.children.insert(at, Node::Element(fill));
+}
+
+fn write_line_dash(host: &mut Element, dash: &str) {
+    let Some(ln) = picture_ln_mut(host) else {
+        return;
+    };
+    if let Some(el) = ln.child_by_local_mut("prstDash") {
+        el.set_attr("val", dash);
+        return;
+    }
+    ln.push_element(Element::new("a:prstDash").with_attr("val", dash));
+}
+
+fn read_pic_line(pic: &Element) -> (Option<i64>, Option<String>, Option<String>) {
+    let Some(ln) = pic
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("ln"))
+    else {
+        return (None, None, None);
+    };
+    if ln.child_by_local("noFill").is_some() && ln.child_by_local("solidFill").is_none() {
+        return (None, None, None);
+    }
+    let width = ln
+        .attr("w")
+        .and_then(|raw| raw.parse::<i64>().ok())
+        .filter(|n| *n > 0);
+    (width, read_line_color(ln), read_line_dash(ln))
+}
+
+fn read_line_color(ln: &Element) -> Option<String> {
+    let fill = ln.child_by_local("solidFill")?;
+    if let Some(srgb) = fill.child_by_local("srgbClr") {
+        if srgb.children.iter().any(|n| matches!(n, Node::Element(_))) {
+            return None;
+        }
+        let val = srgb.attr("val")?;
+        if val.len() == 6 && val.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(val.to_ascii_uppercase());
+        }
+        return None;
+    }
+    if let Some(scheme) = fill.child_by_local("schemeClr") {
+        if scheme
+            .children
+            .iter()
+            .any(|n| matches!(n, Node::Element(_)))
+        {
+            return None;
+        }
+        return scheme.attr("val").map(|s| s.to_string());
+    }
+    None
+}
+
+fn read_line_dash(ln: &Element) -> Option<String> {
+    ln.child_by_local("prstDash")
+        .and_then(|dash| dash.attr("val"))
+        .map(|s| s.to_string())
 }
 
 fn read_pic_fill(pic: &Element) -> (i64, i64, i64, i64) {

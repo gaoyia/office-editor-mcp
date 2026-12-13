@@ -1370,6 +1370,7 @@ pub struct InsertPictureOp {
     pub locks: PictureLocks,
     pub crop: PictureCrop,
     pub fill: PictureFill,
+    pub line: PictureLine,
 }
 
 /// `a:xfrm` 上的翻转和旋转。`None` 表示这次不改。
@@ -1403,6 +1404,23 @@ pub struct PictureFill {
     pub fill_t: Option<i64>,
     pub fill_r: Option<i64>,
     pub fill_b: Option<i64>,
+}
+
+/// `a:spPr/a:ln`。`Absent` 不改颜色，`Clear` 删掉整条边框，`Set` 写成纯色。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum LineColorIn {
+    #[default]
+    Absent,
+    Clear,
+    Set(String),
+}
+
+/// 线宽、颜色、虚线。`None` 表示这次不改。
+#[derive(Debug, Clone, Default)]
+pub struct PictureLine {
+    pub width: Option<i64>,
+    pub color: LineColorIn,
+    pub dash: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1448,6 +1466,13 @@ pub struct SetPictureFillRectOp {
     pub id: String,
     pub target: SheetPicId,
     pub fill: PictureFill,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureLineOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub line: PictureLine,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -1964,6 +1989,7 @@ pub enum XlsxOp {
     SetPictureLocks(SetPictureLocksOp),
     SetPictureCrop(SetPictureCropOp),
     SetPictureFillRect(SetPictureFillRectOp),
+    SetPictureLine(SetPictureLineOp),
     SetPictureAnchor(SetPictureAnchorOp),
     InsertChart(InsertChartOp),
     InsertChartSheet(InsertChartSheetOp),

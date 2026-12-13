@@ -71,6 +71,9 @@ pub(crate) fn parse_picture(
                 | "fillT"
                 | "fillR"
                 | "fillB"
+                | "lineWidth"
+                | "lineColor"
+                | "lineDash"
         ) {
             return Err(Error::with_path(
                 ErrorKind::UnknownField { field: k.clone() },
@@ -191,5 +194,10 @@ pub(crate) fn parse_picture(
         locks: super::picture::parse_picture_locks_at(obj, prefix)?,
         crop: super::picture::parse_picture_crop_at(obj, prefix)?,
         fill: super::picture::parse_picture_fill_at(obj, prefix)?,
+        line: {
+            let line = super::picture::parse_picture_line_at(obj, prefix)?;
+            super::picture::reject_line_without_color(&line, "create", prefix)?;
+            line
+        },
     })
 }

@@ -1146,6 +1146,9 @@ pub(super) fn render(kind: &ErrorKind) -> String {
         ErrorKind::SmartArtListDepth => "list / cycle 版式只接受顶层点（parent 必须省略或为 null）".into(),
         ErrorKind::TextBoxLinkCrossPart => "链接文本框必须在同一部件里".into(),
         ErrorKind::InvalidHexColor => "color 必须是六位 RGB 十六进制或 null".into(),
+        ErrorKind::InvalidPictureLine { field } => {
+            format!("{field} 不是图片边框接受的值")
+        }
         ErrorKind::NeedShapeFormatField => {
             "setShapeFormat 至少要给 sz、color、textFill、textOutline、bold、italic、underline、font、eastAsiaFont、align、textAnchor、spcBef、spcAft、lnSpc、spc 或 kern 之一".into()
         }

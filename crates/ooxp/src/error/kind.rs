@@ -1030,6 +1030,7 @@ define_error_kinds! {
     WatermarkNeedTextOrFile => vec![Self::WatermarkNeedTextOrFile],
     TextBoxLinkCrossPart => vec![Self::TextBoxLinkCrossPart],
     InvalidHexColor => vec![Self::InvalidHexColor],
+    InvalidPictureLine { field: String } => vec![Self::InvalidPictureLine { field: "lineDash".into() }],
     NeedShapeFormatField => vec![Self::NeedShapeFormatField],
     InvalidTextFillType => vec![Self::InvalidTextFillType],
     InvalidTableCellFillType => vec![Self::InvalidTableCellFillType],
@@ -2183,6 +2184,7 @@ impl ErrorKind {
             | Self::SmartArtListDepth
             | Self::TextBoxLinkCrossPart
             | Self::InvalidHexColor
+            | Self::InvalidPictureLine { .. }
             | Self::NeedShapeFormatField
             | Self::InvalidTextFillType
             | Self::InvalidTableCellFillType

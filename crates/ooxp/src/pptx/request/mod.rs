@@ -444,6 +444,7 @@ fn is_foreign_op(op_name: &str) -> bool {
             | "setPictureLocks"
             | "setPictureCrop"
             | "setPictureFillRect"
+            | "setPictureLine"
             | "setModel3dWrap"
             | "setModel3dAnchor"
             | "setMathAnchor"
