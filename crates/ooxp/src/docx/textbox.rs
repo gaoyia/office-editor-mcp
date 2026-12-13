@@ -990,6 +990,24 @@ pub fn set_fill(wsp: &mut Element, color: Option<&str>) -> Result<(), Error> {
     Ok(())
 }
 
+pub fn set_shape_outline(
+    wsp: &mut Element,
+    color: Option<&crate::drawing_line::PlainColor>,
+    width: Option<i64>,
+    dash: Option<&str>,
+) -> Result<(), Error> {
+    let sp = ensure_sp_pr(wsp);
+    if let Some(at) = sp
+        .children
+        .iter()
+        .position(|n| matches!(n, Node::Element(e) if e.local_name() == "ln"))
+    {
+        sp.children.remove(at);
+    }
+    sp.push_element(crate::drawing_line::write_outline(color, width, dash));
+    Ok(())
+}
+
 pub fn set_line(wsp: &mut Element, color: Option<&str>, width: Option<i64>) -> Result<(), Error> {
     let sp = ensure_sp_pr(wsp);
     let existing = sp

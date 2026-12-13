@@ -701,12 +701,13 @@ pub fn set_line(
     pres_root: &Element,
     ph: &PlaceholderId,
     id: &str,
-    color: Option<&str>,
+    color: Option<&crate::drawing_line::PlainColor>,
     width: Option<i64>,
+    dash: Option<&str>,
     op_index: usize,
 ) -> Result<(), Error> {
     apply_on_deco(pkg, pres_part, pres_root, ph, id, op_index, |sp| {
-        shape::apply_line(sp, color, width);
+        shape::apply_line(sp, color, width, dash);
         Ok(())
     })
 }

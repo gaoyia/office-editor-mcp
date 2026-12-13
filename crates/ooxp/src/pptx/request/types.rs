@@ -214,8 +214,9 @@ pub struct SetShapeLineOp {
     pub target: Option<super::super::shape::ShapeTarget>,
     pub placeholder: Option<super::super::master::PlaceholderId>,
     pub cxn: Option<super::super::connector::CxnTarget>,
-    pub color: Option<String>,
+    pub color: Option<crate::drawing_line::PlainColor>,
     pub width: Option<i64>,
+    pub dash: Option<String>,
 }
 
 #[derive(Debug, Clone)]

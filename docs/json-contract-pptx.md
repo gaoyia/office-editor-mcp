@@ -1017,7 +1017,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   不把预览图放进树。xlsx / docx 的 `scope` 里出现 `zooms` 报 `InvalidField`。
 - `scope.connectors` 为 `true` 时，每页带 `connectors`。没有连接线时为空数组。不依赖 `scope.slide`。
   每条字段顺序：`id`、`cNvPrId`、`name`、`prst`，有 `a:stCxn` 时再跟 `start`，有 `a:endCxn` 时再跟 `end`，
-  然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`stable`。`cNvPrId` / `name` / `stable` 规则与图相同。
+  然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`stable`。`cNvPrId` / `name` / `stable` 规则与图相同。
   `prst` 取 `a:prstGeom/@prst`，没有则为 `null`。`x` / `y` / `cx` / `cy` 取 `p:spPr/a:xfrm`。
   `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。只读该连接符自己的 `p:spPr/a:xfrm`。`"0"` 与 `false` 读成 `false`。不把翻转折进 `rot`。组合里的 `p:cxnSp` 要展开。
   `start` / `end` 字段顺序：`id`、`site`。`id` 是同宿主上 `cNvPr/@id` 对得上的形状或连接线 inspect id。
@@ -1211,7 +1211,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   没有该关系或部件不在包内则为 `null`。有则字段与 [docx themeOverride](json-contract-docx.md#响应) 相同。
   版式不带 `themeOverride`。根上不要带 `themeOverride`。不把映射或覆盖色算成最终 RGB。
 - `shapeId` 是 `cNvPr/@id` 的原文。走 `shape:index:{k}` 时为 `null`。
-  每条字段顺序：`id`、`shapeId`、`name`、`prst`，有 `a:custGeom` 时再跟 `geom`，然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`text`，
+  每条字段顺序：`id`、`shapeId`、`name`、`prst`，有 `a:custGeom` 时再跟 `geom`，然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`。
 - 形状上的 `name` 取 `cNvPr/@name` 的原文。没有则为 `null`。
 - `prst` 取该 `p:sp` 的 `p:spPr/a:prstGeom/@prst`。没有 `prstGeom`（例如 `custGeom`）则为 `null`。
@@ -1227,6 +1227,9 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   `x` / `y` / `pts[].x` / `pts[].y` 解析失败则为 `null`。create 给了 `shapes[].geom` 时按下文 create 写入。
 - `x` / `y` 取 `p:spPr/a:xfrm/a:off` 的 EMU；`cx` / `cy` 取 `a:ext`。缺对应属性则为 `null`。备注形状同样。
 - `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。只读该形状自己的 `p:spPr/a:xfrm`。`"0"` 与 `false` 读成 `false`。不把翻转折进 `rot`。不把 `a:bodyPr/@vert` 写成 `rot`。占位符与备注形状同样。
+- `lineWidth`、`lineColor`、`lineDash` 读该形状 `p:spPr/a:ln`。没有 `a:ln`，或这条线是 `a:noFill`，三项为 `null`。
+  `lineWidth` 只保留正整数。RGB 读成大写。没有子元素的主题色槽位原样读出。带了变换时 `lineColor` 为 `null`。
+  `lineDash` 是 `a:prstDash/@val`，缺或不是预设虚线名则为 `null`。连接线同样。
 - `text` 是可见纯文本：该形状 `p:txBody` 内、位于 `a:r` 里的 `a:t` 按文档顺序拼接；`a:br` 变成 `\n`。不含 run 级样式。
   `a:fld` 是应用程序更新的生成文本（§21.1.2.2.4），域里的 `a:t` 是缓存，不进入。`mc:AlternateContent` 只取一支，判定见上文 pptx 那节。
 - `sz` / `color` / `textFill` / `textOutline` / `bold` / `italic` / `underline` / `font` / `eastAsiaFont` / `align` / `textAnchor` / `spcBef` / `spcAft` / `lnSpc` / `runs`
@@ -2962,10 +2965,12 @@ docx / xlsx 上发此 op 报 `InvalidField`。pptx 上发 `setTextBoxFill` 仍�
 | --- | --- |
 | `op` | 必须是 `"setShapeLine"` |
 | `id` | 形状 id 或连接线 id |
-| `color` | 必填。六位 RGB 十六进制，或 `null` 表示无边框 |
+| `color` | 必填。六位 RGB、主题色槽位，或 `null` 表示无边框 |
 | `width` | 可选。线宽，EMU，正整数。无边框时必须省略 |
+| `dash` | 可选。预设虚线名，与图片 `lineDash` 相同。不给则不写 `a:prstDash` |
 
-写入 `p:spPr/a:ln`。`color` 为 `null` 时写成 `a:ln/a:noFill`；此时出现 `width` 报 `InvalidField`。缺 `color` 或非法十六进制报 `InvalidField`。
+写入 `p:spPr/a:ln`。`color` 为 `null` 时写成 `a:ln/a:noFill`；此时出现 `width` 或 `dash` 报 `InvalidField`。
+缺 `color`、不是六位 RGB 也不是主题色槽位，报 `InvalidField`。主题色不带 `lumMod` 等变换。
 找不到报 `IdNotFound`。id 不是形状 id 也不是连接线 id 报 `InvalidId`。对母版或版式占位符 id 发本 op 报 `InvalidId`。对 `sldImg` 占位符报 `InvalidField`。
 母版 / 版式装饰形只改对应 slideMaster / slideLayout 部件，不改各页 XML。
 docx / xlsx 上发此 op 报 `InvalidField`。pptx 上发 `setTextBoxLine` 仍报 `InvalidField`。

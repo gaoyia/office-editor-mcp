@@ -261,6 +261,10 @@ pub fn shape_node_json(sp: &Element, host: &str, index: usize) -> Value {
     sh.insert("flipH".into(), json!(flip_h));
     sh.insert("flipV".into(), json!(flip_v));
     sh.insert("rot".into(), json!(rot));
+    let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(sp);
+    sh.insert("lineWidth".into(), line_width);
+    sh.insert("lineColor".into(), line_color);
+    sh.insert("lineDash".into(), line_dash);
     sh.insert("text".into(), json!(crate::drawing_text::visible_text(sp)));
     crate::drawing_text::insert_inspect(&mut sh, sp.child_by_local("txBody"));
     sh.insert("stable".into(), json!(stable));
@@ -922,7 +926,7 @@ pub fn set_shape_line(
             format!("ops[{op_index}].id"),
         )
     })?;
-    apply_line(sp, op.color.as_deref(), op.width);
+    apply_line(sp, op.color.as_ref(), op.width, op.dash.as_deref());
     Ok(())
 }
 
@@ -946,22 +950,15 @@ pub(crate) fn apply_geom(sp: &mut Element, paths: &[super::geom::Path]) {
     super::geom::apply_to_sp(sp, paths);
 }
 
-pub(crate) fn apply_line(el: &mut Element, color: Option<&str>, width: Option<i64>) {
+pub(crate) fn apply_line(
+    el: &mut Element,
+    color: Option<&crate::drawing_line::PlainColor>,
+    width: Option<i64>,
+    dash: Option<&str>,
+) {
     let sp_pr = picture::ensure_child(el, "spPr");
     remove_named(sp_pr, &["ln"]);
-    let mut ln = Element::new("a:ln");
-    if let Some(w) = width {
-        ln.set_attr("w", w.to_string());
-    }
-    match color {
-        Some(c) => {
-            let mut fill = Element::new("a:solidFill");
-            fill.push_element(Element::new("a:srgbClr").with_attr("val", c.to_ascii_uppercase()));
-            ln.push_element(fill);
-        }
-        None => ln.push_element(Element::new("a:noFill")),
-    }
-    sp_pr.push_element(ln);
+    sp_pr.push_element(crate::drawing_line::write_outline(color, width, dash));
 }
 
 fn ensure_xfrm(sp: &mut Element) -> &mut Element {
@@ -1432,8 +1429,9 @@ pub(crate) fn op_set_shape_line(
             &pres.root,
             ph,
             &op.id,
-            op.color.as_deref(),
+            op.color.as_ref(),
             op.width,
+            op.dash.as_deref(),
             i,
         )?;
         return Ok(());

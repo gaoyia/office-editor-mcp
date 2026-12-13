@@ -243,6 +243,24 @@ pub(super) fn parse_set_shape_xfrm(
     })
 }
 
+pub(super) fn parse_set_shape_line(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetShapeLineOp, Error> {
+    deny_keys(obj, i, &["op", "id", "color", "width", "dash"])?;
+    let id = require_id(obj, i)?;
+    let (target, kind) = shape::parse_drawing_obj_id(&id, i)?;
+    let (color, width, dash) = crate::op_fields::parse_shape_outline(obj, i)?;
+    Ok(SetShapeLineOp {
+        id,
+        target,
+        kind,
+        color,
+        width,
+        dash,
+    })
+}
+
 pub(super) fn parse_shape_prst(
     obj: &serde_json::Map<String, Value>,
     i: usize,

@@ -493,8 +493,9 @@ pub struct SetShapeXfrmOp {
 pub struct SetShapeLineOp {
     pub id: String,
     pub target: TxbxTarget,
-    pub color: Option<String>,
+    pub color: Option<crate::drawing_line::PlainColor>,
     pub width: Option<i64>,
+    pub dash: Option<String>,
 }
 
 #[derive(Debug, Clone)]

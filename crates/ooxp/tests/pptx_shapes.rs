@@ -161,6 +161,9 @@ fn insert_shape_after_create() {
             "flipH",
             "flipV",
             "rot",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
             "text",
             "sz",
             "color",
@@ -808,4 +811,35 @@ fn create_shape_writes_flip_and_rotation() {
     assert!(xml.contains("rot=\"5400000\""));
     assert_eq!(xml.matches("flipH").count(), 1);
     assert_eq!(xml.matches("rot=").count(), 1);
+}
+
+#[test]
+fn shape_line_writes_scheme_color_and_dash() {
+    let src = create_deck("line");
+    let made = tmp("line-on");
+    apply(
+        &src,
+        &made,
+        json!([{
+            "op": "setShapeLine",
+            "id": "slide:1/shape:2",
+            "color": "accent1",
+            "dash": "sysDash",
+            "width": 19050
+        }]),
+    )
+    .unwrap();
+    let tree = inspect_scope(&made, json!({ "slide": 1, "connectors": true }));
+    let sh = tree["slides"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "slide:1/shape:2")
+        .unwrap();
+    assert_eq!(sh["lineColor"], "accent1");
+    assert_eq!(sh["lineDash"], "sysDash");
+    assert_eq!(sh["lineWidth"], 19050);
+    let xml = part(&made, "ppt/slides/slide1.xml");
+    assert!(xml.contains("val=\"accent1\""), "{xml}");
+    assert!(xml.contains("prstDash val=\"sysDash\""), "{xml}");
 }

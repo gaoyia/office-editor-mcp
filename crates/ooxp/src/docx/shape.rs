@@ -27,6 +27,9 @@ pub struct ShapeInfo {
     pub flip_h: bool,
     pub flip_v: bool,
     pub rot: i64,
+    pub line_width: Value,
+    pub line_color: Value,
+    pub line_dash: Value,
     pub wrap: Option<WrapKind>,
     pub prst: Option<String>,
     pub stable: bool,
@@ -83,6 +86,9 @@ pub fn shapes_json(cxns: &[ShapeInfo]) -> Vec<Value> {
                 "flipH": c.flip_h,
                 "flipV": c.flip_v,
                 "rot": c.rot,
+                "lineWidth": c.line_width,
+                "lineColor": c.line_color,
+                "lineDash": c.line_dash,
                 "wrap": c.wrap.map(WrapKind::as_str),
                 "prst": c.prst,
                 "stable": c.stable,
@@ -194,6 +200,7 @@ fn shape_from_drawing(
     let (id, stable) = shape_id(host, &doc_pr_id, index);
     let prst = prst_of_drawing(drawing);
     let (flip_h, flip_v, rot) = picture::read_shape_xfrm(drawing);
+    let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(drawing);
     Ok(ShapeInfo {
         id,
         doc_pr_id,
@@ -204,6 +211,9 @@ fn shape_from_drawing(
         flip_h,
         flip_v,
         rot,
+        line_width,
+        line_color,
+        line_dash,
         wrap,
         prst,
         stable,
@@ -228,6 +238,7 @@ fn shape_from_wsp(
         let (id, stable) = shape_id(host, &doc_pr_id, index);
         let (cx, cy) = shape_extent(wsp, drawing)?;
         let (flip_h, flip_v, rot) = picture::read_shape_xfrm(wsp);
+        let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(wsp);
         return Ok(ShapeInfo {
             id,
             doc_pr_id,
@@ -238,6 +249,9 @@ fn shape_from_wsp(
             flip_h,
             flip_v,
             rot,
+            line_width,
+            line_color,
+            line_dash,
             wrap,
             prst: prst_of(wsp),
             stable,
@@ -247,6 +261,7 @@ fn shape_from_wsp(
     let (id, stable) = shape_id(host, &doc_pr_id, index);
     let (cx, cy) = shape_extent(wsp, drawing)?;
     let (flip_h, flip_v, rot) = picture::read_shape_xfrm(wsp);
+    let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(wsp);
     Ok(ShapeInfo {
         id,
         doc_pr_id,
@@ -257,6 +272,9 @@ fn shape_from_wsp(
         flip_h,
         flip_v,
         rot,
+        line_width,
+        line_color,
+        line_dash,
         wrap,
         prst: prst_of(wsp),
         stable,
@@ -1234,7 +1252,7 @@ pub(crate) fn apply_shape_line(
     let host = para::find_paragraph_mut(&mut doc.root, op.target.host.body())
         .ok_or_else(|| shape_missing(&op.id, i))?;
     super::shape::with_wsp_mut(host, &op.target.key, |wsp| {
-        textbox::set_line(wsp, op.color.as_deref(), op.width)
+        textbox::set_shape_outline(wsp, op.color.as_ref(), op.width, op.dash.as_deref())
     })
     .ok_or_else(|| shape_missing(&op.id, i))??;
     dirty.insert(part_name, ());

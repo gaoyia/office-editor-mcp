@@ -720,8 +720,16 @@ fn shape_xfrm_round_trips_flip_and_rotation() {
     let plain_tree = inspect_scope(&plain, json!({ "shapes": true }));
     let plain_shape = &plain_tree["sheets"][0]["shapes"][0];
     assert_eq!(
-        keys_after(plain_shape, "cy", 4),
-        ["flipH", "flipV", "rot", "prst"]
+        keys_after(plain_shape, "cy", 7),
+        [
+            "flipH",
+            "flipV",
+            "rot",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
+            "prst"
+        ]
     );
     assert_eq!(plain_shape["flipH"], false);
     assert_eq!(plain_shape["flipV"], false);
@@ -767,11 +775,31 @@ fn shape_xfrm_round_trips_flip_and_rotation() {
     assert_eq!(shape["flipH"], true);
     assert_eq!(shape["rot"], 5400000);
     assert_eq!(box_["flipV"], true);
-    assert_eq!(keys_after(box_, "cy", 4), ["flipH", "flipV", "rot", "text"]);
+    assert_eq!(
+        keys_after(box_, "cy", 7),
+        [
+            "flipH",
+            "flipV",
+            "rot",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
+            "text"
+        ]
+    );
     assert_eq!(cxn["rot"], 10800000);
     assert_eq!(
-        keys_after(cxn, "cy", 5),
-        ["flipH", "flipV", "rot", "prst", "stable"]
+        keys_after(cxn, "cy", 8),
+        [
+            "flipH",
+            "flipV",
+            "rot",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
+            "prst",
+            "stable"
+        ]
     );
     let xml = drawing_xml(&inserted);
     assert!(xml.contains("flipH=\"1\""));
@@ -919,4 +947,96 @@ fn shape_xfrm_round_trips_flip_and_rotation() {
     )
     .unwrap_err();
     assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn shape_line_writes_scheme_color_and_dash() {
+    let src = create_book("line");
+    let made = tmp("line-on");
+    apply(
+        &src,
+        &made,
+        json!([
+            { "op": "insertShape", "id": "sheet:Sheet1", "from": "B2", "prst": "rect" },
+            { "op": "insertTextBox", "id": "sheet:Sheet1", "from": "D2", "text": "甲" },
+            { "op": "insertConnector", "id": "sheet:Sheet1", "from": "F2", "prst": "straightConnector1" }
+        ]),
+    )
+    .unwrap();
+    let tree = inspect_scope(
+        &made,
+        json!({ "shapes": true, "textBoxes": true, "connectors": true }),
+    );
+    let shape_id = tree["sheets"][0]["shapes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let box_id = tree["sheets"][0]["textBoxes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let cxn_id = tree["sheets"][0]["connectors"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let painted = tmp("line-paint");
+    apply(
+        &made,
+        &painted,
+        json!([
+            {
+                "op": "setShapeLine",
+                "id": shape_id,
+                "color": "accent1",
+                "dash": "dash",
+                "width": 12700
+            },
+            {
+                "op": "setShapeLine",
+                "id": box_id,
+                "color": "0000FF",
+                "width": 6350
+            },
+            {
+                "op": "setShapeLine",
+                "id": cxn_id,
+                "color": "tx1",
+                "dash": "dot"
+            }
+        ]),
+    )
+    .unwrap();
+    let tree = inspect_scope(
+        &painted,
+        json!({ "shapes": true, "textBoxes": true, "connectors": true }),
+    );
+    let shape = &tree["sheets"][0]["shapes"][0];
+    assert_eq!(shape["lineColor"], "accent1");
+    assert_eq!(shape["lineDash"], "dash");
+    assert_eq!(shape["lineWidth"], 12700);
+    let box_ = &tree["sheets"][0]["textBoxes"][0];
+    assert_eq!(box_["lineColor"], "0000FF");
+    assert!(box_["lineDash"].is_null());
+    assert_eq!(box_["lineWidth"], 6350);
+    let cxn = &tree["sheets"][0]["connectors"][0];
+    assert_eq!(cxn["lineColor"], "tx1");
+    assert_eq!(cxn["lineDash"], "dot");
+    let xml = drawing_xml(&painted);
+    assert!(xml.contains("val=\"accent1\""), "{xml}");
+    assert!(xml.contains("prstDash val=\"dash\""), "{xml}");
+    assert!(xml.contains("srgbClr val=\"0000FF\""), "{xml}");
+    let rgb_start = xml.find("srgbClr val=\"0000FF\"").unwrap();
+    let next_ln_end = xml[rgb_start..].find("</a:ln>").unwrap();
+    assert!(
+        !xml[rgb_start..rgb_start + next_ln_end].contains("prstDash"),
+        "{xml}"
+    );
+
+    let err = apply(
+        &painted,
+        &tmp("line-bare"),
+        json!([{ "op": "setShapeLine", "id": shape_id, "color": null, "dash": "dash" }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
 }

@@ -356,3 +356,55 @@ pub(crate) fn parse_color_field(
         )),
     }
 }
+
+/// `setShapeLine` 的颜色、线宽和虚线。无边框时不能再带线宽或虚线。
+pub(crate) fn parse_shape_outline(
+    obj: &Map<String, Value>,
+    i: usize,
+) -> Result<
+    (
+        Option<crate::drawing_line::PlainColor>,
+        Option<i64>,
+        Option<String>,
+    ),
+    Error,
+> {
+    if !obj.contains_key("color") {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setShapeLine".into(),
+                field: "color".into(),
+            },
+            format!("ops[{i}].color"),
+        ));
+    }
+    let color = crate::drawing_line::parse_plain_color(
+        obj.get("color").expect("上面已确认"),
+        &format!("ops[{i}].color"),
+    )?;
+    let width = parse_emu_field(obj.get("width"), i, "width")?;
+    let dash = match obj.get("dash") {
+        None => None,
+        Some(v) => Some(crate::drawing_line::parse_line_dash(
+            v,
+            &format!("ops[{i}].dash"),
+        )?),
+    };
+    if color.is_none() && width.is_some() {
+        return Err(Error::with_path(
+            ErrorKind::UnknownField {
+                field: "width".into(),
+            },
+            format!("ops[{i}].width"),
+        ));
+    }
+    if color.is_none() && dash.is_some() {
+        return Err(Error::with_path(
+            ErrorKind::UnknownField {
+                field: "dash".into(),
+            },
+            format!("ops[{i}].dash"),
+        ));
+    }
+    Ok((color, width, dash))
+}

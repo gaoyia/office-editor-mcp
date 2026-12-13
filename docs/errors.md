@@ -507,7 +507,8 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - `insertShape` 同时给 `prst` 与 `geom`、`geom.paths` 为空、或路径命令不是 `moveTo` / `lnTo` / `close` 报 `InvalidField`
 - `setShapeGeom` 缺 `paths`、空数组、或缺 `w` / `h` 报 `InvalidField`
 - 对连接线 id 发 `setShapeGeom` 报 `InvalidId`
-- `setShapePos` 的 `x` 与 `y` 一个都不给、`setShapeSize` 的 `cx` 与 `cy` 一个都不给、`setShapeFill` / `setShapeLine` 缺 `color`，或无边框时仍给 `width`，报 `InvalidField`
+- `setShapePos` 的 `x` 与 `y` 一个都不给、`setShapeSize` 的 `cx` 与 `cy` 一个都不给、`setShapeFill` / `setShapeLine` 缺 `color`，或无边框时仍给 `width` 或 `dash`，报 `InvalidField`
+- `setShapeLine` 的 `color` 不是六位 RGB 也不是主题色槽位，或 `dash` 不是预设虚线名，报 `InvalidField`
 - `setShapeFormat` 除 `op` 与 `id` 外一个字段都不给、`sz` 小于 100、`align` 不是 `l` / `ctr` / `r` / `just`、`textAnchor` 不是 `t` / `ctr` / `b` / `just` / `dist`、`underline` 不是 `sng` / `none` / `dbl`、或 `font` / `eastAsiaFont` 为空串，报 `InvalidField`
 - `setShapeFormat` 的 `spcBef` / `spcAft` / `lnSpc` 的 `type` 不是 `pts` / `pct`、或缺 `type` / `val`，报 `InvalidField`
 - `spcBef` / `spcAft` / `lnSpc` 写成数字而不是对象时，也报 `InvalidField`。英文是 `lnSpc must be an object with type pts or pct and an integer val`，中文是 `lnSpc 必须是对象，含 type（pts 或 pct）和整数 val`
@@ -518,7 +519,8 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - 非法六位十六进制 `color` 报 `InvalidField`
 - docx 认 `insertConnector` / `deleteConnector` / `insertShape` / `deleteShape` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` / `setShapeXfrm` / `groupShapes` / `ungroup`
 - docx 上发 `setShapeGeom` / `setConnector` / `setShapeFormat` 报 `InvalidField`
-- xlsx 上发 `groupShapes` / `ungroup` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` / `setShapeGeom` / `setConnector` 报 `InvalidField`
+- xlsx 上发 `groupShapes` / `ungroup` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeGeom` / `setConnector` 报 `InvalidField`
+- xlsx 认 `setShapeLine`。`id` 必须是文本框、形状或连接线 id。对图 id 报 `InvalidId`
 - xlsx 认 `insertShape` / `deleteShape` / `insertConnector` / `deleteConnector` / `setShapeFormat`
 - 找不到连接线时，`deleteConnector` / `setConnector` / 对连接线发的 `setShapePos` / `setShapeSize` / `setShapeLine` 报 `IdNotFound`
 - 对连接线发 `setShapeText` / `setShapeFormat` / `setShapeFill` / `deleteShape` 报 `InvalidId`

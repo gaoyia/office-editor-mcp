@@ -566,33 +566,16 @@ pub(super) fn parse_set_shape_line(
     obj: &serde_json::Map<String, Value>,
     i: usize,
 ) -> Result<SetShapeLineOp, Error> {
-    deny_keys(obj, i, &["op", "id", "color", "width"])?;
+    deny_keys(obj, i, &["op", "id", "color", "width", "dash"])?;
     let id = require_id(obj, i)?;
     let target = super::super::shape::parse_shape_id(&id, i)?;
-    if !obj.contains_key("color") {
-        return Err(Error::with_path(
-            ErrorKind::OpRequiresField {
-                op: "setShapeLine".into(),
-                field: "color".into(),
-            },
-            format!("ops[{i}].color"),
-        ));
-    }
-    let color = parse_color_field(obj, i, false, "setShapeLine")?;
-    let width = parse_emu_field(obj.get("width"), i, "width")?;
-    if color.is_none() && width.is_some() {
-        return Err(Error::with_path(
-            ErrorKind::UnknownField {
-                field: "width".into(),
-            },
-            format!("ops[{i}].width"),
-        ));
-    }
+    let (color, width, dash) = crate::op_fields::parse_shape_outline(obj, i)?;
     Ok(SetShapeLineOp {
         id,
         target,
         color,
         width,
+        dash,
     })
 }
 

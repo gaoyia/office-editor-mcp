@@ -186,8 +186,23 @@ fn insert_connector_writes_st_cxn() {
     assert_eq!(
         object_keys(cxn),
         [
-            "id", "cNvPrId", "name", "prst", "start", "end", "x", "y", "cx", "cy", "flipH",
-            "flipV", "rot", "stable",
+            "id",
+            "cNvPrId",
+            "name",
+            "prst",
+            "start",
+            "end",
+            "x",
+            "y",
+            "cx",
+            "cy",
+            "flipH",
+            "flipV",
+            "rot",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
+            "stable",
         ]
     );
     let xml = part(&out, "ppt/slides/slide1.xml");

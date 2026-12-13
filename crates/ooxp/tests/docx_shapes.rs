@@ -156,6 +156,9 @@ fn insert_rect_and_ellipse_then_delete() {
             "flipH",
             "flipV",
             "rot",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
             "wrap",
             "prst",
             "stable",
@@ -573,4 +576,56 @@ fn create_shape_writes_flip_and_rotation() {
     assert!(boxes >= 3, "形状、文本框、连接线各有 xfrm");
     assert_eq!(xml.matches("flipH").count(), 1);
     assert_eq!(xml.matches("rot=").count(), 1);
+}
+
+#[test]
+fn shape_line_writes_scheme_color_and_dash() {
+    let src = create_docx("line");
+    let sliced = inspect(&src, json!({ "from": 1, "maxParas": 10 }));
+    let para = body_para(&sliced, 1).to_string();
+    let inserted = seq_path("line-ins", "docx");
+    apply(
+        &src,
+        &inserted,
+        json!([{ "op": "insertShape", "id": para }]),
+    );
+    let tree = inspect(
+        &inserted,
+        json!({ "from": 1, "maxParas": 10, "shapes": true }),
+    );
+    let id = tree["paragraphs"][1]["shapes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let painted = seq_path("line-on", "docx");
+    apply(
+        &inserted,
+        &painted,
+        json!([{
+            "op": "setShapeLine",
+            "id": id,
+            "color": "accent1",
+            "dash": "dash",
+            "width": 12700
+        }]),
+    );
+    let sh = &inspect(
+        &painted,
+        json!({ "from": 1, "maxParas": 10, "shapes": true }),
+    )["paragraphs"][1]["shapes"][0];
+    assert_eq!(sh["lineColor"], "accent1");
+    assert_eq!(sh["lineDash"], "dash");
+    assert_eq!(sh["lineWidth"], 12700);
+    let xml = part_text(&painted, "word/document.xml");
+    assert!(xml.contains("val=\"accent1\""), "{xml}");
+    assert!(xml.contains("prstDash val=\"dash\""), "{xml}");
+    let solid = seq_path("line-rgb", "docx");
+    apply(
+        &painted,
+        &solid,
+        json!([{ "op": "setShapeLine", "id": id, "color": "0000FF", "width": 12700 }]),
+    );
+    let xml = part_text(&solid, "word/document.xml");
+    assert!(xml.contains("srgbClr val=\"0000FF\""), "{xml}");
+    assert!(!xml.contains("prstDash"), "{xml}");
 }

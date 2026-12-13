@@ -11,8 +11,8 @@ use super::ole;
 use super::picture::{self, AnchorKind, EditAs};
 use super::request::{
     DeleteConnectorOp, DeleteShapeOp, DeleteTextBoxOp, InsertConnectorOp, InsertShapeOp,
-    InsertTextBoxOp, SetShapeFormatOp, SetShapeRunsOp, SetShapeTextOp, SetShapeXfrmOp,
-    SetTextBoxAnchorOp, SetTextBoxSizeOp,
+    InsertTextBoxOp, SetShapeFormatOp, SetShapeLineOp, SetShapeRunsOp, SetShapeTextOp,
+    SetShapeXfrmOp, SetTextBoxAnchorOp, SetTextBoxSizeOp,
 };
 
 pub const DEFAULT_CX: i64 = 1_828_800;
@@ -278,6 +278,10 @@ pub(crate) fn object_json(
     m.insert("flipH".into(), json!(flip_h));
     m.insert("flipV".into(), json!(flip_v));
     m.insert("rot".into(), json!(rot));
+    let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(el);
+    m.insert("lineWidth".into(), line_width);
+    m.insert("lineColor".into(), line_color);
+    m.insert("lineDash".into(), line_dash);
     if with_prst {
         m.insert("prst".into(), json!(prst_of(el)));
     }
@@ -823,6 +827,48 @@ pub fn set_shape_format(
     crate::drawing_text::apply(tx, &op.format);
     super::list_pin::write_part(pkg, &drawing_part, &doc)?;
     Ok(())
+}
+
+pub fn set_shape_line(
+    pkg: &mut Package,
+    sheet_root: &Element,
+    sheet_part: &str,
+    op: &SetShapeLineOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let is_obj = op.kind.matcher();
+    let drawing_part = find_drawing_for(pkg, sheet_part, sheet_root, is_obj, &op.target.key)
+        .ok_or_else(|| Error::with_path(op.kind.not_found(op.id.clone()), path.clone()))?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let sp = find_object_mut(&mut doc.root, is_obj, &op.target.key)
+        .ok_or_else(|| Error::with_path(op.kind.not_found(op.id.clone()), path))?;
+    replace_outline(sp, op.color.as_ref(), op.width, op.dash.as_deref());
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+fn replace_outline(
+    host: &mut Element,
+    color: Option<&crate::drawing_line::PlainColor>,
+    width: Option<i64>,
+    dash: Option<&str>,
+) {
+    let sp = match host.child_by_local_mut("spPr") {
+        Some(sp) => sp,
+        None => {
+            let qname = host
+                .name
+                .split_once(':')
+                .map(|(prefix, _)| format!("{prefix}:spPr"))
+                .unwrap_or_else(|| "xdr:spPr".to_string());
+            host.push_element(Element::new(qname));
+            host.child_by_local_mut("spPr").expect("刚插入的 spPr")
+        }
+    };
+    sp.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "ln"));
+    sp.push_element(crate::drawing_line::write_outline(color, width, dash));
 }
 
 pub fn set_shape_xfrm(
