@@ -390,7 +390,7 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 以及主题 op（`setThemeColors`、`setThemeFonts`、`setThemeFmt`、`setThemeExtraSchemes`、`setThemeObjectDefaults`、`setThemeOverride`）。
 docx 认 `setParaText`、`setHeaderFooterDistance`、`setPageMargin`、`setPageSize`、`setColumns`、`setVerticalAlign`、
 `setLineNumbering`、`setDocGrid`、`setRtlGutter`、`setMirrorMargins`、`setGutterAtTop`、`setHeaderFooterLink`、
-`insertHeaderFooter`、`setTitlePage`、`setEvenAndOddHeaders`、图片 op（含 `setPictureWrap`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`，
+`insertHeaderFooter`、`setTitlePage`、`setEvenAndOddHeaders`、图片 op（含 `setPictureWrap`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`，
 不含 `setPictureAnchor`）、文本框 op、组合与连接线 op（`insertConnector`、`deleteConnector`、`groupShapes`、`ungroup`）、
 无框形状 op（`insertShape`、`deleteShape`、`setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`；
 不含 `setShapeGeom`、`setConnector`、`setShapeFormat`、`setShapeXfrm`）、`insertPara` / `deletePara`、
@@ -419,7 +419,7 @@ pptx 认 `setShapeText`、`setShapeFormat`、形状管理 op（`insertShape`、`
 `setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`、`setShapeGeom`；不含 `setShapeXfrm`）、`setPageBackground`、表格 op（`insertTable`、`deleteTable`、`insertRow`、`deleteRow`、
 `insertCol`、`deleteCol`、`setTableCellText`、`setTableCellFill`、`setTableCellBorders`、`setTableCellInset`、`setTableCellPr`、`setTableStyleRef`、`setTablePos`、`setTableSize`、`setTableColWidths`、`setTableTrHeight`；
 不含 `mergeCells`、`splitCells`）、`setNotesText`、批注 op（`insertComment`、`deleteComment`、`replyComment`、`setCommentText`、
-`setCommentMeta`、`setCommentDone`）、`replacePicture`、`insertPicture`、`deletePicture`、`setPictureSize`、`setPicturePos`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、
+`setCommentMeta`、`setCommentDone`）、`replacePicture`、`insertPicture`、`deletePicture`、`setPictureSize`、`setPicturePos`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、
 以及图表 op（`insertChart`、`deleteChart`、`setChartTitle`、`setChartSeries`、`addChartSeries`、`deleteChartSeries`、
 `setChartType`、`setChartAxisTitle`、`setChartLegend`、`setChartDataLabels`、`insertTrendline`、`setTrendline`、
 `deleteTrendline`、`insertErrorBars`、`setErrorBars`、`deleteErrorBars`、`setChartSeriesAxis`、`setChartSize`、`setChartPos`；
@@ -855,22 +855,26 @@ docx 扩展名变了就写新的 `/word/media/imageN.*`；xlsx 写新的 `/xl/me
   - docx 的行内图和浮动图同一套
   - pptx 往批注或回复插图时出现报 `InvalidField`（那里没有 `a:fillRect`）
 - **`lineWidth`**
-  - xlsx 可选，正整数，EMU
-  - 写在 `a:ln/@w`
+  - 可选，正整数，EMU
+  - 写在图片 `a:ln/@w`
   - 省略不写该属性
-  - 没有 `lineColor` 时出现报 `InvalidField`
+  - 没有 `lineColor`、图上又没有可保留的纯色时出现报 `InvalidField`
+  - xlsx 的工作表图、图表工作表图、页眉图同一套
+  - docx 的行内图和浮动图同一套
+  - pptx 往批注或回复插图时出现报 `InvalidField`
 - **`lineColor`**
-  - xlsx 可选
+  - 可选
   - 六位十六进制 RGB，或主题色槽位 `bg1`、`tx1`、`bg2`、`tx2`、`accent1` 到 `accent6`、`hlink`、`folHlink`、`phClr`、`dk1`、`lt1`、`dk2`、`lt2`
   - RGB 写成 `a:srgbClr/@val`，大写。槽位写成没有子元素的 `a:schemeClr/@val`
   - 有颜色才写 `a:ln`
-  - docx / pptx 上出现报 `InvalidField`
+  - pptx 往批注或回复插图时出现报 `InvalidField`
 - **`lineDash`**
-  - xlsx 可选
+  - 可选
   - `solid`、`dot`、`dash`、`lgDash`、`dashDot`、`lgDashDot`、`lgDashDotDot`、`sysDash`、`sysDot`、`sysDashDot`、`sysDashDotDot`
   - 写在 `a:prstDash/@val`。省略不写该元素
-  - 没有 `lineColor` 时出现报 `InvalidField`
+  - 没有 `lineColor`、图上又没有可保留的纯色时出现报 `InvalidField`
   - 枚举以外报 `InvalidField`
+  - pptx 往批注或回复插图时出现报 `InvalidField`
 - **`prst`**
   - xlsx 可选
   - 与 `insertShape` 同一份可写预设名，不含连接线
@@ -1136,7 +1140,7 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 
 ### setPictureLine
 
-改已有 xlsx 图片的 `a:spPr/a:ln`。不写颜色变换、复合线、箭头和渐变线。
+改已有图片的 `a:spPr/a:ln`。不写颜色变换、复合线、箭头和渐变线。
 
 ```json
 {
@@ -1156,12 +1160,12 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 ```
 
 - `op` 必须是 `"setPictureLine"`。
-- `id` 必须是 xlsx 图 id。
+- `id` 必须是图 id。xlsx 是工作表图、图表工作表 Chart Drawing 图或页眉图。docx 是现有图 id，含正文、页眉、页脚、脚注、尾注、批注和文本框里的图。pptx 是幻灯片、备注、母版或版式上的图。
 - `lineWidth`、`lineColor`、`lineDash` 的取值与 `insertPicture` 相同。
 - 三项至少给一个，否则报 `InvalidField`。没点名的项保持原值。
 - 只有线宽或只有虚线、图上还没有可保留的纯色时，报 `InvalidField`。
 - `lineColor` 为 `null` 时删除这张图的 `a:ln`。此时再给线宽或虚线报 `InvalidField`。
-- docx / pptx 上发此 op 报 `InvalidField`。
+- pptx 批注内图、视频 id、音频 id 没有这层可写的图片 `a:ln`，报 `InvalidId`。
 - 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
 
 ### setPictureGeom

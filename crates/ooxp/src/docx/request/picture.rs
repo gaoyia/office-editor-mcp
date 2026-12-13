@@ -28,8 +28,25 @@ pub(super) fn parse_insert_pic(
         obj,
         i,
         &[
-            "op", "id", "file", "cx", "cy", "flipH", "flipV", "rot", "srcL", "srcT", "srcR",
-            "srcB", "fillL", "fillT", "fillR", "fillB",
+            "op",
+            "id",
+            "file",
+            "cx",
+            "cy",
+            "flipH",
+            "flipV",
+            "rot",
+            "srcL",
+            "srcT",
+            "srcR",
+            "srcB",
+            "fillL",
+            "fillT",
+            "fillR",
+            "fillB",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
         ],
     )?;
     let id = require_id(obj, i)?;
@@ -63,6 +80,7 @@ pub(super) fn parse_insert_pic(
         fill_t: parse_i64_field(obj.get("fillT"), i, "fillT")?,
         fill_r: parse_i64_field(obj.get("fillR"), i, "fillR")?,
         fill_b: parse_i64_field(obj.get("fillB"), i, "fillB")?,
+        line: parse_picture_line(obj, &format!("ops[{i}]"), "insertPicture")?,
     })
 }
 
@@ -183,6 +201,155 @@ pub(super) fn parse_set_pic_fill(
         fill_r,
         fill_b,
     })
+}
+
+const LINE_SCHEME: &[&str] = &[
+    "bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+    "hlink", "folHlink", "phClr", "dk1", "lt1", "dk2", "lt2",
+];
+
+const LINE_DASH: &[&str] = &[
+    "solid",
+    "dot",
+    "dash",
+    "lgDash",
+    "dashDot",
+    "lgDashDot",
+    "lgDashDotDot",
+    "sysDash",
+    "sysDot",
+    "sysDashDot",
+    "sysDashDotDot",
+];
+
+pub(super) fn parse_picture_line(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+    op: &str,
+) -> Result<PictureLine, Error> {
+    let width = match obj.get("lineWidth") {
+        None => None,
+        Some(Value::Number(n)) => {
+            let n = n.as_i64().ok_or_else(|| {
+                Error::with_path(
+                    ErrorKind::WrongType {
+                        field: "lineWidth".into(),
+                        expected: TypeName::Integer,
+                    },
+                    format!("{prefix}.lineWidth"),
+                )
+            })?;
+            if n < 1 {
+                return Err(Error::with_path(
+                    ErrorKind::InvalidPictureLine {
+                        field: "lineWidth".into(),
+                    },
+                    format!("{prefix}.lineWidth"),
+                ));
+            }
+            Some(n)
+        }
+        Some(_) => {
+            return Err(Error::with_path(
+                ErrorKind::WrongType {
+                    field: "lineWidth".into(),
+                    expected: TypeName::Integer,
+                },
+                format!("{prefix}.lineWidth"),
+            ));
+        }
+    };
+    let color = match obj.get("lineColor") {
+        None => LineColorIn::Absent,
+        Some(Value::Null) => LineColorIn::Clear,
+        Some(Value::String(s)) => LineColorIn::Set(normalize_line_color(s, prefix)?),
+        Some(_) => {
+            return Err(Error::with_path(
+                ErrorKind::WrongType {
+                    field: "lineColor".into(),
+                    expected: TypeName::String,
+                },
+                format!("{prefix}.lineColor"),
+            ));
+        }
+    };
+    let dash = match obj.get("lineDash") {
+        None => None,
+        Some(Value::String(s)) if LINE_DASH.contains(&s.as_str()) => Some(s.clone()),
+        Some(Value::String(_)) => {
+            return Err(Error::with_path(
+                ErrorKind::InvalidPictureLine {
+                    field: "lineDash".into(),
+                },
+                format!("{prefix}.lineDash"),
+            ));
+        }
+        Some(_) => {
+            return Err(Error::with_path(
+                ErrorKind::WrongType {
+                    field: "lineDash".into(),
+                    expected: TypeName::String,
+                },
+                format!("{prefix}.lineDash"),
+            ));
+        }
+    };
+    if matches!(color, LineColorIn::Clear) && (width.is_some() || dash.is_some()) {
+        return Err(Error::with_path(
+            ErrorKind::InvalidPictureLine {
+                field: "lineColor".into(),
+            },
+            format!("{prefix}.lineColor"),
+        ));
+    }
+    if op == "insertPicture" || op == "create" {
+        let needs = !matches!(color, LineColorIn::Set(_)) && (width.is_some() || dash.is_some());
+        if needs {
+            return Err(Error::with_path(
+                ErrorKind::OpRequiresField {
+                    op: op.into(),
+                    field: "lineColor".into(),
+                },
+                format!("{prefix}.lineColor"),
+            ));
+        }
+    }
+    Ok(PictureLine { width, color, dash })
+}
+
+fn normalize_line_color(raw: &str, prefix: &str) -> Result<String, Error> {
+    if raw.len() == 6 && raw.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Ok(raw.to_ascii_uppercase());
+    }
+    if LINE_SCHEME.contains(&raw) {
+        return Ok(raw.to_string());
+    }
+    Err(Error::with_path(
+        ErrorKind::InvalidPictureLine {
+            field: "lineColor".into(),
+        },
+        format!("{prefix}.lineColor"),
+    ))
+}
+
+pub(super) fn parse_set_pic_line(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureLineOp, Error> {
+    deny_keys(obj, i, &["op", "id", "lineWidth", "lineColor", "lineDash"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let line = parse_picture_line(obj, &format!("ops[{i}]"), "setPictureLine")?;
+    if line.width.is_none() && matches!(line.color, LineColorIn::Absent) && line.dash.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureLine".into(),
+                field: "lineWidth".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureLineOp { id, target, line })
 }
 
 pub(super) fn parse_set_pic_wrap(

@@ -151,6 +151,9 @@ fn picture_drawing_hyperlink_insert_set_delete() {
             "fillT",
             "fillR",
             "fillB",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
             "wrap",
             "stable",
             "hyperlink"
@@ -655,6 +658,105 @@ fn picture_fill_rect_keeps_the_empty_element_when_edges_return_to_zero() {
     let err = apply_err(
         &plain,
         json!([{ "op": "setPictureFillRect", "id": "para:1/shape:1", "fillL": 1000 }]),
+    );
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn picture_line_writes_width_color_and_dash_then_drops_the_line() {
+    let png = write_png("line");
+    let plain = create_doc(
+        "line-plain",
+        json!({
+            "paragraphs": [{
+                "text": "图",
+                "pictures": [{ "file": png.to_string_lossy() }]
+            }]
+        }),
+    );
+    let plain_xml = part_text(&plain, "word/document.xml");
+    assert!(!plain_xml.contains("<a:ln"), "{plain_xml}");
+    let pic = &listed(&plain)["paragraphs"][0]["pictures"][0];
+    assert!(pic["lineWidth"].is_null());
+    assert!(pic["lineColor"].is_null());
+    assert!(pic["lineDash"].is_null());
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+    let cx = pic["cx"].clone();
+
+    let bare = tmp("line-bare");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": bare.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{
+            "pictures": [{ "file": png.to_string_lossy(), "lineWidth": 12700 }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let created = create_doc(
+        "line-create",
+        json!({
+            "paragraphs": [{
+                "pictures": [{
+                    "file": png.to_string_lossy(),
+                    "kind": "anchor",
+                    "wrap": "square",
+                    "lineWidth": 12700,
+                    "lineColor": "ff0000",
+                    "lineDash": "dash"
+                }]
+            }]
+        }),
+    );
+    let created_pic = &listed(&created)["paragraphs"][0]["pictures"][0];
+    assert_eq!(created_pic["kind"], "anchor");
+    assert_eq!(created_pic["lineWidth"], 12700);
+    assert_eq!(created_pic["lineColor"], "FF0000");
+    assert_eq!(created_pic["lineDash"], "dash");
+    let created_xml = part_text(&created, "word/document.xml");
+    assert!(created_xml.contains("w=\"12700\""), "{created_xml}");
+    assert!(created_xml.contains("val=\"FF0000\""), "{created_xml}");
+    assert!(created_xml.contains("val=\"dash\""), "{created_xml}");
+
+    let turned = tmp("line-set");
+    apply(
+        &plain,
+        &turned,
+        json!([{
+            "op": "setPictureLine",
+            "id": &pic_id,
+            "lineWidth": 12700,
+            "lineColor": "ff0000",
+            "lineDash": "dash"
+        }]),
+    );
+    let turned_pic = &listed(&turned)["paragraphs"][0]["pictures"][0];
+    assert_eq!(turned_pic["lineWidth"], 12700);
+    assert_eq!(turned_pic["lineColor"], "FF0000");
+    assert_eq!(turned_pic["lineDash"], "dash");
+    assert_eq!(turned_pic["cx"], cx);
+
+    let cleared = tmp("line-clear");
+    apply(
+        &turned,
+        &cleared,
+        json!([{ "op": "setPictureLine", "id": &pic_id, "lineColor": null }]),
+    );
+    let cleared_xml = part_text(&cleared, "word/document.xml");
+    assert!(!cleared_xml.contains("<a:ln"), "{cleared_xml}");
+    let cleared_pic = &listed(&cleared)["paragraphs"][0]["pictures"][0];
+    assert!(cleared_pic["lineWidth"].is_null());
+    assert!(cleared_pic["lineColor"].is_null());
+
+    let err = apply_err(&plain, json!([{ "op": "setPictureLine", "id": &pic_id }]));
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply_err(
+        &plain,
+        json!([{ "op": "setPictureLine", "id": "para:1/shape:1", "lineColor": "FF0000" }]),
     );
     assert_eq!(err.code(), ErrorCode::InvalidId);
 }

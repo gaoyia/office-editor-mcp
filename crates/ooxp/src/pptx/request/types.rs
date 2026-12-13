@@ -654,6 +654,23 @@ pub struct ReplacePictureOp {
     pub file: String,
 }
 
+/// `a:spPr/a:ln`。`Absent` 不改颜色，`Clear` 删掉整条边框，`Set` 写成纯色。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum LineColorIn {
+    #[default]
+    Absent,
+    Clear,
+    Set(String),
+}
+
+/// 线宽、颜色、虚线。缺省表示这次不改。
+#[derive(Debug, Clone, Default)]
+pub struct PictureLine {
+    pub width: Option<i64>,
+    pub color: LineColorIn,
+    pub dash: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct InsertPictureOp {
     pub slide: usize,
@@ -676,6 +693,7 @@ pub struct InsertPictureOp {
     pub fill_t: Option<i64>,
     pub fill_r: Option<i64>,
     pub fill_b: Option<i64>,
+    pub line: PictureLine,
     pub place: SpTreePlace,
 }
 
@@ -757,6 +775,13 @@ pub struct SetPictureFillRectOp {
     pub fill_t: Option<i64>,
     pub fill_r: Option<i64>,
     pub fill_b: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureLineOp {
+    pub id: String,
+    pub target: picture::PicTarget,
+    pub line: PictureLine,
 }
 
 #[derive(Debug, Clone)]
@@ -1518,6 +1543,7 @@ pub enum PptxOp {
     SetPictureXfrm(SetPictureXfrmOp),
     SetPictureCrop(SetPictureCropOp),
     SetPictureFillRect(SetPictureFillRectOp),
+    SetPictureLine(SetPictureLineOp),
     InsertVideo(InsertMediaOp),
     InsertAudio(InsertMediaOp),
     DeleteMedia(DeleteMediaOp),

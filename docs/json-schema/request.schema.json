@@ -1877,6 +1877,57 @@
         "fillB": {
           "type": "integer"
         },
+        "lineWidth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lineColor": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^[0-9A-Fa-f]{6}$"
+            },
+            {
+              "enum": [
+                "bg1",
+                "tx1",
+                "bg2",
+                "tx2",
+                "accent1",
+                "accent2",
+                "accent3",
+                "accent4",
+                "accent5",
+                "accent6",
+                "hlink",
+                "folHlink",
+                "phClr",
+                "dk1",
+                "lt1",
+                "dk2",
+                "lt2"
+              ]
+            }
+          ]
+        },
+        "lineDash": {
+          "enum": [
+            "solid",
+            "dot",
+            "dash",
+            "lgDash",
+            "dashDot",
+            "lgDashDot",
+            "lgDashDotDot",
+            "sysDash",
+            "sysDot",
+            "sysDashDot",
+            "sysDashDotDot"
+          ]
+        },
         "kind": {
           "enum": [
             "inline",
@@ -8903,6 +8954,57 @@
         },
         "fillB": {
           "type": "integer"
+        },
+        "lineWidth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lineColor": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^[0-9A-Fa-f]{6}$"
+            },
+            {
+              "enum": [
+                "bg1",
+                "tx1",
+                "bg2",
+                "tx2",
+                "accent1",
+                "accent2",
+                "accent3",
+                "accent4",
+                "accent5",
+                "accent6",
+                "hlink",
+                "folHlink",
+                "phClr",
+                "dk1",
+                "lt1",
+                "dk2",
+                "lt2"
+              ]
+            }
+          ]
+        },
+        "lineDash": {
+          "enum": [
+            "solid",
+            "dot",
+            "dash",
+            "lgDash",
+            "dashDot",
+            "lgDashDot",
+            "lgDashDotDot",
+            "sysDash",
+            "sysDot",
+            "sysDashDot",
+            "sysDashDotDot"
+          ]
         },
         "hyperlink": {
           "$ref": "#/$defs/pptxObjectHyperlinkCreate"
@@ -16966,12 +17068,12 @@
         "lineWidth": {
           "type": "integer",
           "minimum": 1,
-          "description": "仅 xlsx。a:ln/@w，正整数 EMU。省略不写。没有 lineColor 时报 InvalidField。",
-          "descriptionEn": "xlsx only. a:ln/@w, a positive integer in EMUs. Omitted does not write the attribute. Without lineColor this returns InvalidField."
+          "description": "三家图片。a:ln/@w，正整数 EMU。省略不写。没有颜色时报 InvalidField。pptx 批注图不认。",
+          "descriptionEn": "Pictures in all three formats. a:ln/@w, a positive integer in EMUs. Omitted does not write the attribute. Without a color this returns InvalidField. A pptx comment picture rejects it."
         },
         "lineColor": {
-          "description": "仅 xlsx。六位 RGB 或主题色槽位。有颜色才写 a:ln。",
-          "descriptionEn": "xlsx only. A 6-digit RGB value or a scheme color slot. a:ln is written only when a color is present.",
+          "description": "三家图片。六位 RGB 或主题色槽位。有颜色才写 a:ln。pptx 批注图不认。",
+          "descriptionEn": "Pictures in all three formats. A 6-digit RGB value or a scheme color slot. a:ln is written only when a color is present. A pptx comment picture rejects it.",
           "anyOf": [
             {
               "type": "null"
@@ -17004,8 +17106,8 @@
           ]
         },
         "lineDash": {
-          "description": "仅 xlsx。a:prstDash/@val。省略不写。没有 lineColor 时报 InvalidField。",
-          "descriptionEn": "xlsx only. a:prstDash/@val. Omitted does not write the element. Without lineColor this returns InvalidField.",
+          "description": "三家图片。a:prstDash/@val。省略不写。没有颜色时报 InvalidField。pptx 批注图不认。",
+          "descriptionEn": "Pictures in all three formats. a:prstDash/@val. Omitted does not write the element. Without a color this returns InvalidField. A pptx comment picture rejects it.",
           "enum": [
             "solid",
             "dot",
@@ -17328,8 +17430,8 @@
     "setPictureLineOp": {
       "description": "改图片边框。",
       "descriptionEn": "Change a picture line.",
-      "limits": "仅 xlsx。lineWidth、lineColor、lineDash 至少给一个，否则报 InvalidField。lineWidth 是正整数 EMU，写 a:ln/@w。lineColor 是六位 RGB 或主题色槽位；RGB 写 a:srgbClr，槽位写没有子元素的 a:schemeClr。lineDash 是 ST_PresetLineDashVal，写 a:prstDash/@val。没点名的项保持原值。只有线宽或只有虚线、图上还没有可保留的纯色时报 InvalidField。lineColor 为 null 时删除 a:ln；此时再给线宽或虚线报 InvalidField。docx / pptx 上发此 op 报 InvalidField。",
-      "limitsEn": "xlsx only. Give at least one of lineWidth, lineColor, and lineDash, or InvalidField is returned. lineWidth is a positive integer in EMUs on a:ln/@w. lineColor is a 6-digit RGB value or a scheme slot; RGB is a:srgbClr and a slot is a:schemeClr with no children. lineDash is ST_PresetLineDashVal on a:prstDash/@val. Unnamed fields stay. Width or dash alone returns InvalidField when the picture has no solid color to keep. lineColor null deletes a:ln; width or dash alongside that null returns InvalidField. This op on docx / pptx returns InvalidField.",
+      "limits": "三家图片。lineWidth、lineColor、lineDash 至少给一个，否则报 InvalidField。lineWidth 是正整数 EMU，写 a:ln/@w。lineColor 是六位 RGB 或主题色槽位；RGB 写 a:srgbClr，槽位写没有子元素的 a:schemeClr。lineDash 是 ST_PresetLineDashVal，写 a:prstDash/@val。没点名的项保持原值。只有线宽或只有虚线、图上还没有可保留的纯色时报 InvalidField。lineColor 为 null 时删除 a:ln；此时再给线宽或虚线报 InvalidField。pptx 批注内图、视频 id、音频 id 报 InvalidId。对非图 id 报 InvalidId。",
+      "limitsEn": "Pictures in all three formats. Give at least one of lineWidth, lineColor, and lineDash, or InvalidField is returned. lineWidth is a positive integer in EMUs on a:ln/@w. lineColor is a 6-digit RGB value or a scheme slot; RGB is a:srgbClr and a slot is a:schemeClr with no children. lineDash is ST_PresetLineDashVal on a:prstDash/@val. Unnamed fields stay. Width or dash alone returns InvalidField when the picture has no solid color to keep. lineColor null deletes a:ln; width or dash alongside that null returns InvalidField. A pptx comment picture, video id, or audio id returns InvalidId. A non-picture id returns InvalidId.",
       "type": "object",
       "required": [
         "op",
@@ -28932,6 +29034,9 @@
           "$ref": "#/$defs/setPictureFillRectOp"
         },
         {
+          "$ref": "#/$defs/setPictureLineOp"
+        },
+        {
           "$ref": "#/$defs/setPictureSizeOp"
         },
         {
@@ -29375,6 +29480,9 @@
         },
         {
           "$ref": "#/$defs/setPictureFillRectOp"
+        },
+        {
+          "$ref": "#/$defs/setPictureLineOp"
         },
         {
           "$ref": "#/$defs/setPicturePosOp"

@@ -1125,6 +1125,9 @@ fn inspect_lists_header_pictures() {
             "fillT",
             "fillR",
             "fillB",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
             "wrap",
             "stable",
             "hyperlink"

@@ -199,8 +199,28 @@ fn insert_inspect_replace_size_pos_delete_export() {
     assert_eq!(
         object_keys(&pics[0]),
         [
-            "id", "cNvPrId", "name", "x", "y", "cx", "cy", "flipH", "flipV", "rot", "srcL", "srcT",
-            "srcR", "srcB", "fillL", "fillT", "fillR", "fillB", "stable"
+            "id",
+            "cNvPrId",
+            "name",
+            "x",
+            "y",
+            "cx",
+            "cy",
+            "flipH",
+            "flipV",
+            "rot",
+            "srcL",
+            "srcT",
+            "srcR",
+            "srcB",
+            "fillL",
+            "fillT",
+            "fillR",
+            "fillB",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
+            "stable"
         ]
     );
     assert_eq!(part_bytes(&inserted, "ppt/media/image1.png"), PNG_1X1);
@@ -935,6 +955,120 @@ fn picture_fill_rect_keeps_the_empty_element_when_edges_return_to_zero() {
             "op": "setPictureFillRect",
             "id": "slide:1/comment:abc/pic:1",
             "fillL": 1000
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn picture_line_writes_width_color_and_dash_then_drops_the_line() {
+    let png = write_png("line", PNG_1X1);
+    let src = create_deck("line");
+    let plain = tmp("line-plain").with_extension("pptx");
+    insert_one(&src, &plain, &png);
+    let pic = &inspect_pics(&plain)["slides"][0]["pictures"][0];
+    assert!(pic["lineWidth"].is_null());
+    assert!(pic["lineColor"].is_null());
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+    let cx = pic["cx"].clone();
+
+    let bare = tmp("line-bare").with_extension("pptx");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": bare.to_string_lossy(),
+        "presentation": { "slides": [{ "pictures": [{
+            "file": png.to_string_lossy(),
+            "lineWidth": 12700
+        }] }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let created = tmp("line-create").with_extension("pptx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": created.to_string_lossy(),
+        "presentation": { "slides": [{ "pictures": [{
+            "file": png.to_string_lossy(),
+            "x": 0,
+            "y": 0,
+            "lineWidth": 12700,
+            "lineColor": "ff0000",
+            "lineDash": "dash"
+        }] }] }
+    })
+    .to_string())
+    .unwrap();
+    let created_pic = &inspect_pics(&created)["slides"][0]["pictures"][0];
+    assert_eq!(created_pic["lineWidth"], 12700);
+    assert_eq!(created_pic["lineColor"], "FF0000");
+    assert_eq!(created_pic["lineDash"], "dash");
+
+    let turned = tmp("line-set").with_extension("pptx");
+    apply(
+        &plain,
+        &turned,
+        json!([{
+            "op": "setPictureLine",
+            "id": &pic_id,
+            "lineWidth": 12700,
+            "lineColor": "ff0000",
+            "lineDash": "dash"
+        }]),
+    )
+    .unwrap();
+    let turned_pic = &inspect_pics(&turned)["slides"][0]["pictures"][0];
+    assert_eq!(turned_pic["lineWidth"], 12700);
+    assert_eq!(turned_pic["lineColor"], "FF0000");
+    assert_eq!(turned_pic["lineDash"], "dash");
+    assert_eq!(turned_pic["cx"], cx);
+
+    let cleared = tmp("line-clear").with_extension("pptx");
+    apply(
+        &turned,
+        &cleared,
+        json!([{ "op": "setPictureLine", "id": &pic_id, "lineColor": null }]),
+    )
+    .unwrap();
+    let cleared_pic = &inspect_pics(&cleared)["slides"][0]["pictures"][0];
+    assert!(cleared_pic["lineWidth"].is_null());
+    assert!(cleared_pic["lineColor"].is_null());
+    assert!(cleared_pic["lineDash"].is_null());
+    let cleared_xml = String::from_utf8(part_bytes(&cleared, "ppt/slides/slide1.xml")).unwrap();
+    let pic_xml = cleared_xml
+        .split_once("<p:pic>")
+        .unwrap()
+        .1
+        .split_once("</p:pic>")
+        .unwrap()
+        .0;
+    assert!(!pic_xml.contains("<a:ln"), "{pic_xml}");
+
+    let err = apply(
+        &plain,
+        &tmp("line-empty").with_extension("pptx"),
+        json!([{ "op": "setPictureLine", "id": &pic_id }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply(
+        &plain,
+        &tmp("line-video").with_extension("pptx"),
+        json!([{ "op": "setPictureLine", "id": "slide:1/video:1", "lineColor": "FF0000" }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+    let err = apply(
+        &plain,
+        &tmp("line-comment").with_extension("pptx"),
+        json!([{
+            "op": "setPictureLine",
+            "id": "slide:1/comment:abc/pic:1",
+            "lineColor": "FF0000"
         }]),
     )
     .unwrap_err();

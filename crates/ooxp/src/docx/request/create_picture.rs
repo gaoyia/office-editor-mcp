@@ -48,6 +48,9 @@ pub(crate) fn parse_pictures(v: Option<&Value>, prefix: &str) -> Result<Vec<NewP
                     | "fillT"
                     | "fillR"
                     | "fillB"
+                    | "lineWidth"
+                    | "lineColor"
+                    | "lineDash"
                     | "kind"
                     | "wrap"
                     | "alignH"
@@ -181,6 +184,7 @@ pub(crate) fn parse_pictures(v: Option<&Value>, prefix: &str) -> Result<Vec<NewP
         let fill_t = super::create_util::parse_i64(obj.get("fillT"), &item_path, "fillT")?;
         let fill_r = super::create_util::parse_i64(obj.get("fillR"), &item_path, "fillR")?;
         let fill_b = super::create_util::parse_i64(obj.get("fillB"), &item_path, "fillB")?;
+        let line = super::picture::parse_picture_line(obj, &item_path, "create")?;
         let hyperlink = super::doc_extra::parse_drawing_hlink(
             obj.get("hyperlink"),
             &format!("{item_path}.hyperlink"),
@@ -200,6 +204,7 @@ pub(crate) fn parse_pictures(v: Option<&Value>, prefix: &str) -> Result<Vec<NewP
             fill_t,
             fill_r,
             fill_b,
+            line,
             kind,
             wrap,
             pos: WrapPos {

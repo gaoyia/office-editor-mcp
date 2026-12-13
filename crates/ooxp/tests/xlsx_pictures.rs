@@ -1667,7 +1667,7 @@ fn picture_line_writes_width_color_and_dash_then_drops_the_line() {
         }]),
     )
     .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::InvalidField);
+    assert_eq!(err.code(), ErrorCode::InvalidId);
 }
 
 #[test]

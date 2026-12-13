@@ -211,6 +211,9 @@ pub struct PicInfo {
     pub fill_t: i64,
     pub fill_r: i64,
     pub fill_b: i64,
+    pub line_width: Option<i64>,
+    pub line_color: Option<String>,
+    pub line_dash: Option<String>,
     pub wrap: Option<WrapKind>,
     pub stable: bool,
     pub content_type: Option<String>,
@@ -299,6 +302,9 @@ pub fn pictures_json(pics: &[PicInfo]) -> Vec<Value> {
             m.insert("fillT".into(), json!(p.fill_t));
             m.insert("fillR".into(), json!(p.fill_r));
             m.insert("fillB".into(), json!(p.fill_b));
+            m.insert("lineWidth".into(), json!(p.line_width));
+            m.insert("lineColor".into(), json!(p.line_color));
+            m.insert("lineDash".into(), json!(p.line_dash));
             m.insert("wrap".into(), json!(p.wrap.map(WrapKind::as_str)));
             m.insert("stable".into(), json!(p.stable));
             if let Some(ct) = &p.content_type {
@@ -935,6 +941,7 @@ pub fn insert_prepared_drawing(
     fill_t: Option<i64>,
     fill_r: Option<i64>,
     fill_b: Option<i64>,
+    line: &super::request::PictureLine,
 ) -> Result<(), Error> {
     let name = format!("图片 {doc_pr}");
     let mut drawing = build_inline_drawing(doc_pr, &name, rid, svg_rid, cx, cy);
@@ -944,6 +951,7 @@ pub fn insert_prepared_drawing(
     }
     write_crop(&mut drawing, src_l, src_t, src_r, src_b, false);
     write_fill(&mut drawing, fill_l, fill_t, fill_r, fill_b, false);
+    write_line(&mut drawing, line, "insertPicture")?;
     insert_drawing_into_para(p, drawing);
     Ok(())
 }
@@ -1183,6 +1191,169 @@ fn fill_rect_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
     crate::xml::find_by_local_mut(host, "fillRect")
 }
 
+fn read_line(host: &Element) -> (Option<i64>, Option<String>, Option<String>) {
+    let ln = host
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("ln"))
+        .or_else(|| crate::xml::find_by_local(host, "spPr").and_then(|sp| sp.child_by_local("ln")));
+    let Some(ln) = ln else {
+        return (None, None, None);
+    };
+    if ln.child_by_local("noFill").is_some() && ln.child_by_local("solidFill").is_none() {
+        return (None, None, None);
+    }
+    let width = ln
+        .attr("w")
+        .and_then(|raw| raw.parse::<i64>().ok())
+        .filter(|n| *n > 0);
+    (width, read_line_color(ln), read_line_dash(ln))
+}
+
+fn read_line_color(ln: &Element) -> Option<String> {
+    let fill = ln.child_by_local("solidFill")?;
+    if let Some(srgb) = fill.child_by_local("srgbClr") {
+        if srgb.children.iter().any(|n| matches!(n, Node::Element(_))) {
+            return None;
+        }
+        let val = srgb.attr("val")?;
+        if val.len() == 6 && val.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(val.to_ascii_uppercase());
+        }
+        return None;
+    }
+    if let Some(scheme) = fill.child_by_local("schemeClr") {
+        if scheme
+            .children
+            .iter()
+            .any(|n| matches!(n, Node::Element(_)))
+        {
+            return None;
+        }
+        return scheme.attr("val").map(str::to_string);
+    }
+    None
+}
+
+fn read_line_dash(ln: &Element) -> Option<String> {
+    ln.child_by_local("prstDash")
+        .and_then(|dash| dash.attr("val"))
+        .map(str::to_string)
+}
+
+/// 边框写在 `a:spPr/a:ln`。没有颜色时不新建这条线。`Clear` 删掉已有的 `a:ln`。
+fn write_line(
+    host: &mut Element,
+    line: &super::request::PictureLine,
+    path: &str,
+) -> Result<(), Error> {
+    if matches!(line.color, super::request::LineColorIn::Clear) {
+        drop_picture_ln(host);
+        return Ok(());
+    }
+    let set_color = matches!(line.color, super::request::LineColorIn::Set(_));
+    let touches = set_color || line.width.is_some() || line.dash.is_some();
+    if !touches {
+        return Ok(());
+    }
+    if !set_color && !ln_has_color(host) {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureLine".into(),
+                field: "lineColor".into(),
+            },
+            path.to_string(),
+        ));
+    }
+    ensure_picture_ln(host);
+    if let super::request::LineColorIn::Set(color) = &line.color {
+        write_line_color(host, color);
+    }
+    if let Some(width) = line.width {
+        if let Some(ln) = picture_ln_mut(host) {
+            ln.set_attr("w", width.to_string());
+        }
+    }
+    if let Some(dash) = &line.dash {
+        write_line_dash(host, dash);
+    }
+    Ok(())
+}
+
+fn picture_ln_mut(host: &mut Element) -> Option<&mut Element> {
+    crate::xml::find_by_local_mut(host, "spPr")?.child_by_local_mut("ln")
+}
+
+fn ln_has_color(host: &Element) -> bool {
+    crate::xml::find_by_local(host, "spPr")
+        .and_then(|sp| sp.child_by_local("ln"))
+        .and_then(|ln| ln.child_by_local("solidFill"))
+        .is_some_and(|fill| {
+            fill.child_by_local("srgbClr").is_some() || fill.child_by_local("schemeClr").is_some()
+        })
+}
+
+fn drop_picture_ln(host: &mut Element) {
+    let Some(sp) = crate::xml::find_by_local_mut(host, "spPr") else {
+        return;
+    };
+    sp.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "ln"));
+}
+
+fn ensure_picture_ln(host: &mut Element) {
+    if picture_ln_mut(host).is_some() {
+        return;
+    }
+    let Some(sp) = crate::xml::find_by_local_mut(host, "spPr") else {
+        return;
+    };
+    let at = sp
+        .children
+        .iter()
+        .position(|n| {
+            matches!(n, Node::Element(el) if el.local_name() == "prstGeom" || el.local_name() == "custGeom")
+        })
+        .map(|i| i + 1)
+        .unwrap_or(sp.children.len());
+    sp.children.insert(at, Node::Element(Element::new("a:ln")));
+}
+
+fn write_line_color(host: &mut Element, color: &str) {
+    let Some(ln) = picture_ln_mut(host) else {
+        return;
+    };
+    ln.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "noFill"));
+    let mut fill = Element::new("a:solidFill");
+    let clr = if color.len() == 6 && color.chars().all(|c| c.is_ascii_hexdigit()) {
+        Element::new("a:srgbClr").with_attr("val", color)
+    } else {
+        Element::new("a:schemeClr").with_attr("val", color)
+    };
+    fill.push_element(clr);
+    if let Some(existing) = ln.child_by_local_mut("solidFill") {
+        *existing = fill;
+        return;
+    }
+    let at = ln
+        .children
+        .iter()
+        .position(|n| matches!(n, Node::Element(el) if el.local_name() == "prstDash"))
+        .unwrap_or(ln.children.len());
+    ln.children.insert(at, Node::Element(fill));
+}
+
+fn write_line_dash(host: &mut Element, dash: &str) {
+    let Some(ln) = picture_ln_mut(host) else {
+        return;
+    };
+    if let Some(el) = ln.child_by_local_mut("prstDash") {
+        el.set_attr("val", dash);
+        return;
+    }
+    ln.push_element(Element::new("a:prstDash").with_attr("val", dash));
+}
+
 fn target_pic_mut<'a>(drawing: &'a mut Element, key: &PicKey) -> Option<&'a mut Element> {
     let grouped = is_group_drawing(drawing);
     let mut idx = 0usize;
@@ -1338,6 +1509,7 @@ fn pic_info(
     let (flip_h, flip_v, rot) = read_xfrm_flags(drawing);
     let (src_l, src_t, src_r, src_b) = read_crop(drawing);
     let (fill_l, fill_t, fill_r, fill_b) = read_fill(drawing);
+    let (line_width, line_color, line_dash) = read_line(drawing);
     let wrap = if kind == PicKind::Anchor {
         frame.and_then(|f| {
             f.element_children()
@@ -1364,6 +1536,9 @@ fn pic_info(
         fill_t,
         fill_r,
         fill_b,
+        line_width,
+        line_color,
+        line_dash,
         wrap,
         stable,
         content_type: crate::image::inspect_content_type(
@@ -1520,6 +1695,7 @@ fn pic_info_grouped(
     let (flip_h, flip_v, rot) = read_xfrm_flags(pic);
     let (src_l, src_t, src_r, src_b) = read_crop(pic);
     let (fill_l, fill_t, fill_r, fill_b) = read_fill(pic);
+    let (line_width, line_color, line_dash) = read_line(pic);
     let wrap = if kind == PicKind::Anchor {
         frame.and_then(|f| {
             f.element_children()
@@ -1546,6 +1722,9 @@ fn pic_info_grouped(
         fill_t,
         fill_r,
         fill_b,
+        line_width,
+        line_color,
+        line_dash,
         wrap,
         stable,
         content_type: crate::image::inspect_content_type(
@@ -2334,6 +2513,7 @@ use super::request::InsertPictureOp;
 use super::request::ReplacePictureOp;
 use super::request::SetPictureCropOp;
 use super::request::SetPictureFillRectOp;
+use super::request::SetPictureLineOp;
 use super::request::SetPictureSizeOp;
 use super::request::SetPictureWrapOp;
 use super::request::SetPictureXfrmOp;
@@ -2558,6 +2738,7 @@ pub(crate) fn apply_insert_pic(
         op.fill_t,
         op.fill_r,
         op.fill_b,
+        &op.line,
     )?;
     dirty.insert(part_name, ());
     Ok(())
@@ -2718,6 +2899,34 @@ pub(crate) fn apply_pic_fill(
         )
     })?;
     write_fill(pic, op.fill_l, op.fill_t, op.fill_r, op.fill_b, true);
+    dirty.insert(part_name, ());
+    Ok(())
+}
+pub(crate) fn apply_pic_line(
+    pkg: &mut Package,
+    docs: &mut HashMap<String, Document>,
+    dirty: &mut HashMap<String, ()>,
+    doc_part: &str,
+    catalog: &[hf::HfPart],
+    op: &SetPictureLineOp,
+    i: usize,
+) -> Result<(), Error> {
+    reject_ink_pic(pkg, docs, doc_part, &op.target, &op.id, i)?;
+    let part_name = super::apply::part_for_pic(pkg, catalog, doc_part, &op.target, &op.id, i)?;
+    let doc = super::apply::load_part(pkg, docs, &part_name)?;
+    let drawing = find_target_drawing_mut(&mut doc.root, &op.target).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    let pic = target_pic_mut(drawing, op.target.key()).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    write_line(pic, &op.line, &format!("ops[{i}].id"))?;
     dirty.insert(part_name, ());
     Ok(())
 }
