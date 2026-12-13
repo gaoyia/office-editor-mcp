@@ -60,6 +60,7 @@ pub(crate) struct NewPic {
     pub(crate) fill_r: Option<i64>,
     pub(crate) fill_b: Option<i64>,
     pub(crate) line: super::types::PictureLine,
+    pub(crate) geom: super::types::PictureGeom,
     pub(crate) kind: PicKind,
     pub(crate) wrap: Option<WrapKind>,
     pub(crate) pos: WrapPos,

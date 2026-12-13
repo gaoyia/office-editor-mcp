@@ -390,7 +390,7 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 以及主题 op（`setThemeColors`、`setThemeFonts`、`setThemeFmt`、`setThemeExtraSchemes`、`setThemeObjectDefaults`、`setThemeOverride`）。
 docx 认 `setParaText`、`setHeaderFooterDistance`、`setPageMargin`、`setPageSize`、`setColumns`、`setVerticalAlign`、
 `setLineNumbering`、`setDocGrid`、`setRtlGutter`、`setMirrorMargins`、`setGutterAtTop`、`setHeaderFooterLink`、
-`insertHeaderFooter`、`setTitlePage`、`setEvenAndOddHeaders`、图片 op（含 `setPictureWrap`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`，
+`insertHeaderFooter`、`setTitlePage`、`setEvenAndOddHeaders`、图片 op（含 `setPictureWrap`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`，
 不含 `setPictureAnchor`）、文本框 op、组合与连接线 op（`insertConnector`、`deleteConnector`、`groupShapes`、`ungroup`）、
 无框形状 op（`insertShape`、`deleteShape`、`setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`；
 不含 `setShapeGeom`、`setConnector`、`setShapeFormat`、`setShapeXfrm`）、`insertPara` / `deletePara`、
@@ -419,7 +419,7 @@ pptx 认 `setShapeText`、`setShapeFormat`、形状管理 op（`insertShape`、`
 `setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`、`setShapeGeom`；不含 `setShapeXfrm`）、`setPageBackground`、表格 op（`insertTable`、`deleteTable`、`insertRow`、`deleteRow`、
 `insertCol`、`deleteCol`、`setTableCellText`、`setTableCellFill`、`setTableCellBorders`、`setTableCellInset`、`setTableCellPr`、`setTableStyleRef`、`setTablePos`、`setTableSize`、`setTableColWidths`、`setTableTrHeight`；
 不含 `mergeCells`、`splitCells`）、`setNotesText`、批注 op（`insertComment`、`deleteComment`、`replyComment`、`setCommentText`、
-`setCommentMeta`、`setCommentDone`）、`replacePicture`、`insertPicture`、`deletePicture`、`setPictureSize`、`setPicturePos`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、
+`setCommentMeta`、`setCommentDone`）、`replacePicture`、`insertPicture`、`deletePicture`、`setPictureSize`、`setPicturePos`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`、
 以及图表 op（`insertChart`、`deleteChart`、`setChartTitle`、`setChartSeries`、`addChartSeries`、`deleteChartSeries`、
 `setChartType`、`setChartAxisTitle`、`setChartLegend`、`setChartDataLabels`、`insertTrendline`、`setTrendline`、
 `deleteTrendline`、`insertErrorBars`、`setErrorBars`、`deleteErrorBars`、`setChartSeriesAxis`、`setChartSize`、`setChartPos`；
@@ -876,15 +876,18 @@ docx 扩展名变了就写新的 `/word/media/imageN.*`；xlsx 写新的 `/xl/me
   - 枚举以外报 `InvalidField`
   - pptx 往批注或回复插图时出现报 `InvalidField`
 - **`prst`**
-  - xlsx 可选
+  - 可选
   - 与 `insertShape` 同一份可写预设名，不含连接线
-  - 写在 `a:prstGeom/@prst`。省略仍写 `rect`
+  - 写在图片 `a:prstGeom/@prst`。省略仍写 `rect`
   - 名单以外报 `InvalidField`
+  - xlsx 的工作表图、图表工作表图、页眉图同一套
+  - docx 的行内图和浮动图同一套
+  - pptx 往批注或回复插图时出现报 `InvalidField`
 - **`avLst`**
-  - xlsx 可选，数组
+  - 可选，数组
   - 每一项是 `name` 与 `fmla`，原样写进 `a:gd`
   - 省略或空数组写空的 `a:avLst`
-  - docx / pptx 上出现报 `InvalidField`
+  - pptx 往批注或回复插图时出现报 `InvalidField`
 
 三项旋转翻转都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`。不改 `cx` / `cy`。四边裁剪都省略或为 `0` 时不写 `a:srcRect`。四边拉伸都省略或为 `0` 时，`a:fillRect` 仍在，但没有 `l`、`t`、`r`、`b`。三项边框都省略时不写 `a:ln`。不给 `prst` 时仍写 `rect` 和空的 `a:avLst`。
 
@@ -1170,7 +1173,7 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 
 ### setPictureGeom
 
-改已有 xlsx 图片的 `a:prstGeom`。不写 `a:custGeom`，不改 `a:srcRect`。
+改已有图片的 `a:prstGeom`。不写 `a:custGeom`，不改 `a:srcRect`。
 
 ```json
 {
@@ -1188,11 +1191,11 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 ```
 
 - `op` 必须是 `"setPictureGeom"`。
-- `id` 必须是 xlsx 图 id。
+- `id` 必须是图 id。xlsx 是工作表图、图表工作表 Chart Drawing 图或页眉图。docx 是现有图 id，含正文、页眉、页脚、脚注、尾注、批注和文本框里的图。pptx 是幻灯片、备注、母版或版式上的图。
 - `prst` 与 `insertPicture` 相同。`avLst` 是 `name` / `fmla` 数组。
 - 两项至少给一个，否则报 `InvalidField`。没点名的项保持原值。
 - 空的 `avLst` 删掉全部 `a:gd`，留下空的 `a:avLst`。
-- docx / pptx 上发此 op 报 `InvalidField`。
+- pptx 批注内图、视频 id、音频 id 没有这层可写的图片 `a:prstGeom`，报 `InvalidId`。
 - 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
 
 ### setOleSize

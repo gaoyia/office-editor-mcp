@@ -154,6 +154,9 @@ fn apply_pkg(bytes: &[u8], ops: &[PptxOp]) -> Result<crate::opc::Package, Error>
             PptxOp::SetPictureLine(op) => {
                 picture::op_set_picture_line(&mut pkg, &pres_part, &pres, &slides, op, i)?;
             }
+            PptxOp::SetPictureGeom(op) => {
+                picture::op_set_picture_geom(&mut pkg, &pres_part, &pres, &slides, op, i)?;
+            }
             PptxOp::InsertVideo(op) => {
                 media::op_insert_video(&mut pkg, &pres_part, &mut pres, &slides, op, i)?;
             }

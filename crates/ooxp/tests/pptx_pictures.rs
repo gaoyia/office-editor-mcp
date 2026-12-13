@@ -220,6 +220,8 @@ fn insert_inspect_replace_size_pos_delete_export() {
             "lineWidth",
             "lineColor",
             "lineDash",
+            "prst",
+            "avLst",
             "stable"
         ]
     );
@@ -1069,6 +1071,163 @@ fn picture_line_writes_width_color_and_dash_then_drops_the_line() {
             "op": "setPictureLine",
             "id": "slide:1/comment:abc/pic:1",
             "lineColor": "FF0000"
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn picture_geom_writes_preset_and_keeps_unnamed_guides() {
+    let png = write_png("geom", PNG_1X1);
+    let src = create_deck("geom");
+    let plain = tmp("geom-plain").with_extension("pptx");
+    insert_one(&src, &plain, &png);
+    let xml = String::from_utf8(part_bytes(&plain, "ppt/slides/slide1.xml")).unwrap();
+    let pic_xml = xml
+        .split_once("<p:pic>")
+        .unwrap()
+        .1
+        .split_once("</p:pic>")
+        .unwrap()
+        .0;
+    assert!(pic_xml.contains("prst=\"rect\""), "{pic_xml}");
+    assert!(
+        pic_xml.contains("<a:avLst/>") || pic_xml.contains("<a:avLst></a:avLst>"),
+        "{pic_xml}"
+    );
+    assert!(!pic_xml.contains("srcRect"), "{pic_xml}");
+    let pic = &inspect_pics(&plain)["slides"][0]["pictures"][0];
+    assert_eq!(pic["prst"], "rect");
+    assert_eq!(pic["avLst"], json!([]));
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+    let cx = pic["cx"].clone();
+
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": tmp("geom-bad").with_extension("pptx").to_string_lossy(),
+        "presentation": { "slides": [{ "pictures": [{
+            "file": png.to_string_lossy(),
+            "prst": "straightConnector1"
+        }] }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let created = tmp("geom-create").with_extension("pptx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": created.to_string_lossy(),
+        "presentation": { "slides": [{ "pictures": [{
+            "file": png.to_string_lossy(),
+            "x": 0,
+            "y": 0,
+            "prst": "roundRect",
+            "avLst": [{ "name": "adj", "fmla": "val 25000" }]
+        }] }] }
+    })
+    .to_string())
+    .unwrap();
+    let created_pic = &inspect_pics(&created)["slides"][0]["pictures"][0];
+    assert_eq!(created_pic["prst"], "roundRect");
+    assert_eq!(
+        created_pic["avLst"],
+        json!([{ "name": "adj", "fmla": "val 25000" }])
+    );
+    let created_id = created_pic["id"].as_str().unwrap().to_string();
+
+    let turned = tmp("geom-set").with_extension("pptx");
+    apply(
+        &plain,
+        &turned,
+        json!([{ "op": "setPictureGeom", "id": &pic_id, "prst": "ellipse" }]),
+    )
+    .unwrap();
+    let turned_pic = &inspect_pics(&turned)["slides"][0]["pictures"][0];
+    assert_eq!(turned_pic["prst"], "ellipse");
+    assert_eq!(turned_pic["avLst"], json!([]));
+    assert_eq!(turned_pic["cx"], cx);
+    let turned_xml = String::from_utf8(part_bytes(&turned, "ppt/slides/slide1.xml")).unwrap();
+    let turned_pic_xml = turned_xml
+        .split_once("<p:pic>")
+        .unwrap()
+        .1
+        .split_once("</p:pic>")
+        .unwrap()
+        .0;
+    assert!(
+        turned_pic_xml.contains("prst=\"ellipse\""),
+        "{turned_pic_xml}"
+    );
+    assert!(!turned_pic_xml.contains("<a:gd"), "{turned_pic_xml}");
+    assert!(!turned_pic_xml.contains("srcRect"), "{turned_pic_xml}");
+
+    let renamed = tmp("geom-keep").with_extension("pptx");
+    apply(
+        &created,
+        &renamed,
+        json!([{ "op": "setPictureGeom", "id": &created_id, "prst": "diamond" }]),
+    )
+    .unwrap();
+    let renamed_pic = &inspect_pics(&renamed)["slides"][0]["pictures"][0];
+    assert_eq!(renamed_pic["prst"], "diamond");
+    assert_eq!(
+        renamed_pic["avLst"],
+        json!([{ "name": "adj", "fmla": "val 25000" }])
+    );
+
+    let cleared = tmp("geom-clear").with_extension("pptx");
+    apply(
+        &renamed,
+        &cleared,
+        json!([{ "op": "setPictureGeom", "id": &created_id, "avLst": [] }]),
+    )
+    .unwrap();
+    let cleared_pic = &inspect_pics(&cleared)["slides"][0]["pictures"][0];
+    assert_eq!(cleared_pic["prst"], "diamond");
+    assert_eq!(cleared_pic["avLst"], json!([]));
+    let cleared_xml = String::from_utf8(part_bytes(&cleared, "ppt/slides/slide1.xml")).unwrap();
+    let cleared_pic_xml = cleared_xml
+        .split_once("<p:pic>")
+        .unwrap()
+        .1
+        .split_once("</p:pic>")
+        .unwrap()
+        .0;
+    assert!(
+        cleared_pic_xml.contains("prst=\"diamond\""),
+        "{cleared_pic_xml}"
+    );
+    assert!(!cleared_pic_xml.contains("<a:gd"), "{cleared_pic_xml}");
+    assert!(
+        cleared_pic_xml.contains("<a:avLst/>") || cleared_pic_xml.contains("<a:avLst></a:avLst>"),
+        "{cleared_pic_xml}"
+    );
+
+    let err = apply(
+        &plain,
+        &tmp("geom-empty").with_extension("pptx"),
+        json!([{ "op": "setPictureGeom", "id": &pic_id }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply(
+        &plain,
+        &tmp("geom-video").with_extension("pptx"),
+        json!([{ "op": "setPictureGeom", "id": "slide:1/video:1", "prst": "ellipse" }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+    let err = apply(
+        &plain,
+        &tmp("geom-comment").with_extension("pptx"),
+        json!([{
+            "op": "setPictureGeom",
+            "id": "slide:1/comment:abc/pic:1",
+            "prst": "ellipse"
         }]),
     )
     .unwrap_err();

@@ -265,6 +265,20 @@ pub struct PictureLine {
     pub dash: Option<String>,
 }
 
+/// `a:gd` 的名字和公式，按原文写入。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeomGuide {
+    pub name: String,
+    pub fmla: String,
+}
+
+/// `a:prstGeom`。`None` 表示这次不改。
+#[derive(Debug, Clone, Default)]
+pub struct PictureGeom {
+    pub prst: Option<String>,
+    pub av_lst: Option<Vec<GeomGuide>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct InsertPictureOp {
     pub id: String,
@@ -284,6 +298,7 @@ pub struct InsertPictureOp {
     pub fill_r: Option<i64>,
     pub fill_b: Option<i64>,
     pub line: PictureLine,
+    pub geom: PictureGeom,
 }
 
 #[derive(Debug, Clone)]
@@ -334,6 +349,13 @@ pub struct SetPictureLineOp {
     pub id: String,
     pub target: PicTarget,
     pub line: PictureLine,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureGeomOp {
+    pub id: String,
+    pub target: PicTarget,
+    pub geom: PictureGeom,
 }
 
 #[derive(Debug, Clone)]
@@ -1421,6 +1443,7 @@ pub enum DocxOp {
     SetPictureCrop(SetPictureCropOp),
     SetPictureFillRect(SetPictureFillRectOp),
     SetPictureLine(SetPictureLineOp),
+    SetPictureGeom(SetPictureGeomOp),
     SetPictureWrap(SetPictureWrapOp),
     InsertTextBox(InsertTextBoxOp),
     DeleteTextBox(DeleteTextBoxOp),

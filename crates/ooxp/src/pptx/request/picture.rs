@@ -60,6 +60,7 @@ pub(super) fn parse_insert_pic(
             fill_r: None,
             fill_b: None,
             line: PictureLine::default(),
+            geom: PictureGeom::default(),
             place: SpTreePlace::End,
         });
     }
@@ -88,6 +89,8 @@ pub(super) fn parse_insert_pic(
             "lineWidth",
             "lineColor",
             "lineDash",
+            "prst",
+            "avLst",
             "index",
             "before",
             "after",
@@ -140,6 +143,7 @@ pub(super) fn parse_insert_pic(
         fill_r: parse_signed_off_field(obj.get("fillR"), i, "fillR")?,
         fill_b: parse_signed_off_field(obj.get("fillB"), i, "fillB")?,
         line: parse_picture_line(obj, &format!("ops[{i}]"), "insertPicture")?,
+        geom: parse_picture_geom(obj, &format!("ops[{i}]"))?,
         place: super::parse_sp_tree_place(obj, &format!("ops[{i}]"))?,
     })
 }
@@ -451,6 +455,124 @@ pub(super) fn parse_set_pic_line(
     Ok(SetPictureLineOp { id, target, line })
 }
 
+pub(super) fn parse_picture_geom(
+    obj: &Map<String, Value>,
+    prefix: &str,
+) -> Result<PictureGeom, Error> {
+    let prst = match obj.get("prst") {
+        None => None,
+        Some(Value::String(s)) if crate::drawing_geom::is_writable_shape_prst(s) => Some(s.clone()),
+        Some(Value::String(_)) => {
+            return Err(Error::with_path(
+                ErrorKind::InvalidShapePrst,
+                format!("{prefix}.prst"),
+            ));
+        }
+        Some(_) => {
+            return Err(Error::with_path(
+                ErrorKind::WrongType {
+                    field: "prst".into(),
+                    expected: TypeName::String,
+                },
+                format!("{prefix}.prst"),
+            ));
+        }
+    };
+    let av_lst = match obj.get("avLst") {
+        None => None,
+        Some(Value::Array(items)) => {
+            let mut guides = Vec::with_capacity(items.len());
+            for (j, item) in items.iter().enumerate() {
+                let Some(map) = item.as_object() else {
+                    return Err(Error::with_path(
+                        ErrorKind::WrongType {
+                            field: "avLst".into(),
+                            expected: TypeName::Object,
+                        },
+                        format!("{prefix}.avLst[{j}]"),
+                    ));
+                };
+                deny_guide_keys(map, &format!("{prefix}.avLst[{j}]"))?;
+                guides.push(GeomGuide {
+                    name: guide_text(map, prefix, j, "name")?,
+                    fmla: guide_text(map, prefix, j, "fmla")?,
+                });
+            }
+            Some(guides)
+        }
+        Some(_) => {
+            return Err(Error::with_path(
+                ErrorKind::WrongType {
+                    field: "avLst".into(),
+                    expected: TypeName::Array,
+                },
+                format!("{prefix}.avLst"),
+            ));
+        }
+    };
+    Ok(PictureGeom { prst, av_lst })
+}
+
+fn deny_guide_keys(obj: &Map<String, Value>, prefix: &str) -> Result<(), Error> {
+    for k in obj.keys() {
+        if k != "name" && k != "fmla" {
+            return Err(Error::with_path(
+                ErrorKind::UnknownField { field: k.clone() },
+                format!("{prefix}.{k}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn guide_text(
+    obj: &Map<String, Value>,
+    prefix: &str,
+    index: usize,
+    field: &str,
+) -> Result<String, Error> {
+    match obj.get(field) {
+        Some(Value::String(s)) if !s.is_empty() && !s.chars().any(char::is_control) => {
+            Ok(s.clone())
+        }
+        Some(Value::String(_)) | None => Err(Error::with_path(
+            ErrorKind::MissingField {
+                field: field.into(),
+            },
+            format!("{prefix}.avLst[{index}].{field}"),
+        )),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::NonEmptyString,
+            },
+            format!("{prefix}.avLst[{index}].{field}"),
+        )),
+    }
+}
+
+pub(super) fn parse_set_pic_geom(
+    obj: &Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureGeomOp, Error> {
+    deny_keys(obj, i, &["op", "id", "prst", "avLst"])?;
+    let id = require_id(obj, i)?;
+    let path = format!("ops[{i}].id");
+    let target = picture::parse_pic_id(&id, &path)?;
+    picture::reject_comment_pic(&target, &path)?;
+    let geom = parse_picture_geom(obj, &format!("ops[{i}]"))?;
+    if geom.prst.is_none() && geom.av_lst.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureGeom".into(),
+                field: "prst".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureGeomOp { id, target, geom })
+}
+
 pub(crate) fn parse_create_picture(
     v: &Value,
     prefix: &str,
@@ -487,6 +609,8 @@ pub(crate) fn parse_create_picture(
                 | "lineWidth"
                 | "lineColor"
                 | "lineDash"
+                | "prst"
+                | "avLst"
                 | "hyperlink"
                 | "index"
         ) {
@@ -560,6 +684,7 @@ pub(crate) fn parse_create_picture(
         fill_r: parse_signed_off_at(obj.get("fillR"), &format!("{prefix}.fillR"), "fillR")?,
         fill_b: parse_signed_off_at(obj.get("fillB"), &format!("{prefix}.fillB"), "fillB")?,
         line: parse_picture_line(obj, prefix, "create")?,
+        geom: parse_picture_geom(obj, prefix)?,
         place: match obj.get("index") {
             None => SpTreePlace::End,
             Some(v) => SpTreePlace::Index(super::parse_layer_index(v, &format!("{prefix}.index"))?),

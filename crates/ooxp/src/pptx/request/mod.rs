@@ -272,6 +272,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<PptxOp>, Error> {
             "setPictureCrop" => PptxOp::SetPictureCrop(parse_set_pic_crop(obj, i)?),
             "setPictureFillRect" => PptxOp::SetPictureFillRect(parse_set_pic_fill(obj, i)?),
             "setPictureLine" => PptxOp::SetPictureLine(parse_set_pic_line(obj, i)?),
+            "setPictureGeom" => PptxOp::SetPictureGeom(parse_set_pic_geom(obj, i)?),
             "insertVideo" => PptxOp::InsertVideo(parse_insert_media(obj, i, "insertVideo")?),
             "insertAudio" => PptxOp::InsertAudio(parse_insert_media(obj, i, "insertAudio")?),
             "deleteMedia" => PptxOp::DeleteMedia(parse_delete_media(obj, i)?),
@@ -445,7 +446,6 @@ fn is_foreign_op(op_name: &str) -> bool {
             | "setPictureWrap"
             | "setPictureAnchor"
             | "setPictureLocks"
-            | "setPictureGeom"
             | "setShapeXfrm"
             | "setModel3dWrap"
             | "setModel3dAnchor"

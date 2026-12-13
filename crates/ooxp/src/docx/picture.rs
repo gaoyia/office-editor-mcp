@@ -214,6 +214,8 @@ pub struct PicInfo {
     pub line_width: Option<i64>,
     pub line_color: Option<String>,
     pub line_dash: Option<String>,
+    pub prst: Option<String>,
+    pub av_lst: Vec<(String, String)>,
     pub wrap: Option<WrapKind>,
     pub stable: bool,
     pub content_type: Option<String>,
@@ -305,6 +307,16 @@ pub fn pictures_json(pics: &[PicInfo]) -> Vec<Value> {
             m.insert("lineWidth".into(), json!(p.line_width));
             m.insert("lineColor".into(), json!(p.line_color));
             m.insert("lineDash".into(), json!(p.line_dash));
+            m.insert("prst".into(), json!(p.prst));
+            m.insert(
+                "avLst".into(),
+                Value::Array(
+                    p.av_lst
+                        .iter()
+                        .map(|(name, fmla)| json!({ "name": name, "fmla": fmla }))
+                        .collect(),
+                ),
+            );
             m.insert("wrap".into(), json!(p.wrap.map(WrapKind::as_str)));
             m.insert("stable".into(), json!(p.stable));
             if let Some(ct) = &p.content_type {
@@ -942,6 +954,7 @@ pub fn insert_prepared_drawing(
     fill_r: Option<i64>,
     fill_b: Option<i64>,
     line: &super::request::PictureLine,
+    geom: &super::request::PictureGeom,
 ) -> Result<(), Error> {
     let name = format!("图片 {doc_pr}");
     let mut drawing = build_inline_drawing(doc_pr, &name, rid, svg_rid, cx, cy);
@@ -952,6 +965,7 @@ pub fn insert_prepared_drawing(
     write_crop(&mut drawing, src_l, src_t, src_r, src_b, false);
     write_fill(&mut drawing, fill_l, fill_t, fill_r, fill_b, false);
     write_line(&mut drawing, line, "insertPicture")?;
+    write_geom(&mut drawing, geom);
     insert_drawing_into_para(p, drawing);
     Ok(())
 }
@@ -1354,6 +1368,58 @@ fn write_line_dash(host: &mut Element, dash: &str) {
     ln.push_element(Element::new("a:prstDash").with_attr("val", dash));
 }
 
+/// 预设几何写在图片自己的 `a:prstGeom`。没有该元素时不新建，也不改 `a:custGeom`。
+fn read_geom(host: &Element) -> (Option<String>, Vec<(String, String)>) {
+    let Some(geom) = crate::xml::find_by_local(host, "prstGeom") else {
+        return (None, Vec::new());
+    };
+    let prst = geom
+        .attr_local("prst")
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let guides = geom
+        .child_by_local("avLst")
+        .map(|av| {
+            av.element_children()
+                .filter(|gd| gd.local_name() == "gd")
+                .filter_map(|gd| {
+                    let name = gd.attr_local("name")?.to_string();
+                    let fmla = gd.attr_local("fmla")?.to_string();
+                    Some((name, fmla))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (prst, guides)
+}
+
+/// 没点名的项不动。空的 `avLst` 清掉全部 `a:gd`，留下空元素。
+fn write_geom(host: &mut Element, geom: &super::request::PictureGeom) {
+    if geom.prst.is_none() && geom.av_lst.is_none() {
+        return;
+    }
+    let Some(el) = crate::xml::find_by_local_mut(host, "prstGeom") else {
+        return;
+    };
+    if let Some(prst) = &geom.prst {
+        el.set_attr("prst", prst);
+    }
+    let Some(guides) = &geom.av_lst else {
+        return;
+    };
+    el.children
+        .retain(|n| !matches!(n, Node::Element(child) if child.local_name() == "avLst"));
+    let mut av = Element::new("a:avLst");
+    for guide in guides {
+        av.push_element(
+            Element::new("a:gd")
+                .with_attr("name", &guide.name)
+                .with_attr("fmla", &guide.fmla),
+        );
+    }
+    el.push_element(av);
+}
+
 fn target_pic_mut<'a>(drawing: &'a mut Element, key: &PicKey) -> Option<&'a mut Element> {
     let grouped = is_group_drawing(drawing);
     let mut idx = 0usize;
@@ -1510,6 +1576,7 @@ fn pic_info(
     let (src_l, src_t, src_r, src_b) = read_crop(drawing);
     let (fill_l, fill_t, fill_r, fill_b) = read_fill(drawing);
     let (line_width, line_color, line_dash) = read_line(drawing);
+    let (prst, av_lst) = read_geom(drawing);
     let wrap = if kind == PicKind::Anchor {
         frame.and_then(|f| {
             f.element_children()
@@ -1539,6 +1606,8 @@ fn pic_info(
         line_width,
         line_color,
         line_dash,
+        prst,
+        av_lst,
         wrap,
         stable,
         content_type: crate::image::inspect_content_type(
@@ -1696,6 +1765,7 @@ fn pic_info_grouped(
     let (src_l, src_t, src_r, src_b) = read_crop(pic);
     let (fill_l, fill_t, fill_r, fill_b) = read_fill(pic);
     let (line_width, line_color, line_dash) = read_line(pic);
+    let (prst, av_lst) = read_geom(pic);
     let wrap = if kind == PicKind::Anchor {
         frame.and_then(|f| {
             f.element_children()
@@ -1725,6 +1795,8 @@ fn pic_info_grouped(
         line_width,
         line_color,
         line_dash,
+        prst,
+        av_lst,
         wrap,
         stable,
         content_type: crate::image::inspect_content_type(
@@ -2513,6 +2585,7 @@ use super::request::InsertPictureOp;
 use super::request::ReplacePictureOp;
 use super::request::SetPictureCropOp;
 use super::request::SetPictureFillRectOp;
+use super::request::SetPictureGeomOp;
 use super::request::SetPictureLineOp;
 use super::request::SetPictureSizeOp;
 use super::request::SetPictureWrapOp;
@@ -2739,6 +2812,7 @@ pub(crate) fn apply_insert_pic(
         op.fill_r,
         op.fill_b,
         &op.line,
+        &op.geom,
     )?;
     dirty.insert(part_name, ());
     Ok(())
@@ -2927,6 +3001,34 @@ pub(crate) fn apply_pic_line(
         )
     })?;
     write_line(pic, &op.line, &format!("ops[{i}].id"))?;
+    dirty.insert(part_name, ());
+    Ok(())
+}
+pub(crate) fn apply_pic_geom(
+    pkg: &mut Package,
+    docs: &mut HashMap<String, Document>,
+    dirty: &mut HashMap<String, ()>,
+    doc_part: &str,
+    catalog: &[hf::HfPart],
+    op: &SetPictureGeomOp,
+    i: usize,
+) -> Result<(), Error> {
+    reject_ink_pic(pkg, docs, doc_part, &op.target, &op.id, i)?;
+    let part_name = super::apply::part_for_pic(pkg, catalog, doc_part, &op.target, &op.id, i)?;
+    let doc = super::apply::load_part(pkg, docs, &part_name)?;
+    let drawing = find_target_drawing_mut(&mut doc.root, &op.target).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    let pic = target_pic_mut(drawing, op.target.key()).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    write_geom(pic, &op.geom);
     dirty.insert(part_name, ());
     Ok(())
 }

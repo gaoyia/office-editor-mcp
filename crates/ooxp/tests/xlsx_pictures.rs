@@ -1832,7 +1832,7 @@ fn picture_geom_writes_preset_and_keeps_unnamed_guides() {
         }]),
     )
     .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::InvalidField);
+    assert_eq!(err.code(), ErrorCode::InvalidId);
 }
 
 fn inspect_scope(path: &Path, scope: serde_json::Value) -> serde_json::Value {

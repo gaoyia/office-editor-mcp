@@ -51,7 +51,9 @@
       "pptx"
     ],
     "setPictureGeomOp": [
-      "xlsx"
+      "xlsx",
+      "docx",
+      "pptx"
     ]
   },
   "$defs": {
@@ -333,13 +335,13 @@
         },
         "prst": {
           "$ref": "#/$defs/shapePrst",
-          "description": "仅 xlsx。a:prstGeom/@prst。省略仍写 rect。",
-          "descriptionEn": "xlsx only. a:prstGeom/@prst. Omitted still writes rect."
+          "description": "xlsx、docx、pptx 图片的 a:prstGeom/@prst。省略仍写 rect。pptx 批注图不认。",
+          "descriptionEn": "a:prstGeom/@prst on xlsx, docx, and pptx pictures. Omitted still writes rect. pptx comment pictures do not accept it."
         },
         "avLst": {
           "type": "array",
-          "description": "仅 xlsx。a:gd 的 name 与 fmla。省略或空数组写空的 a:avLst。",
-          "descriptionEn": "xlsx only. name and fmla of each a:gd. Omitted or an empty array writes an empty a:avLst.",
+          "description": "xlsx、docx、pptx 图片的 a:gd。省略或空数组写空的 a:avLst。pptx 批注图不认。",
+          "descriptionEn": "a:gd on xlsx, docx, and pptx pictures. Omitted or an empty array writes an empty a:avLst. pptx comment pictures do not accept it.",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -680,8 +682,8 @@
     "setPictureGeomOp": {
       "description": "把图片裁成预设形状。",
       "descriptionEn": "Crop a picture to a preset geometry.",
-      "limits": "仅 xlsx。prst 与 avLst 至少给一个，否则报 InvalidField。prst 与 insertShape 同一份可写预设名，写 a:prstGeom/@prst。avLst 的 name 与 fmla 原样写进 a:gd。空数组留下空的 a:avLst。没点名的项保持原值。不写 a:custGeom，不改 a:srcRect。docx / pptx 上发此 op 报 InvalidField。",
-      "limitsEn": "xlsx only. Give at least one of prst and avLst, or InvalidField is returned. prst is the same writable preset list as insertShape and is written on a:prstGeom/@prst. Each avLst name and fmla is written on a:gd as given. An empty array leaves an empty a:avLst. Unnamed fields stay. a:custGeom is not written and a:srcRect is not changed. This op on docx / pptx returns InvalidField.",
+      "limits": "prst 与 avLst 至少给一个，否则报 InvalidField。prst 与 insertShape 同一份可写预设名，写图片 a:prstGeom/@prst。avLst 的 name 与 fmla 原样写进 a:gd。空数组留下空的 a:avLst。没点名的项保持原值。不写 a:custGeom，不改 a:srcRect。pptx 批注内图、视频 id、音频 id 报 InvalidId。",
+      "limitsEn": "Give at least one of prst and avLst, or InvalidField is returned. prst is the same writable preset list as insertShape and is written on the picture a:prstGeom/@prst. Each avLst name and fmla is written on a:gd as given. An empty array leaves an empty a:avLst. Unnamed fields stay. a:custGeom is not written and a:srcRect is not changed. A pptx comment picture, video id, or audio id returns InvalidId.",
       "type": "object",
       "required": ["op", "id"],
       "additionalProperties": false,

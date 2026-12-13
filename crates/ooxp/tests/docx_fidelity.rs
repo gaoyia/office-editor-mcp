@@ -1128,6 +1128,8 @@ fn inspect_lists_header_pictures() {
             "lineWidth",
             "lineColor",
             "lineDash",
+            "prst",
+            "avLst",
             "wrap",
             "stable",
             "hyperlink"

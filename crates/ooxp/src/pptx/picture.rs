@@ -119,6 +119,8 @@ pub struct PicInfo {
     pub line_width: Option<i64>,
     pub line_color: Option<String>,
     pub line_dash: Option<String>,
+    pub prst: Option<String>,
+    pub av_lst: Vec<(String, String)>,
     pub stable: bool,
     pub content_type: Option<String>,
 }
@@ -608,6 +610,16 @@ fn pic_to_json(p: &PicInfo) -> Value {
     m.insert("lineWidth".into(), json!(p.line_width));
     m.insert("lineColor".into(), json!(p.line_color));
     m.insert("lineDash".into(), json!(p.line_dash));
+    m.insert("prst".into(), json!(p.prst));
+    m.insert(
+        "avLst".into(),
+        Value::Array(
+            p.av_lst
+                .iter()
+                .map(|(name, fmla)| json!({ "name": name, "fmla": fmla }))
+                .collect(),
+        ),
+    );
     m.insert("stable".into(), json!(p.stable));
     if let Some(ct) = &p.content_type {
         m.insert("contentType".into(), json!(ct));
@@ -639,6 +651,7 @@ fn pic_info(pic: &Element, host: &str, index: usize, rels: Option<&Relationships
     let (src_l, src_t, src_r, src_b) = read_crop(pic);
     let (fill_l, fill_t, fill_r, fill_b) = read_fill(pic);
     let (line_width, line_color, line_dash) = read_line(pic);
+    let (prst, av_lst) = read_geom(pic);
     PicInfo {
         id,
         cnv_pr_id,
@@ -661,6 +674,8 @@ fn pic_info(pic: &Element, host: &str, index: usize, rels: Option<&Relationships
         line_width,
         line_color,
         line_dash,
+        prst,
+        av_lst,
         stable,
         content_type: crate::image::inspect_content_type(
             crate::svg::content_type(pic).is_some(),
@@ -1086,6 +1101,7 @@ pub fn insert_picture(
     write_crop(&mut pic, op.src_l, op.src_t, op.src_r, op.src_b, false);
     write_fill(&mut pic, op.fill_l, op.fill_t, op.fill_r, op.fill_b, false);
     write_line(&mut pic, &op.line, file_field)?;
+    write_geom(&mut pic, &op.geom);
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut pic, &svg);
     }
@@ -1647,6 +1663,76 @@ pub fn set_picture_line(
         )
     })?;
     write_line(pic, &op.line, &path)
+}
+
+/// 预设几何写在这张图自己的 `p:spPr/a:prstGeom`。没有该元素时不新建。
+fn read_geom(pic: &Element) -> (Option<String>, Vec<(String, String)>) {
+    let Some(geom) = pic
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("prstGeom"))
+    else {
+        return (None, Vec::new());
+    };
+    let prst = geom
+        .attr_local("prst")
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let guides = geom
+        .child_by_local("avLst")
+        .map(|av| {
+            av.element_children()
+                .filter(|gd| gd.local_name() == "gd")
+                .filter_map(|gd| {
+                    let name = gd.attr_local("name")?.to_string();
+                    let fmla = gd.attr_local("fmla")?.to_string();
+                    Some((name, fmla))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (prst, guides)
+}
+
+/// 没点名的项不动。空的 `avLst` 清掉全部 `a:gd`，留下空元素。不写 `a:custGeom`。
+fn write_geom(pic: &mut Element, geom: &super::request::PictureGeom) {
+    if geom.prst.is_none() && geom.av_lst.is_none() {
+        return;
+    }
+    let Some(el) = pic
+        .child_by_local_mut("spPr")
+        .and_then(|sp| sp.child_by_local_mut("prstGeom"))
+    else {
+        return;
+    };
+    if let Some(prst) = &geom.prst {
+        el.set_attr("prst", prst);
+    }
+    let Some(guides) = &geom.av_lst else {
+        return;
+    };
+    el.children
+        .retain(|n| !matches!(n, Node::Element(child) if child.local_name() == "avLst"));
+    let mut av = Element::new("a:avLst");
+    for guide in guides {
+        av.push_element(
+            Element::new("a:gd")
+                .with_attr("name", &guide.name)
+                .with_attr("fmla", &guide.fmla),
+        );
+    }
+    el.push_element(av);
+}
+
+pub fn set_picture_geom(
+    slide_doc: &mut Document,
+    op: &super::request::SetPictureGeomOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let pic = find_pic_mut(&mut slide_doc.root, &op.target.key)
+        .ok_or_else(|| Error::with_path(ErrorKind::PictureNotFound { id: op.id.clone() }, path))?;
+    write_geom(pic, &op.geom);
+    Ok(())
 }
 
 pub fn set_picture_pos(
@@ -2340,6 +2426,31 @@ pub(crate) fn op_set_picture_line(
     )?;
     let mut doc = super::list_pin::parse_part(pkg, &part)?;
     set_picture_line(&mut doc, op, i)?;
+    super::list_pin::write_part(pkg, &part, &doc)?;
+    Ok(())
+}
+
+pub(crate) fn op_set_picture_geom(
+    pkg: &mut crate::opc::Package,
+    pres_part: &str,
+    pres: &crate::xml::Document,
+    slides: &[super::shape::SlideMeta],
+    op: &super::request::SetPictureGeomOp,
+    i: usize,
+) -> Result<(), crate::error::Error> {
+    let part = super::apply::host_xml_part(
+        pkg,
+        pres_part,
+        &pres.root,
+        slides,
+        op.target.slide,
+        op.target.on_notes,
+        op.target.master,
+        ErrorKind::PictureNotFound { id: op.id.clone() },
+        format!("ops[{i}].id"),
+    )?;
+    let mut doc = super::list_pin::parse_part(pkg, &part)?;
+    set_picture_geom(&mut doc, op, i)?;
     super::list_pin::write_part(pkg, &part, &doc)?;
     Ok(())
 }
