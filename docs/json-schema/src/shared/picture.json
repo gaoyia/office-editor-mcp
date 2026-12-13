@@ -63,6 +63,9 @@
     ],
     "setPictureShadowOp": [
       "xlsx"
+    ],
+    "setPictureReflectionOp": [
+      "xlsx"
     ]
   },
   "$defs": {
@@ -380,6 +383,11 @@
           "description": "仅 xlsx。外阴影、内阴影或预设阴影，写在 spPr/a:effectLst。一次一种。docx / pptx 不认。",
           "descriptionEn": "xlsx only. An outer, inner, or preset shadow on spPr/a:effectLst. Only one at a time. docx and pptx reject it.",
           "allOf": [{ "$ref": "#/$defs/pictureShadow" }]
+        },
+        "reflection": {
+          "description": "仅 xlsx。a:reflection。缺省属性不写。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. a:reflection. Default attributes are omitted. docx and pptx reject it.",
+          "allOf": [{ "$ref": "#/$defs/pictureReflection" }]
         },
         "lineWidth": {
           "type": "integer",
@@ -930,6 +938,47 @@
           "anyOf": [
             { "type": "null" },
             { "$ref": "#/$defs/pictureShadow" }
+          ]
+        }
+      }
+    },
+    "pictureReflection": {
+      "description": "图片映像。缺省属性不写进包。空对象写成没有属性的 a:reflection。",
+      "descriptionEn": "Picture reflection. Default attributes are omitted from the package. An empty object writes a:reflection with no attributes.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "blurRad": { "type": "integer", "minimum": 0, "maximum": 27273042316900 },
+        "dist": { "type": "integer", "minimum": 0, "maximum": 27273042316900 },
+        "stA": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "stPos": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "endA": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "endPos": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "dir": { "type": "integer", "minimum": 0, "maximum": 21599999 },
+        "fadeDir": { "type": "integer", "minimum": 0, "maximum": 21599999 },
+        "sx": { "type": "integer" },
+        "sy": { "type": "integer" },
+        "kx": { "type": "integer", "minimum": -5399999, "maximum": 5399999 },
+        "ky": { "type": "integer", "minimum": -5399999, "maximum": 5399999 },
+        "algn": { "enum": ["tl", "t", "tr", "l", "ctr", "r", "bl", "b", "br"] },
+        "rotWithShape": { "type": "boolean" }
+      }
+    },
+    "setPictureReflectionOp": {
+      "description": "改 xlsx 图片的映像。",
+      "descriptionEn": "Change the reflection of an xlsx picture.",
+      "limits": "reflection 必须给出，否则报 InvalidField。null 删掉 a:reflection。对象换掉原来的映像。已有 a:effectDag 时报 InvalidField。docx / pptx 报 InvalidField。",
+      "limitsEn": "reflection is required, or InvalidField is returned. null removes a:reflection. An object replaces the previous reflection. An existing a:effectDag returns InvalidField. docx and pptx return InvalidField.",
+      "type": "object",
+      "required": ["op", "id", "reflection"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "setPictureReflection" },
+        "id": { "type": "string", "minLength": 1 },
+        "reflection": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/pictureReflection" }
           ]
         }
       }

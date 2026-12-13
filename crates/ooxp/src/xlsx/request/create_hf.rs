@@ -216,6 +216,7 @@ pub(crate) fn parse_hf_picture(
                 | "hsl"
                 | "tint"
                 | "shadow"
+                | "reflection"
                 | "lineWidth"
                 | "lineColor"
                 | "lineDash"
@@ -280,6 +281,7 @@ pub(crate) fn parse_hf_picture(
         lum: super::picture::parse_picture_lum_at(obj, prefix)?,
         color: super::picture::parse_picture_color_at(obj, prefix, "create")?,
         shadow: super::picture::parse_picture_shadow_at(obj, prefix)?,
+        reflection: super::picture::parse_picture_reflection_at(obj, prefix)?,
         line: {
             let line = super::picture::parse_picture_line_at(obj, prefix)?;
             super::picture::reject_line_without_color(&line, "create", prefix)?;

@@ -211,6 +211,7 @@ fn insert_inspect_replace_size_anchor_delete_export() {
             "hsl",
             "tint",
             "shadow",
+            "reflection",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -358,6 +359,7 @@ fn insert_two_cell_and_reject_size() {
             "hsl",
             "tint",
             "shadow",
+            "reflection",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -2431,6 +2433,138 @@ fn picture_shadow_writes_one_kind_then_drops_the_element() {
             "op": "setPictureShadow",
             "id": "para:1",
             "shadow": { "kind": "outer", "color": "000000" }
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_reflection_writes_attributes_then_drops_the_element() {
+    let png = write_png("reflection", PNG_1X1);
+    let made = tmp("refl-on").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": made.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "shadow": { "kind": "outer", "color": "000000", "dist": 95250 },
+                "reflection": { "sy": -100000, "stA": 50000, "blurRad": 0 }
+            }],
+            "headerFooters": [{
+                "kind": "odd",
+                "side": "header",
+                "pictures": [{
+                    "file": png.to_string_lossy(),
+                    "reflection": {}
+                }]
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let tree = inspect_scope(&made, json!({ "pictures": true, "headerFooter": true }));
+    let pic = &tree["sheets"][0]["pictures"][0];
+    assert_eq!(pic["reflection"]["sy"], -100000);
+    assert_eq!(pic["reflection"]["stA"], 50000);
+    assert_eq!(pic["reflection"]["blurRad"], 0);
+    assert_eq!(pic["reflection"]["dist"], 0);
+    assert_eq!(pic["reflection"]["endA"], 0);
+    assert_eq!(pic["reflection"]["endPos"], 100000);
+    assert_eq!(pic["reflection"]["fadeDir"], 5400000);
+    assert_eq!(pic["reflection"]["sx"], 100000);
+    assert_eq!(pic["reflection"]["algn"], "b");
+    assert_eq!(pic["reflection"]["rotWithShape"], true);
+    assert_eq!(pic["shadow"]["kind"], "outer");
+    let hf = &tree["sheets"][0]["headerFooters"][0]["pictures"][0];
+    assert_eq!(hf["reflection"]["sy"], 100000);
+    assert_eq!(hf["reflection"]["stA"], 100000);
+    let xmls = drawing_xml(&made);
+    let sheet_xml = xmls
+        .iter()
+        .find(|(_, xml)| xml.contains("outerShdw"))
+        .map(|(_, xml)| xml.as_str())
+        .unwrap();
+    assert!(sheet_xml.contains("sy=\"-100000\""), "{sheet_xml}");
+    assert!(sheet_xml.contains("stA=\"50000\""), "{sheet_xml}");
+    assert!(!sheet_xml.contains("blurRad"), "{sheet_xml}");
+    assert!(!sheet_xml.contains("fadeDir"), "{sheet_xml}");
+    assert!(sheet_xml.contains("outerShdw"), "{sheet_xml}");
+    let hf_xml = xmls
+        .iter()
+        .find(|(_, xml)| xml.contains("reflection") && !xml.contains("outerShdw"))
+        .map(|(_, xml)| xml.as_str())
+        .unwrap();
+    assert!(hf_xml.contains("a:reflection"), "{hf_xml}");
+    assert!(!hf_xml.contains("stA="), "{hf_xml}");
+
+    let cleared = tmp("refl-off").with_extension("xlsx");
+    apply(
+        &made,
+        &cleared,
+        json!([{
+            "op": "setPictureReflection",
+            "id": "sheet:Sheet1/pic:1",
+            "reflection": null
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&cleared)
+        .into_iter()
+        .find(|(_, xml)| xml.contains("outerShdw"))
+        .unwrap()
+        .1;
+    assert!(!xml.contains("reflection"), "{xml}");
+    assert!(xml.contains("outerShdw"), "{xml}");
+    let pic = &inspect_pics(&cleared)["sheets"][0]["pictures"][0];
+    assert!(pic["reflection"].is_null());
+    assert_eq!(pic["shadow"]["kind"], "outer");
+
+    let err = apply(
+        &cleared,
+        &tmp("refl-empty").with_extension("xlsx"),
+        json!([{ "op": "setPictureReflection", "id": "sheet:Sheet1/pic:1" }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": tmp("refl-range").with_extension("xlsx").to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "reflection": { "stA": 100001 }
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let doc = tmp("refl-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &doc,
+        &tmp("refl-docx-op").with_extension("docx"),
+        json!([{
+            "op": "setPictureReflection",
+            "id": "para:1",
+            "reflection": {}
         }]),
     )
     .unwrap_err();

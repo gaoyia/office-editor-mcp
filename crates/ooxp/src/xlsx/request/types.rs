@@ -1373,6 +1373,7 @@ pub struct InsertPictureOp {
     pub lum: PictureLum,
     pub color: PictureColor,
     pub shadow: FieldIn<PictureShadow>,
+    pub reflection: FieldIn<PictureReflection>,
     pub line: PictureLine,
     pub geom: PictureGeom,
 }
@@ -1455,6 +1456,25 @@ pub struct PictureShadow {
     pub algn: Option<String>,
     pub rot_with_shape: Option<bool>,
     pub prst: Option<String>,
+}
+
+/// `a:reflection`。缺省属性是 `None`，写入时省略。
+#[derive(Debug, Clone, Default)]
+pub struct PictureReflection {
+    pub blur_rad: Option<i64>,
+    pub dist: Option<i64>,
+    pub st_a: Option<i64>,
+    pub st_pos: Option<i64>,
+    pub end_a: Option<i64>,
+    pub end_pos: Option<i64>,
+    pub dir: Option<i64>,
+    pub fade_dir: Option<i64>,
+    pub sx: Option<i64>,
+    pub sy: Option<i64>,
+    pub kx: Option<i64>,
+    pub ky: Option<i64>,
+    pub algn: Option<String>,
+    pub rot_with_shape: Option<bool>,
 }
 
 /// 灰度、黑白、双色、色相饱和度与着色。
@@ -1585,6 +1605,13 @@ pub struct SetPictureShadowOp {
     pub id: String,
     pub target: SheetPicId,
     pub shadow: FieldIn<PictureShadow>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureReflectionOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub reflection: FieldIn<PictureReflection>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -2117,6 +2144,7 @@ pub enum XlsxOp {
     SetPictureLum(SetPictureLumOp),
     SetPictureColor(SetPictureColorOp),
     SetPictureShadow(SetPictureShadowOp),
+    SetPictureReflection(SetPictureReflectionOp),
     SetPictureAnchor(SetPictureAnchorOp),
     InsertChart(InsertChartOp),
     InsertChartSheet(InsertChartSheetOp),

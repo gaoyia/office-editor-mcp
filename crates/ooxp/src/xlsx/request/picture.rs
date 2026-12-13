@@ -96,6 +96,7 @@ pub(super) fn parse_insert_pic(
             "hsl",
             "tint",
             "shadow",
+            "reflection",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -124,6 +125,7 @@ pub(super) fn parse_insert_pic(
     let lum = parse_picture_lum_at(obj, &format!("ops[{i}]"))?;
     let color = parse_picture_color_at(obj, &format!("ops[{i}]"), "insertPicture")?;
     let shadow = parse_picture_shadow_at(obj, &format!("ops[{i}]"))?;
+    let reflection = parse_picture_reflection_at(obj, &format!("ops[{i}]"))?;
     let line = parse_picture_line_at(obj, &format!("ops[{i}]"))?;
     reject_line_without_color(&line, "insertPicture", &format!("ops[{i}]"))?;
     let geom = parse_picture_geom_at(obj, &format!("ops[{i}]"))?;
@@ -162,6 +164,7 @@ pub(super) fn parse_insert_pic(
             lum,
             color: color.clone(),
             shadow: shadow.clone(),
+            reflection: reflection.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -201,6 +204,7 @@ pub(super) fn parse_insert_pic(
             lum,
             color: color.clone(),
             shadow: shadow.clone(),
+            reflection: reflection.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -291,6 +295,7 @@ pub(super) fn parse_insert_pic(
         lum,
         color,
         shadow,
+        reflection,
         line,
         geom,
     })
@@ -1533,6 +1538,91 @@ pub(super) fn parse_set_pic_shadow(
         ));
     }
     Ok(SetPictureShadowOp { id, target, shadow })
+}
+
+const REFLECTION_KEYS: &[&str] = &[
+    "blurRad",
+    "dist",
+    "stA",
+    "stPos",
+    "endA",
+    "endPos",
+    "dir",
+    "fadeDir",
+    "sx",
+    "sy",
+    "kx",
+    "ky",
+    "algn",
+    "rotWithShape",
+];
+
+pub(crate) fn parse_picture_reflection_at(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<FieldIn<PictureReflection>, Error> {
+    let path = format!("{prefix}.reflection");
+    match obj.get("reflection") {
+        None => Ok(FieldIn::Absent),
+        Some(Value::Null) => Ok(FieldIn::Clear),
+        Some(Value::Object(map)) => {
+            for key in map.keys() {
+                if !REFLECTION_KEYS.contains(&key.as_str()) {
+                    return Err(Error::with_path(
+                        ErrorKind::UnknownField { field: key.clone() },
+                        format!("{path}.{key}"),
+                    ));
+                }
+            }
+            Ok(FieldIn::Set(PictureReflection {
+                blur_rad: opt_bounded(map, &path, "blurRad", 0, 0, COORD_MAX)?,
+                dist: opt_bounded(map, &path, "dist", 0, 0, COORD_MAX)?,
+                st_a: opt_bounded(map, &path, "stA", 100_000, 0, 100_000)?,
+                st_pos: opt_bounded(map, &path, "stPos", 0, 0, 100_000)?,
+                end_a: opt_bounded(map, &path, "endA", 0, 0, 100_000)?,
+                end_pos: opt_bounded(map, &path, "endPos", 100_000, 0, 100_000)?,
+                dir: opt_bounded(map, &path, "dir", 0, 0, HUE_MAX - 1)?,
+                fade_dir: opt_bounded(map, &path, "fadeDir", 5_400_000, 0, HUE_MAX - 1)?,
+                sx: opt_scale(map, &path, "sx")?,
+                sy: opt_scale(map, &path, "sy")?,
+                kx: opt_skew(map, &path, "kx")?,
+                ky: opt_skew(map, &path, "ky")?,
+                algn: opt_align(map, &path)?,
+                rot_with_shape: opt_rot_with_shape(map, &path)?,
+            }))
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "reflection".into(),
+                expected: TypeName::Object,
+            },
+            path,
+        )),
+    }
+}
+
+pub(super) fn parse_set_pic_reflection(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureReflectionOp, Error> {
+    deny_keys(obj, i, &["op", "id", "reflection"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let reflection = parse_picture_reflection_at(obj, &format!("ops[{i}]"))?;
+    if matches!(reflection, FieldIn::Absent) {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureReflection".into(),
+                field: "reflection".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureReflectionOp {
+        id,
+        target,
+        reflection,
+    })
 }
 
 pub(super) fn parse_set_pic_anchor(
