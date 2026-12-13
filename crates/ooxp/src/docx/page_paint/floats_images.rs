@@ -1626,8 +1626,10 @@ pub(super) fn parse_wrap_polygon_pt(el: &Element) -> Result<(i64, i64), Error> {
 }
 
 /// Official Word 16 maps wrapPolygon into a 0..=21600 space scaled to the
-/// picture box. Coordinates outside that range (including raw-EMU rectangles)
-/// stay unsupported; their official packing is not a 21600 scale.
+/// picture box. Coordinates outside that range (including raw-EMU rectangles
+/// equal to extent, e.g. tight-rectemu) stay unsupported: ExportAsFixedFormat
+/// is a 3-page PDF (page1 text-only full-width; page3 has the blip) — not a
+/// 21600 rescale and not plain omit-float (1-page full text). Do not invent.
 pub(super) fn parse_wrap_polygon(wrap_el: &Element) -> Result<Option<Vec<(i64, i64)>>, Error> {
     let Some(poly) = wrap_el.child_by_local("wrapPolygon") else {
         return Ok(None);
