@@ -112,6 +112,10 @@ pub struct PicInfo {
     pub src_t: i64,
     pub src_r: i64,
     pub src_b: i64,
+    pub fill_l: i64,
+    pub fill_t: i64,
+    pub fill_r: i64,
+    pub fill_b: i64,
     pub stable: bool,
     pub content_type: Option<String>,
 }
@@ -594,6 +598,10 @@ fn pic_to_json(p: &PicInfo) -> Value {
     m.insert("srcT".into(), json!(p.src_t));
     m.insert("srcR".into(), json!(p.src_r));
     m.insert("srcB".into(), json!(p.src_b));
+    m.insert("fillL".into(), json!(p.fill_l));
+    m.insert("fillT".into(), json!(p.fill_t));
+    m.insert("fillR".into(), json!(p.fill_r));
+    m.insert("fillB".into(), json!(p.fill_b));
     m.insert("stable".into(), json!(p.stable));
     if let Some(ct) = &p.content_type {
         m.insert("contentType".into(), json!(ct));
@@ -623,6 +631,7 @@ fn pic_info(pic: &Element, host: &str, index: usize, rels: Option<&Relationships
     };
     let (flip_h, flip_v, rot) = read_xfrm_flags(xfrm);
     let (src_l, src_t, src_r, src_b) = read_crop(pic);
+    let (fill_l, fill_t, fill_r, fill_b) = read_fill(pic);
     PicInfo {
         id,
         cnv_pr_id,
@@ -638,6 +647,10 @@ fn pic_info(pic: &Element, host: &str, index: usize, rels: Option<&Relationships
         src_t,
         src_r,
         src_b,
+        fill_l,
+        fill_t,
+        fill_r,
+        fill_b,
         stable,
         content_type: crate::image::inspect_content_type(
             crate::svg::content_type(pic).is_some(),
@@ -1061,6 +1074,7 @@ pub fn insert_picture(
         write_xfrm_flags(xfrm, op.flip_h, op.flip_v, op.rot, false);
     }
     write_crop(&mut pic, op.src_l, op.src_t, op.src_r, op.src_b, false);
+    write_fill(&mut pic, op.fill_l, op.fill_t, op.fill_r, op.fill_b, false);
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut pic, &svg);
     }
@@ -1174,6 +1188,18 @@ pub fn set_picture_crop(
     let pic = find_pic_mut(&mut slide_doc.root, &op.target.key)
         .ok_or_else(|| Error::with_path(ErrorKind::PictureNotFound { id: op.id.clone() }, path))?;
     write_crop(pic, op.src_l, op.src_t, op.src_r, op.src_b, true);
+    Ok(())
+}
+
+pub fn set_picture_fill(
+    slide_doc: &mut Document,
+    op: &super::request::SetPictureFillRectOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let pic = find_pic_mut(&mut slide_doc.root, &op.target.key)
+        .ok_or_else(|| Error::with_path(ErrorKind::PictureNotFound { id: op.id.clone() }, path))?;
+    write_fill(pic, op.fill_l, op.fill_t, op.fill_r, op.fill_b, true);
     Ok(())
 }
 
@@ -1323,6 +1349,116 @@ fn drop_empty_src_rect(host: &mut Element) {
     }
     fill.children
         .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "srcRect"));
+}
+
+fn read_fill(host: &Element) -> (i64, i64, i64, i64) {
+    let Some(rect) = host
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("stretch"))
+        .and_then(|stretch| stretch.child_by_local("fillRect"))
+    else {
+        return (0, 0, 0, 0);
+    };
+    (
+        crop_edge(rect, "l"),
+        crop_edge(rect, "t"),
+        crop_edge(rect, "r"),
+        crop_edge(rect, "b"),
+    )
+}
+
+/// 拉伸矩形写在 `a:stretch/a:fillRect`。四边都空时留下这个元素。
+/// 已有 `a:tile` 且没有 `a:stretch` 时不改填充方式。
+fn write_fill(
+    host: &mut Element,
+    fill_l: Option<i64>,
+    fill_t: Option<i64>,
+    fill_r: Option<i64>,
+    fill_b: Option<i64>,
+    clear: bool,
+) {
+    let edges = [fill_l, fill_t, fill_r, fill_b];
+    let write_on = edges.iter().any(|n| n.is_some_and(|v| v != 0));
+    let clear_on = clear && edges.contains(&Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    if fill_rect_mut(host, write_on).is_none() {
+        return;
+    }
+    write_fill_edge(host, "l", fill_l, clear);
+    write_fill_edge(host, "t", fill_t, clear);
+    write_fill_edge(host, "r", fill_r, clear);
+    write_fill_edge(host, "b", fill_b, clear);
+}
+
+fn write_fill_edge(host: &mut Element, name: &str, value: Option<i64>, clear: bool) {
+    let Some(n) = value else {
+        return;
+    };
+    let Some(el) = host
+        .child_by_local_mut("blipFill")
+        .and_then(|fill| fill.child_by_local_mut("stretch"))
+        .and_then(|stretch| stretch.child_by_local_mut("fillRect"))
+    else {
+        return;
+    };
+    if n != 0 {
+        el.set_attr(name, n.to_string());
+    } else if clear {
+        el.remove_attr(name);
+    }
+}
+
+fn fill_rect_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
+    if host
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("stretch"))
+        .is_some()
+    {
+        if host
+            .child_by_local("blipFill")
+            .and_then(|fill| fill.child_by_local("stretch"))
+            .and_then(|stretch| stretch.child_by_local("fillRect"))
+            .is_some()
+        {
+            return host
+                .child_by_local_mut("blipFill")
+                .and_then(|fill| fill.child_by_local_mut("stretch"))
+                .and_then(|stretch| stretch.child_by_local_mut("fillRect"));
+        }
+        if !create {
+            return None;
+        }
+        {
+            let stretch = host
+                .child_by_local_mut("blipFill")?
+                .child_by_local_mut("stretch")?;
+            stretch.push_element(Element::new("a:fillRect"));
+        }
+        return host
+            .child_by_local_mut("blipFill")
+            .and_then(|fill| fill.child_by_local_mut("stretch"))
+            .and_then(|stretch| stretch.child_by_local_mut("fillRect"));
+    }
+    if !create {
+        return None;
+    }
+    let tiled = host
+        .child_by_local("blipFill")
+        .is_some_and(|blip| blip.child_by_local("tile").is_some());
+    if tiled {
+        return None;
+    }
+    {
+        let blip = host.child_by_local_mut("blipFill")?;
+        let mut stretch = Element::new("a:stretch");
+        stretch.push_element(Element::new("a:fillRect"));
+        blip.push_element(stretch);
+    }
+    host.child_by_local_mut("blipFill")
+        .and_then(|fill| fill.child_by_local_mut("stretch"))
+        .and_then(|stretch| stretch.child_by_local_mut("fillRect"))
 }
 
 pub fn set_picture_pos(
@@ -1966,6 +2102,31 @@ pub(crate) fn op_set_picture_crop(
     )?;
     let mut doc = super::list_pin::parse_part(pkg, &part)?;
     set_picture_crop(&mut doc, op, i)?;
+    super::list_pin::write_part(pkg, &part, &doc)?;
+    Ok(())
+}
+
+pub(crate) fn op_set_picture_fill(
+    pkg: &mut crate::opc::Package,
+    pres_part: &str,
+    pres: &crate::xml::Document,
+    slides: &[super::shape::SlideMeta],
+    op: &super::request::SetPictureFillRectOp,
+    i: usize,
+) -> Result<(), crate::error::Error> {
+    let part = super::apply::host_xml_part(
+        pkg,
+        pres_part,
+        &pres.root,
+        slides,
+        op.target.slide,
+        op.target.on_notes,
+        op.target.master,
+        ErrorKind::PictureNotFound { id: op.id.clone() },
+        format!("ops[{i}].id"),
+    )?;
+    let mut doc = super::list_pin::parse_part(pkg, &part)?;
+    set_picture_fill(&mut doc, op, i)?;
     super::list_pin::write_part(pkg, &part, &doc)?;
     Ok(())
 }

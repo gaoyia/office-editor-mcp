@@ -147,6 +147,10 @@ fn picture_drawing_hyperlink_insert_set_delete() {
             "srcT",
             "srcR",
             "srcB",
+            "fillL",
+            "fillT",
+            "fillR",
+            "fillB",
             "wrap",
             "stable",
             "hyperlink"
@@ -575,6 +579,82 @@ fn picture_crop_round_trips_one_edge() {
     let err = apply_err(
         &plain,
         json!([{ "op": "setPictureCrop", "id": "para:1/shape:1", "srcL": 1000 }]),
+    );
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn picture_fill_rect_keeps_the_empty_element_when_edges_return_to_zero() {
+    let png = write_png("fill");
+    let plain = create_doc(
+        "fill-plain",
+        json!({
+            "paragraphs": [{
+                "text": "图",
+                "pictures": [{ "file": png.to_string_lossy() }]
+            }]
+        }),
+    );
+    let plain_xml = part_text(&plain, "word/document.xml");
+    assert!(
+        plain_xml.contains("<a:fillRect/>") || plain_xml.contains("<a:fillRect></a:fillRect>"),
+        "{plain_xml}"
+    );
+    let tree = listed(&plain);
+    let pic = &tree["paragraphs"][0]["pictures"][0];
+    assert_eq!(pic["fillL"], 0);
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+    let cx = pic["cx"].clone();
+
+    let created = create_doc(
+        "fill-create",
+        json!({
+            "paragraphs": [{
+                "pictures": [{
+                    "file": png.to_string_lossy(),
+                    "kind": "anchor",
+                    "wrap": "square",
+                    "fillL": 15000
+                }]
+            }]
+        }),
+    );
+    let created_pic = &listed(&created)["paragraphs"][0]["pictures"][0];
+    assert_eq!(created_pic["kind"], "anchor");
+    assert_eq!(created_pic["fillL"], 15000);
+    assert_eq!(created_pic["fillT"], 0);
+    let created_xml = part_text(&created, "word/document.xml");
+    assert!(created_xml.contains("l=\"15000\""), "{created_xml}");
+    assert!(!created_xml.contains("srcRect"), "{created_xml}");
+
+    let turned = tmp("fill-set");
+    apply(
+        &plain,
+        &turned,
+        json!([{ "op": "setPictureFillRect", "id": &pic_id, "fillL": 15000 }]),
+    );
+    let turned_pic = &listed(&turned)["paragraphs"][0]["pictures"][0];
+    assert_eq!(turned_pic["fillL"], 15000);
+    assert_eq!(turned_pic["cx"], cx);
+
+    let cleared = tmp("fill-clear");
+    apply(
+        &turned,
+        &cleared,
+        json!([{ "op": "setPictureFillRect", "id": &pic_id, "fillL": 0 }]),
+    );
+    let cleared_xml = part_text(&cleared, "word/document.xml");
+    assert!(cleared_xml.contains("<a:fillRect/>"), "{cleared_xml}");
+    assert!(!cleared_xml.contains("<a:fillRect "), "{cleared_xml}");
+
+    let err = apply_err(
+        &plain,
+        json!([{ "op": "setPictureFillRect", "id": &pic_id }]),
+    );
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply_err(
+        &plain,
+        json!([{ "op": "setPictureFillRect", "id": "para:1/shape:1", "fillL": 1000 }]),
     );
     assert_eq!(err.code(), ErrorCode::InvalidId);
 }

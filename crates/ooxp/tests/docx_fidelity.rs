@@ -1121,6 +1121,10 @@ fn inspect_lists_header_pictures() {
             "srcT",
             "srcR",
             "srcB",
+            "fillL",
+            "fillT",
+            "fillR",
+            "fillB",
             "wrap",
             "stable",
             "hyperlink"

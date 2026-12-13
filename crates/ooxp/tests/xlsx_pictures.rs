@@ -1433,7 +1433,7 @@ fn picture_fill_rect_keeps_the_empty_element_when_edges_return_to_zero() {
         }]),
     )
     .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::InvalidField);
+    assert_eq!(err.code(), ErrorCode::InvalidId);
 }
 
 #[test]

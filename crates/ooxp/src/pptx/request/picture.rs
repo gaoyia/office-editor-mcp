@@ -55,6 +55,10 @@ pub(super) fn parse_insert_pic(
             src_t: None,
             src_r: None,
             src_b: None,
+            fill_l: None,
+            fill_t: None,
+            fill_r: None,
+            fill_b: None,
             place: SpTreePlace::End,
         });
     }
@@ -63,7 +67,7 @@ pub(super) fn parse_insert_pic(
         i,
         &[
             "op", "id", "file", "x", "y", "cx", "cy", "flipH", "flipV", "rot", "srcL", "srcT",
-            "srcR", "srcB", "index", "before", "after",
+            "srcR", "srcB", "fillL", "fillT", "fillR", "fillB", "index", "before", "after",
         ],
     )?;
     let host = picture::parse_insert_host(&id, i, crate::error::IdReason::InsertNeedsSlide)?;
@@ -108,6 +112,10 @@ pub(super) fn parse_insert_pic(
         src_t: parse_signed_off_field(obj.get("srcT"), i, "srcT")?,
         src_r: parse_signed_off_field(obj.get("srcR"), i, "srcR")?,
         src_b: parse_signed_off_field(obj.get("srcB"), i, "srcB")?,
+        fill_l: parse_signed_off_field(obj.get("fillL"), i, "fillL")?,
+        fill_t: parse_signed_off_field(obj.get("fillT"), i, "fillT")?,
+        fill_r: parse_signed_off_field(obj.get("fillR"), i, "fillR")?,
+        fill_b: parse_signed_off_field(obj.get("fillB"), i, "fillB")?,
         place: super::parse_sp_tree_place(obj, &format!("ops[{i}]"))?,
     })
 }
@@ -236,6 +244,38 @@ pub(super) fn parse_set_pic_crop(
     })
 }
 
+pub(super) fn parse_set_pic_fill(
+    obj: &Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureFillRectOp, Error> {
+    deny_keys(obj, i, &["op", "id", "fillL", "fillT", "fillR", "fillB"])?;
+    let id = require_id(obj, i)?;
+    let path = format!("ops[{i}].id");
+    let target = picture::parse_pic_id(&id, &path)?;
+    picture::reject_comment_pic(&target, &path)?;
+    let fill_l = parse_signed_off_field(obj.get("fillL"), i, "fillL")?;
+    let fill_t = parse_signed_off_field(obj.get("fillT"), i, "fillT")?;
+    let fill_r = parse_signed_off_field(obj.get("fillR"), i, "fillR")?;
+    let fill_b = parse_signed_off_field(obj.get("fillB"), i, "fillB")?;
+    if fill_l.is_none() && fill_t.is_none() && fill_r.is_none() && fill_b.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureFillRect".into(),
+                field: "fillL".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureFillRectOp {
+        id,
+        target,
+        fill_l,
+        fill_t,
+        fill_r,
+        fill_b,
+    })
+}
+
 pub(crate) fn parse_create_picture(
     v: &Value,
     prefix: &str,
@@ -265,6 +305,10 @@ pub(crate) fn parse_create_picture(
                 | "srcT"
                 | "srcR"
                 | "srcB"
+                | "fillL"
+                | "fillT"
+                | "fillR"
+                | "fillB"
                 | "hyperlink"
                 | "index"
         ) {
@@ -333,6 +377,10 @@ pub(crate) fn parse_create_picture(
         src_t: parse_signed_off_at(obj.get("srcT"), &format!("{prefix}.srcT"), "srcT")?,
         src_r: parse_signed_off_at(obj.get("srcR"), &format!("{prefix}.srcR"), "srcR")?,
         src_b: parse_signed_off_at(obj.get("srcB"), &format!("{prefix}.srcB"), "srcB")?,
+        fill_l: parse_signed_off_at(obj.get("fillL"), &format!("{prefix}.fillL"), "fillL")?,
+        fill_t: parse_signed_off_at(obj.get("fillT"), &format!("{prefix}.fillT"), "fillT")?,
+        fill_r: parse_signed_off_at(obj.get("fillR"), &format!("{prefix}.fillR"), "fillR")?,
+        fill_b: parse_signed_off_at(obj.get("fillB"), &format!("{prefix}.fillB"), "fillB")?,
         place: match obj.get("index") {
             None => SpTreePlace::End,
             Some(v) => SpTreePlace::Index(super::parse_layer_index(v, &format!("{prefix}.index"))?),

@@ -28,7 +28,8 @@ pub(super) fn parse_insert_pic(
         obj,
         i,
         &[
-            "op", "id", "file", "cx", "cy", "flipH", "flipV", "rot", "srcL", "srcT", "srcR", "srcB",
+            "op", "id", "file", "cx", "cy", "flipH", "flipV", "rot", "srcL", "srcT", "srcR",
+            "srcB", "fillL", "fillT", "fillR", "fillB",
         ],
     )?;
     let id = require_id(obj, i)?;
@@ -58,6 +59,10 @@ pub(super) fn parse_insert_pic(
         src_t: parse_i64_field(obj.get("srcT"), i, "srcT")?,
         src_r: parse_i64_field(obj.get("srcR"), i, "srcR")?,
         src_b: parse_i64_field(obj.get("srcB"), i, "srcB")?,
+        fill_l: parse_i64_field(obj.get("fillL"), i, "fillL")?,
+        fill_t: parse_i64_field(obj.get("fillT"), i, "fillT")?,
+        fill_r: parse_i64_field(obj.get("fillR"), i, "fillR")?,
+        fill_b: parse_i64_field(obj.get("fillB"), i, "fillB")?,
     })
 }
 
@@ -147,6 +152,36 @@ pub(super) fn parse_set_pic_crop(
         src_t,
         src_r,
         src_b,
+    })
+}
+
+pub(super) fn parse_set_pic_fill(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureFillRectOp, Error> {
+    deny_keys(obj, i, &["op", "id", "fillL", "fillT", "fillR", "fillB"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let fill_l = parse_i64_field(obj.get("fillL"), i, "fillL")?;
+    let fill_t = parse_i64_field(obj.get("fillT"), i, "fillT")?;
+    let fill_r = parse_i64_field(obj.get("fillR"), i, "fillR")?;
+    let fill_b = parse_i64_field(obj.get("fillB"), i, "fillB")?;
+    if fill_l.is_none() && fill_t.is_none() && fill_r.is_none() && fill_b.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureFillRect".into(),
+                field: "fillL".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureFillRectOp {
+        id,
+        target,
+        fill_l,
+        fill_t,
+        fill_r,
+        fill_b,
     })
 }
 

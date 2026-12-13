@@ -148,6 +148,9 @@ fn apply_pkg(bytes: &[u8], ops: &[PptxOp]) -> Result<crate::opc::Package, Error>
             PptxOp::SetPictureCrop(op) => {
                 picture::op_set_picture_crop(&mut pkg, &pres_part, &pres, &slides, op, i)?;
             }
+            PptxOp::SetPictureFillRect(op) => {
+                picture::op_set_picture_fill(&mut pkg, &pres_part, &pres, &slides, op, i)?;
+            }
             PptxOp::InsertVideo(op) => {
                 media::op_insert_video(&mut pkg, &pres_part, &mut pres, &slides, op, i)?;
             }

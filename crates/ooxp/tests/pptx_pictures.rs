@@ -200,7 +200,7 @@ fn insert_inspect_replace_size_pos_delete_export() {
         object_keys(&pics[0]),
         [
             "id", "cNvPrId", "name", "x", "y", "cx", "cy", "flipH", "flipV", "rot", "srcL", "srcT",
-            "srcR", "srcB", "stable"
+            "srcR", "srcB", "fillL", "fillT", "fillR", "fillB", "stable"
         ]
     );
     assert_eq!(part_bytes(&inserted, "ppt/media/image1.png"), PNG_1X1);
@@ -821,6 +821,120 @@ fn picture_crop_round_trips_one_edge() {
             "op": "setPictureCrop",
             "id": "slide:1/comment:abc/pic:1",
             "srcL": 1000
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn picture_fill_rect_keeps_the_empty_element_when_edges_return_to_zero() {
+    let png = write_png("fill", PNG_1X1);
+    let src = create_deck("fill");
+    let plain = tmp("fill-plain").with_extension("pptx");
+    insert_one(&src, &plain, &png);
+    let plain_xml = String::from_utf8(part_bytes(&plain, "ppt/slides/slide1.xml")).unwrap();
+    assert!(
+        plain_xml.contains("<a:fillRect/>") || plain_xml.contains("<a:fillRect></a:fillRect>"),
+        "{plain_xml}"
+    );
+    let tree = inspect_pics(&plain);
+    let pic = &tree["slides"][0]["pictures"][0];
+    assert_eq!(pic["fillL"], 0);
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+    let cx = pic["cx"].clone();
+
+    let created = tmp("fill-create").with_extension("pptx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": created.to_string_lossy(),
+        "presentation": { "slides": [{ "pictures": [{
+            "file": png.to_string_lossy(),
+            "x": 0,
+            "y": 0,
+            "fillL": 15000
+        }] }] }
+    })
+    .to_string())
+    .unwrap();
+    let created_pic = &inspect_pics(&created)["slides"][0]["pictures"][0];
+    assert_eq!(created_pic["fillL"], 15000);
+    assert_eq!(created_pic["fillT"], 0);
+    let created_xml = String::from_utf8(part_bytes(&created, "ppt/slides/slide1.xml")).unwrap();
+    assert!(created_xml.contains("l=\"15000\""), "{created_xml}");
+    assert!(!created_xml.contains("srcRect"), "{created_xml}");
+
+    let turned = tmp("fill-set").with_extension("pptx");
+    apply(
+        &plain,
+        &turned,
+        json!([{ "op": "setPictureFillRect", "id": &pic_id, "fillL": 15000 }]),
+    )
+    .unwrap();
+    let turned_pic = &inspect_pics(&turned)["slides"][0]["pictures"][0];
+    assert_eq!(turned_pic["fillL"], 15000);
+    assert_eq!(turned_pic["cx"], cx);
+
+    let cleared = tmp("fill-clear").with_extension("pptx");
+    apply(
+        &turned,
+        &cleared,
+        json!([{ "op": "setPictureFillRect", "id": &pic_id, "fillL": 0 }]),
+    )
+    .unwrap();
+    let cleared_xml = String::from_utf8(part_bytes(&cleared, "ppt/slides/slide1.xml")).unwrap();
+    assert!(cleared_xml.contains("<a:fillRect/>"), "{cleared_xml}");
+    assert!(!cleared_xml.contains("<a:fillRect "), "{cleared_xml}");
+
+    let tiled = tmp("fill-tile").with_extension("pptx");
+    std::fs::copy(&plain, &tiled).unwrap();
+    let text = String::from_utf8(part_bytes(&tiled, "ppt/slides/slide1.xml")).unwrap();
+    rewrite_part(
+        &tiled,
+        "ppt/slides/slide1.xml",
+        &text.replace("<a:stretch><a:fillRect/></a:stretch>", "<a:tile/>"),
+    );
+    let kept = tmp("fill-tile-out").with_extension("pptx");
+    apply(
+        &tiled,
+        &kept,
+        json!([{ "op": "setPictureFillRect", "id": &pic_id, "fillL": 10000 }]),
+    )
+    .unwrap();
+    let kept_xml = String::from_utf8(part_bytes(&kept, "ppt/slides/slide1.xml")).unwrap();
+    assert!(kept_xml.contains("<a:tile"), "{kept_xml}");
+    assert!(!kept_xml.contains("stretch"), "{kept_xml}");
+    assert_eq!(inspect_pics(&kept)["slides"][0]["pictures"][0]["fillL"], 0);
+
+    let err = apply(
+        &plain,
+        &tmp("fill-empty").with_extension("pptx"),
+        json!([{ "op": "setPictureFillRect", "id": &pic_id }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply(
+        &plain,
+        &tmp("fill-shape").with_extension("pptx"),
+        json!([{ "op": "setPictureFillRect", "id": "slide:1/shape:1", "fillL": 1000 }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+    let err = apply(
+        &plain,
+        &tmp("fill-video").with_extension("pptx"),
+        json!([{ "op": "setPictureFillRect", "id": "slide:1/video:1", "fillL": 1000 }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+    let err = apply(
+        &plain,
+        &tmp("fill-comment").with_extension("pptx"),
+        json!([{
+            "op": "setPictureFillRect",
+            "id": "slide:1/comment:abc/pic:1",
+            "fillL": 1000
         }]),
     )
     .unwrap_err();

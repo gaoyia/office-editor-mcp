@@ -372,6 +372,10 @@ fn attach_pictures(pkg: &mut Package, part: &str, paras: &[NewPara]) -> Result<(
                 pic.src_t,
                 pic.src_r,
                 pic.src_b,
+                pic.fill_l,
+                pic.fill_t,
+                pic.fill_r,
+                pic.fill_b,
             )?;
         }
     }

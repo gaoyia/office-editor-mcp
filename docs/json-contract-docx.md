@@ -518,8 +518,8 @@ VML / `w:pict`、图表、SmartArt、文本框、连接线不进宿主段落的 
 `insertPicture` 的 `id` 必须是段落 id：正文用 `para:…` / `para:index:{n}`，页眉页脚用 `{容器}/para:…`，框内用 `{框 id}/para:…`，
 注内用 `{注 id}/para:…`，批注内用 `{批注 id}/para:…`。
 对图 id、容器 id、框 id、注容器 id、批注容器 id 或 `section:{n}` 发 `insertPicture` 报 `InvalidId`。
-`replacePicture` / `deletePicture` / `setPictureSize` / `setPictureWrap` / `setPictureXfrm` / `setPictureCrop` 的 `id` 必须是图 id。
-对段落 id、容器 id、框 id、注容器 id、批注容器 id 或 `section:{n}` 发这六个 op 报 `InvalidId`。
+`replacePicture` / `deletePicture` / `setPictureSize` / `setPictureWrap` / `setPictureXfrm` / `setPictureCrop` / `setPictureFillRect` 的 `id` 必须是图 id。
+对段落 id、容器 id、框 id、注容器 id、批注容器 id 或 `section:{n}` 发这七个 op 报 `InvalidId`。
 
 文本框只认 DrawingML：`w:drawing` 里有 `w:txbxContent`，或 `wps:wsp` / `wps:txbx`（MS-DOCX WordprocessingShape）。
 常包在 `mc:AlternateContent` 里，只进 Choice。VML `v:textbox` / `w:pict` 不编、不改。组合 `wpg:wgp` 本身不进树，只展开里面符合条件的框。
@@ -1286,9 +1286,10 @@ xlsx / pptx 的 `scope.tables` 不是同一件事：xlsx 仍拒绝；pptx 展开
    / `chartCount` / `charts` / `smartArtCount` / `smartArts` / `oleObjectCount` / `oleObjects`，图、框、连接线、无框形状、墨迹画布、3D 模型、图表、SmartArt 与嵌入对象仍挂在容器上。
   页眉页脚段落仍有 `align`、`indent`、`spacing`、`eastAsia`、`borders`、`shd`、`tabs`、`runCount`；给了 `scope.runs` 时再带 `runs`。
 - `scope.pictures` 为 `true` 时，每个页眉、页脚节点带 `pictures`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `pictures`。否则这些节点上都没有该字段。不把媒体字节放进树。
-  每张图的字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`srcL`、`srcT`、`srcR`、`srcB`、`wrap`、`stable`。
+  每张图的字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`srcL`、`srcT`、`srcR`、`srcB`、`fillL`、`fillT`、`fillR`、`fillB`、`wrap`、`stable`。
   `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。读 `pic:spPr/a:xfrm`。`"0"` 与 `false` 读成 `false`。不把翻转折进 `rot`。
   `srcL` / `srcT` / `srcR` / `srcB` 读 `pic:blipFill/a:srcRect` 的 `l` / `t` / `r` / `b`。缺元素、缺属性或无法解析则为 `0`。
+  `fillL` / `fillT` / `fillR` / `fillB` 读 `pic:blipFill/a:stretch/a:fillRect` 的 `l` / `t` / `r` / `b`。缺元素、缺属性或无法解析则为 `0`。已有 `a:tile`、没有 `a:stretch` 时四边为 `0`。
   有 `asvg:svgBlip` 时再跟 `contentType`，值为 `image/svg+xml`。
   没有 `svgBlip` 时，按 image 关系 Target 扩展名：
   `.emf` 为 `image/x-emf`，`.wmf` 为 `image/x-wmf`，`.tif` / `.tiff` 为 `image/tiff`。
@@ -2221,6 +2222,11 @@ pptx 母版 `theme.fonts` 同一套字段。pptx 页级 `themeOverride` 挂在�
   - 与 `insertPicture` 相同
   - `0` 不写该属性
   - 四边都省略或都是 `0` 时不写 `a:srcRect`
+- **`pictures[].fillL` / `pictures[].fillT` / `pictures[].fillR` / `pictures[].fillB`**
+  - 可选
+  - 与 `insertPicture` 相同
+  - `0` 不写该属性
+  - 四边都省略或都是 `0` 时留下空的 `a:fillRect`
 - **`pictures[].kind`**
   - 可选。`inline` 或 `anchor`，省略为 `inline`
 - **`pictures[].wrap`**

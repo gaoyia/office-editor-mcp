@@ -273,7 +273,7 @@ Zoom Fallback 预览 `p:pic` 同样不进 `pictures`。`mc:AlternateContent` 只
 
 `insertVideo` / `insertAudio` 的 `id` 必须是 `slide:{n}`、`slide:{n}/notes`、`master:{n}` 或 `master:{n}/layout:{k}`。
 `deleteMedia` / `setMedia` 的 `id` 必须是视频 id 或音频 id。
-`setPicturePos` / `setPictureSize` 的 id 也可以是视频 id 或音频 id。`setPictureXfrm` / `setPictureCrop` 只认图 id。
+`setPicturePos` / `setPictureSize` 的 id 也可以是视频 id 或音频 id。`setPictureXfrm` / `setPictureCrop` / `setPictureFillRect` 只认图 id。
 对图 id 发 `setMedia` / `insertVideo` / `insertAudio` / `deleteMedia` 报 `InvalidId`。`id` 为 `slide:{n}/notes` 且该页还没有 notesSlide 时，按 `setNotesText` 同一套新建最小备注页再插入。
 对 `notesMaster` / `handout` 发 `insertVideo` / `insertAudio` 报 `InvalidId`。
 
@@ -386,7 +386,7 @@ ECMA-376 §19.4 旧式 `/ppt/comments/commentN.xml` 与 `commentAuthors` 不进�
 现代批注没有 `p:pic`。批注内图只收该 `p188:cm`（不含 `replyLst`）下带 `r:embed` 或 `asvg:svgBlip` 的 `a:blip`。`{k}` 只在该条批注内从 1 计。
 回复内同样判定，id 为 `{回复 id}/pic:{k}`。不并进幻灯片 `pictureCount`。`insertPicture` 的 `id` 为批注或回复 id，写入 `a:blip`（见主契约）。
 对 `kind` 为 `ink` 的批注或回复报 `NotImplemented`。`replacePicture` / `deletePicture` / `exportMedia` 认批注内图 id。
-`setPictureSize` / `setPicturePos` / `setPictureXfrm` / `setPictureCrop` 仍报 `InvalidId`（没有画布 `xfrm`，也没有 `a:srcRect`）。
+`setPictureSize` / `setPicturePos` / `setPictureXfrm` / `setPictureCrop` / `setPictureFillRect` 仍报 `InvalidId`（没有画布 `xfrm`，也没有 `a:srcRect` 或 `a:fillRect`）。
 
 超链接 `{k}` 从 1 起，按该页 `spTree` 文档顺序（含组合；`mc:AlternateContent` 只进第一个 Choice）：
 每个对象先 `cNvPr` 的 `a:hlinkClick`（若有），再 `a:hlinkHover`（若有）；
@@ -906,9 +906,10 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
 - 按该页文档顺序截断。未截断则为 `false`。备注形状不算进 `maxShapes`。
 - `scope.slide` 大于 `slideCount` 时，各页都不带 `shapes`，不报错。
 - `scope.pictures` 为 `true` 时，每页带 `pictures`。没有图时为空数组。不依赖 `scope.slide`。
-  每张字段顺序：`id`、`cNvPrId`、`name`、`x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`srcL`、`srcT`、`srcR`、`srcB`、`stable`。
+  每张字段顺序：`id`、`cNvPrId`、`name`、`x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`srcL`、`srcT`、`srcR`、`srcB`、`fillL`、`fillT`、`fillR`、`fillB`、`stable`。
   `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。读 `p:spPr/a:xfrm`。`"0"` 与 `false` 读成 `false`。不把翻转折进 `rot`。
   `srcL` / `srcT` / `srcR` / `srcB` 读 `p:blipFill/a:srcRect` 的 `l` / `t` / `r` / `b`。缺元素、缺属性或无法解析则为 `0`。
+  `fillL` / `fillT` / `fillR` / `fillB` 读 `p:blipFill/a:stretch/a:fillRect` 的 `l` / `t` / `r` / `b`。缺元素、缺属性或无法解析则为 `0`。已有 `a:tile`、没有 `a:stretch` 时四边为 `0`。
   有 `asvg:svgBlip` 时再跟 `contentType`，值为 `image/svg+xml`。
   没有 `svgBlip` 时，按 image 关系 Target 扩展名：
   `.emf` 为 `image/x-emf`，`.wmf` 为 `image/x-wmf`，`.tif` / `.tiff` 为 `image/tiff`。
@@ -1232,7 +1233,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   `spcBef` / `spcAft` / `lnSpc` 取各段 `a:pPr` 对应子元，不一致则为 `null`。`spc` / `kern` 只出现在 `runs[]`。
 - `stable`：有 `cNvPr/@id` 为 `true`，否则为 `false`。
 - 不返回完整动画时间轴树。效果摘要见上文 `scope.timing`。写入见 `insertAnim` / `setAnim` / `deleteAnim` / `moveAnim`。母版与版式见上文 `scope.masters`。备注母版见上文 `scope.notesMaster`。讲义母版槽位与占位符见上文 `scope.handout`。
-  切换见上文 `transition`。对批注或回复 id 发 `insertPicture` 写 `a:blip`。对批注内图 id 发 `setPictureSize` / `setPicturePos` / `setPictureXfrm` / `setPictureCrop` 报 `InvalidId`。
+  切换见上文 `transition`。对批注或回复 id 发 `insertPicture` 写 `a:blip`。对批注内图 id 发 `setPictureSize` / `setPicturePos` / `setPictureXfrm` / `setPictureCrop` / `setPictureFillRect` 报 `InvalidId`。
 
 
 ## create
@@ -1437,6 +1438,11 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   - 与 `insertPicture` 相同
   - `0` 不写该属性
   - 四边都省略或都是 `0` 时不写 `a:srcRect`
+- **`pictures[].fillL` / `pictures[].fillT` / `pictures[].fillR` / `pictures[].fillB`**
+  - 可选
+  - 与 `insertPicture` 相同
+  - `0` 不写该属性
+  - 四边都省略或都是 `0` 时留下空的 `a:fillRect`
 - **`pictures[].index`**
   - 可选，从 0 起
   - 插到当时 `spTree` 内容子元素的这个位置
@@ -4040,7 +4046,7 @@ presentation 关系、新页或被删页及其 `.rels`、内容类型，
 以及新建或被删的 `/ppt/embeddings/…` 与预览 `/ppt/media/imageN.*`。
 `deleteOle` 还可清该页 `<p:timing>` 里对应 `tgtEl`。
 `setModel3dSize` / `setModel3dPos` / `setModel3dCamera` 只脏该宿主 XML。
-`setPicturePos` / `setPictureSize` 只脏该宿主 XML。视频 / 音频走同一套，不换媒体部件。`setPictureXfrm` / `setPictureCrop` 只脏该宿主 XML，不换媒体部件。
+`setPicturePos` / `setPictureSize` 只脏该宿主 XML。视频 / 音频走同一套，不换媒体部件。`setPictureXfrm` / `setPictureCrop` / `setPictureFillRect` 只脏该宿主 XML，不换媒体部件。
 `setMathSize` / `setMathPos` 只脏该宿主 XML。不改字。
 `insertZoom` / `setZoom` / `deleteZoom` 脏该宿主 XML 及其 `.rels`、`[Content_Types].xml`，以及新建或被删的预览 `/ppt/media/imageN.*`。
 只改几何时 `setZoom` 只脏该宿主 XML。

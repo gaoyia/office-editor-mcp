@@ -193,6 +193,18 @@
         "srcB": {
           "type": "integer"
         },
+        "fillL": {
+          "type": "integer"
+        },
+        "fillT": {
+          "type": "integer"
+        },
+        "fillR": {
+          "type": "integer"
+        },
+        "fillB": {
+          "type": "integer"
+        },
         "kind": {
           "enum": [
             "inline",

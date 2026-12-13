@@ -262,6 +262,10 @@ pub struct InsertPictureOp {
     pub src_t: Option<i64>,
     pub src_r: Option<i64>,
     pub src_b: Option<i64>,
+    pub fill_l: Option<i64>,
+    pub fill_t: Option<i64>,
+    pub fill_r: Option<i64>,
+    pub fill_b: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -295,6 +299,16 @@ pub struct SetPictureCropOp {
     pub src_t: Option<i64>,
     pub src_r: Option<i64>,
     pub src_b: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureFillRectOp {
+    pub id: String,
+    pub target: PicTarget,
+    pub fill_l: Option<i64>,
+    pub fill_t: Option<i64>,
+    pub fill_r: Option<i64>,
+    pub fill_b: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -1380,6 +1394,7 @@ pub enum DocxOp {
     SetPictureSize(SetPictureSizeOp),
     SetPictureXfrm(SetPictureXfrmOp),
     SetPictureCrop(SetPictureCropOp),
+    SetPictureFillRect(SetPictureFillRectOp),
     SetPictureWrap(SetPictureWrapOp),
     InsertTextBox(InsertTextBoxOp),
     DeleteTextBox(DeleteTextBoxOp),

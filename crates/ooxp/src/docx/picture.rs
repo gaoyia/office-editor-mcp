@@ -207,6 +207,10 @@ pub struct PicInfo {
     pub src_t: i64,
     pub src_r: i64,
     pub src_b: i64,
+    pub fill_l: i64,
+    pub fill_t: i64,
+    pub fill_r: i64,
+    pub fill_b: i64,
     pub wrap: Option<WrapKind>,
     pub stable: bool,
     pub content_type: Option<String>,
@@ -291,6 +295,10 @@ pub fn pictures_json(pics: &[PicInfo]) -> Vec<Value> {
             m.insert("srcT".into(), json!(p.src_t));
             m.insert("srcR".into(), json!(p.src_r));
             m.insert("srcB".into(), json!(p.src_b));
+            m.insert("fillL".into(), json!(p.fill_l));
+            m.insert("fillT".into(), json!(p.fill_t));
+            m.insert("fillR".into(), json!(p.fill_r));
+            m.insert("fillB".into(), json!(p.fill_b));
             m.insert("wrap".into(), json!(p.wrap.map(WrapKind::as_str)));
             m.insert("stable".into(), json!(p.stable));
             if let Some(ct) = &p.content_type {
@@ -923,6 +931,10 @@ pub fn insert_prepared_drawing(
     src_t: Option<i64>,
     src_r: Option<i64>,
     src_b: Option<i64>,
+    fill_l: Option<i64>,
+    fill_t: Option<i64>,
+    fill_r: Option<i64>,
+    fill_b: Option<i64>,
 ) -> Result<(), Error> {
     let name = format!("图片 {doc_pr}");
     let mut drawing = build_inline_drawing(doc_pr, &name, rid, svg_rid, cx, cy);
@@ -931,6 +943,7 @@ pub fn insert_prepared_drawing(
         write_xfrm_flags(xfrm, flip_h, flip_v, rot, false);
     }
     write_crop(&mut drawing, src_l, src_t, src_r, src_b, false);
+    write_fill(&mut drawing, fill_l, fill_t, fill_r, fill_b, false);
     insert_drawing_into_para(p, drawing);
     Ok(())
 }
@@ -1077,6 +1090,97 @@ fn drop_empty_src_rect(host: &mut Element) {
     }
     fill.children
         .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "srcRect"));
+}
+
+fn read_fill(host: &Element) -> (i64, i64, i64, i64) {
+    let rect = host
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("stretch"))
+        .and_then(|stretch| stretch.child_by_local("fillRect"))
+        .or_else(|| {
+            crate::xml::find_by_local(host, "blipFill")
+                .and_then(|fill| fill.child_by_local("stretch"))
+                .and_then(|stretch| stretch.child_by_local("fillRect"))
+        });
+    let Some(rect) = rect else {
+        return (0, 0, 0, 0);
+    };
+    (
+        crop_edge(rect, "l"),
+        crop_edge(rect, "t"),
+        crop_edge(rect, "r"),
+        crop_edge(rect, "b"),
+    )
+}
+
+/// 拉伸矩形写在 `a:stretch/a:fillRect`。四边都空时留下这个元素。
+/// 已有 `a:tile` 且没有 `a:stretch` 时不改填充方式。
+fn write_fill(
+    host: &mut Element,
+    fill_l: Option<i64>,
+    fill_t: Option<i64>,
+    fill_r: Option<i64>,
+    fill_b: Option<i64>,
+    clear: bool,
+) {
+    let edges = [fill_l, fill_t, fill_r, fill_b];
+    let write_on = edges.iter().any(|n| n.is_some_and(|v| v != 0));
+    let clear_on = clear && edges.contains(&Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    if fill_rect_mut(host, write_on).is_none() {
+        return;
+    }
+    write_fill_edge(host, "l", fill_l, clear);
+    write_fill_edge(host, "t", fill_t, clear);
+    write_fill_edge(host, "r", fill_r, clear);
+    write_fill_edge(host, "b", fill_b, clear);
+}
+
+fn write_fill_edge(host: &mut Element, name: &str, value: Option<i64>, clear: bool) {
+    let Some(n) = value else {
+        return;
+    };
+    let Some(el) = crate::xml::find_by_local_mut(host, "fillRect") else {
+        return;
+    };
+    if n != 0 {
+        el.set_attr(name, n.to_string());
+    } else if clear {
+        el.remove_attr(name);
+    }
+}
+
+fn fill_rect_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
+    if crate::xml::find_by_local(host, "stretch").is_some() {
+        if crate::xml::find_by_local(host, "fillRect").is_some() {
+            return crate::xml::find_by_local_mut(host, "fillRect");
+        }
+        if !create {
+            return None;
+        }
+        {
+            let stretch = crate::xml::find_by_local_mut(host, "stretch")?;
+            stretch.push_element(Element::new("a:fillRect"));
+        }
+        return crate::xml::find_by_local_mut(host, "fillRect");
+    }
+    if !create {
+        return None;
+    }
+    let tiled = crate::xml::find_by_local(host, "blipFill")
+        .is_some_and(|blip| blip.child_by_local("tile").is_some());
+    if tiled {
+        return None;
+    }
+    {
+        let blip = crate::xml::find_by_local_mut(host, "blipFill")?;
+        let mut stretch = Element::new("a:stretch");
+        stretch.push_element(Element::new("a:fillRect"));
+        blip.push_element(stretch);
+    }
+    crate::xml::find_by_local_mut(host, "fillRect")
 }
 
 fn target_pic_mut<'a>(drawing: &'a mut Element, key: &PicKey) -> Option<&'a mut Element> {
@@ -1233,6 +1337,7 @@ fn pic_info(
     let cy = parse_emu_attr(extent, "cy")?;
     let (flip_h, flip_v, rot) = read_xfrm_flags(drawing);
     let (src_l, src_t, src_r, src_b) = read_crop(drawing);
+    let (fill_l, fill_t, fill_r, fill_b) = read_fill(drawing);
     let wrap = if kind == PicKind::Anchor {
         frame.and_then(|f| {
             f.element_children()
@@ -1255,6 +1360,10 @@ fn pic_info(
         src_t,
         src_r,
         src_b,
+        fill_l,
+        fill_t,
+        fill_r,
+        fill_b,
         wrap,
         stable,
         content_type: crate::image::inspect_content_type(
@@ -1410,6 +1519,7 @@ fn pic_info_grouped(
     let (cx, cy) = xfrm_ext(pic).unwrap_or((None, None));
     let (flip_h, flip_v, rot) = read_xfrm_flags(pic);
     let (src_l, src_t, src_r, src_b) = read_crop(pic);
+    let (fill_l, fill_t, fill_r, fill_b) = read_fill(pic);
     let wrap = if kind == PicKind::Anchor {
         frame.and_then(|f| {
             f.element_children()
@@ -1432,6 +1542,10 @@ fn pic_info_grouped(
         src_t,
         src_r,
         src_b,
+        fill_l,
+        fill_t,
+        fill_r,
+        fill_b,
         wrap,
         stable,
         content_type: crate::image::inspect_content_type(
@@ -2219,6 +2333,7 @@ use super::request::DeletePictureOp;
 use super::request::InsertPictureOp;
 use super::request::ReplacePictureOp;
 use super::request::SetPictureCropOp;
+use super::request::SetPictureFillRectOp;
 use super::request::SetPictureSizeOp;
 use super::request::SetPictureWrapOp;
 use super::request::SetPictureXfrmOp;
@@ -2439,6 +2554,10 @@ pub(crate) fn apply_insert_pic(
         op.src_t,
         op.src_r,
         op.src_b,
+        op.fill_l,
+        op.fill_t,
+        op.fill_r,
+        op.fill_b,
     )?;
     dirty.insert(part_name, ());
     Ok(())
@@ -2571,6 +2690,34 @@ pub(crate) fn apply_pic_crop(
         )
     })?;
     write_crop(pic, op.src_l, op.src_t, op.src_r, op.src_b, true);
+    dirty.insert(part_name, ());
+    Ok(())
+}
+pub(crate) fn apply_pic_fill(
+    pkg: &mut Package,
+    docs: &mut HashMap<String, Document>,
+    dirty: &mut HashMap<String, ()>,
+    doc_part: &str,
+    catalog: &[hf::HfPart],
+    op: &SetPictureFillRectOp,
+    i: usize,
+) -> Result<(), Error> {
+    reject_ink_pic(pkg, docs, doc_part, &op.target, &op.id, i)?;
+    let part_name = super::apply::part_for_pic(pkg, catalog, doc_part, &op.target, &op.id, i)?;
+    let doc = super::apply::load_part(pkg, docs, &part_name)?;
+    let drawing = find_target_drawing_mut(&mut doc.root, &op.target).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    let pic = target_pic_mut(drawing, op.target.key()).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    write_fill(pic, op.fill_l, op.fill_t, op.fill_r, op.fill_b, true);
     dirty.insert(part_name, ());
     Ok(())
 }
