@@ -204,6 +204,10 @@ pub(crate) fn parse_hf_picture(
                 | "srcT"
                 | "srcR"
                 | "srcB"
+                | "fillL"
+                | "fillT"
+                | "fillR"
+                | "fillB"
         ) {
             return Err(Error::with_path(
                 ErrorKind::UnknownField { field: k.clone() },
@@ -259,5 +263,6 @@ pub(crate) fn parse_hf_picture(
         xfrm: super::picture::parse_picture_xfrm_at(obj, prefix)?,
         locks: super::picture::parse_picture_locks_at(obj, prefix)?,
         crop: super::picture::parse_picture_crop_at(obj, prefix)?,
+        fill: super::picture::parse_picture_fill_at(obj, prefix)?,
     })
 }

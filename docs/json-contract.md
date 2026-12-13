@@ -366,7 +366,7 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 跨格式 op（图、图表、SmartArt、批注、超链接、文本框、表格插删行列、`setProps`、`setProtection`、`setShapeText` 等）仍写在本文。
 
 不认识的 `op` 报 `UnsupportedOp`，不要忽略。xlsx 认 `setCell`、`setCellStyle`、`setHeaderFooterText`、`replacePicture`、`replaceLegacyPicture`、`deleteLegacyPicture`、`insertPicture`、
-`deletePicture`、`setPictureSize`、`setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
+`deletePicture`、`setPictureSize`、`setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop`、`setPictureFillRect`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
 `deleteChart`、`setChartTitle`、`setChartSeries`、`addChartSeries`、`deleteChartSeries`、`setChartType`、`setChartAxisTitle`、
 `setChartLegend`、`setChartDataLabels`、`insertTrendline`、`setTrendline`、`deleteTrendline`、`insertErrorBars`、
 `setErrorBars`、`deleteErrorBars`、`setChartSeriesAxis`、`setChartSize`、`setChartAnchor`；
@@ -842,8 +842,15 @@ docx 扩展名变了就写新的 `/word/media/imageN.*`；xlsx 写新的 `/xl/me
   - `100000` 为 100%。正数向内，负数向外
   - `0` 或省略不写该属性。四边都没有时不写 `a:srcRect`
   - docx / pptx 上出现报 `InvalidField`
+- **`fillL` / `fillT` / `fillR` / `fillB`**
+  - xlsx 可选，整数
+  - 写在 `a:stretch/a:fillRect` 的 `l`、`t`、`r`、`b` 上
+  - `100000` 为 100%。正数向内，负数向外
+  - `0` 或省略不写该属性。四边都没有时留下空的 `a:fillRect`
+  - 不把 `a:stretch` 换成 `a:tile`
+  - docx / pptx 上出现报 `InvalidField`
 
-三项旋转翻转都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`。不改 `cx` / `cy`。四边裁剪都省略或为 `0` 时不写 `a:srcRect`。
+三项旋转翻转都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`。不改 `cx` / `cy`。四边裁剪都省略或为 `0` 时不写 `a:srcRect`。四边拉伸都省略或为 `0` 时，`a:fillRect` 仍在，但没有 `l`、`t`、`r`、`b`。
 
 docx：找不到该段落报 `IdNotFound`。`id` 不是段落 id 报 `InvalidId`。
 `cx` / `cy` 都省略时，位图按像素尺寸、96 dpi 换算成 EMU（`px × 914400 / 96`）；读不出尺寸则用 1 英寸见方（`914400`）。
@@ -1034,6 +1041,35 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 - 非 `0` 写入对应属性。`0` 删掉该属性。四边属性都没了就删掉 `a:srcRect`。
 - 四边至少给一个，否则报 `InvalidField`。没点名的边保持原值。
 - 负数照写，不收成 `0`。
+- docx / pptx 上发此 op 报 `InvalidField`。
+- 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
+
+### setPictureFillRect
+
+改已有 xlsx 图片的 `a:stretch/a:fillRect`。不改 `a:srcRect`，不把 `a:stretch` 换成 `a:tile`。
+
+```json
+{
+  "schemaVersion": 1,
+  "action": "apply",
+  "path": "C:\\data\\book.xlsx",
+  "ops": [
+    {
+      "op": "setPictureFillRect",
+      "id": "sheet:Sheet1/pic:1",
+      "fillL": 15000
+    }
+  ]
+}
+```
+
+- `op` 必须是 `"setPictureFillRect"`。
+- `id` 与 `setPictureXfrm` 相同。
+- `fillL` / `fillT` / `fillR` / `fillB` 可选，整数，单位与 `srcL` 相同。
+- 非 `0` 写入对应属性。`0` 删掉该属性。四边属性都没了仍留下空的 `a:fillRect`。
+- 四边至少给一个，否则报 `InvalidField`。没点名的边保持原值。
+- 负数照写，不收成 `0`。
+- 图上已有 `a:tile`、没有 `a:stretch` 时不改该图，调用仍然成功。平铺不在本计划。
 - docx / pptx 上发此 op 报 `InvalidField`。
 - 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
 

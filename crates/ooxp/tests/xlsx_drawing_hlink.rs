@@ -373,6 +373,10 @@ fn chartsheet_insert_picture_relsize() {
             "srcT",
             "srcR",
             "srcB",
+            "fillL",
+            "fillT",
+            "fillR",
+            "fillB",
             "stable",
             "hyperlink"
         ]

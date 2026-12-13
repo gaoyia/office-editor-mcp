@@ -84,6 +84,10 @@ pub(super) fn parse_insert_pic(
             "srcT",
             "srcR",
             "srcB",
+            "fillL",
+            "fillT",
+            "fillR",
+            "fillB",
         ],
     )?;
     let id = require_id(obj, i)?;
@@ -103,6 +107,7 @@ pub(super) fn parse_insert_pic(
     let xfrm = parse_picture_xfrm_at(obj, &format!("ops[{i}]"))?;
     let locks = parse_picture_locks_at(obj, &format!("ops[{i}]"))?;
     let crop = parse_picture_crop_at(obj, &format!("ops[{i}]"))?;
+    let fill = parse_picture_fill_at(obj, &format!("ops[{i}]"))?;
     if hf.is_some() {
         for field in [
             "from", "to", "anchor", "fromOffX", "fromOffY", "toOffX", "toOffY", "fromX", "fromY",
@@ -134,6 +139,7 @@ pub(super) fn parse_insert_pic(
             xfrm,
             locks,
             crop,
+            fill,
         });
     }
     let rel = parse_rel_box(obj, i)?;
@@ -167,6 +173,7 @@ pub(super) fn parse_insert_pic(
             xfrm,
             locks,
             crop,
+            fill,
         });
     }
     let from = match obj.get("from") {
@@ -251,6 +258,19 @@ pub(super) fn parse_insert_pic(
         xfrm,
         locks,
         crop,
+        fill,
+    })
+}
+
+pub(crate) fn parse_picture_fill_at(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<PictureFill, Error> {
+    Ok(PictureFill {
+        fill_l: opt_i64(obj, prefix, "fillL")?,
+        fill_t: opt_i64(obj, prefix, "fillT")?,
+        fill_r: opt_i64(obj, prefix, "fillR")?,
+        fill_b: opt_i64(obj, prefix, "fillB")?,
     })
 }
 
@@ -453,6 +473,30 @@ pub(super) fn parse_set_pic_crop(
         ));
     }
     Ok(SetPictureCropOp { id, target, crop })
+}
+
+pub(super) fn parse_set_pic_fill(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureFillRectOp, Error> {
+    deny_keys(obj, i, &["op", "id", "fillL", "fillT", "fillR", "fillB"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let fill = parse_picture_fill_at(obj, &format!("ops[{i}]"))?;
+    if fill.fill_l.is_none()
+        && fill.fill_t.is_none()
+        && fill.fill_r.is_none()
+        && fill.fill_b.is_none()
+    {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureFillRect".into(),
+                field: "fillL".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureFillRectOp { id, target, fill })
 }
 
 pub(super) fn parse_set_pic_anchor(

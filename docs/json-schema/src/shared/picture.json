@@ -35,6 +35,9 @@
     ],
     "setPictureCropOp": [
       "xlsx"
+    ],
+    "setPictureFillRectOp": [
+      "xlsx"
     ]
   },
   "$defs": {
@@ -263,6 +266,26 @@
           "type": "integer",
           "description": "仅 xlsx。a:srcRect/@b。100000 为 100%。0 或省略不写。",
           "descriptionEn": "xlsx only. a:srcRect/@b. 100000 is 100%. 0 or omitted does not write the attribute."
+        },
+        "fillL": {
+          "type": "integer",
+          "description": "仅 xlsx。a:fillRect/@l。100000 为 100%。0 或省略不写。",
+          "descriptionEn": "xlsx only. a:fillRect/@l. 100000 is 100%. 0 or omitted does not write the attribute."
+        },
+        "fillT": {
+          "type": "integer",
+          "description": "仅 xlsx。a:fillRect/@t。100000 为 100%。0 或省略不写。",
+          "descriptionEn": "xlsx only. a:fillRect/@t. 100000 is 100%. 0 or omitted does not write the attribute."
+        },
+        "fillR": {
+          "type": "integer",
+          "description": "仅 xlsx。a:fillRect/@r。100000 为 100%。0 或省略不写。",
+          "descriptionEn": "xlsx only. a:fillRect/@r. 100000 is 100%. 0 or omitted does not write the attribute."
+        },
+        "fillB": {
+          "type": "integer",
+          "description": "仅 xlsx。a:fillRect/@b。100000 为 100%。0 或省略不写。",
+          "descriptionEn": "xlsx only. a:fillRect/@b. 100000 is 100%. 0 or omitted does not write the attribute."
         }
       }
     },
@@ -482,6 +505,61 @@
         {
           "required": [
             "srcB"
+          ]
+        }
+      ]
+    },
+    "setPictureFillRectOp": {
+      "description": "改图片的拉伸矩形。",
+      "descriptionEn": "Change a picture's stretch rectangle.",
+      "limits": "仅 xlsx。fillL、fillT、fillR、fillB 至少给一个，否则报 InvalidField。非 0 写入 a:stretch/a:fillRect 的对应属性，0 删掉该属性。四边属性都没了仍留下空的 a:fillRect。没点名的边保持原值。负数照写。不把 a:stretch 换成 a:tile。已有 a:tile 且没有 a:stretch 时不改该图。docx / pptx 上发此 op 报 InvalidField。",
+      "limitsEn": "xlsx only. Give at least one of fillL, fillT, fillR, and fillB, or InvalidField is returned. A non-zero integer is written on a:stretch/a:fillRect; 0 removes that attribute. An empty a:fillRect stays when no edge remains. Unnamed edges stay. Negative values are written as given. a:stretch is not replaced by a:tile. A picture that already has a:tile and no a:stretch is left unchanged. This op on docx / pptx returns InvalidField.",
+      "type": "object",
+      "required": [
+        "op",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "setPictureFillRect"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fillL": {
+          "type": "integer"
+        },
+        "fillT": {
+          "type": "integer"
+        },
+        "fillR": {
+          "type": "integer"
+        },
+        "fillB": {
+          "type": "integer"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "fillL"
+          ]
+        },
+        {
+          "required": [
+            "fillT"
+          ]
+        },
+        {
+          "required": [
+            "fillR"
+          ]
+        },
+        {
+          "required": [
+            "fillB"
           ]
         }
       ]

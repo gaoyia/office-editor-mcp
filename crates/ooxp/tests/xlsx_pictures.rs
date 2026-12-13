@@ -199,6 +199,10 @@ fn insert_inspect_replace_size_anchor_delete_export() {
             "srcT",
             "srcR",
             "srcB",
+            "fillL",
+            "fillT",
+            "fillR",
+            "fillB",
             "stable",
             "hyperlink"
         ]
@@ -329,6 +333,10 @@ fn insert_two_cell_and_reject_size() {
             "srcT",
             "srcR",
             "srcB",
+            "fillL",
+            "fillT",
+            "fillR",
+            "fillB",
             "stable",
             "hyperlink"
         ]
@@ -1241,6 +1249,167 @@ fn picture_crop_writes_one_edge_and_drops_src_rect_at_zero() {
             "op": "setPictureCrop",
             "id": "para:1",
             "srcL": 1000
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_fill_rect_keeps_the_empty_element_when_edges_return_to_zero() {
+    let png = write_png("fill", PNG_1X1);
+    let plain = tmp("fill-plain").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{ "file": png.to_string_lossy(), "from": "B2" }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&plain).pop().unwrap().1;
+    assert!(
+        xml.contains("<a:fillRect/>") || xml.contains("<a:fillRect></a:fillRect>"),
+        "{xml}"
+    );
+    assert!(
+        !xml.contains("fillRect l=") && !xml.contains(" l=\""),
+        "{xml}"
+    );
+    let pic = &inspect_pics(&plain)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["fillL"], 0);
+    assert_eq!(pic["fillT"], 0);
+    assert_eq!(pic["fillR"], 0);
+    assert_eq!(pic["fillB"], 0);
+
+    let stretched = tmp("fill-on").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": stretched.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "fillL": 15000,
+                "fillB": -1000
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&stretched).pop().unwrap().1;
+    assert!(xml.contains("l=\"15000\""), "{xml}");
+    assert!(xml.contains("b=\"-1000\""), "{xml}");
+    assert!(!xml.contains("srcRect"), "{xml}");
+    let pic = &inspect_pics(&stretched)["sheets"][0]["pictures"][0];
+    let cx = pic["cx"].clone();
+    assert_eq!(pic["fillL"], 15000);
+    assert_eq!(pic["fillT"], 0);
+    assert_eq!(pic["fillR"], 0);
+    assert_eq!(pic["fillB"], -1000);
+
+    let patched = tmp("fill-patch").with_extension("xlsx");
+    apply(
+        &stretched,
+        &patched,
+        json!([{
+            "op": "setPictureFillRect",
+            "id": "sheet:Sheet1/pic:1",
+            "fillT": 20000,
+            "fillL": 0
+        }]),
+    )
+    .unwrap();
+    let pic = &inspect_pics(&patched)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["fillL"], 0);
+    assert_eq!(pic["fillT"], 20000);
+    assert_eq!(pic["fillB"], -1000);
+    assert_eq!(pic["cx"], cx);
+
+    let cleared = tmp("fill-clear").with_extension("xlsx");
+    apply(
+        &patched,
+        &cleared,
+        json!([{
+            "op": "setPictureFillRect",
+            "id": "sheet:Sheet1/pic:1",
+            "fillT": 0,
+            "fillB": 0
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&cleared).pop().unwrap().1;
+    assert!(
+        xml.contains("<a:fillRect/>") || xml.contains("<a:fillRect></a:fillRect>"),
+        "{xml}"
+    );
+    assert!(!xml.contains(" l=\""), "{xml}");
+    assert!(!xml.contains(" t=\""), "{xml}");
+    assert!(!xml.contains(" b=\""), "{xml}");
+    let pic = &inspect_pics(&cleared)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["fillT"], 0);
+    assert_eq!(pic["fillB"], 0);
+
+    let tiled = tmp("fill-tile").with_extension("xlsx");
+    std::fs::copy(&plain, &tiled).unwrap();
+    rewrite_part(&tiled, "xl/drawings/drawing1.xml", |bytes| {
+        let text = String::from_utf8(bytes).unwrap();
+        text.replace("<a:stretch><a:fillRect/></a:stretch>", "<a:tile/>")
+            .into_bytes()
+    });
+    let kept = tmp("fill-tile-out").with_extension("xlsx");
+    apply(
+        &tiled,
+        &kept,
+        json!([{
+            "op": "setPictureFillRect",
+            "id": "sheet:Sheet1/pic:1",
+            "fillL": 10000
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&kept).pop().unwrap().1;
+    assert!(
+        xml.contains("<a:tile/>") || xml.contains("<a:tile"),
+        "{xml}"
+    );
+    assert!(!xml.contains("stretch"), "{xml}");
+    let pic = &inspect_pics(&kept)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["fillL"], 0);
+
+    let err = apply(
+        &plain,
+        &tmp("fill-empty").with_extension("xlsx"),
+        json!([{
+            "op": "setPictureFillRect",
+            "id": "sheet:Sheet1/pic:1"
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let doc = tmp("fill-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &doc,
+        &tmp("fill-docx-out").with_extension("docx"),
+        json!([{
+            "op": "setPictureFillRect",
+            "id": "para:1",
+            "fillL": 1000
         }]),
     )
     .unwrap_err();

@@ -171,6 +171,10 @@ fn create_svg_writes_svgblip_and_inspect_content_type() {
             "srcT",
             "srcR",
             "srcB",
+            "fillL",
+            "fillT",
+            "fillR",
+            "fillB",
             "stable",
             "contentType",
             "hyperlink"

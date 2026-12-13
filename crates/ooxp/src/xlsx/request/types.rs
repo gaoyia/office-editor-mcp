@@ -1369,6 +1369,7 @@ pub struct InsertPictureOp {
     pub xfrm: PictureXfrm,
     pub locks: PictureLocks,
     pub crop: PictureCrop,
+    pub fill: PictureFill,
 }
 
 /// `a:xfrm` 上的翻转和旋转。`None` 表示这次不改。
@@ -1393,6 +1394,15 @@ pub struct PictureCrop {
     pub src_t: Option<i64>,
     pub src_r: Option<i64>,
     pub src_b: Option<i64>,
+}
+
+/// `a:stretch/a:fillRect` 四边。`None` 表示这次不改。`100000` 为 100%。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PictureFill {
+    pub fill_l: Option<i64>,
+    pub fill_t: Option<i64>,
+    pub fill_r: Option<i64>,
+    pub fill_b: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -1431,6 +1441,13 @@ pub struct SetPictureCropOp {
     pub id: String,
     pub target: SheetPicId,
     pub crop: PictureCrop,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureFillRectOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub fill: PictureFill,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -1946,6 +1963,7 @@ pub enum XlsxOp {
     SetPictureXfrm(SetPictureXfrmOp),
     SetPictureLocks(SetPictureLocksOp),
     SetPictureCrop(SetPictureCropOp),
+    SetPictureFillRect(SetPictureFillRectOp),
     SetPictureAnchor(SetPictureAnchorOp),
     InsertChart(InsertChartOp),
     InsertChartSheet(InsertChartSheetOp),
