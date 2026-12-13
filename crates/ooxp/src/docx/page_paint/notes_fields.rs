@@ -4587,7 +4587,57 @@ pub(super) fn paint_run_bars(
         let (mid_pt, th_pt) = underline_single_slot_pt(ul_sz);
         let mid = baseline + mid_pt * dpi_f / 72.0;
         let th = th_pt * dpi_f / 72.0;
-        if line.underline == UnderlineKind::Single || !line.text.chars().any(|c| c == ' ') {
+        // Official emboss+Single (ExportAsFixedFormat PDF): three diagonal copies of
+        // the plain single slot (same 0.72pt th / typo width). Emboss recipe matches
+        // glyphs — gray #999 @ origin, black @ (-1.92,-1.92)pt, black @ (-0.96,-0.96)pt
+        // — with emboss origin at plain slot + (0.96,0.96)pt so the final black layer
+        // lands on the plain single slot (measured; naive origin=slot puts a band
+        // through glyph bottoms).
+        if line.emboss && line.underline == UnderlineKind::Single {
+            // Emboss glyphs paint via GDI+ DrawString at cell top; visual baseline
+            // tracks tmAscent (Face::line_height), not otmAscent (typo_ascent_px)
+            // used for plain underline. Official emboss+ul PDF slots sit on that
+            // same glyph baseline (letter bottoms align with PDF Tm).
+            let baseline = top + ascii.line_height();
+            let mid = baseline + mid_pt * dpi_f / 72.0;
+            let half = 0.96 * dpi_f / 72.0;
+            let full = 1.92 * dpi_f / 72.0;
+            let ox = x0 + half;
+            let oy = mid + half;
+            // gray @ emboss origin
+            fill_rect_aa(
+                rgb,
+                width,
+                height,
+                ox,
+                oy - th / 2.0,
+                ox + (x1 - x0),
+                oy + th / 2.0,
+                [0x99, 0x99, 0x99],
+            );
+            // black @ (-1.92,-1.92)pt
+            fill_rect_aa(
+                rgb,
+                width,
+                height,
+                ox - full,
+                oy - full - th / 2.0,
+                ox - full + (x1 - x0),
+                oy - full + th / 2.0,
+                [0, 0, 0],
+            );
+            // black @ (-0.96,-0.96)pt — coincides with plain slot
+            fill_rect_aa(
+                rgb,
+                width,
+                height,
+                ox - half,
+                oy - half - th / 2.0,
+                ox - half + (x1 - x0),
+                oy - half + th / 2.0,
+                [0, 0, 0],
+            );
+        } else if line.underline == UnderlineKind::Single || !line.text.chars().any(|c| c == ' ') {
             // Official words on unbroken Latin is typo-identical to single.
             fill_rect_aa(
                 rgb,

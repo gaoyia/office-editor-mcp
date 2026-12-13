@@ -2142,6 +2142,15 @@ pub(super) fn place_text_row(
         // left Hello. frame / list / hyphen stay NI.
         return Err(unsupported());
     }
+    // Official emboss+Single underline (ExportAsFixedFormat PDF): same three-layer
+    // emboss recipe as glyphs (gray #999 @ origin, black @ -1.92pt, black @ -0.96pt),
+    // with emboss origin at plain underline_single_slot + (0.96pt, 0.96pt) so the
+    // final black layer coincides with the plain single slot. Other
+    // emboss/imprint/shadow x underline/em/highlight/outline stacks stay NI.
+    let emboss_single_ul = line.emboss
+        && !line.imprint
+        && !line.shadow
+        && line.underline == UnderlineKind::Single;
     if (line.emboss || line.imprint || line.shadow)
         && (line.outline
             || line.frame.is_some()
@@ -2150,11 +2159,11 @@ pub(super) fn place_text_row(
             || line.has_soft_hyphen
             || line.em != EmKind::None
             || line.highlight.is_some()
-            || line.underline != UnderlineKind::None
+            || (line.underline != UnderlineKind::None && !emboss_single_ul)
             || line.run_bdr.is_some())
     {
         // Official emboss/imprint/shadow: strike stack measured for shadow+single (t397).
-        // underline/em/highlight/outline/frame/list/hyphen/bdr stay NI.
+        // underline (except emboss+Single above)/em/highlight/outline/frame/list/hyphen/bdr stay NI.
         return Err(unsupported());
     }
     if (line.emboss || line.imprint) && line.strike != StrikeKind::None {

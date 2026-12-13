@@ -2631,7 +2631,9 @@ pub(super) fn tr_height_auto_without_val_paints_like_plain_table() {
 pub(super) fn shadow_plus_single_strike_exports() {
     // Official t397 CLEAN_PUBLIC shadow-strike: rPr shadow + strike on left Hello
     // exports. Glyph shadow residual vs official matches shadow alone (~270@96);
-    // strike adds ~14px. emboss/imprint+strike, shadow+dstrike, emboss+ul stay NI.
+    // strike adds ~14px. emboss/imprint+strike, shadow+dstrike stay NI.
+    // emboss+Single underline exports (three diagonal emboss copies of the plain
+    // single slot; see paint_run_bars).
     let plain = create_text("t397-ss-plain", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
     let shadow = rewrite_document_xml(&plain, "t397-ss-shadow", |xml| {
@@ -2656,11 +2658,21 @@ pub(super) fn shadow_plus_single_strike_exports() {
         stacked_rgb, shadow_rgb,
         "shadow+strike should differ from shadow alone"
     );
+    let emboss_ul = rewrite_document_xml(&plain, "t397-ss-emboss-ul", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:emboss/><w:u w:val="single"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, emboss_ul_rgb) = decode_png(&export(&emboss_ul, "page:1").unwrap());
+    assert_ne!(emboss_ul_rgb, plain_rgb, "emboss+Single underline should paint");
     for (tag, rpr) in [
         ("emboss-strike", r#"<w:emboss/><w:strike/>"#),
         ("imprint-strike", r#"<w:imprint/><w:strike/>"#),
         ("shadow-dstrike", r#"<w:shadow/><w:dstrike/>"#),
-        ("emboss-ul", r#"<w:emboss/><w:u w:val="single"/>"#),
+        ("imprint-ul", r#"<w:imprint/><w:u w:val="single"/>"#),
+        ("shadow-ul", r#"<w:shadow/><w:u w:val="single"/>"#),
     ] {
         let other = rewrite_document_xml(&plain, &format!("t397-ss-{tag}"), |xml| {
             xml.replacen(
