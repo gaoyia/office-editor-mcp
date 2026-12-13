@@ -655,9 +655,12 @@ pub(super) fn parse_plain_table(
     if tbl_w_auto {
         if let Some(preferred) = preferred_auto_col_widths(&rows, col_widths.len()) {
             col_widths = preferred;
-        } else if col_widths.len() == 1 {
-            // Official autofit + omitted/dxa=0 tcW: one-cell Hello is
+        } else if col_widths.len() == 1 && nest == 0 {
+            // Official autofit + omitted/dxa=0 tcW: body one-cell Hello is
             // content-sized (text + L/R border sz), not stale tblGrid.
+            // Nested tables keep explicit tblGrid (review nest 720-twip
+            // fixtures); autofit would shrink the grid below a glyph and
+            // trip wrap on the first character.
             if let Some(w) = autofit_one_cell_content_col_width(&rows, &borders, dpi)? {
                 col_widths[0] = w;
             }

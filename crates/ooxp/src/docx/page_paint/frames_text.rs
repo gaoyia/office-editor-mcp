@@ -2683,9 +2683,10 @@ pub(super) fn place_em_marks_on_run(
     if script_comma {
         // Official Super/Sub comma (ExportAsFixedFormat PDF): MS Mincho U+3001,
         // mark_sz_hp = paint_sz - ceil(paint_sz/18), PDF Tm baseline = script
-        // letter baseline - mark_sz/2 pt (screen: subtract delta). GDI MS Mincho
-        // U+3001 ink may end above otmAscent baseline; place so ink bottom equals
-        // that PDF Tm using typo_ink_bottom_from_baseline (signed).
+        // letter baseline - mark_sz/2 pt (screen: subtract delta). PDF Tm is the
+        // glyph baseline, not the ink bottom: MS Mincho U+3001 ink extends below
+        // that Tm (~0.9pt @6.48pt / ~2.4pt @17pt). Place mark Face baseline at
+        // that Tm (top = baseline - typo_ascent); do not retarget ink bottom to Tm.
         let units = (paint_sz + 17) / 18;
         let mark_sz = paint_sz.saturating_sub(units).max(8);
         let mark_fonts = RunFonts {
@@ -2700,17 +2701,13 @@ pub(super) fn place_em_marks_on_run(
         let Some(ink_cx_px) = mark_face.typo_ink_center_x(glyph) else {
             return Err(unsupported());
         };
-        let Some(mark_ink_bot) = mark_face.typo_ink_bottom_from_baseline(glyph) else {
-            return Err(unsupported());
-        };
         let dpi_f = dpi.get();
         let ink_cx_twip = (ink_cx_px * 1440.0 / dpi_f).round() as i64;
         let letter_top_px = f64::from(twip_px_unclamped(y, dpi)?);
         let letter_ascent = letter_face.typo_ascent_px();
         let mark_ascent = mark_face.typo_ascent_px();
         let delta_px = f64::from(mark_sz) / 2.0 * dpi_f / 72.0;
-        let mark_ink_bottom_px = letter_top_px + letter_ascent - delta_px;
-        let mark_baseline_px = mark_ink_bottom_px - mark_ink_bot;
+        let mark_baseline_px = letter_top_px + letter_ascent - delta_px;
         let mark_top_px = mark_baseline_px - mark_ascent;
         let mark_top = (mark_top_px * 1440.0 / dpi_f).round() as i64;
         let mut x = left_twip;
