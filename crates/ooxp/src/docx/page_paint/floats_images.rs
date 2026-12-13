@@ -1480,7 +1480,7 @@ pub(super) fn decode_pic_frame(
     }
     let media = super::super::picture::resolve_embed(pkg, doc_part, &rid)?;
     let bytes = pkg.get(&media)?;
-    let (mut sw, mut sh, mut rgba) = decode_png(bytes)?;
+    let (mut sw, mut sh, mut rgba) = crate::raster::decode_portable_rgba(bytes).ok_or_else(unsupported)?;
     if let Some((sx, sy, cw, ch)) = src_rect_window(blip_fill, sw, sh)? {
         rgba = crop_rgba(&rgba, sw, sh, sx, sy, cw, ch)?;
         sw = cw;
