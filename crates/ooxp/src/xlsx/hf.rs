@@ -472,6 +472,8 @@ pub(crate) fn insert_picture(
     picture::apply_pic_shadow(&mut anchor, &op.shadow, false, file_field)?;
     picture::apply_pic_reflection(&mut anchor, &op.reflection, false, file_field)?;
     picture::apply_pic_glow(&mut anchor, &op.glow, false, file_field)?;
+    picture::apply_pic_soft_edge(&mut anchor, &op.soft_edge, false, file_field)?;
+    picture::apply_pic_bevel(&mut anchor, &op.bevel, false, file_field)?;
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut anchor, &svg);
     }

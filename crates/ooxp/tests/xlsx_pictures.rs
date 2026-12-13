@@ -213,6 +213,8 @@ fn insert_inspect_replace_size_anchor_delete_export() {
             "shadow",
             "reflection",
             "glow",
+            "softEdge",
+            "bevel",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -362,6 +364,8 @@ fn insert_two_cell_and_reject_size() {
             "shadow",
             "reflection",
             "glow",
+            "softEdge",
+            "bevel",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -2705,6 +2709,262 @@ fn picture_glow_writes_color_and_radius_then_drops_the_element() {
             "op": "setPictureGlow",
             "id": "para:1",
             "glow": { "color": "000000" }
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_soft_edge_writes_radius_then_drops_the_element() {
+    let png = write_png("soft", PNG_1X1);
+    let made = tmp("soft-on").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": made.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "glow": { "color": "00B0F0" },
+                "softEdge": { "rad": 0 }
+            }],
+            "headerFooters": [{
+                "kind": "odd",
+                "side": "header",
+                "pictures": [{
+                    "file": png.to_string_lossy(),
+                    "softEdge": { "rad": 63500 }
+                }]
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let tree = inspect_scope(&made, json!({ "pictures": true, "headerFooter": true }));
+    let pic = &tree["sheets"][0]["pictures"][0];
+    assert_eq!(pic["softEdge"]["rad"], 0);
+    assert_eq!(pic["glow"]["color"], "00B0F0");
+    let hf = &tree["sheets"][0]["headerFooters"][0]["pictures"][0];
+    assert_eq!(hf["softEdge"]["rad"], 63500);
+    let xmls = drawing_xml(&made);
+    let sheet_xml = xmls
+        .iter()
+        .find(|(_, xml)| xml.contains("00B0F0"))
+        .map(|(_, xml)| xml.as_str())
+        .unwrap();
+    assert!(sheet_xml.contains("rad=\"0\""), "{sheet_xml}");
+    assert!(sheet_xml.contains("a:glow"), "{sheet_xml}");
+    let hf_xml = xmls
+        .iter()
+        .find(|(_, xml)| xml.contains("63500"))
+        .map(|(_, xml)| xml.as_str())
+        .unwrap();
+    assert!(hf_xml.contains("<a:softEdge"), "{hf_xml}");
+
+    let cleared = tmp("soft-off").with_extension("xlsx");
+    apply(
+        &made,
+        &cleared,
+        json!([{
+            "op": "setPictureSoftEdge",
+            "id": "sheet:Sheet1/pic:1",
+            "softEdge": null
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&cleared)
+        .into_iter()
+        .find(|(_, xml)| xml.contains("glow"))
+        .unwrap()
+        .1;
+    assert!(!xml.contains("softEdge"), "{xml}");
+    assert!(xml.contains("glow"), "{xml}");
+    let pic = &inspect_pics(&cleared)["sheets"][0]["pictures"][0];
+    assert!(pic["softEdge"].is_null());
+    assert_eq!(pic["glow"]["color"], "00B0F0");
+
+    let err = apply(
+        &cleared,
+        &tmp("soft-empty").with_extension("xlsx"),
+        json!([{ "op": "setPictureSoftEdge", "id": "sheet:Sheet1/pic:1" }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": tmp("soft-missing").with_extension("xlsx").to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "softEdge": {}
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let doc = tmp("soft-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &doc,
+        &tmp("soft-docx-op").with_extension("docx"),
+        json!([{
+            "op": "setPictureSoftEdge",
+            "id": "para:1",
+            "softEdge": { "rad": 63500 }
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_bevel_writes_top_face_then_drops_the_element() {
+    let png = write_png("bevel", PNG_1X1);
+    let made = tmp("bevel-on").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": made.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "glow": { "color": "00B0F0" },
+                "bevel": { "w": 127000, "h": 76200, "prst": "circle" }
+            }],
+            "headerFooters": [{
+                "kind": "odd",
+                "side": "header",
+                "pictures": [{
+                    "file": png.to_string_lossy(),
+                    "bevel": { "prst": "slope", "h": 50800 }
+                }]
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let tree = inspect_scope(&made, json!({ "pictures": true, "headerFooter": true }));
+    let pic = &tree["sheets"][0]["pictures"][0];
+    assert_eq!(pic["bevel"]["w"], 127000);
+    assert_eq!(pic["bevel"]["h"], 76200);
+    assert_eq!(pic["bevel"]["prst"], "circle");
+    assert_eq!(pic["glow"]["color"], "00B0F0");
+    let hf = &tree["sheets"][0]["headerFooters"][0]["pictures"][0];
+    assert_eq!(hf["bevel"]["prst"], "slope");
+    assert_eq!(hf["bevel"]["h"], 50800);
+    assert_eq!(hf["bevel"]["w"], 76200);
+    let xmls = drawing_xml(&made);
+    let sheet_xml = xmls
+        .iter()
+        .find(|(_, xml)| xml.contains("00B0F0"))
+        .map(|(_, xml)| xml.as_str())
+        .unwrap();
+    let bevel_tag = sheet_xml
+        .split("<a:bevelT")
+        .nth(1)
+        .and_then(|rest| rest.split('>').next())
+        .unwrap();
+    assert!(bevel_tag.contains("w=\"127000\""), "{bevel_tag}");
+    assert!(!bevel_tag.contains("prst"), "{bevel_tag}");
+    assert!(!bevel_tag.contains("h="), "{bevel_tag}");
+    assert!(sheet_xml.contains("a:glow"), "{sheet_xml}");
+    assert!(!sheet_xml.contains("bevelB"), "{sheet_xml}");
+    let hf_xml = xmls
+        .iter()
+        .find(|(_, xml)| xml.contains("slope"))
+        .map(|(_, xml)| xml.as_str())
+        .unwrap();
+    let hf_tag = hf_xml
+        .split("<a:bevelT")
+        .nth(1)
+        .and_then(|rest| rest.split('>').next())
+        .unwrap();
+    assert!(hf_tag.contains("h=\"50800\""), "{hf_tag}");
+    assert!(hf_tag.contains("prst=\"slope\""), "{hf_tag}");
+    assert!(!hf_tag.contains("w="), "{hf_tag}");
+
+    let cleared = tmp("bevel-off").with_extension("xlsx");
+    apply(
+        &made,
+        &cleared,
+        json!([{
+            "op": "setPictureBevel",
+            "id": "sheet:Sheet1/pic:1",
+            "bevel": null
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&cleared)
+        .into_iter()
+        .find(|(_, xml)| xml.contains("glow"))
+        .unwrap()
+        .1;
+    assert!(!xml.contains("bevel"), "{xml}");
+    assert!(!xml.contains("sp3d"), "{xml}");
+    assert!(xml.contains("glow"), "{xml}");
+    let pic = &inspect_pics(&cleared)["sheets"][0]["pictures"][0];
+    assert!(pic["bevel"].is_null());
+    assert_eq!(pic["glow"]["color"], "00B0F0");
+
+    let err = apply(
+        &cleared,
+        &tmp("bevel-empty").with_extension("xlsx"),
+        json!([{ "op": "setPictureBevel", "id": "sheet:Sheet1/pic:1" }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": tmp("bevel-prst").with_extension("xlsx").to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "bevel": { "prst": "cube" }
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let doc = tmp("bevel-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &doc,
+        &tmp("bevel-docx-op").with_extension("docx"),
+        json!([{
+            "op": "setPictureBevel",
+            "id": "para:1",
+            "bevel": {}
         }]),
     )
     .unwrap_err();

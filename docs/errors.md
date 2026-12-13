@@ -337,12 +337,14 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
   - `setPictureShadow`
   - `setPictureReflection`
   - `setPictureGlow`
+  - `setPictureSoftEdge`
+  - `setPictureBevel`
   - `setPicturePos`
 - 对段落 id、工作表 id、页眉槽位 id、单元格 id、容器 id、`section:{n}` 或 `slide:{n}`（没有 `/pic:`）发这些 op 报 `InvalidId`
 - pptx 批注内图对 `setPictureSize` / `setPicturePos` / `setPictureXfrm` / `setPictureCrop` / `setPictureFillRect` / `setPictureLine` / `setPictureGeom` 报 `InvalidId`
 - pptx 的 `setPictureSize` / `setPicturePos` 也认视频 id 与音频 id；找不到报 `IdNotFound`
 - 对图 id 发 `setMedia` 仍报 `InvalidId`
-- xlsx 上发 `setPictureWrap`、docx / pptx 上发 `setPictureAnchor`、`setPictureLocks`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection` 或 `setPictureGlow`、docx / xlsx 上发 `setPicturePos` 报 `InvalidField`
+- xlsx 上发 `setPictureWrap`、docx / pptx 上发 `setPictureAnchor`、`setPictureLocks`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge` 或 `setPictureBevel`、docx / xlsx 上发 `setPicturePos` 报 `InvalidField`
 - 对视频 id 或音频 id 发 `setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine` 或 `setPictureGeom` 报 `InvalidId`
 - `setPictureLocks` 的 `noChangeAspect` / `preferRelativeResize` 一个都不给报 `InvalidField`
 - `setPictureCrop` 的 `srcL` / `srcT` / `srcR` / `srcB` 一个都不给报 `InvalidField`
@@ -373,6 +375,13 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - `glow` 缺 `color`，或 `rad` 超出 `0` 到 `27273042316900`，报 `InvalidField`
 - 图上已有 `a:effectDag` 时再写 `glow` 报 `InvalidField`
 - docx / pptx 的 `insertPicture` 或 create 出现 `glow` 报 `InvalidField`
+- `setPictureSoftEdge` 不给 `softEdge` 报 `InvalidField`
+- `softEdge` 缺 `rad`，或 `rad` 超出 `0` 到 `27273042316900`，报 `InvalidField`
+- 图上已有 `a:effectDag` 时再写 `softEdge` 报 `InvalidField`
+- docx / pptx 的 `insertPicture` 或 create 出现 `softEdge` 报 `InvalidField`
+- `setPictureBevel` 不给 `bevel` 报 `InvalidField`
+- `bevel` 的宽高超出 `0` 到 `27273042316900`，或 `prst` 不是棱台预设名，报 `InvalidField`
+- docx / pptx 的 `insertPicture` 或 create 出现 `bevel` 报 `InvalidField`
 - `shadow.kind` 不是 `outer` / `inner` / `preset`，或缺 `color`，报 `InvalidField`
 - `shadow` 的长度、角度、缩放或对齐超出该属性范围，报 `InvalidField`
 - 图上已有 `a:effectDag` 时再写 `shadow` 报 `InvalidField`

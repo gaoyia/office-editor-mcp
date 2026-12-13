@@ -366,7 +366,7 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 跨格式 op（图、图表、SmartArt、批注、超链接、文本框、表格插删行列、`setProps`、`setProtection`、`setShapeText` 等）仍写在本文。
 
 不认识的 `op` 报 `UnsupportedOp`，不要忽略。xlsx 认 `setCell`、`setCellStyle`、`setHeaderFooterText`、`replacePicture`、`replaceLegacyPicture`、`deleteLegacyPicture`、`insertPicture`、
-`deletePicture`、`setPictureSize`、`setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
+`deletePicture`、`setPictureSize`、`setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge`、`setPictureBevel`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
 `deleteChart`、`setChartTitle`、`setChartSeries`、`addChartSeries`、`deleteChartSeries`、`setChartType`、`setChartAxisTitle`、
 `setChartLegend`、`setChartDataLabels`、`insertTrendline`、`setTrendline`、`deleteTrendline`、`insertErrorBars`、
 `setErrorBars`、`deleteErrorBars`、`setChartSeriesAxis`、`setChartSize`、`setChartAnchor`；
@@ -391,7 +391,7 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 docx 认 `setParaText`、`setHeaderFooterDistance`、`setPageMargin`、`setPageSize`、`setColumns`、`setVerticalAlign`、
 `setLineNumbering`、`setDocGrid`、`setRtlGutter`、`setMirrorMargins`、`setGutterAtTop`、`setHeaderFooterLink`、
 `insertHeaderFooter`、`setTitlePage`、`setEvenAndOddHeaders`、图片 op（含 `setPictureWrap`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`，
-不含 `setPictureAnchor`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`）、文本框 op、组合与连接线 op（`insertConnector`、`deleteConnector`、`groupShapes`、`ungroup`）、
+不含 `setPictureAnchor`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge`、`setPictureBevel`）、文本框 op、组合与连接线 op（`insertConnector`、`deleteConnector`、`groupShapes`、`ungroup`）、
 无框形状 op（`insertShape`、`deleteShape`、`setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`、`setShapeXfrm`；
 不含 `setShapeGeom`、`setConnector`、`setShapeFormat`）、`insertPara` / `deletePara`、
 表格 op（`insertTable`、`deleteTable`、`insertRow`、`deleteRow`、`insertCol`、`deleteCol`、`mergeCells`、`splitCells`、
@@ -419,7 +419,7 @@ pptx 认 `setShapeText`、`setShapeFormat`、形状管理 op（`insertShape`、`
 `setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`、`setShapeGeom`、`setShapeXfrm`）、`setPageBackground`、表格 op（`insertTable`、`deleteTable`、`insertRow`、`deleteRow`、
 `insertCol`、`deleteCol`、`setTableCellText`、`setTableCellFill`、`setTableCellBorders`、`setTableCellInset`、`setTableCellPr`、`setTableStyleRef`、`setTablePos`、`setTableSize`、`setTableColWidths`、`setTableTrHeight`；
 不含 `mergeCells`、`splitCells`）、`setNotesText`、批注 op（`insertComment`、`deleteComment`、`replyComment`、`setCommentText`、
-`setCommentMeta`、`setCommentDone`）、`replacePicture`、`insertPicture`、`deletePicture`、`setPictureSize`、`setPicturePos`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`（不含 `setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`）、
+`setCommentMeta`、`setCommentDone`）、`replacePicture`、`insertPicture`、`deletePicture`、`setPictureSize`、`setPicturePos`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`（不含 `setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge`、`setPictureBevel`）、
 以及图表 op（`insertChart`、`deleteChart`、`setChartTitle`、`setChartSeries`、`addChartSeries`、`deleteChartSeries`、
 `setChartType`、`setChartAxisTitle`、`setChartLegend`、`setChartDataLabels`、`insertTrendline`、`setTrendline`、
 `deleteTrendline`、`insertErrorBars`、`setErrorBars`、`deleteErrorBars`、`setChartSeriesAxis`、`setChartSize`、`setChartPos`；
@@ -930,6 +930,19 @@ docx 扩展名变了就写新的 `/word/media/imageN.*`；xlsx 写新的 `/xl/me
   - `rad` 是 EMU，`0` 到 `27273042316900`。缺省 `0`。等于缺省或省略不写
   - 省略整个对象不写。已有 `a:effectDag` 时再给 `glow` 报 `InvalidField`
   - docx / pptx 上出现报 `InvalidField`
+- **`softEdge`**
+  - 仅 xlsx，可选，对象
+  - 写在图片 `spPr/a:effectLst/a:softEdge`。不改已有阴影、映像和发光
+  - `rad` 必填，EMU，`0` 到 `27273042316900`。`0` 也写进包
+  - 省略整个对象不写。已有 `a:effectDag` 时再给 `softEdge` 报 `InvalidField`
+  - docx / pptx 上出现报 `InvalidField`
+- **`bevel`**
+  - 仅 xlsx，可选，对象
+  - 写在图片 `spPr/a:sp3d/a:bevelT`。不写 `a:bevelB`、挤出和轮廓，也不改 `a:effectLst`
+  - `w`、`h` 是 EMU，`0` 到 `27273042316900`。缺省 `76200`。等于缺省或省略不写
+  - `prst` 取 `relaxedInset`、`circle`、`slope`、`cross`、`angle`、`softRound`、`convex`、`coolSlant`、`divot`、`riblet`、`hardEdge`、`artDeco`。缺省 `circle`。等于缺省或省略不写
+  - 空对象写成没有属性的 `a:bevelT`。省略整个对象不写
+  - docx / pptx 上出现报 `InvalidField`
 - **`lineWidth`**
   - 可选，正整数，EMU
   - 写在图片 `a:ln/@w`
@@ -1418,6 +1431,61 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 - `null` 删掉 `a:glow`。`a:effectLst` 因此没有子元素时，把 `a:effectLst` 也删掉。
 - 给出对象时换掉原来的发光。没点名的 `rad` 按缺省处理，不留在包里。
 - 图上已有 `a:effectDag` 时报 `InvalidField`，不另写 `a:effectLst`。
+- docx / pptx 上发此 op 报 `InvalidField`。
+- 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
+
+### setPictureSoftEdge
+
+改已有 xlsx 图片 `spPr/a:effectLst/a:softEdge`。不改阴影、映像、发光、棱台和三维旋转。
+
+```json
+{
+  "schemaVersion": 1,
+  "action": "apply",
+  "path": "C:\\data\\book.xlsx",
+  "ops": [
+    {
+      "op": "setPictureSoftEdge",
+      "id": "sheet:Sheet1/pic:1",
+      "softEdge": { "rad": 63500 }
+    }
+  ]
+}
+```
+
+- `op` 必须是 `"setPictureSoftEdge"`。
+- `id` 必须是 xlsx 图 id。工作表图、图表工作表 Chart Drawing 图和页眉图同一套。
+- `softEdge` 必须给出。对象的字段与 `insertPicture` 的 `softEdge` 相同。
+- `null` 删掉 `a:softEdge`。`a:effectLst` 因此没有子元素时，把 `a:effectLst` 也删掉。
+- 给出对象时换掉原来的柔化边缘。
+- 图上已有 `a:effectDag` 时报 `InvalidField`，不另写 `a:effectLst`。
+- docx / pptx 上发此 op 报 `InvalidField`。
+- 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
+
+### setPictureBevel
+
+改已有 xlsx 图片 `spPr/a:sp3d/a:bevelT`。不改阴影、映像、发光、柔化边缘、底面棱台、挤出、轮廓和三维旋转。
+
+```json
+{
+  "schemaVersion": 1,
+  "action": "apply",
+  "path": "C:\\data\\book.xlsx",
+  "ops": [
+    {
+      "op": "setPictureBevel",
+      "id": "sheet:Sheet1/pic:1",
+      "bevel": { "prst": "slope", "w": 127000 }
+    }
+  ]
+}
+```
+
+- `op` 必须是 `"setPictureBevel"`。
+- `id` 必须是 xlsx 图 id。工作表图、图表工作表 Chart Drawing 图和页眉图同一套。
+- `bevel` 必须给出。对象的字段与 `insertPicture` 的 `bevel` 相同。
+- `null` 删掉 `a:bevelT`。`a:sp3d` 因此没有子元素、也没有属性时，把 `a:sp3d` 也删掉。
+- 给出对象时换掉原来的顶面棱台。没点名的属性按缺省处理，不留在包里。
 - docx / pptx 上发此 op 报 `InvalidField`。
 - 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
 

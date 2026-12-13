@@ -11,12 +11,13 @@ use crate::xml::{Document, Element, Node, DEFAULT_DECL};
 use super::a1;
 use super::hf;
 use super::request::{
-    DeletePictureOp, FieldIn, HfSlot, HslPatch, InsertPictureOp, LineColorIn, PictureColor,
-    PictureCrop, PictureFill, PictureGeom, PictureGlow, PictureLine, PictureLocks, PictureLum,
-    PictureReflection, PictureShadow, PictureXfrm, ReplacePictureOp, SetPictureAnchorOp,
-    SetPictureColorOp, SetPictureCropOp, SetPictureFillRectOp, SetPictureGeomOp, SetPictureGlowOp,
-    SetPictureLineOp, SetPictureLocksOp, SetPictureLumOp, SetPictureReflectionOp,
-    SetPictureShadowOp, SetPictureSizeOp, SetPictureXfrmOp, TintPatch,
+    DeletePictureOp, FieldIn, HfSlot, HslPatch, InsertPictureOp, LineColorIn, PictureBevel,
+    PictureColor, PictureCrop, PictureFill, PictureGeom, PictureGlow, PictureLine, PictureLocks,
+    PictureLum, PictureReflection, PictureShadow, PictureSoftEdge, PictureXfrm, ReplacePictureOp,
+    SetPictureAnchorOp, SetPictureBevelOp, SetPictureColorOp, SetPictureCropOp,
+    SetPictureFillRectOp, SetPictureGeomOp, SetPictureGlowOp, SetPictureLineOp, SetPictureLocksOp,
+    SetPictureLumOp, SetPictureReflectionOp, SetPictureShadowOp, SetPictureSizeOp,
+    SetPictureSoftEdgeOp, SetPictureXfrmOp, TintPatch,
 };
 use super::REL_NS;
 
@@ -463,6 +464,8 @@ pub struct PicInfo {
     pub shadow: Option<Value>,
     pub reflection: Option<Value>,
     pub glow: Option<Value>,
+    pub soft_edge: Option<Value>,
+    pub bevel: Option<Value>,
     pub line_width: Option<i64>,
     pub line_color: Option<Value>,
     pub line_dash: Option<String>,
@@ -685,6 +688,8 @@ fn pic_to_json(p: &PicInfo) -> Value {
     m.insert("shadow".into(), json!(p.shadow));
     m.insert("reflection".into(), json!(p.reflection));
     m.insert("glow".into(), json!(p.glow));
+    m.insert("softEdge".into(), json!(p.soft_edge));
+    m.insert("bevel".into(), json!(p.bevel));
     m.insert("lineWidth".into(), json!(p.line_width));
     m.insert("lineColor".into(), json!(p.line_color));
     m.insert("lineDash".into(), json!(p.line_dash));
@@ -859,6 +864,8 @@ pub fn insert_picture(
         apply_pic_shadow(&mut pic, &op.shadow, false, file_field)?;
         apply_pic_reflection(&mut pic, &op.reflection, false, file_field)?;
         apply_pic_glow(&mut pic, &op.glow, false, file_field)?;
+        apply_pic_soft_edge(&mut pic, &op.soft_edge, false, file_field)?;
+        apply_pic_bevel(&mut pic, &op.bevel, false, file_field)?;
         if let Some(svg) = svg_rid {
             crate::svg::set_svg_blip(&mut pic, &svg);
         }
@@ -905,6 +912,8 @@ pub fn insert_picture(
     apply_pic_shadow(&mut anchor, &op.shadow, false, file_field)?;
     apply_pic_reflection(&mut anchor, &op.reflection, false, file_field)?;
     apply_pic_glow(&mut anchor, &op.glow, false, file_field)?;
+    apply_pic_soft_edge(&mut anchor, &op.soft_edge, false, file_field)?;
+    apply_pic_bevel(&mut anchor, &op.bevel, false, file_field)?;
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut anchor, &svg);
     }
@@ -1310,6 +1319,54 @@ pub fn set_picture_glow(
         hf_el: hf_el.as_ref(),
     };
     if !update_glow(&mut doc.root, &search, &op.glow, &path)? {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_soft_edge(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureSoftEdgeOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].softEdge");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_soft_edge(&mut doc.root, &search, &op.soft_edge, &path)? {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_bevel(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureBevelOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].bevel");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_bevel(&mut doc.root, &search, &op.bevel, &path)? {
         return Err(Error::with_path(
             ErrorKind::PictureNotFound { id: op.id.clone() },
             path,
@@ -1897,6 +1954,8 @@ pub(crate) fn pic_info_at(
     let shadow = read_pic_shadow(pic);
     let reflection = read_pic_reflection(pic);
     let glow = read_pic_glow(pic);
+    let soft_edge = read_pic_soft_edge(pic);
+    let bevel = read_pic_bevel(pic);
     let (line_width, line_color, line_dash) = read_pic_line(pic);
     let (prst, av_lst) = read_pic_geom(pic);
     let cell = matches!(kind, AnchorKind::TwoCell | AnchorKind::OneCell);
@@ -1962,6 +2021,8 @@ pub(crate) fn pic_info_at(
         shadow,
         reflection,
         glow,
+        soft_edge,
+        bevel,
         line_width,
         line_color,
         line_dash,
@@ -3826,6 +3887,50 @@ fn update_glow(
     })
 }
 
+fn update_soft_edge(
+    root: &mut Element,
+    search: &PicSearch<'_>,
+    soft_edge: &FieldIn<PictureSoftEdge>,
+    path: &str,
+) -> Result<bool, Error> {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_soft_edge(anchor, soft_edge, true, path)?;
+        Ok(true)
+    })
+}
+
+fn update_bevel(
+    root: &mut Element,
+    search: &PicSearch<'_>,
+    bevel: &FieldIn<PictureBevel>,
+    path: &str,
+) -> Result<bool, Error> {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_bevel(anchor, bevel, true, path)?;
+        Ok(true)
+    })
+}
+
 /// 阴影写在 `spPr/a:effectLst`。一次只留一种。已有 `a:effectDag` 时不另写。
 pub(crate) fn apply_pic_shadow(
     host: &mut Element,
@@ -4090,6 +4195,141 @@ fn write_pic_glow(host: &mut Element, spec: &PictureGlow, path: &str) -> Result<
     Ok(())
 }
 
+/// 柔化边缘写在 `spPr/a:effectLst/a:softEdge`。不改已有阴影、映像和发光。
+pub(crate) fn apply_pic_soft_edge(
+    host: &mut Element,
+    soft_edge: &FieldIn<PictureSoftEdge>,
+    clear: bool,
+    path: &str,
+) -> Result<(), Error> {
+    match soft_edge {
+        FieldIn::Absent => Ok(()),
+        FieldIn::Clear if !clear => Ok(()),
+        FieldIn::Clear => clear_pic_soft_edge(host, path),
+        FieldIn::Set(spec) => write_pic_soft_edge(host, spec, path),
+    }
+}
+
+fn clear_pic_soft_edge(host: &mut Element, path: &str) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    reject_effect_dag(sp, "softEdge", path)?;
+    let empty = {
+        let Some(lst) = sp.child_by_local_mut("effectLst") else {
+            return Ok(());
+        };
+        drop_direct(lst, "softEdge");
+        lst.element_children().next().is_none()
+    };
+    if empty {
+        drop_direct(sp, "effectLst");
+    }
+    Ok(())
+}
+
+fn write_pic_soft_edge(
+    host: &mut Element,
+    spec: &PictureSoftEdge,
+    path: &str,
+) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    reject_effect_dag(sp, "softEdge", path)?;
+    if sp.child_by_local("effectLst").is_none() {
+        let at = sp
+            .children
+            .iter()
+            .position(|n| {
+                matches!(n, Node::Element(el) if matches!(el.local_name(), "scene3d" | "sp3d" | "extLst"))
+            })
+            .unwrap_or(sp.children.len());
+        sp.children
+            .insert(at, Node::Element(Element::new("a:effectLst")));
+    }
+    let Some(lst) = sp.child_by_local_mut("effectLst") else {
+        return Ok(());
+    };
+    drop_direct(lst, "softEdge");
+    let el = Element::new("a:softEdge").with_attr("rad", spec.rad.to_string());
+    insert_effect_child(lst, "softEdge", el);
+    Ok(())
+}
+
+/// 顶面棱台写在 `spPr/a:sp3d/a:bevelT`。不改底面、挤出、轮廓和效果列表。
+pub(crate) fn apply_pic_bevel(
+    host: &mut Element,
+    bevel: &FieldIn<PictureBevel>,
+    clear: bool,
+    _path: &str,
+) -> Result<(), Error> {
+    match bevel {
+        FieldIn::Absent => Ok(()),
+        FieldIn::Clear if !clear => Ok(()),
+        FieldIn::Clear => clear_pic_bevel(host),
+        FieldIn::Set(spec) => write_pic_bevel(host, spec),
+    }
+}
+
+fn clear_pic_bevel(host: &mut Element) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    let empty = {
+        let Some(sp3d) = sp.child_by_local_mut("sp3d") else {
+            return Ok(());
+        };
+        drop_direct(sp3d, "bevelT");
+        sp3d.element_children().next().is_none() && sp3d.attrs.is_empty()
+    };
+    if empty {
+        drop_direct(sp, "sp3d");
+    }
+    Ok(())
+}
+
+fn write_pic_bevel(host: &mut Element, spec: &PictureBevel) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    if sp.child_by_local("sp3d").is_none() {
+        let at = sp
+            .children
+            .iter()
+            .position(|n| matches!(n, Node::Element(el) if el.local_name() == "extLst"))
+            .unwrap_or(sp.children.len());
+        sp.children
+            .insert(at, Node::Element(Element::new("a:sp3d")));
+    }
+    let Some(sp3d) = sp.child_by_local_mut("sp3d") else {
+        return Ok(());
+    };
+    drop_direct(sp3d, "bevelT");
+    let mut el = Element::new("a:bevelT");
+    if let Some(n) = spec.w {
+        el.set_attr("w", n.to_string());
+    }
+    if let Some(n) = spec.h {
+        el.set_attr("h", n.to_string());
+    }
+    if let Some(prst) = &spec.prst {
+        el.set_attr("prst", prst);
+    }
+    let at = sp3d
+        .children
+        .iter()
+        .position(|n| {
+            matches!(n, Node::Element(child) if matches!(
+                child.local_name(),
+                "bevelB" | "extrusionClr" | "contourClr" | "extLst"
+            ))
+        })
+        .unwrap_or(0);
+    sp3d.children.insert(at, Node::Element(el));
+    Ok(())
+}
+
 fn reject_effect_dag(sp: &Element, field: &str, path: &str) -> Result<(), Error> {
     if sp.child_by_local("effectDag").is_some() {
         return Err(Error::with_path(
@@ -4133,6 +4373,83 @@ fn insert_effect_child(lst: &mut Element, local: &str, child: Element) {
         })
         .unwrap_or(lst.children.len());
     lst.children.insert(at, Node::Element(child));
+}
+
+fn read_pic_bevel(pic: &Element) -> Option<Value> {
+    let el = pic
+        .child_by_local("spPr")?
+        .child_by_local("sp3d")?
+        .child_by_local("bevelT")?;
+    if el.element_children().next().is_some() {
+        return None;
+    }
+    for (name, _) in &el.attrs {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if local != "w" && local != "h" && local != "prst" {
+            return None;
+        }
+    }
+    let w = bevel_len(el, "w")?;
+    let h = bevel_len(el, "h")?;
+    let prst = match el.attr("prst") {
+        None => "circle",
+        Some(raw) if BEVEL_PRST.contains(&raw) => raw,
+        Some(_) => return None,
+    };
+    let mut map = Map::new();
+    map.insert("w".into(), json!(w));
+    map.insert("h".into(), json!(h));
+    map.insert("prst".into(), json!(prst));
+    Some(Value::Object(map))
+}
+
+const BEVEL_PRST: &[&str] = &[
+    "relaxedInset",
+    "circle",
+    "slope",
+    "cross",
+    "angle",
+    "softRound",
+    "convex",
+    "coolSlant",
+    "divot",
+    "riblet",
+    "hardEdge",
+    "artDeco",
+];
+
+fn bevel_len(el: &Element, name: &str) -> Option<i64> {
+    match el.attr(name) {
+        None => Some(76_200),
+        Some(raw) => raw
+            .parse::<i64>()
+            .ok()
+            .filter(|n| (0..=27_273_042_316_900).contains(n)),
+    }
+}
+
+fn read_pic_soft_edge(pic: &Element) -> Option<Value> {
+    let sp = pic.child_by_local("spPr")?;
+    if sp.child_by_local("effectDag").is_some() {
+        return None;
+    }
+    let el = sp.child_by_local("effectLst")?.child_by_local("softEdge")?;
+    if el.element_children().next().is_some() {
+        return None;
+    }
+    for (name, _) in &el.attrs {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if local != "rad" {
+            return None;
+        }
+    }
+    let rad = reflection_coord(el, "rad")?;
+    if el.attr("rad").is_none() {
+        return None;
+    }
+    let mut map = Map::new();
+    map.insert("rad".into(), json!(rad));
+    Some(Value::Object(map))
 }
 
 fn read_pic_glow(pic: &Element) -> Option<Value> {
