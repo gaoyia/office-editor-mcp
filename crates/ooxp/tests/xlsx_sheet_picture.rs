@@ -155,6 +155,45 @@ fn an_unscaled_jpeg_follows_the_png_placement() {
     );
 }
 
+#[test]
+fn a_jpeg_with_shape_nofill_is_the_picture_not_a_placeholder() {
+    let jpeg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pptx-raster/left-red-right-blue-32x16.jpg");
+    let src = tmp("jpeg-nofill-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "workbook": { "sheets": [{ "name": "Sheet1", "cells": [{ "ref": "A1", "value": "" }] }] }
+    }));
+    let shaped = tmp("jpeg-nofill");
+    let px = 9525;
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": shaped.to_string_lossy(),
+        "ops": [
+            { "op": "setRowHeight", "id": "sheet:Sheet1", "row": 1, "height": 30 },
+            { "op": "insertPicture", "id": "sheet:Sheet1", "file": jpeg.to_string_lossy(),
+              "from": "A1", "fromOffX": px, "fromOffY": px, "cx": 32 * px, "cy": 16 * px }
+        ]
+    }));
+    let patched = tmp("jpeg-nofill-xml");
+    rewrite(&shaped, &patched, |name, xml| {
+        if name.starts_with("xl/drawings/drawing") {
+            *xml = xml.replace("</xdr:spPr>", "<a:noFill/></xdr:spPr>");
+        }
+    });
+    let (w, _, rgb) = decode_png(&export(&patched).unwrap());
+    let left = pixel(&rgb, w, 4, 8);
+    assert_ne!(left, [0xC6, 0xD9, 0xF1], "noFill 不能画成占位");
+    assert!(
+        left[0] > 180 && left[0] > left[2] + 40,
+        "左半应偏红 {left:?}"
+    );
+}
+
 fn raster_fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/pptx-raster")
