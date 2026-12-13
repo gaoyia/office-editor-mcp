@@ -829,6 +829,8 @@ pub(super) struct PendingText {
     pub(super) ea_vert: bool,
     /// Official eastAsianLayout combine=1: paint at sz/2 (t601).
     pub(super) ea_combine: bool,
+    /// Official in-run permStart/permEnd: light gray brackets (t496).
+    pub(super) perm_brackets: bool,
 }
 
 /// OOXML `w:spacing/@w:line` + `@w:lineRule`。缺省 `auto/240` 与历史单倍行距相同。
@@ -1111,6 +1113,8 @@ pub(super) enum InlinePart {
         run_bdr: Option<RunBorder>,
         ea_vert: bool,
         ea_combine: bool,
+        /// Official in-run permStart/permEnd: light gray brackets (t496).
+        perm_brackets: bool,
     },
     NoteRef {
         kind: super::super::para::NoteKind,
@@ -1793,6 +1797,7 @@ pub(super) fn paragraph_kind(
                 run_bdr,
                 ea_vert,
                 ea_combine,
+                perm_brackets,
                 ..
             } => {
                 if (em != EmKind::None || outline || emboss || imprint || shadow || fonts.cs_on)
@@ -1912,6 +1917,7 @@ pub(super) fn paragraph_kind(
                     trailing_column_empty_adv,
                     ea_vert,
                     ea_combine,
+                    perm_brackets,
                 })
             }
             InlinePart::Image {

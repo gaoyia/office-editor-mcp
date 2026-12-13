@@ -1059,6 +1059,118 @@ pub(super) fn run_bdr_threed_content_inset_twip(bdr: RunBorder) -> i64 {
     }
 }
 
+/// Official ExportAsFixedFormat (t496): in-run permStart/permEnd draws light gray
+/// square brackets around the run text. Hello ink origin stays put; chrome sits
+/// just outside the typo box. Measured on Calibri 11 (sz=22) @600dpi box→96:
+/// stem ≈0.24pt of #7F7F7F, height ≈13.44pt, top aligned to line top, left stem
+/// ≈0.24pt before typo_left; right stem just after typo width; 0.48pt inward arms.
+fn paint_perm_brackets(
+    page: &mut Page,
+    line: &PendingText,
+    row: &str,
+    typo_left: i64,
+    y: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if line.indent_twip != 0
+        || line.indent_first_delta != 0
+        || line.indent_right != 0
+        || line.char_spacing_twip != 0
+        || line.w_scale_pct != 100
+        || line.list_marker.is_some()
+        || line.outline
+        || line.underline != UnderlineKind::None
+        || line.strike != StrikeKind::None
+        || line.run_bdr.is_some()
+        || line.highlight.is_some()
+        || line.shd_fill.is_some()
+        || line.pbdr.is_some()
+        || line.frame.is_some()
+        || line.emboss
+        || line.imprint
+        || line.shadow
+        || line.bidi
+        || line.em != EmKind::None
+        || line.ea_vert
+        || line.ea_combine
+        || !matches!(line.jc.unwrap_or(AlignPara::Left), AlignPara::Left)
+        || line.vert_align != VertAlign::Baseline
+        || line.sz < 2
+        || row.contains('\t')
+        || row.contains('\n')
+        || row.contains('\u{0c}')
+        || row.contains('\u{0e}')
+    {
+        return Err(unsupported());
+    }
+    let sz_pt = f64::from(line.sz) / 2.0;
+    let scale = sz_pt / 11.0;
+    let stem_twip = ((0.24 * scale) * 20.0).round() as i64;
+    let arm_twip = ((0.48 * scale) * 20.0).round() as i64;
+    let height_twip = ((13.44 * scale) * 20.0).round() as i64;
+    let stem_twip = stem_twip.max(1);
+    let arm_twip = arm_twip.max(1);
+    let height_twip = height_twip.max(stem_twip);
+    let gap_twip = ((0.24 * scale) * 20.0).round() as i64;
+    let color = [0x7fu8, 0x7f, 0x7f];
+    let tw = typo_width_run(
+        row,
+        line.sz,
+        &line.fonts,
+        dpi,
+        line.bold,
+        line.italic,
+        line.w_scale_pct,
+        line.char_spacing_twip,
+    )?;
+    let left_stem_x = typo_left.saturating_sub(gap_twip.saturating_add(stem_twip));
+    let right_stem_x = typo_left.saturating_add(tw.max(0));
+    page.rules.push(RuleBlit {
+        left_twip: left_stem_x,
+        top_twip: y,
+        width_twip: stem_twip,
+        thickness_twip: height_twip,
+        color,
+    });
+    page.rules.push(RuleBlit {
+        left_twip: right_stem_x,
+        top_twip: y,
+        width_twip: stem_twip,
+        thickness_twip: height_twip,
+        color,
+    });
+    page.rules.push(RuleBlit {
+        left_twip: left_stem_x,
+        top_twip: y,
+        width_twip: stem_twip.saturating_add(arm_twip),
+        thickness_twip: stem_twip,
+        color,
+    });
+    page.rules.push(RuleBlit {
+        left_twip: right_stem_x.saturating_sub(arm_twip),
+        top_twip: y,
+        width_twip: stem_twip.saturating_add(arm_twip),
+        thickness_twip: stem_twip,
+        color,
+    });
+    let bot = y.saturating_add(height_twip).saturating_sub(stem_twip);
+    page.rules.push(RuleBlit {
+        left_twip: left_stem_x,
+        top_twip: bot,
+        width_twip: stem_twip.saturating_add(arm_twip),
+        thickness_twip: stem_twip,
+        color,
+    });
+    page.rules.push(RuleBlit {
+        left_twip: right_stem_x.saturating_sub(arm_twip),
+        top_twip: bot,
+        width_twip: stem_twip.saturating_add(arm_twip),
+        thickness_twip: stem_twip,
+        color,
+    });
+    Ok(())
+}
+
 pub(super) fn paint_run_bdr(
     page: &mut Page,
     left: i64,
@@ -1761,6 +1873,98 @@ pub(super) fn text_align_dy_twip(line: &PendingText) -> Result<i64, Error> {
     }
 }
 
+/// Official (t580): eastAsianLayout combine=1 + vert=1 on short CJK.
+/// ExportAsFixedFormat paints half-sz upright glyphs stacked top-to-bottom
+/// (same x), not +90 rotation. Line box keeps body sz. Measured on 你好 @11pt:
+/// each glyph sz/2; vertical pitch = half line advance; stack centered in the
+/// body line box (same centering rule as combine-only).
+fn place_ea_combine_vert_row(
+    page: &mut Page,
+    line: &PendingText,
+    row: &str,
+    typo_left: i64,
+    content_w: i64,
+    y: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let _ = dpi;
+    if line.indent_twip != 0
+        || line.indent_first_delta != 0
+        || line.indent_right != 0
+        || line.char_spacing_twip != 0
+        || line.w_scale_pct != 100
+        || line.list_marker.is_some()
+        || line.outline
+        || line.underline != UnderlineKind::None
+        || line.strike != StrikeKind::None
+        || line.run_bdr.is_some()
+        || line.highlight.is_some()
+        || line.shd_fill.is_some()
+        || line.pbdr.is_some()
+        || line.frame.is_some()
+        || line.emboss
+        || line.imprint
+        || line.shadow
+        || line.bidi
+        || line.em != EmKind::None
+        || !matches!(line.jc.unwrap_or(AlignPara::Left), AlignPara::Left)
+        || line.sz != DEFAULT_SZ
+        || line.sz < 2
+    {
+        return Err(unsupported());
+    }
+    let chars: Vec<char> = row.chars().collect();
+    // Measured: two CJK. Longer / Latin stacks stay NI until sized.
+    if chars.len() != 2 || !chars.iter().all(|ch| *ch > '\u{7f}') {
+        return Err(unsupported());
+    }
+    let paint_sz = line.sz / 2;
+    let body_adv = text_line_advance_twip(line)?;
+    let half_adv = line_advance_spaced(paint_sz, line.line)?;
+    let stack_h = half_adv.saturating_mul(chars.len() as i64);
+    let dy0 = ((body_adv.saturating_sub(stack_h)) / 2).max(0);
+    // body_w is the line content box (same as combine-only), not one em —
+    // paint_text rejects typo_width > body_w (half-sz CJK can exceed sz*10 px).
+    for (i, ch) in chars.iter().enumerate() {
+        let top = y.saturating_add(dy0).saturating_add(half_adv.saturating_mul(i as i64));
+        page.texts.push(TextLine {
+            text: ch.to_string(),
+            sz: paint_sz,
+            left_twip: typo_left,
+            paint_origin_x: -1.0,
+            top_twip: top,
+            body_w_twip: content_w,
+            fonts: line.fonts.clone(),
+            color: line.color,
+            bold: line.bold,
+            italic: line.italic,
+            super_script: false,
+            vert_align: VertAlign::Baseline,
+            body_sz: line.sz,
+            char_spacing_twip: 0,
+            pair_kern: false,
+            w_scale_pct: 100,
+            underline: UnderlineKind::None,
+            underline_color: None,
+            strike: StrikeKind::None,
+            outline: false,
+            outline_width_pt: 0.14,
+            outline_color: [0, 0, 0],
+            outline_fill_under: false,
+            outline_algn_inset: false,
+            outline_cmpd_dbl: false,
+            emboss: false,
+            imprint: false,
+            shadow: false,
+            justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
+            auto_space: line.auto_space,
+        });
+    }
+    Ok(())
+}
+
 /// Official (t601): eastAsianLayout vert=1 — GDI +90, advance up.
 /// Measured on short CJK (≤4) and Latin Hello (5) (t471u ea-vert1).
 fn place_ea_vert_row(
@@ -1904,6 +2108,10 @@ pub(super) fn place_text_row(
     last_typo: bool,
 ) -> Result<(), Error> {
     let y = y.saturating_add(text_align_dy_twip(line)?);
+    // Official (t580/t601): combine=1 + vert=1 → half-sz upright stacked (not rotated).
+    if line.ea_vert && line.ea_combine {
+        return place_ea_combine_vert_row(page, line, row, typo_left, content_w, y, dpi);
+    }
     // Official (t601): eastAsianLayout vert=1 → +90 escapement on short run.
     if line.ea_vert {
         return place_ea_vert_row(page, line, row, typo_left, y, dpi);
@@ -2050,6 +2258,9 @@ pub(super) fn place_text_row(
             height,
             bdr,
         );
+    }
+    if line.perm_brackets {
+        paint_perm_brackets(page, line, row, typo_left, y, dpi)?;
     }
     if let Some(jc) = line.mid_ptab_jc {
         // Official (t554): prefix at left; suffix center|right on the body box.

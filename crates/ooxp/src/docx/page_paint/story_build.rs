@@ -103,6 +103,7 @@ pub(super) fn resolve_notes_parts(
                     run_bdr: None,
                     ea_vert: false,
                     ea_combine: false,
+                    perm_brackets: false,
                 });
             }
             other => out.push(other.clone()),
@@ -414,6 +415,7 @@ pub(super) fn resolve_parts(
                         run_bdr: None,
                         ea_vert: false,
                         ea_combine: false,
+                        perm_brackets: false,
                     });
                 }
             }
@@ -811,6 +813,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 run_bdr,
                 ea_vert: false,
                 ea_combine: false,
+                perm_brackets: false,
             },
             InlinePart::Text {
                 text: _,
@@ -850,6 +853,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 run_bdr: run_bdr2,
                 ea_vert: false,
                 ea_combine: false,
+                perm_brackets: false,
             },
         ) => {
             sz == sz2
@@ -950,6 +954,7 @@ pub(super) fn push_resolved_text(
     run_bdr: Option<RunBorder>,
     ea_vert: bool,
     ea_combine: bool,
+    perm_brackets: bool,
 ) -> Result<(), Error> {
     if text
         .chars()
@@ -1277,6 +1282,7 @@ pub(super) fn push_resolved_text(
         run_bdr,
         ea_vert,
         ea_combine,
+        perm_brackets,
     });
     Ok(())
 }
@@ -1385,6 +1391,7 @@ pub(super) fn push_small_caps_parts(
             run_bdr,
             ea_vert: false,
             ea_combine: false,
+            perm_brackets: false,
         });
     };
     for ch in text.chars() {
@@ -1497,6 +1504,7 @@ pub(super) fn emit_field_part(
             false,
             false,
             None,
+            false,
             false,
             false,
         )
@@ -1778,6 +1786,9 @@ pub(super) fn push_para_parts_with_fields(
                 let mut pending_text = String::new();
                 let mut saw_text = false;
                 let mut handled_field = false;
+                // Official (t496): in-run permStart/permEnd -> light gray brackets.
+                let mut in_perm = false;
+                let mut perm_brackets = false;
                 // Official (t585): in-run conflictIns/ins/moveTo wrapping t ≡
                 // unwrap to inner marks (0-px vs plain). Flatten before match.
                 let mut run_kids: Vec<&Element> = child.element_children().collect();
@@ -1967,6 +1978,9 @@ pub(super) fn push_para_parts_with_fields(
                                         open = None;
                                         handled_field = false;
                                         saw_text = true;
+                                        if in_perm {
+                                            perm_brackets = true;
+                                        }
                                         pending_text.push_str(&element_text(grandchild));
                                     } else {
                                         return Err(unsupported());
@@ -1977,6 +1991,9 @@ pub(super) fn push_para_parts_with_fields(
                                 }
                             } else {
                                 saw_text = true;
+                                if in_perm {
+                                    perm_brackets = true;
+                                }
                                 pending_text.push_str(&element_text(grandchild));
                             }
                         }
@@ -2028,6 +2045,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2095,6 +2113,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2182,6 +2201,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2249,6 +2269,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2299,6 +2320,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2355,6 +2377,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2709,6 +2732,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2762,6 +2786,7 @@ pub(super) fn push_para_parts_with_fields(
                                         run_bdr,
                                         ea_layout.vert,
                                         ea_layout.combine,
+                                    perm_brackets,
                                     )?;
                                     saw_text = false;
                                 }
@@ -2809,6 +2834,7 @@ pub(super) fn push_para_parts_with_fields(
                                         run_bdr,
                                         ea_layout.vert,
                                         ea_layout.combine,
+                                    perm_brackets,
                                     )?;
                                     saw_text = false;
                                 }
@@ -2967,6 +2993,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -3097,6 +3124,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                        perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -3146,6 +3174,7 @@ pub(super) fn push_para_parts_with_fields(
                                 None,
                                 false,
                                 false,
+                                false,
                             )?;
                         }
                         // Official (t381): an empty w:bdo w:val=rtl placed inside
@@ -3166,6 +3195,15 @@ pub(super) fn push_para_parts_with_fields(
                             if grandchild.attr_local("val").unwrap_or("") != "rtl" {
                                 return Err(unsupported());
                             }
+                        }
+                        // Official (t496): in-run perm paints light gray brackets around Hello.
+                        "permStart" => {
+                            accept_perm_start_empty_edgrp(grandchild)?;
+                            in_perm = true;
+                        }
+                        "permEnd" => {
+                            accept_perm_end(grandchild)?;
+                            in_perm = false;
                         }
                         _ => return Err(unsupported()),
                     }
@@ -3285,6 +3323,7 @@ pub(super) fn push_para_parts_with_fields(
                         run_bdr,
                         ea_layout.vert,
                         ea_layout.combine,
+                        perm_brackets,
                     )?;
                 }
             }
@@ -3436,6 +3475,7 @@ pub(super) fn push_run_parts(
                             run_bdr: None,
                             ea_vert: ea_layout.vert,
                             ea_combine: ea_layout.combine,
+                perm_brackets: false,
                         });
                     }
                     saw_text = false;
@@ -3503,6 +3543,7 @@ pub(super) fn push_run_parts(
                             run_bdr: None,
                             ea_vert: ea_layout.vert,
                             ea_combine: ea_layout.combine,
+                perm_brackets: false,
                         });
                     }
                     saw_text = false;
@@ -3551,6 +3592,7 @@ pub(super) fn push_run_parts(
                     run_bdr: None,
                     ea_vert: ea_layout.vert,
                     ea_combine: ea_layout.combine,
+                perm_brackets: false,
                 });
             }
             // Official (t603): orphan monthLong/… paint local English calendar text.
@@ -3703,6 +3745,7 @@ pub(super) fn push_run_parts(
                             run_bdr,
                             ea_vert: ea_layout.vert,
                             ea_combine: ea_layout.combine,
+                perm_brackets: false,
                         });
                     }
                     saw_text = false;
@@ -3790,6 +3833,7 @@ pub(super) fn push_run_parts(
                 run_bdr: None,
                 ea_vert: ea_layout.vert,
                 ea_combine: ea_layout.combine,
+                perm_brackets: false,
             });
         }
     }
