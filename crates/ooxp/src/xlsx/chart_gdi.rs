@@ -892,6 +892,10 @@ mod win {
             let ox = x_floor as i32 - pad;
             let oy = y_floor as i32 - pad;
             let n = (scale * scale) as u32;
+            // Yu Gothic U+3001 (and similar) can make GdipDrawString succeed
+            // with an empty bitmap at some pt sizes; return false so Face::draw
+            // falls through to GetGlyphOutline gray8 instead of painting nothing.
+            let mut any = false;
             for py in 0..dest_h {
                 for px in 0..dest_w {
                     let mut acc = 0u32;
@@ -918,10 +922,11 @@ mod win {
                     if cov == 0 {
                         continue;
                     }
+                    any = true;
                     blend(ox + px, oy + py, color, cov);
                 }
             }
-            true
+            any
         }
 
         /// Official ExportAsFixedFormat paints each visible letter as a 0.14 pt
@@ -1243,6 +1248,8 @@ mod win {
             }
             let ox = x.round() as i32 - pad;
             let oy = top.round() as i32 - pad;
+            // Same empty-GDI+ fallback contract as draw_gdiplus.
+            let mut any = false;
             for py in 0..bh {
                 for px in 0..bw {
                     let row = pixels[py as usize * bw as usize + px as usize];
@@ -1259,10 +1266,11 @@ mod win {
                     if cov == 0 {
                         continue;
                     }
+                    any = true;
                     blend(ox + px, oy + py, color, cov);
                 }
             }
-            true
+            any
         }
 
         fn draw_gray8_hscaled(

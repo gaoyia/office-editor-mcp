@@ -2489,7 +2489,7 @@ pub(super) fn place_text_row(
     let em_ok = match line.em {
         EmKind::Comma => matches!(
             line.sz,
-            DEFAULT_SZ | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56
+            DEFAULT_SZ | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64
         ),
         EmKind::Circle => matches!(
             line.sz,
@@ -2498,7 +2498,7 @@ pub(super) fn place_text_row(
         _ => true,
     };
     if matches!(line.em, EmKind::Comma | EmKind::Circle) && !em_ok {
-        // Comma Yu Gothic U+3001 paints no ink at 30/32 pt here; keep NI.
+        // Comma Yu Gothic U+3001: GDI+ may paint empty at >=28pt; Face falls back to gray8.
         return Err(unsupported());
     }
     let bdr_content_inset = line

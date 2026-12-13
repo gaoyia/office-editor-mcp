@@ -1181,12 +1181,12 @@ pub(super) fn push_resolved_text(
         // hyphen / Super-Sub stacks stay NI.
         return Err(unsupported());
     }
-    // Comma Yu Gothic U+3001 currently paints no ink at 30/32 pt in our face
-    // path (lib==plain); keep those NI. Circle measured through 32 pt.
+    // Comma: Face gray8 fallback covers Yu Gothic U+3001 empty GDI+ at 30/32 pt.
+    // Circle measured through 32 pt.
     let em_ok = match em {
         EmKind::Comma => matches!(
             sz,
-            DEFAULT_SZ | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56
+            DEFAULT_SZ | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64
         ),
         EmKind::Circle => matches!(
             sz,
