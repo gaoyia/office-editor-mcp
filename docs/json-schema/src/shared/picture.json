@@ -69,6 +69,9 @@
     ],
     "setPictureGlowOp": [
       "xlsx"
+    ],
+    "setPictureSoftEdgeOp": [
+      "xlsx"
     ]
   },
   "$defs": {
@@ -396,6 +399,11 @@
           "description": "仅 xlsx。a:glow。颜色必填，rad 缺省不写。docx / pptx 不认。",
           "descriptionEn": "xlsx only. a:glow. color is required and a default rad is omitted. docx and pptx reject it.",
           "allOf": [{ "$ref": "#/$defs/pictureGlow" }]
+        },
+        "softEdge": {
+          "description": "仅 xlsx。a:softEdge。rad 必填，0 也写进包。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. a:softEdge. rad is required, including 0. docx and pptx reject it.",
+          "allOf": [{ "$ref": "#/$defs/pictureSoftEdge" }]
         },
         "lineWidth": {
           "type": "integer",
@@ -1017,6 +1025,35 @@
           "anyOf": [
             { "type": "null" },
             { "$ref": "#/$defs/pictureGlow" }
+          ]
+        }
+      }
+    },
+    "pictureSoftEdge": {
+      "description": "图片柔化边缘。rad 必填，0 也写进包。",
+      "descriptionEn": "Picture soft edge. rad is required, including 0.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rad"],
+      "properties": {
+        "rad": { "type": "integer", "minimum": 0, "maximum": 27273042316900 }
+      }
+    },
+    "setPictureSoftEdgeOp": {
+      "description": "改 xlsx 图片的柔化边缘。",
+      "descriptionEn": "Change the soft edge of an xlsx picture.",
+      "limits": "softEdge 必须给出，否则报 InvalidField。null 删掉 a:softEdge。对象换掉原来的柔化边缘。已有 a:effectDag 时报 InvalidField。docx / pptx 报 InvalidField。",
+      "limitsEn": "softEdge is required, or InvalidField is returned. null removes a:softEdge. An object replaces the previous soft edge. An existing a:effectDag returns InvalidField. docx and pptx return InvalidField.",
+      "type": "object",
+      "required": ["op", "id", "softEdge"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "setPictureSoftEdge" },
+        "id": { "type": "string", "minLength": 1 },
+        "softEdge": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/pictureSoftEdge" }
           ]
         }
       }

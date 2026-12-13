@@ -452,6 +452,7 @@ fn is_foreign_op(op_name: &str) -> bool {
             | "setPictureShadow"
             | "setPictureReflection"
             | "setPictureGlow"
+            | "setPictureSoftEdge"
             | "setModel3dWrap"
             | "setModel3dAnchor"
             | "setMathAnchor"

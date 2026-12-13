@@ -218,6 +218,7 @@ pub(crate) fn parse_hf_picture(
                 | "shadow"
                 | "reflection"
                 | "glow"
+                | "softEdge"
                 | "lineWidth"
                 | "lineColor"
                 | "lineDash"
@@ -284,6 +285,7 @@ pub(crate) fn parse_hf_picture(
         shadow: super::picture::parse_picture_shadow_at(obj, prefix)?,
         reflection: super::picture::parse_picture_reflection_at(obj, prefix)?,
         glow: super::picture::parse_picture_glow_at(obj, prefix)?,
+        soft_edge: super::picture::parse_picture_soft_edge_at(obj, prefix)?,
         line: {
             let line = super::picture::parse_picture_line_at(obj, prefix)?;
             super::picture::reject_line_without_color(&line, "create", prefix)?;

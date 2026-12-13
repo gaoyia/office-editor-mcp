@@ -98,6 +98,7 @@ pub(super) fn parse_insert_pic(
             "shadow",
             "reflection",
             "glow",
+            "softEdge",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -128,6 +129,7 @@ pub(super) fn parse_insert_pic(
     let shadow = parse_picture_shadow_at(obj, &format!("ops[{i}]"))?;
     let reflection = parse_picture_reflection_at(obj, &format!("ops[{i}]"))?;
     let glow = parse_picture_glow_at(obj, &format!("ops[{i}]"))?;
+    let soft_edge = parse_picture_soft_edge_at(obj, &format!("ops[{i}]"))?;
     let line = parse_picture_line_at(obj, &format!("ops[{i}]"))?;
     reject_line_without_color(&line, "insertPicture", &format!("ops[{i}]"))?;
     let geom = parse_picture_geom_at(obj, &format!("ops[{i}]"))?;
@@ -168,6 +170,7 @@ pub(super) fn parse_insert_pic(
             shadow: shadow.clone(),
             reflection: reflection.clone(),
             glow: glow.clone(),
+            soft_edge: soft_edge.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -209,6 +212,7 @@ pub(super) fn parse_insert_pic(
             shadow: shadow.clone(),
             reflection: reflection.clone(),
             glow: glow.clone(),
+            soft_edge: soft_edge.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -301,6 +305,7 @@ pub(super) fn parse_insert_pic(
         shadow,
         reflection,
         glow,
+        soft_edge,
         line,
         geom,
     })
@@ -1693,6 +1698,108 @@ pub(super) fn parse_set_pic_glow(
         ));
     }
     Ok(SetPictureGlowOp { id, target, glow })
+}
+
+pub(crate) fn parse_picture_soft_edge_at(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<FieldIn<PictureSoftEdge>, Error> {
+    let path = format!("{prefix}.softEdge");
+    match obj.get("softEdge") {
+        None => Ok(FieldIn::Absent),
+        Some(Value::Null) => Ok(FieldIn::Clear),
+        Some(Value::Object(map)) => {
+            for key in map.keys() {
+                if key != "rad" {
+                    return Err(Error::with_path(
+                        ErrorKind::UnknownField { field: key.clone() },
+                        format!("{path}.{key}"),
+                    ));
+                }
+            }
+            let rad = match map.get("rad") {
+                Some(Value::Number(n)) => {
+                    let Some(i) = n.as_i64() else {
+                        return Err(Error::with_path(
+                            ErrorKind::WrongType {
+                                field: "rad".into(),
+                                expected: TypeName::Integer,
+                            },
+                            format!("{path}.rad"),
+                        ));
+                    };
+                    if i < 0 {
+                        return Err(Error::with_path(
+                            ErrorKind::MinValue {
+                                field: "rad".into(),
+                                min: 0,
+                            },
+                            format!("{path}.rad"),
+                        ));
+                    }
+                    if i > COORD_MAX {
+                        return Err(Error::with_path(
+                            ErrorKind::CreateIndexOutOfRange {
+                                field: "rad".into(),
+                                max: COORD_MAX,
+                            },
+                            format!("{path}.rad"),
+                        ));
+                    }
+                    i
+                }
+                None => {
+                    return Err(Error::with_path(
+                        ErrorKind::MissingField {
+                            field: "rad".into(),
+                        },
+                        format!("{path}.rad"),
+                    ));
+                }
+                Some(_) => {
+                    return Err(Error::with_path(
+                        ErrorKind::WrongType {
+                            field: "rad".into(),
+                            expected: TypeName::Integer,
+                        },
+                        format!("{path}.rad"),
+                    ));
+                }
+            };
+            Ok(FieldIn::Set(PictureSoftEdge { rad }))
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "softEdge".into(),
+                expected: TypeName::Object,
+            },
+            path,
+        )),
+    }
+}
+
+pub(super) fn parse_set_pic_soft_edge(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureSoftEdgeOp, Error> {
+    deny_keys(obj, i, &["op", "id", "softEdge"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let soft_edge = parse_picture_soft_edge_at(obj, &format!("ops[{i}]"))?;
+    if matches!(soft_edge, FieldIn::Absent) {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureSoftEdge".into(),
+                field: "softEdge".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureSoftEdgeOp {
+        id,
+        target,
+        soft_edge,
+    })
 }
 
 pub(super) fn parse_set_pic_anchor(

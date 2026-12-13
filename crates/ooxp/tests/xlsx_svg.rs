@@ -185,6 +185,7 @@ fn create_svg_writes_svgblip_and_inspect_content_type() {
             "shadow",
             "reflection",
             "glow",
+            "softEdge",
             "lineWidth",
             "lineColor",
             "lineDash",

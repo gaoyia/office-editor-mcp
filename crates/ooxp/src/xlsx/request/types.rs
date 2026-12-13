@@ -1375,6 +1375,7 @@ pub struct InsertPictureOp {
     pub shadow: FieldIn<PictureShadow>,
     pub reflection: FieldIn<PictureReflection>,
     pub glow: FieldIn<PictureGlow>,
+    pub soft_edge: FieldIn<PictureSoftEdge>,
     pub line: PictureLine,
     pub geom: PictureGeom,
 }
@@ -1483,6 +1484,12 @@ pub struct PictureReflection {
 pub struct PictureGlow {
     pub color: crate::drawing_line::PictureLineColor,
     pub rad: Option<i64>,
+}
+
+/// `a:softEdge`。`rad` 必填，`0` 也写进包。
+#[derive(Debug, Clone, Copy)]
+pub struct PictureSoftEdge {
+    pub rad: i64,
 }
 
 /// 灰度、黑白、双色、色相饱和度与着色。
@@ -1627,6 +1634,13 @@ pub struct SetPictureGlowOp {
     pub id: String,
     pub target: SheetPicId,
     pub glow: FieldIn<PictureGlow>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureSoftEdgeOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub soft_edge: FieldIn<PictureSoftEdge>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -2161,6 +2175,7 @@ pub enum XlsxOp {
     SetPictureShadow(SetPictureShadowOp),
     SetPictureReflection(SetPictureReflectionOp),
     SetPictureGlow(SetPictureGlowOp),
+    SetPictureSoftEdge(SetPictureSoftEdgeOp),
     SetPictureAnchor(SetPictureAnchorOp),
     InsertChart(InsertChartOp),
     InsertChartSheet(InsertChartSheetOp),
