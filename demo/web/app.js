@@ -11,7 +11,7 @@ const FORMATS = [
     items: [
       {
         name: "销售经营看板",
-        blurb: "KPI、月度公式、数据条、色阶、冻结窗格、筛选和柱状图，另有一张区域明细。写入「ooxp-example-销售经营看板.xlsx」。",
+        blurb: "KPI、月度公式、数据条、色阶、冻结窗格、筛选、柱状图和嵌入图标，另有一张区域明细；说明表含图片旋转与翻转对照。写入「ooxp-example-销售经营看板.xlsx」。",
         request: xlsxCreate,
       },
       {
@@ -36,7 +36,7 @@ const FORMATS = [
     items: [
       {
         name: "经营分析报告",
-        blurb: "页眉页脚、水印、页边、标题、表格和柱状图，另有公式、图示、环形图、拼音、控件、脚注与批注。写入「ooxp-example-经营分析报告.docx」。",
+        blurb: "页眉页脚、水印、页边、标题、表格、柱状图和嵌入图片，另有公式、图示、环形图、拼音、控件、脚注与批注，以及图片旋转与翻转对照。写入「ooxp-example-经营分析报告.docx」。",
         request: docxCreate,
       },
       {
@@ -58,7 +58,7 @@ const FORMATS = [
     items: [
       {
         name: "产品战略发布",
-        blurb: "五页演示，带不同切换和逐项动画。目录单击展开，数据页单击出图，目标页单击出表。写入「ooxp-example-产品战略发布.pptx」。",
+        blurb: "五页演示，带不同切换和逐项动画，封面嵌入产品图；目录页另有旋转与翻转图片对照。目录单击展开，数据页单击出图，目标页单击出表。写入「ooxp-example-产品战略发布.pptx」。",
         request: pptxCreate,
       },
       {
@@ -123,6 +123,7 @@ const UI = {
     pathDots: "路径不能包含 . 或 ..",
     noName: "缺少文件名",
     missingFile: "目录里没有「{path}」。请先运行同一格式的创建。",
+    missingSampleFile: "示例图片「{path}」未能加载。请确认 demo/web/samples/media 已随页面一起发布。",
     busyFile: "「{path}」正被其他程序占用。请先关闭打开它的 Word、Excel 或 PowerPoint，再点写入。",
     fail: "执行失败",
     thisTime: "这次：",
@@ -213,6 +214,7 @@ const UI = {
     pathDots: "The path cannot contain . or ..",
     noName: "The file name is missing",
     missingFile: "The directory does not contain “{path}”. Run the create example for this format first.",
+    missingSampleFile: "Sample image “{path}” could not be loaded. Keep demo/web/samples/media next to the page.",
     busyFile: "“{path}” is open in another program. Close Word, Excel, or PowerPoint, then click Write again.",
     fail: "The request failed",
     thisTime: "This time: ",
@@ -465,6 +467,24 @@ const EN_TEXT = {
   "五页演示，带不同切换和逐项动画。目录单击展开，数据页单击出图，目标页单击出表。写入「ooxp-example-产品战略发布.pptx」。": "Five slides with different transitions and per-object animation. The agenda advances on click, the chart waits for a click, and so does the table. Writes ooxp-example-strategy.pptx.",
   "把封面标题改掉，仍写回「ooxp-example-产品战略发布.pptx」。请先写入上面那份。": "Change the cover title and write back to ooxp-example-strategy.pptx. Create the file above first.",
   "2026 产品战略发布 · 已改": "2026 product strategy · edited",
+  "图示  经营增长与报告分析示意（嵌入图片）": "Illustration  Growth and report analysis (embedded picture)",
+  "七、图片旋转与翻转": "7. Picture rotation and flips",
+  "下面同一张不对称贴纸，分别给出原图、顺时针旋转 90°、水平翻转和垂直翻转，便于对照方向。": "The same asymmetric sticker is shown original, rotated 90° clockwise, flipped horizontally, and flipped vertically.",
+  "原图": "Original",
+  "旋转 90°（rot=5400000）": "Rotated 90° (rot=5400000)",
+  "水平翻转（flipH）": "Flip horizontal (flipH)",
+  "垂直翻转（flipV）": "Flip vertical (flipV)",
+  "祥云装饰也可看出左右不对称；右侧为水平翻转。": "The cloud ornament is also asymmetric; the right one is flipped horizontally.",
+  "旋转90°": "Rotate 90°",
+  "水平翻转": "Flip H",
+  "垂直翻转": "Flip V",
+  "祥云原图 / 水平翻转": "Cloud original / flip H",
+  "图片变换示例（不对称贴纸）": "Picture transforms (asymmetric sticker)",
+  "祥云原图": "Cloud original",
+  "祥云水平翻转": "Cloud flip H",
+  "页眉页脚、水印、页边、标题、表格、柱状图和嵌入图片，另有公式、图示、环形图、拼音、控件、脚注与批注，以及图片旋转与翻转对照。写入「ooxp-example-经营分析报告.docx」。": "A header and footer, watermark, page border, headings, a table, a column chart, and an embedded picture, plus a formula, a diagram, a doughnut, ruby text, controls, a footnote, a comment, and rotation/flip picture samples. Writes ooxp-example-report.docx.",
+  "五页演示，带不同切换和逐项动画，封面嵌入产品图；目录页另有旋转与翻转图片对照。目录单击展开，数据页单击出图，目标页单击出表。写入「ooxp-example-产品战略发布.pptx」。": "Five slides with different transitions and per-object animation, a product picture on the cover, and rotation/flip picture samples on the agenda. The agenda advances on click, the chart waits for a click, and so does the table. Writes ooxp-example-strategy.pptx.",
+  "KPI、月度公式、数据条、色阶、冻结窗格、筛选、柱状图和嵌入图标，另有一张区域明细；说明表含图片旋转与翻转对照。写入「ooxp-example-销售经营看板.xlsx」。": "KPIs, monthly formulas, data bars, a color scale, a frozen pane, a filter, a column chart, and embedded icons, plus a regional sheet; the notes sheet has rotation/flip picture samples. Writes ooxp-example-sales.xlsx.",
 };
 
 const SKIP_TEXT = new Set([
@@ -777,6 +797,40 @@ function setBusy(next) {
   }
 }
 
+function collectFilePaths(node, out = new Set()) {
+  if (Array.isArray(node)) {
+    for (const item of node) collectFilePaths(item, out);
+    return out;
+  }
+  if (node && typeof node === "object") {
+    for (const [name, value] of Object.entries(node)) {
+      if (name === "file" && typeof value === "string" && value.length) out.add(value);
+      else collectFilePaths(value, out);
+    }
+  }
+  return out;
+}
+
+function isBundledSampleFile(path) {
+  const norm = String(path || "").replace(/\\/g, "/");
+  if (!norm || norm.includes("..") || /^[a-zA-Z]:/.test(norm) || norm.startsWith("/")) return false;
+  return norm.startsWith("samples/media/");
+}
+
+async function loadRequestFiles(request) {
+  if (!session) throw new Error(t("libFail"));
+  session.clear_files();
+  const paths = [...collectFilePaths(request)].filter(isBundledSampleFile);
+  for (const path of paths) {
+    const norm = path.replace(/\\/g, "/");
+    const res = await fetch(new URL("./" + norm, import.meta.url));
+    if (!res.ok) {
+      throw new Error(fill("missingSampleFile", { path: norm }));
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    session.put_file(path, bytes);
+  }
+}
 async function runRequest(raw, statusEl) {
   if (!session) throw new Error(t("libFail"));
   if (!root) throw new Error(t("needDir"));
@@ -796,7 +850,7 @@ async function runRequest(raw, statusEl) {
       throw new Error(fill("missingFile", { path: request.path }));
     }
   }
-  session.clear_files();
+  await loadRequestFiles(request);
   const before = listing.slice();
   const out = session.run(JSON.stringify(request), pkg);
   if (!out.ok) {

@@ -205,6 +205,15 @@
             "eastAsiaFont": "微软雅黑",
             "align": "l"
           }
+        ],
+        "pictures": [
+          {
+            "file": "samples/media/ppt-crystal-stage.jpg",
+            "x": 6200000,
+            "y": 1800000,
+            "cx": 5200000,
+            "cy": 2925000
+          }
         ]
       },
       {
@@ -612,6 +621,89 @@
             "sz": 1400,
             "color": "8FA9C4",
             "align": "r"
+          },
+          {
+            "x": 800000,
+            "y": 5100000,
+            "cx": 1100000,
+            "cy": 300000,
+            "text": "原图"
+          },
+          {
+            "x": 2300000,
+            "y": 5100000,
+            "cx": 1100000,
+            "cy": 300000,
+            "text": "旋转90°"
+          },
+          {
+            "x": 3800000,
+            "y": 5100000,
+            "cx": 1100000,
+            "cy": 300000,
+            "text": "水平翻转"
+          },
+          {
+            "x": 5300000,
+            "y": 5100000,
+            "cx": 1100000,
+            "cy": 300000,
+            "text": "垂直翻转"
+          },
+          {
+            "x": 7800000,
+            "y": 5100000,
+            "cx": 3800000,
+            "cy": 300000,
+            "text": "祥云原图 / 水平翻转"
+          }
+        ],
+        "pictures": [
+          {
+            "file": "samples/media/sticker-rocket.png",
+            "x": 800000,
+            "y": 5450000,
+            "cx": 900000,
+            "cy": 900000
+          },
+          {
+            "file": "samples/media/sticker-rocket.png",
+            "x": 2300000,
+            "y": 5450000,
+            "cx": 900000,
+            "cy": 900000,
+            "rot": 5400000
+          },
+          {
+            "file": "samples/media/sticker-rocket.png",
+            "x": 3800000,
+            "y": 5450000,
+            "cx": 900000,
+            "cy": 900000,
+            "flipH": true
+          },
+          {
+            "file": "samples/media/sticker-rocket.png",
+            "x": 5300000,
+            "y": 5450000,
+            "cx": 900000,
+            "cy": 900000,
+            "flipV": true
+          },
+          {
+            "file": "samples/media/cloud-ornament.png",
+            "x": 7800000,
+            "y": 5450000,
+            "cx": 1800000,
+            "cy": 1200000
+          },
+          {
+            "file": "samples/media/cloud-ornament.png",
+            "x": 9800000,
+            "y": 5450000,
+            "cx": 1800000,
+            "cy": 1200000,
+            "flipH": true
           }
         ]
       },

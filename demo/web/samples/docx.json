@@ -317,6 +317,17 @@
         ]
       },
       {
+        "text": "图示  经营增长与报告分析示意（嵌入图片）",
+        "pictures": [
+          {
+            "file": "samples/media/word-growth-chart.jpg",
+            "cx": 5029200,
+            "cy": 3771900,
+            "kind": "inline"
+          }
+        ]
+      },
+      {
         "runs": [
           {
             "text": "说明：2026 年第四季度为预测值，按渠道签约节奏与历史季节性折算。",
@@ -649,6 +660,78 @@
             "bold": true,
             "sz": 22,
             "color": "1F4E79"
+          }
+        ]
+      },
+      {
+        "style": "Heading2",
+        "text": "七、图片旋转与翻转"
+      },
+      {
+        "text": "下面同一张不对称贴纸，分别给出原图、顺时针旋转 90°、水平翻转和垂直翻转，便于对照方向。"
+      },
+      {
+        "text": "原图",
+        "pictures": [
+          {
+            "file": "samples/media/sticker-rocket.png",
+            "cx": 1143000,
+            "cy": 1143000,
+            "kind": "inline"
+          }
+        ]
+      },
+      {
+        "text": "旋转 90°（rot=5400000）",
+        "pictures": [
+          {
+            "file": "samples/media/sticker-rocket.png",
+            "cx": 1143000,
+            "cy": 1143000,
+            "rot": 5400000,
+            "kind": "inline"
+          }
+        ]
+      },
+      {
+        "text": "水平翻转（flipH）",
+        "pictures": [
+          {
+            "file": "samples/media/sticker-rocket.png",
+            "cx": 1143000,
+            "cy": 1143000,
+            "flipH": true,
+            "kind": "inline"
+          }
+        ]
+      },
+      {
+        "text": "垂直翻转（flipV）",
+        "pictures": [
+          {
+            "file": "samples/media/sticker-rocket.png",
+            "cx": 1143000,
+            "cy": 1143000,
+            "flipV": true,
+            "kind": "inline"
+          }
+        ]
+      },
+      {
+        "text": "祥云装饰也可看出左右不对称；右侧为水平翻转。",
+        "pictures": [
+          {
+            "file": "samples/media/cloud-ornament.png",
+            "cx": 2743200,
+            "cy": 1828800,
+            "kind": "inline"
+          },
+          {
+            "file": "samples/media/cloud-ornament.png",
+            "cx": 2743200,
+            "cy": 1828800,
+            "flipH": true,
+            "kind": "inline"
           }
         ]
       }

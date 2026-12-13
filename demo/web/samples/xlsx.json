@@ -1175,6 +1175,20 @@
               }
             ]
           }
+        ],
+        "pictures": [
+          {
+            "file": "samples/media/xlsx-cart-success.jpg",
+            "from": "H2",
+            "cx": 1143000,
+            "cy": 1143000
+          },
+          {
+            "file": "samples/media/sticker-trophy.png",
+            "from": "J2",
+            "cx": 914400,
+            "cy": 914400
+          }
         ]
       },
       {
@@ -1807,6 +1821,76 @@
                 "rgb": "7F7F7F"
               }
             }
+          },
+          {
+            "ref": "A12",
+            "value": "图片变换示例（不对称贴纸）"
+          },
+          {
+            "ref": "A13",
+            "value": "原图"
+          },
+          {
+            "ref": "C13",
+            "value": "旋转90°"
+          },
+          {
+            "ref": "E13",
+            "value": "水平翻转"
+          },
+          {
+            "ref": "G13",
+            "value": "垂直翻转"
+          },
+          {
+            "ref": "A18",
+            "value": "祥云原图"
+          },
+          {
+            "ref": "D18",
+            "value": "祥云水平翻转"
+          }
+        ],
+        "pictures": [
+          {
+            "file": "samples/media/sticker-rocket.png",
+            "from": "A14",
+            "cx": 1143000,
+            "cy": 1143000
+          },
+          {
+            "file": "samples/media/sticker-rocket.png",
+            "from": "C14",
+            "cx": 1143000,
+            "cy": 1143000,
+            "rot": 5400000
+          },
+          {
+            "file": "samples/media/sticker-rocket.png",
+            "from": "E14",
+            "cx": 1143000,
+            "cy": 1143000,
+            "flipH": true
+          },
+          {
+            "file": "samples/media/sticker-rocket.png",
+            "from": "G14",
+            "cx": 1143000,
+            "cy": 1143000,
+            "flipV": true
+          },
+          {
+            "file": "samples/media/cloud-ornament.png",
+            "from": "A19",
+            "cx": 2743200,
+            "cy": 1828800
+          },
+          {
+            "file": "samples/media/cloud-ornament.png",
+            "from": "D19",
+            "cx": 2743200,
+            "cy": 1828800,
+            "flipH": true
           }
         ]
       }
