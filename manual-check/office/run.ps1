@@ -556,6 +556,8 @@ $order = @(
 
     'pptx-inner-turn-image'
 
+    'pptx-inner-flip-image'
+
     'pptx-layers-turn-image'
 
     'pptx-crop-image'
