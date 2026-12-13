@@ -487,7 +487,7 @@ pub(super) fn format_list_marker(num_fmt: &str, lvl_text: &str, n: u32) -> Resul
     match num_fmt {
         "bullet" => {
             // Official Export of the library's ilvl=0 bullet (lvlText U+F0B7,
-            // Symbol) paints U+2022 in SymbolMT. Other bullet glyphs are not invented.
+            // Symbol) paints U+2022; soft fonts resolve Segoe UI Symbol for that glyph.
             if lvl_text == "\u{F0B7}" {
                 Ok("\u{2022}".to_string())
             } else {
@@ -520,7 +520,17 @@ pub(super) fn apply_list_pack(
     let n = *numbering.next.entry(num_id).or_insert(level.start);
     numbering.next.insert(num_id, n.saturating_add(1));
     let text = format_list_marker(&level.num_fmt, &level.lvl_text, n)?;
-    let fonts = if let Some(name) = level.marker_ascii_font {
+    // Official Export of ilvl=0 bullet (lvlText U+F0B7, Symbol) paints U+2022
+    // with Segoe UI Symbol (SymbolMT face name does not resolve to symbol.ttf here). Keeping Symbol+U+2022 yields
+    // .notdef hollow squares; Segoe UI Symbol has U+2022 round bullets.
+    let fonts = if level.num_fmt == "bullet" && level.lvl_text == "\u{F0B7}" {
+        RunFonts {
+            ascii: "Segoe UI Symbol".into(),
+            east_asia: body_fonts.east_asia.clone(),
+            cs: String::new(),
+            cs_on: false,
+        }
+    } else if let Some(name) = level.marker_ascii_font {
         RunFonts {
             ascii: name,
             east_asia: body_fonts.east_asia.clone(),

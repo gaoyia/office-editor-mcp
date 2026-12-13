@@ -499,6 +499,9 @@ fn map_family_files(name: &str, bold: bool, italic: bool) -> Vec<(&'static str, 
         add(&mut rows, "msyh", false, false);
         add(&mut rows, "microsoftyahei", bold, italic);
         add(&mut rows, "msyhl", false, false);
+    } else if key == "segoe ui symbol" || key == "symbolmt" || key == "symbol" {
+        add(&mut rows, "seguisym", false, false);
+        add(&mut rows, "symbol", false, false);
     } else if key == "calibri" {
         if bold && italic {
             add(&mut rows, "calibriz", true, true);
