@@ -461,7 +461,9 @@ pub(super) fn parse_set_shape_xfrm(
 ) -> Result<SetShapeXfrmOp, Error> {
     deny_keys(obj, i, &["op", "id", "flipH", "flipV", "rot"])?;
     let id = require_id(obj, i)?;
-    let target = if id.contains("/txbx:") {
+    let target = if id.contains("/group:") {
+        ShapeXfrmTarget::Group(super::super::group::parse_group_target(&id, i)?)
+    } else if id.contains("/txbx:") {
         ShapeXfrmTarget::TextBox(para::parse_txbx_id(&id, i)?)
     } else if id.contains("/cxn:") {
         ShapeXfrmTarget::Connector(super::super::connector::parse_cxn_id(&id, i)?)

@@ -1138,9 +1138,10 @@ pub(crate) fn apply_set_shape_xfrm(
     i: usize,
 ) -> Result<(), Error> {
     let tx = match &op.target {
-        ShapeXfrmTarget::TextBox(t) | ShapeXfrmTarget::Shape(t) | ShapeXfrmTarget::Connector(t) => {
-            t
-        }
+        ShapeXfrmTarget::TextBox(t)
+        | ShapeXfrmTarget::Shape(t)
+        | ShapeXfrmTarget::Connector(t)
+        | ShapeXfrmTarget::Group(t) => t,
     };
     let part_name = super::apply::part_for_txbx(pkg, catalog, doc_part, tx, &op.id, i)?;
     let doc = super::apply::load_part(pkg, docs, &part_name)?;
@@ -1159,6 +1160,12 @@ pub(crate) fn apply_set_shape_xfrm(
             picture::write_sp_pr_xfrm(wsp, op.flip_h, op.flip_v, op.rot, true);
         })
         .is_some(),
+        ShapeXfrmTarget::Group(t) => {
+            let TxbxKey::DocPr(doc_pr) = &t.key else {
+                return Err(missing_for(&op.target, &op.id, i));
+            };
+            super::group::write_group_xfrm(host, doc_pr, op.flip_h, op.flip_v, op.rot)
+        }
     };
     if !wrote {
         return Err(missing_for(&op.target, &op.id, i));
@@ -1172,6 +1179,7 @@ fn missing_for(target: &ShapeXfrmTarget, id: &str, i: usize) -> Error {
         ShapeXfrmTarget::TextBox(_) => ErrorKind::TextBoxNotFound { id: id.to_string() },
         ShapeXfrmTarget::Shape(_) => ErrorKind::ShapeNotFound { id: id.to_string() },
         ShapeXfrmTarget::Connector(_) => ErrorKind::ConnectorNotFound { id: id.to_string() },
+        ShapeXfrmTarget::Group(_) => ErrorKind::ShapeNotFound { id: id.to_string() },
     };
     Error::with_path(kind, format!("ops[{i}].id"))
 }

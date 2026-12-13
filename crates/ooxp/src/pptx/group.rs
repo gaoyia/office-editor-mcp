@@ -1,6 +1,8 @@
-//! 把 `spTree` 直接子节点包进 / 解开 `p:grpSp`。组合本身不进 inspect 树。
+//! 把 `spTree` 直接子节点包进 / 解开 `p:grpSp`。组合进 `groups`。
 
-use crate::error::{Error, ErrorKind};
+use serde_json::{json, Value};
+
+use crate::error::{Error, ErrorKind, IdReason};
 use crate::xml::{Document, Element, Node};
 
 use super::connector::{self, CxnTarget};
@@ -448,4 +450,83 @@ pub(crate) fn op_ungroup(
     ungroup(&mut doc, op, i)?;
     super::list_pin::write_part(pkg, &part, &doc)?;
     Ok(())
+}
+
+pub fn list_json(root: &Element, host: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    collect_into(root, host, &mut out);
+    out
+}
+
+fn collect_into(el: &Element, host: &str, out: &mut Vec<Value>) {
+    if el.local_name() == "AlternateContent" {
+        if let Some(idx) = crate::xml::alternate_child(el).ok().flatten() {
+            if let Node::Element(child) = &el.children[idx] {
+                collect_into(child, host, out);
+            }
+        }
+        return;
+    }
+    if el.local_name() == "grpSp" {
+        if let Some(node) = node_json(el, host) {
+            out.push(node);
+        }
+    }
+    for child in el.element_children() {
+        if matches!(child.local_name(), "nvGrpSpPr" | "grpSpPr") {
+            continue;
+        }
+        collect_into(child, host, out);
+    }
+}
+
+fn node_json(grp: &Element, host: &str) -> Option<Value> {
+    let (raw_id, name) = crate::group_xfrm::direct_cnv(grp)?;
+    let geom = crate::group_xfrm::read(grp);
+    Some(json!({
+        "id": format!("{host}/group:{raw_id}"),
+        "cNvPrId": raw_id,
+        "name": name,
+        "x": geom.x,
+        "y": geom.y,
+        "cx": geom.cx,
+        "cy": geom.cy,
+        "flipH": geom.flip_h,
+        "flipV": geom.flip_v,
+        "rot": geom.rot,
+    }))
+}
+
+pub fn parse_group_target(id: &str, op_index: usize) -> Result<ShapeTarget, Error> {
+    let path = format!("ops[{op_index}].id");
+    let (host, after) = picture::parse_object_id(id, &path, "group", IdReason::GroupForm)?;
+    if after.is_empty() || after.contains('/') || after.starts_with("index:") {
+        return Err(Error::with_path(
+            ErrorKind::InvalidId {
+                reason: IdReason::GroupForm,
+            },
+            path,
+        ));
+    }
+    let (slide, on_notes, master) = host.parts();
+    Ok(ShapeTarget {
+        slide,
+        on_notes,
+        master,
+        key: ShapeKey::Id(after.to_string()),
+    })
+}
+
+pub fn write_on(
+    doc: &mut Document,
+    cnv_id: &str,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+) -> bool {
+    let Some(grp) = crate::group_xfrm::find_grp_mut(&mut doc.root, cnv_id) else {
+        return false;
+    };
+    crate::group_xfrm::write_flip_rot(grp, flip_h, flip_v, rot, true);
+    true
 }

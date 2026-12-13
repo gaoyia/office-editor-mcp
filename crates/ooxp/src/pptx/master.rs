@@ -263,6 +263,7 @@ pub fn masters_json(
     want_maths: bool,
     want_zooms: bool,
     want_connectors: bool,
+    want_groups: bool,
     want_hyperlinks: bool,
     want_fields: bool,
     slides: &[SlideMeta],
@@ -303,6 +304,12 @@ pub fn masters_json(
                 "shapes".into(),
                 json!(deco_json(&layout_doc.root, &layout_host)),
             );
+            if want_groups {
+                layout_obj.insert(
+                    "groups".into(),
+                    json!(super::group::list_json(&layout_doc.root, &layout_host)),
+                );
+            }
             attach_object_lists(
                 pkg,
                 &l.part,
@@ -344,6 +351,12 @@ pub fn masters_json(
             json!(placeholders_json(&doc.root, &host)),
         );
         obj.insert("shapes".into(), json!(deco_json(&doc.root, &host)));
+        if want_groups {
+            obj.insert(
+                "groups".into(),
+                json!(super::group::list_json(&doc.root, &host)),
+            );
+        }
         attach_object_lists(
             pkg,
             &m.part,

@@ -207,7 +207,7 @@ Chart Drawing 的锚点 `anchor` 为 `relSize`（`fromX` / `fromY` / `toX` / `to
 工作表文本框挂在该 `worksheet` 或 `chartsheet` 上。`{cNvPrId}` 取该 `xdr:sp` / `cdr:sp` 里 `cNvPr/@id` 的原文，匹配规则与工作表图相同。
 没有该属性时用 `sp:index:{k}`，树上 `"stable": false`。`{k}` 只在该表全部 SpreadsheetDrawing 与 Chart Drawing 部件内从 1 计，只计入被收入的文本框。
 只认 `sp` 且 `cNvSpPr/@txBox` 为 `1` / `true`（Excel 16.0 另存如此）。
-连接线 `cxnSp`、无 `txBox` 的普通 `sp`、VML 控件不进 `textBoxes`。组合本身不进树，里面符合条件的文本框要展开；几何仍取外层锚点。
+连接线 `cxnSp`、无 `txBox` 的普通 `sp`、VML 控件不进 `textBoxes`。组合本身不进该名单，里面符合条件的文本框要展开；几何仍取外层锚点。
 页眉 `drawingHF` 里符合条件的文本框进对应槽位，不进表级 `textBoxes`。
 `mc:AlternateContent` 只进第一个 `Choice`。若 Choice `Requires` 含 `a14` 且子孙有 `a14:m` 或 `m:oMath`，整段不进 `textBoxes`，只进 `maths`。
 可见字在 `xdr:txBody` 的 `a:t`，规则对齐 pptx 形状 `text`（`a:br` 变成 `\n`，不收 `a:fld`）。不要做成 docx 那种框内 `w:p`。
@@ -231,7 +231,7 @@ VML 不进。`mc:AlternateContent` 只进第一个 `Choice`。
 没有该属性时用 `math:index:{k}`，树上 `"stable": false`。`{k}` 只在该表全部 worksheet drawing 部件内从 1 计，只计入被收入的公式框。
 只认 `mc:AlternateContent` 且 Choice `Requires` 含 `a14`，子孙有 `a14:m` 或 `m:oMath`。整段只进 `maths`。
 Choice 与 Fallback 都不进 `textBoxes` / `shapes`，也不计入 `textBoxCount` / `shapeCount`。
-组合里符合条件的公式框要展开，组合本身不进树。页眉不进树。`chartsheet` 的 SpreadsheetDrawing 里若有公式框则列出；不提供对 `chartsheet` 发 `insertMath`。
+组合里符合条件的公式框要展开，组合本身不进该名单。页眉不进树。`chartsheet` 的 SpreadsheetDrawing 里若有公式框则列出；不提供对 `chartsheet` 发 `insertMath`。
 不是单元格 `f`。`insertMath` 的 `id` 必须是 `sheet:{name}`。`setMath` / `deleteMath` / `setMathSize` / `setMathAnchor` 的 `id` 必须是公式框 id。
 对单元格 id、图 id、文本框 id、形状 id 或 `xlsx:workbook` 发公式 op 报 `InvalidId`。
 对文本框 / 形状 id 发 `setMathSize` / `setMathAnchor`，或对公式框 id 发 `setTextBoxSize` / `setTextBoxAnchor`，仍报 `InvalidId`。
@@ -246,7 +246,7 @@ docx 见 [docx 分册](json-contract-docx.md#insertmath)。pptx 见 [pptx 分册
 对 `dialogsheet` / `macrosheet` 报 `NotImplemented`。
 `deleteTextBox` 的 `id` 必须是 xlsx 文本框 id。`setTextBoxSize` / `setTextBoxAnchor` 的 `id` 可以是文本框 id、形状 id 或连接线 id。
 `setShapeText` / `setShapeFormat` 的 `id` 必须是文本框 id 或形状 id；对连接线 id 报 `InvalidId`。
-`setShapeXfrm` 的 `id` 必须是文本框 id、形状 id 或连接线 id。对图 id 报 `InvalidId`。docx 与 pptx 也认此 op，id 见 [共用契约](json-contract.md#setshapexfrm)。
+`setShapeXfrm` 的 `id` 必须是文本框 id、形状 id、连接线 id 或组合 id。对图 id 报 `InvalidId`。组合只改自己的翻转和旋转。docx 与 pptx 也认此 op，id 见 [共用契约](json-contract.md#setshapexfrm)。
 `setTextBoxWrap` / `setTextBoxFill` / `setTextBoxLine` / `setTextBoxDirection` / `setTextBoxTextAnchor` 是 Word 框属性，xlsx 上报 `InvalidField`。
 
 `insertShape` 的 `id` 必须是 `sheet:{name}`，且该表 `kind` 为 `worksheet` 或 `chartsheet`。
@@ -375,7 +375,7 @@ VML 的复选框写成 `Checkbox`，与 `CheckBox` 对应。对不上类型的�
 只认 `mc:AlternateContent` 且 `Choice Requires` 含 `am3d`，Choice 里 `a:graphicData/@uri` 为
 `http://schemas.microsoft.com/office/drawing/2017/model3d`（可带尾斜杠）。
 只走 `Choice Requires="am3d"`。Fallback 海报 `pic` 与 `am3d:raster` 用的 PNG **不进** `pictures`，也不计入 `pictureCount`。
-组合里符合条件的 `graphicFrame` 要展开，组合本身不进树。页眉、`chartsheet` 本期不进树。
+组合里符合条件的 `graphicFrame` 要展开，组合本身不进该名单。页眉、`chartsheet` 本期不进树。
 `insertModel3d` 的 `id` 必须是 `sheet:{name}`。`replaceModel3d` / `deleteModel3d` / `setModel3dSize` / `setModel3dAnchor` / `setModel3dCamera` 的 `id` 必须是 3D 模型 id。
 对图 id、OLE id 或 `xlsx:workbook` 发这些 op 报 `InvalidId`。对 `chartsheet` 报 `InvalidField`。
 只认 GLB：文件头小端 `glTF`（`0x46546C67`），version=2。不是 GLB 报 `InvalidImageFile`（对外 `InvalidField`）。
@@ -573,6 +573,17 @@ xlsx、docx、pptx 共用请求字段名 `scope`，里面的键按格式分，�
   - 省略或 `false` 则只有 `connectorCount`，没有名单
   - 不依赖 `sheet` / `range` / 其它名单键
   - docx 也认 `scope.connectors`，见 [docx 分册](json-contract-docx.md#scope)
+- **`scope.groups`**（否）
+  - 为 `true` 时给每张 `worksheet` 与 `chartsheet` 填 `groups`
+  - 没有组合时为空数组
+  - 省略或 `false` 则没有 `groups`，也不另加 `groupCount`
+  - 不依赖 `sheet` / `range` / 其它名单键
+  - 直接挂在锚点上的组合，字段顺序与形状锚点相同，再加 `flipH`、`flipV`、`rot`
+  - 嵌套组合没有自己的锚点。字段顺序是 `id`、`cNvPrId`、`name`、`x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`stable`
+  - `x` / `y` / `cx` / `cy` 读该组合自己的 `a:off` / `a:ext`
+  - 缺 `flipH` / `flipV` 时为 `false`，缺 `rot` 时为 `0`
+  - id 是 `sheet:{name}/group:{cNvPr/@id}`。没有 `cNvPr/@id` 的组合不进名单
+  - 子对象仍按原规则展开，id 不变
 - **`scope.smartArt`**（否）
   - 为 `true` 时给每张 `worksheet` 填 `smartArts`
   - 没有图示时为空数组
@@ -1010,7 +1021,7 @@ xlsx、docx、pptx 共用请求字段名 `scope`，里面的键按格式分，�
   `hyperlinkCount`、`sparklineCount`、`oleObjectCount`、`formControlCount`、`legacyPictureCount`、`model3dCount`、`inkCount`、`slicerCount`、`protectedRangeCount`、`hasHeaderFooter`、`print`、`view`、`autoFilter`、
   `sortState`、`outline`、`sheetProtection`，
   有页眉名单时再跟 `headerFooters`，有图名单时再跟 `pictures`，有图表名单时再跟 `charts`，有文本框名单时再跟 `textBoxes`，有公式框名单时再跟 `maths`，有形状名单时再跟 `shapes`，
-  有连接线名单时再跟 `connectors`，有 SmartArt 名单时再跟 `smartArts`，有批注名单时再跟 `comments`，有超链接名单时再跟 `hyperlinks`，有迷你图名单时再跟 `sparklines`，
+  有连接线名单时再跟 `connectors`，有组合名单时再跟 `groups`，有 SmartArt 名单时再跟 `smartArts`，有批注名单时再跟 `comments`，有超链接名单时再跟 `hyperlinks`，有迷你图名单时再跟 `sparklines`，
   有嵌入对象名单时再跟 `oleObjects`，有窗体控件名单时再跟 `formControls`，有 3D 模型名单时再跟 `model3ds`，有墨迹名单时再跟 `inks`，有切片器名单时再跟 `slicers`，
   有允许编辑区域名单时再跟 `protectedRanges`，
   有单元格切片时再跟 `truncated`、`range`、`cells`、`cols`、`rows`、`merges`、`dataValidations`、`conditionalFormats`、`tables`、`pivots`。
@@ -1042,7 +1053,7 @@ xlsx、docx、pptx 共用请求字段名 `scope`，里面的键按格式分，�
   字段顺序：`id`、`name`、`kind`、`hidden`、`pictureCount`、`chartCount`、`textBoxCount`、`mathCount`、`shapeCount`、`connectorCount`、
   `hasHeaderFooter`、`print`、`view`、`sheetProtection`，
   有页眉名单时再跟 `headerFooters`，有图名单时再跟 `pictures`，有图表名单时再跟 `charts`，有文本框名单时再跟 `textBoxes`，
-  有公式框名单时再跟 `maths`，有形状名单时再跟 `shapes`，有连接线名单时再跟 `connectors`。
+  有公式框名单时再跟 `maths`，有形状名单时再跟 `shapes`，有连接线名单时再跟 `connectors`，有组合名单时再跟 `groups`。
   `pictureCount` / `textBoxCount` / `shapeCount` / `connectorCount` 计入 SpreadsheetDrawing 与 Chart Drawing，不含页眉。
   `mathCount` 只计 SpreadsheetDrawing 里已有的公式框，不提供对 `chartsheet` 发 `insertMath`。
   `dialogsheet` / `macrosheet` 没有 `pictureCount` / `pictures` / `chartCount` / `charts` / `textBoxCount` / `textBoxes`
@@ -3563,7 +3574,7 @@ docx 见 [docx 分册](json-contract-docx.md#deleteconnector)。pptx 规则见 [
 
 ### groupShapes
 
-把同一张 `worksheet` 上至少两个当前为锚点直接子节点的对象包进一个新 `xdr:grpSp`。组合本身不进 inspect 树，符合条件的子文本框 / 形状 / 连接线仍展开；几何仍取外层锚点。
+把同一张 `worksheet` 上至少两个当前为锚点直接子节点的对象包进一个新 `xdr:grpSp`。组合进 `groups`，符合条件的子文本框 / 形状 / 连接线仍展开；子对象几何仍取外层锚点。
 
 - **`op`**
   - 必须是 `"groupShapes"`
@@ -3587,7 +3598,7 @@ pptx 见 [pptx 分册](json-contract-pptx.md#groupshapes)。
 
 ### ungroup
 
-解开某个成员所在的 `xdr:grpSp`，子节点各自回到独立锚点。组合本身没有 inspect id。
+解开某个成员所在的 `xdr:grpSp`，子节点各自回到独立锚点。组合 id 见 `scope.groups`。
 
 | 字段 | 含义 |
 | --- | --- |

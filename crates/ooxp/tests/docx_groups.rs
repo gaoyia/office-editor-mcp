@@ -399,3 +399,70 @@ fn connector_and_shape_ops_not_for_xlsx() {
     assert!(!xout.exists());
     assert_eq!(err.code(), ErrorCode::InvalidId);
 }
+
+#[test]
+fn group_lists_and_set_shape_xfrm_flips_only_the_group() {
+    let src = create_docx("grp-xfrm");
+    let sliced = inspect(&src, json!({ "from": 1, "maxParas": 10 }));
+    let p0 = body_para(&sliced, 0).to_string();
+    let p1 = body_para(&sliced, 1).to_string();
+    let boxed = seq_path("grp-xfrm-box", "docx");
+    apply(
+        &src,
+        &boxed,
+        json!([
+            { "op": "insertTextBox", "id": p0, "text": "框甲" },
+            { "op": "insertTextBox", "id": p1, "text": "框乙" }
+        ]),
+    );
+    let listed = inspect(
+        &boxed,
+        json!({ "from": 1, "maxParas": 10, "textBoxes": true }),
+    );
+    let a = listed["paragraphs"][0]["textBoxes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let b = listed["paragraphs"][1]["textBoxes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let grouped = seq_path("grp-xfrm-out", "docx");
+    apply(
+        &boxed,
+        &grouped,
+        json!([{ "op": "groupShapes", "id": "docx:document", "ids": [a, b] }]),
+    );
+    let after = inspect(
+        &grouped,
+        json!({ "from": 1, "maxParas": 10, "textBoxes": true, "groups": true }),
+    );
+    let ma = after["paragraphs"][0]["textBoxes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mb = after["paragraphs"][0]["textBoxes"][1]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let group = &after["paragraphs"][0]["groups"][0];
+    assert_eq!(group["flipH"], false);
+    let gid = group["id"].as_str().unwrap().to_string();
+    assert!(gid.contains("/group:"));
+    let flipped = seq_path("grp-xfrm-flip", "docx");
+    apply(
+        &grouped,
+        &flipped,
+        json!([{ "op": "setShapeXfrm", "id": gid, "flipH": true }]),
+    );
+    let done = inspect(
+        &flipped,
+        json!({ "from": 1, "maxParas": 10, "textBoxes": true, "groups": true }),
+    );
+    assert_eq!(done["paragraphs"][0]["groups"][0]["flipH"], true);
+    assert_eq!(done["paragraphs"][0]["textBoxes"][0]["id"], ma);
+    assert_eq!(done["paragraphs"][0]["textBoxes"][1]["id"], mb);
+    let xml = part_text(&flipped, "word/document.xml");
+    assert!(xml.contains("flipH=\"1\""));
+    assert!(xml.contains("<a:chOff"));
+}

@@ -1,4 +1,6 @@
-//! 把工作表 drawing 锚点上的直接子对象包进 / 解开 `xdr:grpSp`。组合本身不进 inspect 树。
+//! 把工作表 drawing 锚点上的直接子对象包进 / 解开 `xdr:grpSp`。组合进 `groups`。
+
+use serde_json::{json, Map, Value};
 
 use crate::error::{Error, ErrorKind};
 use crate::opc::Package;
@@ -666,6 +668,139 @@ fn is_geom(local: &str) -> bool {
 
 fn is_group_chrome(local: &str) -> bool {
     matches!(local, "nvGrpSpPr" | "grpSpPr")
+}
+
+pub fn collect_groups(
+    pkg: &Package,
+    sheet_part: &str,
+    sheet_name: &str,
+) -> Result<Vec<Value>, Error> {
+    let mut out = Vec::new();
+    let sheet = super::list_pin::parse_part(pkg, sheet_part)?;
+    let base = format!("sheet:{sheet_name}");
+    for drawing_part in
+        super::chart_drawing::object_drawing_parts_from(pkg, sheet_part, &sheet.root)?
+    {
+        let doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+        picture::walk_anchors(&doc.root, &mut |anchor, kind| {
+            for child in anchor.element_children() {
+                if is_geom(child.local_name()) {
+                    continue;
+                }
+                collect_group_node(child, Some((anchor, kind)), &base, &mut out)?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(out)
+}
+
+fn collect_group_node(
+    el: &Element,
+    anchor: Option<(&Element, AnchorKind)>,
+    base: &str,
+    out: &mut Vec<Value>,
+) -> Result<(), Error> {
+    if el.local_name() == "AlternateContent" {
+        if let Some(choice) = first_choice(el) {
+            for child in choice.element_children() {
+                collect_group_node(child, anchor, base, out)?;
+            }
+        }
+        return Ok(());
+    }
+    if el.local_name() != "grpSp" {
+        return Ok(());
+    }
+    if let Some(node) = group_json(el, anchor, base)? {
+        out.push(node);
+    }
+    for child in el.element_children() {
+        if is_group_chrome(child.local_name()) {
+            continue;
+        }
+        collect_group_node(child, None, base, out)?;
+    }
+    Ok(())
+}
+
+fn group_json(
+    grp: &Element,
+    anchor: Option<(&Element, AnchorKind)>,
+    base: &str,
+) -> Result<Option<Value>, Error> {
+    let Some((raw_id, name)) = crate::group_xfrm::direct_cnv(grp) else {
+        return Ok(None);
+    };
+    let id = format!("{base}/group:{raw_id}");
+    let geom = crate::group_xfrm::read(grp);
+    let map = if let Some((anchor, kind)) = anchor {
+        let mut map = shape::geom_map(anchor, kind, id, Some(raw_id), name, true)?;
+        let stable = map.remove("stable").unwrap_or(json!(true));
+        map.insert("flipH".into(), json!(geom.flip_h));
+        map.insert("flipV".into(), json!(geom.flip_v));
+        map.insert("rot".into(), json!(geom.rot));
+        map.insert("stable".into(), stable);
+        map
+    } else {
+        let mut map = Map::new();
+        map.insert("id".into(), json!(id));
+        map.insert("cNvPrId".into(), json!(raw_id));
+        map.insert("name".into(), json!(name));
+        map.insert("x".into(), json!(geom.x));
+        map.insert("y".into(), json!(geom.y));
+        map.insert("cx".into(), json!(geom.cx));
+        map.insert("cy".into(), json!(geom.cy));
+        map.insert("flipH".into(), json!(geom.flip_h));
+        map.insert("flipV".into(), json!(geom.flip_v));
+        map.insert("rot".into(), json!(geom.rot));
+        map.insert("stable".into(), json!(true));
+        map
+    };
+    Ok(Some(Value::Object(map)))
+}
+
+pub fn set_group_xfrm(
+    pkg: &mut Package,
+    sheet_root: &Element,
+    sheet_part: &str,
+    op: &super::request::SetShapeXfrmOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let super::shape::DrawKey::Cnv(ref want) = op.target.key else {
+        return Err(Error::with_path(
+            ErrorKind::InvalidId {
+                reason: crate::error::IdReason::SheetGroupPrefix,
+            },
+            path,
+        ));
+    };
+    let parts = super::chart_drawing::object_drawing_parts_from(pkg, sheet_part, sheet_root)?;
+    for part in parts {
+        let mut doc = super::list_pin::parse_part(pkg, &part)?;
+        let found = if let Some(grp) = crate::group_xfrm::find_grp_mut(&mut doc.root, want) {
+            crate::group_xfrm::write_flip_rot(
+                grp,
+                op.xfrm.flip_h,
+                op.xfrm.flip_v,
+                op.xfrm.rot,
+                true,
+            );
+            true
+        } else {
+            false
+        };
+        if !found {
+            continue;
+        }
+        super::list_pin::write_part(pkg, &part, &doc)?;
+        return Ok(());
+    }
+    Err(Error::with_path(
+        ErrorKind::ShapeNotFound { id: op.id.clone() },
+        path,
+    ))
 }
 
 fn first_choice(el: &Element) -> Option<&Element> {

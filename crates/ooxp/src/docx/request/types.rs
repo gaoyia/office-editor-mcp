@@ -23,6 +23,8 @@ pub struct InspectScope {
     pub connectors: bool,
     /// 为 true 时列出无框形状。
     pub shapes: bool,
+    /// 为 true 时列出组合。
+    pub groups: bool,
     /// 为 true 时列出墨迹画布。
     pub ink_canvases: bool,
     /// 为 true 时展开框内段落。
@@ -487,6 +489,7 @@ pub enum ShapeXfrmTarget {
     TextBox(TxbxTarget),
     Shape(TxbxTarget),
     Connector(TxbxTarget),
+    Group(TxbxTarget),
 }
 
 #[derive(Debug, Clone)]

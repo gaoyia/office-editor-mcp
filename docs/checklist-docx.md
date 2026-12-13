@@ -2052,7 +2052,7 @@ theme 上的 `a:objectDefaults`。不算主题排版引擎。不把 `phClr` 展�
 
 ## 组合与连接线
 
-正文与页眉页脚里的浮动图 / 文本框 / 连接线可组合、解开；Word 写成 `wps:wsp` 的连接线可插删。组合本身不进树。手测脚本 `manual-check/office/cases/docx-groups.ps1`。
+正文与页眉页脚里的浮动图 / 文本框 / 连接线可组合、解开；Word 写成 `wps:wsp` 的连接线可插删。组合进 `groups` 名单。手测脚本 `manual-check/office/cases/docx-groups.ps1`。
 编号用 Dg。不要和 T、Tb、Rv、Rm、Pb、Ph 撞。不实现放映引擎。无框形状见 Ds。
 
 - **Dg1**

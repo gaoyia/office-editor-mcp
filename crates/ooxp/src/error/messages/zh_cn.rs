@@ -214,6 +214,13 @@ pub(super) fn render(kind: &ErrorKind) -> String {
             IdReason::SheetShapeContainer => {
                 "工作表 id 必须带 /shape:…（该 id 本身不是形状）".into()
             }
+            IdReason::SheetGroupPrefix => {
+                "xlsx 组合 id 必须是 sheet:工作表名/group:…".into()
+            }
+            IdReason::SheetGroupContainer => {
+                "工作表 id 必须带 /group:…（该 id 本身不是组合）".into()
+            }
+            IdReason::GroupForm => "组合 id 格式不正确".into(),
             IdReason::InsertShapeNeedsSheet => {
                 "xlsx 的 insertShape 的 id 必须是 sheet:工作表名".into()
             }

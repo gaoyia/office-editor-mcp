@@ -1271,6 +1271,26 @@ pub(crate) fn op_set_shape_xfrm(
     op: &SetShapeXfrmOp,
     i: usize,
 ) -> Result<(), crate::error::Error> {
+    if let Some(group) = &op.group {
+        let mut doc =
+            super::apply::open_shape_host(pkg, pres_part, &pres.root, slides, group, &op.id, i)?;
+        let ShapeKey::Id(cnv) = &group.key else {
+            return Err(Error::with_path(
+                ErrorKind::InvalidId {
+                    reason: crate::error::IdReason::GroupForm,
+                },
+                format!("ops[{i}].id"),
+            ));
+        };
+        if !super::group::write_on(&mut doc, cnv, op.flip_h, op.flip_v, op.rot) {
+            return Err(Error::with_path(
+                ErrorKind::ShapeNotFound { id: op.id.clone() },
+                format!("ops[{i}].id"),
+            ));
+        }
+        super::apply::write_shape_host(pkg, pres_part, &pres.root, slides, group, doc)?;
+        return Ok(());
+    }
     if let Some(ph) = &op.placeholder {
         super::master::set_xfrm(
             pkg, pres_part, &pres.root, ph, &op.id, op.flip_h, op.flip_v, op.rot, i,
