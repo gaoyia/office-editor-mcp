@@ -7516,26 +7516,26 @@ fn axis_follows_tick_width() {
 }
 
 #[test]
-fn plot_insets_and_regular_grids_match_official_106dpi_edges() {
+fn plot_insets_use_native_round_at_106dpi() {
     let dpi106 =
         RenderDpi::from_request(serde_json::json!({"dpi": 106}).as_object().unwrap()).unwrap();
-    assert_eq!(scale_plot_leading(dpi106, INSET_TOP), 16);
-    assert_eq!(scale_plot_trailing(dpi106, INSET_BOTTOM), 37);
+    assert_eq!(scale_plot_leading(dpi106, INSET_TOP), 15);
+    assert_eq!(scale_plot_trailing(dpi106, INSET_BOTTOM), 38);
     assert_eq!(scale_plot_leading(RenderDpi::DEFAULT, INSET_TOP), 14);
     assert_eq!(scale_plot_trailing(RenderDpi::DEFAULT, INSET_BOTTOM), 34);
     let dpi144 =
         RenderDpi::from_request(serde_json::json!({"dpi": 144}).as_object().unwrap()).unwrap();
     assert_eq!(scale_plot_leading(dpi144, INSET_TOP), 21);
     assert_eq!(scale_plot_trailing(dpi144, INSET_BOTTOM), 51);
-    // Official untitled 636x371 / 424x265 grids at 106dpi.
+    // Native 106dpi plot edges for 636x371 are 15 and 333 (was ceil/floor 16/334).
     assert_eq!(
-        (0..=9)
-            .map(|i| regular_grid_y(16, 334, i, 9))
+        (0..=5)
+            .map(|i| regular_grid_y(15, 333, i, 5))
             .collect::<Vec<_>>(),
-        vec![16, 51, 86, 122, 157, 192, 228, 263, 298, 334]
+        vec![15, 78, 142, 205, 269, 333]
     );
-    assert_eq!(regular_grid_y(16, 228, 0, 9), 16);
-    assert_eq!(regular_grid_y(16, 228, 9, 9), 228);
+    assert_eq!(regular_grid_y(15, 227, 0, 9), 15);
+    assert_eq!(regular_grid_y(15, 227, 9, 9), 227);
 
     let series = line_ser(
         0,
@@ -7587,22 +7587,22 @@ fn plot_insets_and_regular_grids_match_official_106dpi_edges() {
             rows.push(y as i32);
         }
     }
-    // t196u looser auto scale for data max 4 is 0-5/1 (6 majors) rather than
-    // official untitled 0-4.5/0.5 (10 rows). Plot edges 16 and 334 are unchanged.
+    // t196u looser auto scale for data max 4 is 0-5/1 (6 majors).
+    // Native insets: top 15, bottom 38 => plot ends at 333.
     assert_eq!(
         rows,
-        vec![16, 79, 143, 206, 270, 334],
-        "106dpi 636x371 majors follow 0-5/1; plot edges stay 16 and 334, got {rows:?}"
+        vec![15, 78, 142, 205, 269, 333],
+        "106dpi 636x371 majors follow 0-5/1; native plot edges 15 and 333, got {rows:?}"
     );
 }
 
 #[test]
-fn slide_plot_insets_use_native_round_not_excel_ceil_floor() {
+fn slide_and_excel_plot_insets_use_native_round() {
     let dpi106 =
         RenderDpi::from_request(serde_json::json!({"dpi": 106}).as_object().unwrap()).unwrap();
-    // Excel wrappers stay on official Chart.Export ceil/floor.
-    assert_eq!(scale_plot_leading(dpi106, INSET_TOP), 16);
-    assert_eq!(scale_plot_trailing(dpi106, INSET_BOTTOM), 37);
+    // Excel and slide plot insets both use one EMU round (no ceil/floor 96-first).
+    assert_eq!(scale_plot_leading(dpi106, INSET_TOP), 15);
+    assert_eq!(scale_plot_trailing(dpi106, INSET_BOTTOM), 38);
     let mut slide = Canvas::with_dpi(424, 265, dpi106);
     slide.excel_layout = false;
     assert_eq!(slide.plot_leading(INSET_TOP), 15);
@@ -7611,8 +7611,8 @@ fn slide_plot_insets_use_native_round_not_excel_ceil_floor() {
     assert_eq!(slide.filled_key_gap(), 7);
     let excel = Canvas::with_dpi(424, 265, dpi106);
     assert!(excel.excel_layout);
-    assert_eq!(excel.plot_leading(INSET_TOP), 16);
-    assert_eq!(excel.plot_trailing(INSET_BOTTOM), 37);
+    assert_eq!(excel.plot_leading(INSET_TOP), 15);
+    assert_eq!(excel.plot_trailing(INSET_BOTTOM), 38);
     assert_eq!(excel.filled_key_gap(), LEGEND_GAP_SCALED_DPI);
     let mut s96 = Canvas::new(424, 265);
     s96.excel_layout = false;

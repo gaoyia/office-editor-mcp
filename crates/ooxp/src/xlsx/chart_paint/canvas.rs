@@ -27,9 +27,9 @@ pub(super) struct Canvas {
     pub(super) plot_fill: Option<PlotPaint>,
     pub(super) dpi: RenderDpi,
     pub(super) blips: BTreeMap<String, Vec<u8>>,
-    /// Excel Chart.Export keeps 96-first ceil/floor plot insets and a tighter
-    /// filled-key gap at non-96 DPI. Slide/Word hosts set this to false so
-    /// those lengths use native EMU rounding instead.
+    /// Excel host: tighter filled-key gap at non-96 DPI. Plot insets now use
+    /// native EMU rounding on every host (`px96_to_px_native`). Slide/Word set
+    /// this false so the filled-key gap also uses native rounding.
     pub(super) excel_layout: bool,
 }
 
@@ -114,21 +114,13 @@ impl Canvas {
         }
     }
 
-    /// Excel 边距用 Chart.Export 的 ceil/floor；幻灯片/Word 用原生四舍五入。
+    /// 绘图区内边距：各宿主均按请求 DPI 一次 EMU 四舍五入。
     pub(super) fn plot_leading(&self, px96: i32) -> i32 {
-        if self.excel_layout {
-            scale_plot_leading(self.dpi, px96)
-        } else {
-            self.dpi.px96_to_px_native(px96)
-        }
+        scale_plot_leading(self.dpi, px96)
     }
 
     pub(super) fn plot_trailing(&self, px96: i32) -> i32 {
-        if self.excel_layout {
-            scale_plot_trailing(self.dpi, px96)
-        } else {
-            self.dpi.px96_to_px_native(px96)
-        }
+        scale_plot_trailing(self.dpi, px96)
     }
 
     pub(super) fn filled_key_gap(&self) -> i32 {
@@ -147,7 +139,7 @@ impl Canvas {
     }
 
     pub(super) fn sx(&self, px96: i32) -> i32 {
-        self.dpi.scale_px(px96)
+        self.dpi.px96_to_px_native(px96)
     }
 
     pub(super) fn blend(&mut self, x: i32, y: i32, rgb: [u8; 3], cov: u8) {

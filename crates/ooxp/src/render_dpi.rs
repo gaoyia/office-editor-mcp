@@ -5,7 +5,9 @@
 //! 这是每次出图请求上的参数，不是包级、create/apply 或进程全局开关。
 //! Word 与 PowerPoint 按请求 DPI 一次换算：twip×dpi/1440、EMU×dpi/914400、磅×dpi/72。
 //! 四舍五入规则与现有 96 dpi 出图一致，使省略或 96 时像素不变。
-//! Excel 专用助手（如 `excel_row_px`）仍先按 96 量化再放大，不得套到 Word / PowerPoint。
+//! Excel 画布与图表边距同样按请求 DPI 做一次 EMU 四舍五入（`px96_to_px_native` /
+//! `emu_to_px_round`），不再对绘图区内边距做 ceil/floor 的 96-first。
+//! `excel_row_px` 单独保留 Excel 16 实测行高映射（见该函数注释），不得套到 Word / PowerPoint。
 
 use serde_json::Value;
 
@@ -60,8 +62,8 @@ impl RenderDpi {
     }
 
     /// 把 96 dpi 下的整像素长度按请求 DPI 做一次 EMU 四舍五入（EMU = px×9525）。
-    /// 对整数字段与 `scale_px` 数值相同，但语义是 Word/PPT 原生换算，
-    /// 不是 Excel 专用的 96-first。Word/PPT 应调用本方法，不要用 `scale_px`。
+    /// 对整数字段与 `scale_px` 数值相同，语义是一次原生换算。
+    /// Word/PPT 与 Excel 图表边距应调用本方法；`excel_row_px` 仍走实测行高映射。
     pub fn px96_to_px_native(self, px96: i32) -> i32 {
         self.emu_to_px_round(i64::from(px96) * 9_525) as i32
     }
@@ -99,9 +101,12 @@ impl RenderDpi {
         twip as f64 * self.value / TWIP_PER_INCH
     }
 
-    /// Excel 自定义行高：先按 96 dpi 截断 `floor(round(pt*12700)/9525)`，再按请求 dpi 四舍五入放大。
-    /// 96 dpi 时 20 磅仍是 26，不是 27。不得在非 96 下直接 `floor(emu*dpi/914400)`：
-    /// 14.25 磅在 106 dpi 官方为 21 不是 20；23 磅官方为 33 不是 34。
+    /// Excel 自定义行高（Excel 16 CopyPicture / PointsToScreenPixelsY 实测）。
+    /// 先得到 96 dpi 像素格 `floor(round(pt*12700)/9525)`，再映射到请求 dpi。
+    /// 96 dpi 时 20 磅仍是 26，不是 27。
+    /// 这不是库图先画 96 再拉伸；直接 `floor(emu*dpi/914400)` 或 round
+    /// 在 106 dpi 对不上官方：14.25 磅官方 21 不是 20，23 磅官方 33 不是 34。
+    /// 不得套到 Word / PowerPoint。
     pub fn excel_row_px(self, pt: f64) -> i32 {
         let emu = (pt * 12_700.0).round();
         let px96 = (emu / (EMU_PER_INCH / DEFAULT_DPI)).floor() as i32;

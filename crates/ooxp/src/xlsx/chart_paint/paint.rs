@@ -5,25 +5,16 @@ use crate::xml::Element;
 
 use super::*;
 
-/// Excel Chart.Export keeps a 96px gutter's leading edge by ceiling the
-/// scaled length, and the trailing edge by flooring it. Independently
-/// rounding both sides at 106dpi yields 15 and 38, but official untitled
-/// 636x371 / 424x265 plots start at y=16 and end at 334 / 228 (insets 16
-/// and 37). The total chrome is the same 53px. Exact at 96dpi.
+/// Plot insets at the request DPI: one EMU round, same spirit as Word/PPT
+/// (`px96_to_px_native`). 96 dpi unchanged. Non-96 no longer uses the old
+/// Excel Chart.Export ceil/floor 96-first pair (was 16/37 at 106; native is
+/// 15/38). Residuals stay on the review page; do not auto-pass.
 pub(super) fn scale_plot_leading(dpi: RenderDpi, px96: i32) -> i32 {
-    if dpi.is_default() {
-        px96
-    } else {
-        (f64::from(px96) * dpi.get() / RenderDpi::DEFAULT.get()).ceil() as i32
-    }
+    dpi.px96_to_px_native(px96)
 }
 
 pub(super) fn scale_plot_trailing(dpi: RenderDpi, px96: i32) -> i32 {
-    if dpi.is_default() {
-        px96
-    } else {
-        (f64::from(px96) * dpi.get() / RenderDpi::DEFAULT.get()).floor() as i32
-    }
+    dpi.px96_to_px_native(px96)
 }
 
 /// Regular major-grid rows: truncate from the official plot top,
