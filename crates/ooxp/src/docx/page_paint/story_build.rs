@@ -1180,7 +1180,7 @@ pub(super) fn push_resolved_text(
     }
     reject_unmeasured_cs_text(fonts, &text)?;
     if em != EmKind::None
-        && (vert_align != VertAlign::Baseline
+        && (matches!(vert_align, VertAlign::SameBaseline)
             || vanish
             || has_no_break_hyphen
             || has_soft_hyphen
@@ -1190,8 +1190,11 @@ pub(super) fn push_resolved_text(
             || text.contains('\u{0e}'))
     {
         // Official em stacks with strike/ul/highlight/spacing/caps/w:w/smallCaps (measured).
-        // hyphen / Super-Sub stacks stay NI.
+        // Official t655: em + Super/Sub allowed; SameBaseline / hyphen stay NI.
         return Err(unsupported());
+    }
+    if em != EmKind::None && matches!(vert_align, VertAlign::Super | VertAlign::Sub) {
+        let _ = vert_align_script_shift_twip(sz, vert_align)?;
     }
     // Comma: Face gray8 fallback covers Yu Gothic U+3001 empty GDI+ at 30/32 pt.
     // Circle measured through 32 pt.

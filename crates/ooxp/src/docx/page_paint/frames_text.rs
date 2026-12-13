@@ -2470,7 +2470,7 @@ pub(super) fn place_text_row(
         return Err(unsupported());
     }
     if line.em != EmKind::None
-        && (line.vert_align != VertAlign::Baseline
+        && (matches!(line.vert_align, VertAlign::SameBaseline)
             || line.shd_fill.is_some()
             || line.pbdr.is_some()
             || line.list_marker.is_some()
@@ -2483,8 +2483,14 @@ pub(super) fn place_text_row(
             || line.text.contains('\u{0e}'))
     {
         // Official em stacks with strike/ul/highlight/spacing/w:w (measured).
-        // para chrome / hyphen stacks stay NI.
+        // Official t655: em + Super/Sub uses the same emphasis dy keyed by the
+        // painted script size, relative to the script letter top (not body top).
+        // SameBaseline / para chrome / hyphen stacks stay NI.
         return Err(unsupported());
+    }
+    if line.em != EmKind::None && matches!(line.vert_align, VertAlign::Super | VertAlign::Sub) {
+        // Script-shift table must cover body size (same as plain Super/Sub).
+        let _ = vert_align_script_shift_twip(line.sz, line.vert_align)?;
     }
     let em_ok = match line.em {
         EmKind::Comma => matches!(
@@ -2625,13 +2631,35 @@ pub(super) fn place_text_row(
         line.ptab_leader,
     )?;
     if line.em != EmKind::None {
-        place_em_marks(page, line, row, left_twip, y, content_w, dpi)?;
+        // Baseline: marks keyed by body sz at body top (place_em_marks).
+        // Super/Sub (t655): same emphasis dy/face keyed by paint_sz at script top.
+        if matches!(line.vert_align, VertAlign::Super | VertAlign::Sub) {
+            place_em_marks_on_run(
+                page,
+                line.em,
+                row,
+                paint_sz,
+                paint_sz,
+                &line.fonts,
+                line.color,
+                line.bold,
+                line.italic,
+                w_scale_pct,
+                left_twip,
+                top_twip,
+                content_w,
+                dpi,
+            )?;
+        } else {
+            place_em_marks(page, line, row, left_twip, y, content_w, dpi)?;
+        }
     }
     Ok(())
 }
 
-/// Place em marks for one mixed/smallCaps seg. Mark face/dy keyed by body_sz
-/// (official run size); letter advances keyed by paint_sz.
+/// Place em marks for one mixed/smallCaps/script seg. Mark face/dy keyed by
+/// body_sz (pass paint_sz for Super/Sub so dy matches painted letter size;
+/// pass run body_sz for baseline/smallCaps). Letter advances keyed by paint_sz.
 pub(super) fn place_em_marks_on_run(
     page: &mut Page,
     em: EmKind,
@@ -4374,12 +4402,19 @@ pub(super) fn place_mixed_line(
                     auto_space: line.auto_space,
                 });
                 if *em != EmKind::None {
+                    // Official t655: Super/Sub emphasis dy/face use painted script
+                    // size; baseline (incl. smallCaps) keeps body_sz for marks.
+                    let em_metric_sz = if matches!(*vert_align, VertAlign::Super | VertAlign::Sub) {
+                        *sz
+                    } else {
+                        *line_sz
+                    };
                     place_em_marks_on_run(
                         page,
                         *em,
                         text,
                         *sz,
-                        *line_sz,
+                        em_metric_sz,
                         fonts,
                         *color,
                         *bold,
