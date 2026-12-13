@@ -88,6 +88,8 @@ pub(super) fn parse_insert_pic(
             "fillT",
             "fillR",
             "fillB",
+            "bright",
+            "contrast",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -113,6 +115,7 @@ pub(super) fn parse_insert_pic(
     let locks = parse_picture_locks_at(obj, &format!("ops[{i}]"))?;
     let crop = parse_picture_crop_at(obj, &format!("ops[{i}]"))?;
     let fill = parse_picture_fill_at(obj, &format!("ops[{i}]"))?;
+    let lum = parse_picture_lum_at(obj, &format!("ops[{i}]"))?;
     let line = parse_picture_line_at(obj, &format!("ops[{i}]"))?;
     reject_line_without_color(&line, "insertPicture", &format!("ops[{i}]"))?;
     let geom = parse_picture_geom_at(obj, &format!("ops[{i}]"))?;
@@ -148,6 +151,7 @@ pub(super) fn parse_insert_pic(
             locks,
             crop,
             fill,
+            lum,
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -184,6 +188,7 @@ pub(super) fn parse_insert_pic(
             locks,
             crop,
             fill,
+            lum,
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -271,9 +276,52 @@ pub(super) fn parse_insert_pic(
         locks,
         crop,
         fill,
+        lum,
         line,
         geom,
     })
+}
+
+const LUM_MIN: i64 = -100_000;
+const LUM_MAX: i64 = 100_000;
+
+pub(crate) fn parse_picture_lum_at(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<PictureLum, Error> {
+    Ok(PictureLum {
+        bright: opt_fixed_pct(obj, prefix, "bright")?,
+        contrast: opt_fixed_pct(obj, prefix, "contrast")?,
+    })
+}
+
+fn opt_fixed_pct(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+    field: &str,
+) -> Result<Option<i64>, Error> {
+    let Some(n) = opt_i64(obj, prefix, field)? else {
+        return Ok(None);
+    };
+    if n < LUM_MIN {
+        return Err(Error::with_path(
+            ErrorKind::MinValue {
+                field: field.into(),
+                min: LUM_MIN,
+            },
+            format!("{prefix}.{field}"),
+        ));
+    }
+    if n > LUM_MAX {
+        return Err(Error::with_path(
+            ErrorKind::CreateIndexOutOfRange {
+                field: field.into(),
+                max: LUM_MAX,
+            },
+            format!("{prefix}.{field}"),
+        ));
+    }
+    Ok(Some(n))
 }
 
 pub(crate) fn parse_picture_fill_at(
@@ -766,6 +814,26 @@ pub(super) fn parse_set_pic_geom(
         ));
     }
     Ok(SetPictureGeomOp { id, target, geom })
+}
+
+pub(super) fn parse_set_pic_lum(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureLumOp, Error> {
+    deny_keys(obj, i, &["op", "id", "bright", "contrast"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let lum = parse_picture_lum_at(obj, &format!("ops[{i}]"))?;
+    if lum.bright.is_none() && lum.contrast.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureLum".into(),
+                field: "bright".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureLumOp { id, target, lum })
 }
 
 pub(super) fn parse_set_pic_anchor(

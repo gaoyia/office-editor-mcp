@@ -54,6 +54,9 @@
       "xlsx",
       "docx",
       "pptx"
+    ],
+    "setPictureLumOp": [
+      "xlsx"
     ]
   },
   "$defs": {
@@ -302,6 +305,20 @@
           "type": "integer",
           "description": "三家图片。a:fillRect/@b。100000 为 100%。0 或省略不写。pptx 批注图不认。",
           "descriptionEn": "Pictures in all three formats. a:fillRect/@b. 100000 is 100%. 0 or omitted does not write the attribute. A pptx comment picture rejects it."
+        },
+        "bright": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000,
+          "description": "仅 xlsx。a:lum/@bright。100000 为 100%。0 或省略不写。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. a:lum/@bright. 100000 is 100%. 0 or omitted does not write the attribute. docx and pptx reject it."
+        },
+        "contrast": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000,
+          "description": "仅 xlsx。a:lum/@contrast。100000 为 100%。0 或省略不写。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. a:lum/@contrast. 100000 is 100%. 0 or omitted does not write the attribute. docx and pptx reject it."
         },
         "lineWidth": {
           "type": "integer",
@@ -685,6 +702,25 @@
       "anyOf": [
         { "required": ["prst"] },
         { "required": ["avLst"] }
+      ]
+    },
+    "setPictureLumOp": {
+      "description": "改 xlsx 图片的亮度与对比度。",
+      "descriptionEn": "Change the brightness and contrast of an xlsx picture.",
+      "limits": "bright 与 contrast 至少给一个，否则报 InvalidField。整数，100000 为 100%，范围 -100000 到 100000。非 0 写在 a:blip/a:lum 上。0 删掉该属性。两项都回到 0 时去掉 a:lum。没点名的项保持。不写扩展校正。docx / pptx 报 InvalidField。",
+      "limitsEn": "Give at least one of bright and contrast, or InvalidField is returned. Integers, 100000 is 100%, from -100000 through 100000. A non-zero value is written on a:blip/a:lum. 0 removes that attribute. a:lum is removed when both are 0. Unnamed fields stay. Extension corrections are not written. docx and pptx return InvalidField.",
+      "type": "object",
+      "required": ["op", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "setPictureLum" },
+        "id": { "type": "string", "minLength": 1 },
+        "bright": { "type": "integer", "minimum": -100000, "maximum": 100000 },
+        "contrast": { "type": "integer", "minimum": -100000, "maximum": 100000 }
+      },
+      "anyOf": [
+        { "required": ["bright"] },
+        { "required": ["contrast"] }
       ]
     },
     "pictureLineColor": {

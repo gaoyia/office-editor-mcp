@@ -1370,6 +1370,7 @@ pub struct InsertPictureOp {
     pub locks: PictureLocks,
     pub crop: PictureCrop,
     pub fill: PictureFill,
+    pub lum: PictureLum,
     pub line: PictureLine,
     pub geom: PictureGeom,
 }
@@ -1396,6 +1397,13 @@ pub struct PictureCrop {
     pub src_t: Option<i64>,
     pub src_r: Option<i64>,
     pub src_b: Option<i64>,
+}
+
+/// `a:blip/a:lum` 的亮度与对比度。`None` 表示这次不改。`100000` 为 100%。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PictureLum {
+    pub bright: Option<i64>,
+    pub contrast: Option<i64>,
 }
 
 /// `a:stretch/a:fillRect` 四边。`None` 表示这次不改。`100000` 为 100%。
@@ -1495,6 +1503,13 @@ pub struct SetPictureGeomOp {
     pub id: String,
     pub target: SheetPicId,
     pub geom: PictureGeom,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureLumOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub lum: PictureLum,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -2024,6 +2039,7 @@ pub enum XlsxOp {
     SetPictureFillRect(SetPictureFillRectOp),
     SetPictureLine(SetPictureLineOp),
     SetPictureGeom(SetPictureGeomOp),
+    SetPictureLum(SetPictureLumOp),
     SetPictureAnchor(SetPictureAnchorOp),
     InsertChart(InsertChartOp),
     InsertChartSheet(InsertChartSheetOp),

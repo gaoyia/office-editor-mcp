@@ -413,6 +413,16 @@
         "fillB": {
           "type": "integer"
         },
+        "bright": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        "contrast": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
+        },
         "lineWidth": {
           "type": "integer",
           "minimum": 1
@@ -529,6 +539,16 @@
         },
         "fillB": {
           "type": "integer"
+        },
+        "bright": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        "contrast": {
+          "type": "integer",
+          "minimum": -100000,
+          "maximum": 100000
         },
         "lineWidth": {
           "type": "integer",

@@ -377,6 +377,8 @@ fn chartsheet_insert_picture_relsize() {
             "fillT",
             "fillR",
             "fillB",
+            "bright",
+            "contrast",
             "lineWidth",
             "lineColor",
             "lineDash",

@@ -12,9 +12,9 @@ use super::a1;
 use super::hf;
 use super::request::{
     DeletePictureOp, HfSlot, InsertPictureOp, LineColorIn, PictureCrop, PictureFill, PictureGeom,
-    PictureLine, PictureLocks, PictureXfrm, ReplacePictureOp, SetPictureAnchorOp, SetPictureCropOp,
-    SetPictureFillRectOp, SetPictureGeomOp, SetPictureLineOp, SetPictureLocksOp, SetPictureSizeOp,
-    SetPictureXfrmOp,
+    PictureLine, PictureLocks, PictureLum, PictureXfrm, ReplacePictureOp, SetPictureAnchorOp,
+    SetPictureCropOp, SetPictureFillRectOp, SetPictureGeomOp, SetPictureLineOp, SetPictureLocksOp,
+    SetPictureLumOp, SetPictureSizeOp, SetPictureXfrmOp,
 };
 use super::REL_NS;
 
@@ -451,6 +451,8 @@ pub struct PicInfo {
     pub fill_t: i64,
     pub fill_r: i64,
     pub fill_b: i64,
+    pub bright: i64,
+    pub contrast: i64,
     pub line_width: Option<i64>,
     pub line_color: Option<Value>,
     pub line_dash: Option<String>,
@@ -663,6 +665,8 @@ fn pic_to_json(p: &PicInfo) -> Value {
     m.insert("fillT".into(), json!(p.fill_t));
     m.insert("fillR".into(), json!(p.fill_r));
     m.insert("fillB".into(), json!(p.fill_b));
+    m.insert("bright".into(), json!(p.bright));
+    m.insert("contrast".into(), json!(p.contrast));
     m.insert("lineWidth".into(), json!(p.line_width));
     m.insert("lineColor".into(), json!(p.line_color));
     m.insert("lineDash".into(), json!(p.line_dash));
@@ -830,6 +834,7 @@ pub fn insert_picture(
         apply_pic_locks(&mut pic, &op.locks, false);
         apply_pic_crop(&mut pic, &op.crop, false);
         apply_pic_fill(&mut pic, &op.fill, false);
+        apply_pic_lum(&mut pic, &op.lum, false);
         apply_pic_line(&mut pic, &op.line, file_field)?;
         apply_pic_geom(&mut pic, &op.geom);
         if let Some(svg) = svg_rid {
@@ -871,6 +876,7 @@ pub fn insert_picture(
     apply_pic_locks(&mut anchor, &op.locks, false);
     apply_pic_crop(&mut anchor, &op.crop, false);
     apply_pic_fill(&mut anchor, &op.fill, false);
+    apply_pic_lum(&mut anchor, &op.lum, false);
     apply_pic_line(&mut anchor, &op.line, file_field)?;
     apply_pic_geom(&mut anchor, &op.geom);
     if let Some(svg) = svg_rid {
@@ -1158,6 +1164,30 @@ pub fn set_picture_geom(
         hf_el: hf_el.as_ref(),
     };
     if !update_geom(&mut doc.root, &search, &op.geom) {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_lum(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureLumOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_lum(&mut doc.root, &search, &op.lum) {
         return Err(Error::with_path(
             ErrorKind::PictureNotFound { id: op.id.clone() },
             path,
@@ -1740,6 +1770,7 @@ pub(crate) fn pic_info_at(
     let (no_change_aspect, prefer_relative_resize) = read_pic_locks(pic);
     let (src_l, src_t, src_r, src_b) = read_pic_crop(pic);
     let (fill_l, fill_t, fill_r, fill_b) = read_pic_fill(pic);
+    let (bright, contrast) = read_pic_lum(pic);
     let (line_width, line_color, line_dash) = read_pic_line(pic);
     let (prst, av_lst) = read_pic_geom(pic);
     let cell = matches!(kind, AnchorKind::TwoCell | AnchorKind::OneCell);
@@ -1795,6 +1826,8 @@ pub(crate) fn pic_info_at(
         fill_t,
         fill_r,
         fill_b,
+        bright,
+        contrast,
         line_width,
         line_color,
         line_dash,
@@ -3279,6 +3312,103 @@ fn read_line_dash(ln: &Element) -> Option<String> {
     ln.child_by_local("prstDash")
         .and_then(|dash| dash.attr("val"))
         .map(|s| s.to_string())
+}
+
+fn update_lum(root: &mut Element, search: &PicSearch<'_>, lum: &PictureLum) -> bool {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_lum(anchor, lum, true);
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// 亮度与对比度写在 `a:blip/a:lum`。`0` 不写属性。两项都是 `0` 时去掉 `a:lum`。
+pub(crate) fn apply_pic_lum(host: &mut Element, lum: &PictureLum, clear_defaults: bool) {
+    if lum.bright.is_none() && lum.contrast.is_none() {
+        return;
+    }
+    let writes = |n: Option<i64>| n.is_some_and(|v| v != 0);
+    if !clear_defaults && !writes(lum.bright) && !writes(lum.contrast) {
+        return;
+    }
+    let Some(blip) = find_local_mut(host, "blip") else {
+        return;
+    };
+    if blip.child_by_local("lum").is_none() {
+        if !writes(lum.bright) && !writes(lum.contrast) {
+            return;
+        }
+        let at = blip
+            .children
+            .iter()
+            .position(|n| matches!(n, Node::Element(el) if el.local_name() == "extLst"))
+            .unwrap_or(blip.children.len());
+        blip.children
+            .insert(at, Node::Element(Element::new("a:lum")));
+    }
+    if let Some(el) = blip.child_by_local_mut("lum") {
+        write_lum_attr(el, "bright", lum.bright, clear_defaults);
+        write_lum_attr(el, "contrast", lum.contrast, clear_defaults);
+    }
+    let drop = blip.child_by_local("lum").is_some_and(lum_is_default);
+    if drop {
+        if let Some(i) = blip
+            .children
+            .iter()
+            .position(|n| matches!(n, Node::Element(el) if el.local_name() == "lum"))
+        {
+            blip.children.remove(i);
+        }
+    }
+}
+
+fn write_lum_attr(el: &mut Element, name: &str, value: Option<i64>, clear_defaults: bool) {
+    let Some(n) = value else {
+        return;
+    };
+    if n != 0 {
+        el.set_attr(name, n.to_string());
+    } else if clear_defaults {
+        el.remove_attr(name);
+    }
+}
+
+fn lum_is_default(el: &Element) -> bool {
+    lum_attr_is_zero(el, "bright")
+        && lum_attr_is_zero(el, "contrast")
+        && el.element_children().next().is_none()
+}
+
+fn lum_attr_is_zero(el: &Element, name: &str) -> bool {
+    match el.attr(name) {
+        None => true,
+        Some(raw) => raw.parse::<i64>().ok() == Some(0),
+    }
+}
+
+fn read_pic_lum(pic: &Element) -> (i64, i64) {
+    let Some(lum) = pic
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("blip"))
+        .and_then(|blip| blip.child_by_local("lum"))
+    else {
+        return (0, 0);
+    };
+    (lum_edge(lum, "bright"), lum_edge(lum, "contrast"))
+}
+
+fn lum_edge(el: &Element, name: &str) -> i64 {
+    el.attr(name).and_then(|raw| raw.parse().ok()).unwrap_or(0)
 }
 
 fn read_pic_fill(pic: &Element) -> (i64, i64, i64, i64) {

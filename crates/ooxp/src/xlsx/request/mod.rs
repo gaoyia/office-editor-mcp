@@ -246,6 +246,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             "setPictureFillRect" => XlsxOp::SetPictureFillRect(parse_set_pic_fill(obj, i)?),
             "setPictureLine" => XlsxOp::SetPictureLine(parse_set_pic_line(obj, i)?),
             "setPictureGeom" => XlsxOp::SetPictureGeom(parse_set_pic_geom(obj, i)?),
+            "setPictureLum" => XlsxOp::SetPictureLum(parse_set_pic_lum(obj, i)?),
             "setPictureAnchor" => XlsxOp::SetPictureAnchor(parse_set_pic_anchor(obj, i)?),
             "insertChart" => XlsxOp::InsertChart(parse_insert_chart(obj, i)?),
             "insertChartSheet" => XlsxOp::InsertChartSheet(parse_insert_chart_sheet(obj, i)?),

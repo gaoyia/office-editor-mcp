@@ -203,6 +203,8 @@ fn insert_inspect_replace_size_anchor_delete_export() {
             "fillT",
             "fillR",
             "fillB",
+            "bright",
+            "contrast",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -342,6 +344,8 @@ fn insert_two_cell_and_reject_size() {
             "fillT",
             "fillR",
             "fillB",
+            "bright",
+            "contrast",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -1873,6 +1877,192 @@ fn picture_geom_writes_preset_and_keeps_unnamed_guides() {
     )
     .unwrap_err();
     assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn picture_lum_writes_bright_and_contrast_then_drops_the_element() {
+    let png = write_png("lum", PNG_1X1);
+    let plain = tmp("lum-plain").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{ "file": png.to_string_lossy(), "from": "B2", "bright": 0 }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&plain).pop().unwrap().1;
+    assert!(!xml.contains("<a:lum"), "{xml}");
+    let pic = &inspect_pics(&plain)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["bright"], 0);
+    assert_eq!(pic["contrast"], 0);
+
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": tmp("lum-hi").with_extension("xlsx").to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "bright": 100001
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let made = tmp("lum-on").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": made.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "bright": 20000
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&made).pop().unwrap().1;
+    assert!(xml.contains("<a:lum bright=\"20000\"/>"), "{xml}");
+    assert!(!xml.contains("contrast="), "{xml}");
+    let pic = &inspect_pics(&made)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["bright"], 20000);
+    assert_eq!(pic["contrast"], 0);
+
+    let both = tmp("lum-both").with_extension("xlsx");
+    apply(
+        &made,
+        &both,
+        json!([{
+            "op": "setPictureLum",
+            "id": "sheet:Sheet1/pic:1",
+            "contrast": -10000
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&both).pop().unwrap().1;
+    assert!(
+        xml.contains("<a:lum bright=\"20000\" contrast=\"-10000\"/>"),
+        "{xml}"
+    );
+    let pic = &inspect_pics(&both)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["bright"], 20000);
+    assert_eq!(pic["contrast"], -10000);
+
+    let cleared = tmp("lum-off").with_extension("xlsx");
+    apply(
+        &both,
+        &cleared,
+        json!([{
+            "op": "setPictureLum",
+            "id": "sheet:Sheet1/pic:1",
+            "bright": 0,
+            "contrast": 0
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&cleared).pop().unwrap().1;
+    assert!(!xml.contains("<a:lum"), "{xml}");
+    let pic = &inspect_pics(&cleared)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["bright"], 0);
+    assert_eq!(pic["contrast"], 0);
+
+    let err = apply(
+        &cleared,
+        &tmp("lum-empty").with_extension("xlsx"),
+        json!([{ "op": "setPictureLum", "id": "sheet:Sheet1/pic:1" }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply(
+        &cleared,
+        &tmp("lum-cell").with_extension("xlsx"),
+        json!([{
+            "op": "setPictureLum",
+            "id": "sheet:Sheet1",
+            "bright": 1
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+
+    let doc = tmp("lum-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let RunOutput::Inspect(doc_tree) = run(&json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": doc.to_string_lossy(),
+        "scope": { "from": 1, "maxParas": 5 }
+    })
+    .to_string())
+    .unwrap() else {
+        panic!("inspect 应返回树");
+    };
+    let para_id = doc_tree["paragraphs"][0]["id"].as_str().unwrap();
+    let err = apply(
+        &doc,
+        &tmp("lum-docx-out").with_extension("docx"),
+        json!([{
+            "op": "insertPicture",
+            "id": para_id,
+            "file": png.to_string_lossy(),
+            "bright": 20000
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply(
+        &doc,
+        &tmp("lum-docx-op").with_extension("docx"),
+        json!([{
+            "op": "setPictureLum",
+            "id": "para:1",
+            "bright": 20000
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let ppt = tmp("lum-pptx").with_extension("pptx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": ppt.to_string_lossy(),
+        "format": "pptx",
+        "presentation": { "slides": [{ "shapes": [{ "text": "甲" }] }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &ppt,
+        &tmp("lum-pptx-out").with_extension("pptx"),
+        json!([{
+            "op": "setPictureLum",
+            "id": "slide:1/pic:1",
+            "contrast": 1000
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
 }
 
 fn inspect_scope(path: &Path, scope: serde_json::Value) -> serde_json::Value {
