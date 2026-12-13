@@ -59,8 +59,27 @@ pub(super) fn parse_insert_pic(
         obj,
         i,
         &[
-            "op", "id", "file", "cx", "cy", "from", "to", "anchor", "fromOffX", "fromOffY",
-            "toOffX", "toOffY", "fromX", "fromY", "toX", "toY", "flipH", "flipV", "rot",
+            "op",
+            "id",
+            "file",
+            "cx",
+            "cy",
+            "from",
+            "to",
+            "anchor",
+            "fromOffX",
+            "fromOffY",
+            "toOffX",
+            "toOffY",
+            "fromX",
+            "fromY",
+            "toX",
+            "toY",
+            "flipH",
+            "flipV",
+            "rot",
+            "noChangeAspect",
+            "preferRelativeResize",
         ],
     )?;
     let id = require_id(obj, i)?;
@@ -78,6 +97,7 @@ pub(super) fn parse_insert_pic(
         ));
     }
     let xfrm = parse_picture_xfrm_at(obj, &format!("ops[{i}]"))?;
+    let locks = parse_picture_locks_at(obj, &format!("ops[{i}]"))?;
     if hf.is_some() {
         for field in [
             "from", "to", "anchor", "fromOffX", "fromOffY", "toOffX", "toOffY", "fromX", "fromY",
@@ -107,6 +127,7 @@ pub(super) fn parse_insert_pic(
             to_off_y: 0,
             rel: None,
             xfrm,
+            locks,
         });
     }
     let rel = parse_rel_box(obj, i)?;
@@ -138,6 +159,7 @@ pub(super) fn parse_insert_pic(
             to_off_y: 0,
             rel,
             xfrm,
+            locks,
         });
     }
     let from = match obj.get("from") {
@@ -220,6 +242,17 @@ pub(super) fn parse_insert_pic(
         to_off_y: parse_off_field(obj.get("toOffY"), i, "toOffY")?.unwrap_or(0),
         rel: None,
         xfrm,
+        locks,
+    })
+}
+
+pub(crate) fn parse_picture_locks_at(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<PictureLocks, Error> {
+    Ok(PictureLocks {
+        no_change_aspect: opt_bool(obj, prefix, "noChangeAspect")?,
+        prefer_relative_resize: opt_bool(obj, prefix, "preferRelativeResize")?,
     })
 }
 
@@ -355,6 +388,30 @@ pub(super) fn parse_set_pic_xfrm(
         ));
     }
     Ok(SetPictureXfrmOp { id, target, xfrm })
+}
+
+pub(super) fn parse_set_pic_locks(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureLocksOp, Error> {
+    deny_keys(
+        obj,
+        i,
+        &["op", "id", "noChangeAspect", "preferRelativeResize"],
+    )?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let locks = parse_picture_locks_at(obj, &format!("ops[{i}]"))?;
+    if locks.no_change_aspect.is_none() && locks.prefer_relative_resize.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureLocks".into(),
+                field: "noChangeAspect".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureLocksOp { id, target, locks })
 }
 
 pub(super) fn parse_set_pic_anchor(

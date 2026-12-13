@@ -382,6 +382,12 @@
         },
         "rot": {
           "type": "integer"
+        },
+        "noChangeAspect": {
+          "type": "boolean"
+        },
+        "preferRelativeResize": {
+          "type": "boolean"
         }
       }
     },
@@ -443,6 +449,12 @@
         },
         "rot": {
           "type": "integer"
+        },
+        "noChangeAspect": {
+          "type": "boolean"
+        },
+        "preferRelativeResize": {
+          "type": "boolean"
         }
       }
     },

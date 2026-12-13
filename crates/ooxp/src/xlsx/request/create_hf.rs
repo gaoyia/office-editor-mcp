@@ -190,7 +190,17 @@ pub(crate) fn parse_hf_picture(
                 format!("{prefix}.{k}"),
             ));
         }
-        if !matches!(k.as_str(), "file" | "cx" | "cy" | "flipH" | "flipV" | "rot") {
+        if !matches!(
+            k.as_str(),
+            "file"
+                | "cx"
+                | "cy"
+                | "flipH"
+                | "flipV"
+                | "rot"
+                | "noChangeAspect"
+                | "preferRelativeResize"
+        ) {
             return Err(Error::with_path(
                 ErrorKind::UnknownField { field: k.clone() },
                 format!("{prefix}.{k}"),
@@ -243,5 +253,6 @@ pub(crate) fn parse_hf_picture(
         to_off_y: 0,
         rel: None,
         xfrm: super::picture::parse_picture_xfrm_at(obj, prefix)?,
+        locks: super::picture::parse_picture_locks_at(obj, prefix)?,
     })
 }

@@ -462,6 +462,7 @@ pub(crate) fn insert_picture(
         None,
     );
     picture::apply_pic_xfrm(&mut anchor, &op.xfrm, false);
+    picture::apply_pic_locks(&mut anchor, &op.locks, false);
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut anchor, &svg);
     }

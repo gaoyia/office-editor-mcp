@@ -11,8 +11,8 @@ use crate::xml::{Document, Element, Node, DEFAULT_DECL};
 use super::a1;
 use super::hf;
 use super::request::{
-    DeletePictureOp, HfSlot, InsertPictureOp, PictureXfrm, ReplacePictureOp, SetPictureAnchorOp,
-    SetPictureSizeOp, SetPictureXfrmOp,
+    DeletePictureOp, HfSlot, InsertPictureOp, PictureLocks, PictureXfrm, ReplacePictureOp,
+    SetPictureAnchorOp, SetPictureLocksOp, SetPictureSizeOp, SetPictureXfrmOp,
 };
 use super::REL_NS;
 
@@ -439,6 +439,8 @@ pub struct PicInfo {
     pub flip_h: bool,
     pub flip_v: bool,
     pub rot: i64,
+    pub no_change_aspect: bool,
+    pub prefer_relative_resize: bool,
     pub edit_as: Option<EditAs>,
     pub stable: bool,
     pub content_type: Option<String>,
@@ -633,6 +635,11 @@ fn pic_to_json(p: &PicInfo) -> Value {
     m.insert("flipH".into(), json!(p.flip_h));
     m.insert("flipV".into(), json!(p.flip_v));
     m.insert("rot".into(), json!(p.rot));
+    m.insert("noChangeAspect".into(), json!(p.no_change_aspect));
+    m.insert(
+        "preferRelativeResize".into(),
+        json!(p.prefer_relative_resize),
+    );
     m.insert("stable".into(), json!(p.stable));
     if let Some(ct) = &p.content_type {
         m.insert("contentType".into(), json!(ct));
@@ -784,6 +791,7 @@ pub fn insert_picture(
         let name = format!("图片 {cnv}");
         let mut pic = build_pic(cnv, &name, &rid, cx, cy);
         apply_pic_xfrm(&mut pic, &op.xfrm, false);
+        apply_pic_locks(&mut pic, &op.locks, false);
         if let Some(svg) = svg_rid {
             crate::svg::set_svg_blip(&mut pic, &svg);
         }
@@ -820,6 +828,7 @@ pub fn insert_picture(
         None,
     );
     apply_pic_xfrm(&mut anchor, &op.xfrm, false);
+    apply_pic_locks(&mut anchor, &op.locks, false);
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut anchor, &svg);
     }
@@ -985,6 +994,30 @@ pub fn set_picture_xfrm(
         hf_el: hf_el.as_ref(),
     };
     if !update_xfrm(&mut doc.root, &search, &op.xfrm) {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_locks(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureLocksOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_locks(&mut doc.root, &search, &op.locks) {
         return Err(Error::with_path(
             ErrorKind::PictureNotFound { id: op.id.clone() },
             path,
@@ -1564,6 +1597,7 @@ pub(crate) fn pic_info_at(
     let (pos_x, pos_y) = read_pos(anchor);
     let (from_x, from_y, to_x, to_y) = super::chart_drawing::read_rel_box(anchor);
     let (flip_h, flip_v, rot) = read_pic_xfrm(pic);
+    let (no_change_aspect, prefer_relative_resize) = read_pic_locks(pic);
     let cell = matches!(kind, AnchorKind::TwoCell | AnchorKind::OneCell);
     Ok(PicInfo {
         id,
@@ -1607,6 +1641,8 @@ pub(crate) fn pic_info_at(
         flip_h,
         flip_v,
         rot,
+        no_change_aspect,
+        prefer_relative_resize,
         edit_as: if kind == AnchorKind::TwoCell {
             Some(parse_edit_as(anchor.attr("editAs")))
         } else {
@@ -2594,6 +2630,74 @@ fn read_pic_xfrm(pic: &Element) -> (bool, bool, i64) {
         xfrm_flag(xfrm.attr("flipV")),
         rot,
     )
+}
+
+fn update_locks(root: &mut Element, search: &PicSearch<'_>, locks: &PictureLocks) -> bool {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_locks(anchor, locks, true);
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// 锁定纵横比写在 `a:picLocks`，相对原始尺寸写在 `cNvPicPr`。
+/// 插入时省略锁定纵横比，沿用 `build_pic` 已经写上的 `"1"`。
+pub(crate) fn apply_pic_locks(host: &mut Element, locks: &PictureLocks, updating: bool) {
+    if let Some(on) = locks.no_change_aspect {
+        if let Some(el) = pic_locks_mut(host) {
+            el.set_attr("noChangeAspect", if on { "1" } else { "0" });
+        }
+    }
+    match locks.prefer_relative_resize {
+        Some(false) => {
+            if let Some(el) = find_local_mut(host, "cNvPicPr") {
+                el.set_attr("preferRelativeResize", "0");
+            }
+        }
+        Some(true) if updating => {
+            if let Some(el) = find_local_mut(host, "cNvPicPr") {
+                el.remove_attr("preferRelativeResize");
+            }
+        }
+        _ => {}
+    }
+}
+
+fn pic_locks_mut(host: &mut Element) -> Option<&mut Element> {
+    if find_local_mut(host, "picLocks").is_some() {
+        return find_local_mut(host, "picLocks");
+    }
+    let cnv = find_local_mut(host, "cNvPicPr")?;
+    cnv.push_element(Element::new("a:picLocks"));
+    cnv.child_by_local_mut("picLocks")
+}
+
+fn read_pic_locks(pic: &Element) -> (bool, bool) {
+    let aspect = pic
+        .child_by_local("nvPicPr")
+        .and_then(|nv| nv.child_by_local("cNvPicPr"))
+        .and_then(|cnv| cnv.child_by_local("picLocks"))
+        .map(|locks| xfrm_flag(locks.attr("noChangeAspect")))
+        .unwrap_or(false);
+    let prefer = match pic
+        .child_by_local("nvPicPr")
+        .and_then(|nv| nv.child_by_local("cNvPicPr"))
+        .and_then(|cnv| cnv.attr("preferRelativeResize"))
+    {
+        Some(v) if v == "0" || v.eq_ignore_ascii_case("false") => false,
+        _ => true,
+    };
+    (aspect, prefer)
 }
 
 fn xfrm_flag(value: Option<&str>) -> bool {

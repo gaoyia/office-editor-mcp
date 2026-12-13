@@ -29,6 +29,9 @@
     ],
     "setPictureXfrmOp": [
       "xlsx"
+    ],
+    "setPictureLocksOp": [
+      "xlsx"
     ]
   },
   "$defs": {
@@ -227,6 +230,16 @@
           "type": "integer",
           "description": "仅 xlsx。六万分之一度，正方向顺时针。0 或省略不写。",
           "descriptionEn": "xlsx only. 1/60000 degree, positive clockwise. 0 or omitted does not write the attribute."
+        },
+        "noChangeAspect": {
+          "type": "boolean",
+          "description": "仅 xlsx。省略仍写 noChangeAspect=\"1\"。false 写 \"0\"。",
+          "descriptionEn": "xlsx only. Omitted still writes noChangeAspect=\"1\". false writes \"0\"."
+        },
+        "preferRelativeResize": {
+          "type": "boolean",
+          "description": "仅 xlsx。写在 cNvPicPr 上。省略或 true 不写。false 写 \"0\"。",
+          "descriptionEn": "xlsx only. On cNvPicPr. Omitted or true does not write the attribute. false writes \"0\"."
         }
       }
     },
@@ -352,6 +365,45 @@
         {
           "required": [
             "rot"
+          ]
+        }
+      ]
+    },
+    "setPictureLocksOp": {
+      "description": "改图片的锁定纵横比。",
+      "descriptionEn": "Change a picture's aspect-ratio lock.",
+      "limits": "仅 xlsx。noChangeAspect、preferRelativeResize 至少给一个，否则报 InvalidField。noChangeAspect 的 true 写 \"1\"，false 写 \"0\"。preferRelativeResize 的 false 在 cNvPicPr 上写 \"0\"，true 删掉该属性。没点名的字段保持原值。docx / pptx 上发此 op 报 InvalidField。",
+      "limitsEn": "xlsx only. Give at least one of noChangeAspect and preferRelativeResize, or InvalidField is returned. true for noChangeAspect writes \"1\"; false writes \"0\". false for preferRelativeResize writes \"0\" on cNvPicPr; true removes that attribute. Unnamed fields stay. This op on docx / pptx returns InvalidField.",
+      "type": "object",
+      "required": [
+        "op",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "setPictureLocks"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "noChangeAspect": {
+          "type": "boolean"
+        },
+        "preferRelativeResize": {
+          "type": "boolean"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "noChangeAspect"
+          ]
+        },
+        {
+          "required": [
+            "preferRelativeResize"
           ]
         }
       ]

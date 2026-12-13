@@ -193,6 +193,8 @@ fn insert_inspect_replace_size_anchor_delete_export() {
             "flipH",
             "flipV",
             "rot",
+            "noChangeAspect",
+            "preferRelativeResize",
             "stable",
             "hyperlink"
         ]
@@ -317,6 +319,8 @@ fn insert_two_cell_and_reject_size() {
             "flipH",
             "flipV",
             "rot",
+            "noChangeAspect",
+            "preferRelativeResize",
             "stable",
             "hyperlink"
         ]
@@ -1005,6 +1009,104 @@ fn picture_xfrm_round_trips_without_touching_the_box() {
             "op": "setPictureXfrm",
             "id": "slide:1",
             "rot": 60000
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_locks_keep_the_written_default_and_round_trip_false() {
+    let png = write_png("locks", PNG_1X1);
+    let plain = tmp("locks-plain").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{ "file": png.to_string_lossy(), "from": "B2" }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&plain).pop().unwrap().1;
+    assert!(xml.contains("noChangeAspect=\"1\""), "{xml}");
+    assert!(!xml.contains("preferRelativeResize"), "{xml}");
+    let pic = &inspect_pics(&plain)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["noChangeAspect"], true);
+    assert_eq!(pic["preferRelativeResize"], true);
+
+    let off = tmp("locks-off").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": off.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "noChangeAspect": false,
+                "preferRelativeResize": false
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&off).pop().unwrap().1;
+    assert!(xml.contains("noChangeAspect=\"0\""), "{xml}");
+    assert!(xml.contains("preferRelativeResize=\"0\""), "{xml}");
+    let pic = &inspect_pics(&off)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["noChangeAspect"], false);
+    assert_eq!(pic["preferRelativeResize"], false);
+
+    let restored = tmp("locks-restored").with_extension("xlsx");
+    apply(
+        &off,
+        &restored,
+        json!([{
+            "op": "setPictureLocks",
+            "id": "sheet:Sheet1/pic:1",
+            "preferRelativeResize": true
+        }]),
+    )
+    .unwrap();
+    let pic = &inspect_pics(&restored)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["noChangeAspect"], false);
+    assert_eq!(pic["preferRelativeResize"], true);
+    let xml = drawing_xml(&restored).pop().unwrap().1;
+    assert!(xml.contains("noChangeAspect=\"0\""), "{xml}");
+    assert!(!xml.contains("preferRelativeResize"), "{xml}");
+
+    let err = apply(
+        &plain,
+        &tmp("locks-empty").with_extension("xlsx"),
+        json!([{
+            "op": "setPictureLocks",
+            "id": "sheet:Sheet1/pic:1"
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let doc = tmp("locks-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &doc,
+        &tmp("locks-docx-out").with_extension("docx"),
+        json!([{
+            "op": "setPictureLocks",
+            "id": "para:1",
+            "noChangeAspect": false
         }]),
     )
     .unwrap_err();
