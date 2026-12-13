@@ -108,11 +108,7 @@ mod win {
             buffer: *mut c_void,
             mat: *const Mat2,
         ) -> u32;
-        fn GetKerningPairsW(
-            hdc: *mut c_void,
-            n_pairs: u32,
-            pairs: *mut KerningPair,
-        ) -> u32;
+        fn GetKerningPairsW(hdc: *mut c_void, n_pairs: u32, pairs: *mut KerningPair) -> u32;
     }
 
     fn load_kern_pairs(dc: *mut c_void) -> HashMap<(u16, u16), i32> {
@@ -542,14 +538,7 @@ mod win {
                 return;
             }
             if self.draw_gdiplus_outline(
-                text,
-                x,
-                top,
-                color,
-                width_pt,
-                algn_inset,
-                cmpd_dbl,
-                &mut blend,
+                text, x, top, color, width_pt, algn_inset, cmpd_dbl, &mut blend,
             ) {}
         }
 
@@ -4004,4 +3993,3 @@ pub fn scale_device_rgba_window_f(
 ) -> Option<Vec<u8>> {
     None
 }
-

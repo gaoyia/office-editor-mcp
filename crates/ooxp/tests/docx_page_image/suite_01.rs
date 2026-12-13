@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[cfg(windows)]
 #[test]
 pub(super) fn w_scale_150_plus_square_wrap_on_a_short_line() {
@@ -118,11 +117,13 @@ pub(super) fn insert_wrap_polygon(src: &std::path::Path, tag: &str, pts: &[(i64,
 }
 
 #[cfg(windows)]
-pub(super) const POLY_RECT_21600: &[(i64, i64)] = &[(0, 0), (21600, 0), (21600, 21600), (0, 21600), (0, 0)];
+pub(super) const POLY_RECT_21600: &[(i64, i64)] =
+    &[(0, 0), (21600, 0), (21600, 21600), (0, 21600), (0, 0)];
 #[cfg(windows)]
 pub(super) const POLY_TRI_RIGHT: &[(i64, i64)] = &[(0, 0), (21600, 0), (0, 21600), (0, 0)];
 #[cfg(windows)]
-pub(super) const POLY_HALF: &[(i64, i64)] = &[(0, 0), (10800, 0), (10800, 21600), (0, 21600), (0, 0)];
+pub(super) const POLY_HALF: &[(i64, i64)] =
+    &[(0, 0), (10800, 0), (10800, 21600), (0, 21600), (0, 0)];
 #[cfg(windows)]
 pub(super) const POLY_L: &[(i64, i64)] = &[
     (0, 0),
@@ -353,7 +354,12 @@ pub(super) fn float_para_align_bottom_paints_like_top() {
 }
 
 #[cfg(windows)]
-pub(super) fn set_relative_from(src: &std::path::Path, tag: &str, axis: &str, value: &str) -> PathBuf {
+pub(super) fn set_relative_from(
+    src: &std::path::Path,
+    tag: &str,
+    axis: &str,
+    value: &str,
+) -> PathBuf {
     rewrite_document_xml(src, tag, |xml| {
         let key = format!("<wp:{axis}");
         let Some(start) = xml.find(&key) else {
@@ -741,11 +747,7 @@ pub(super) fn float_char_wrapped_unmeasured_stacks_stay_ni() {
         None,
         false,
     );
-    let hanging = inject_ppr_child(
-        &left,
-        "hang",
-        r#"<w:ind w:left="720" w:hanging="360"/>"#,
-    );
+    let hanging = inject_ppr_child(&left, "hang", r#"<w:ind w:left="720" w:hanging="360"/>"#);
     assert_eq!(
         export(&hanging, "page:1").unwrap_err().code(),
         ooxp::ErrorCode::NotImplemented
@@ -1242,7 +1244,12 @@ pub(super) fn create_with_footer(tag: &str, body: &str, footer: &str) -> PathBuf
     src
 }
 
-pub(super) fn create_with_header_and_footer(tag: &str, body: &str, header: &str, footer: &str) -> PathBuf {
+pub(super) fn create_with_header_and_footer(
+    tag: &str,
+    body: &str,
+    header: &str,
+    footer: &str,
+) -> PathBuf {
     let src = tmp(tag);
     run_ok(json!({
         "schemaVersion": 1,
@@ -2018,7 +2025,11 @@ pub(super) fn merge_vertical_hides_the_mid_h_in_that_col() {
 }
 
 #[cfg(windows)]
-pub(super) fn inject_hmerge(src: &std::path::Path, tag: &str, mapping: &[(usize, Option<&str>)]) -> PathBuf {
+pub(super) fn inject_hmerge(
+    src: &std::path::Path,
+    tag: &str,
+    mapping: &[(usize, Option<&str>)],
+) -> PathBuf {
     rewrite_document_xml(src, tag, |xml| {
         let mut out = String::new();
         let mut pos = 0usize;

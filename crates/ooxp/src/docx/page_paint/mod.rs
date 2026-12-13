@@ -22,35 +22,34 @@ use super::export::ExportedMedia;
 use super::numbering;
 use super::styles;
 
+mod borders_controls;
 /// Calibri 单倍行距倍数：本机 calibri.ttf 的 hhea / OS/2 typo / win 行框之和均为 **2500**，
 /// unitsPerEm = **2048**（字体指标，非样本拟合）。
 /// 半磅字号 sz 下行高 twip = sz * 20/2 * 2500 / 2048 = sz * 25000 / 2048。
 /// LINE_NUM = 默认 11 磅（sz=22）空段分页分子：22 * 25000。
-
 mod export_layout;
-mod frames_text;
-mod wrap_indent;
-mod story_build;
-mod notes_fields;
 mod floats_images;
+mod frames_text;
+mod notes_fields;
+mod story_build;
 mod tables_styles;
-mod borders_controls;
+mod wrap_indent;
 
+#[allow(unused_imports)]
+use borders_controls::*;
 #[allow(unused_imports)]
 use export_layout::*;
 #[allow(unused_imports)]
+use floats_images::*;
+#[allow(unused_imports)]
 use frames_text::*;
-#[allow(unused_imports)]
-use wrap_indent::*;
-#[allow(unused_imports)]
-use story_build::*;
 #[allow(unused_imports)]
 use notes_fields::*;
 #[allow(unused_imports)]
-use floats_images::*;
+use story_build::*;
 #[allow(unused_imports)]
 use tables_styles::*;
 #[allow(unused_imports)]
-use borders_controls::*;
+use wrap_indent::*;
 
 pub use export_layout::{export_page_image, export_page_image_at};

@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[cfg(windows)]
 #[test]
 pub(super) fn table_style_theme_fill_last_col_is_applied() {
@@ -560,7 +559,11 @@ pub(super) fn themed_empty_table(tag: &str) -> std::path::PathBuf {
 }
 
 #[cfg(windows)]
-pub(super) fn add_first_cell_shd(src: &std::path::Path, tag: &str, shd_attrs: &str) -> std::path::PathBuf {
+pub(super) fn add_first_cell_shd(
+    src: &std::path::Path,
+    tag: &str,
+    shd_attrs: &str,
+) -> std::path::PathBuf {
     let shd = format!(r#"<w:shd w:val="clear" {shd_attrs}/>"#);
     rewrite_pkg_xml(src, tag, "word/document.xml", |xml| {
         xml.replacen("<w:tcPr>", &format!("<w:tcPr>{shd}"), 1)
@@ -1848,7 +1851,12 @@ pub(super) fn table_cell_float_picture_paints_at_inline_origin_and_keeps_the_lin
 }
 
 #[cfg(windows)]
-pub(super) fn inject_nested_table(src: &std::path::Path, tag: &str, inner_cell: &str, depth: u32) -> PathBuf {
+pub(super) fn inject_nested_table(
+    src: &std::path::Path,
+    tag: &str,
+    inner_cell: &str,
+    depth: u32,
+) -> PathBuf {
     rewrite_document_xml(src, tag, |xml| {
         let needle = "</w:tc>";
         let pos = xml.find(needle).expect("first cell end");
@@ -2297,7 +2305,11 @@ pub(super) fn rewrite_header_xml(
 }
 
 #[cfg(windows)]
-pub(super) fn insert_document_watermark(src: &std::path::Path, tag: &str, op: serde_json::Value) -> PathBuf {
+pub(super) fn insert_document_watermark(
+    src: &std::path::Path,
+    tag: &str,
+    op: serde_json::Value,
+) -> PathBuf {
     let out = src.with_file_name(format!("{tag}.docx"));
     if out.exists() {
         std::fs::remove_file(&out).unwrap();
@@ -2546,4 +2558,3 @@ pub(super) fn ink_box_excluding_a(
         None
     }
 }
-

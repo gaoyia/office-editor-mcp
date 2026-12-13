@@ -72,7 +72,9 @@ pub(crate) fn export_sheet_image_at(
     let mut session = eval::FormulaSession::open(&pkg, &name)?;
     let cells = read_cells(root, &sst, &mut session)?;
     let cols = column_sizes(root, &styles.geometry, c0, c1)?;
+    reject_bitmap(&cols)?;
     let rows = row_sizes(root, &styles, &cells, r0, r1)?;
+    reject_bitmap(&rows)?;
     let theme = loaded_theme(&pkg, &wb_part, &rels);
     let mut shapes = plain_rects(
         &pkg,
@@ -1054,7 +1056,7 @@ fn row_px_one_at(
             break;
         }
     }
-    let pt = row_auto_pt(sheet, styles, cells, row, &base)?;
+    let pt = row_auto_pt_one(sheet, styles, cells, row, &base)?;
     let px = excel_row_px_at(pt, dpi);
     if px < 1 {
         return Err(unsupported());
@@ -4044,6 +4046,56 @@ fn row_base(sheet: &Element, styles: &Styles) -> RowBase {
     }
 }
 
+/// 宽或高是各格像素之和再加 1。不在 1 到 4096 里则整表未实现。
+fn bitmap_px(sizes: &[i32]) -> i32 {
+    let mut span = 0i32;
+    for px in sizes {
+        span = span.saturating_add(*px);
+    }
+    span.saturating_add(1)
+}
+
+fn reject_bitmap(sizes: &[i32]) -> Result<(), Error> {
+    let px = bitmap_px(sizes);
+    if !(1..=MAX_PX).contains(&px) {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// 纵向合并的锚点。同一行里的横向合并不进入这里，它们不加高被盖住的行。
+#[derive(Clone, Copy)]
+struct MergeAnchor {
+    r0: u32,
+    r1: u32,
+    col: u32,
+}
+
+fn vertical_merge_anchors(sheet: &Element) -> Result<Vec<MergeAnchor>, Error> {
+    let mut out = Vec::new();
+    let Some(list) = sheet.child_by_local("mergeCells") else {
+        return Ok(out);
+    };
+    for el in list.children_by_local("mergeCell") {
+        let Some(raw) = el.attr("ref") else {
+            continue;
+        };
+        let (a, b) = a1::parse_range(raw).map_err(|_| unsupported())?;
+        let r0 = a.row.min(b.row);
+        let r1 = a.row.max(b.row);
+        if r1 <= r0 {
+            continue;
+        }
+        out.push(MergeAnchor {
+            r0,
+            r1,
+            col: a.col.min(b.col),
+        });
+    }
+    out.sort_by_key(|anchor| anchor.r0);
+    Ok(out)
+}
+
 fn row_sizes(
     sheet: &Element,
     styles: &Styles,
@@ -4067,8 +4119,28 @@ fn row_sizes(
             }
         }
     }
-    let mut sizes = Vec::new();
+    let mut by_row: HashMap<u32, Vec<u32>> = HashMap::new();
+    for &(col, row) in cells.keys() {
+        by_row.entry(row).or_default().push(col);
+    }
+    for cols in by_row.values_mut() {
+        cols.sort_unstable();
+    }
+    let merges = vertical_merge_anchors(sheet)?;
+    // 有自动行高时才解析图标集。全是自定义行高的表保持原先不看图标集。
+    let mut icons = None;
+    let mut merge_at = 0usize;
+    let mut active: Vec<MergeAnchor> = Vec::new();
+    let mut sizes = Vec::with_capacity((r1.saturating_sub(r0) as usize).saturating_add(1));
+    let empty: &[u32] = &[];
     for row in r0..=r1 {
+        while merge_at < merges.len() && merges[merge_at].r0 < row {
+            if merges[merge_at].r1 >= row {
+                active.push(merges[merge_at]);
+            }
+            merge_at += 1;
+        }
+        active.retain(|anchor| anchor.r1 >= row);
         if hidden.contains(&row) {
             sizes.push(0);
             continue;
@@ -4076,7 +4148,19 @@ fn row_sizes(
         let pt = if let Some(ht) = custom.get(&row) {
             *ht
         } else {
-            row_auto_pt(sheet, styles, cells, row, &base)?
+            if icons.is_none() {
+                icons = Some(parsed_icon_rules(sheet)?);
+            }
+            let cols = by_row.get(&row).map(Vec::as_slice).unwrap_or(empty);
+            row_auto_pt(
+                styles,
+                cells,
+                row,
+                &base,
+                cols,
+                &active,
+                icons.as_ref().unwrap(),
+            )?
         };
         let px = excel_row_px_at(pt, styles.geometry.dpi());
         if px < 1 {
@@ -4087,12 +4171,35 @@ fn row_sizes(
     Ok(sizes)
 }
 
-fn row_auto_pt(
+fn row_auto_pt_one(
     sheet: &Element,
     styles: &Styles,
     cells: &HashMap<(u32, u32), CellRec>,
     row: u32,
     base: &RowBase,
+) -> Result<f64, Error> {
+    let mut cols: Vec<u32> = cells
+        .keys()
+        .filter(|(_, r)| *r == row)
+        .map(|(col, _)| *col)
+        .collect();
+    cols.sort_unstable();
+    let anchors: Vec<MergeAnchor> = vertical_merge_anchors(sheet)?
+        .into_iter()
+        .filter(|anchor| row > anchor.r0 && row <= anchor.r1)
+        .collect();
+    let icons = parsed_icon_rules(sheet)?;
+    row_auto_pt(styles, cells, row, base, &cols, &anchors, &icons)
+}
+
+fn row_auto_pt(
+    styles: &Styles,
+    cells: &HashMap<(u32, u32), CellRec>,
+    row: u32,
+    base: &RowBase,
+    cols_in_row: &[u32],
+    anchors: &[MergeAnchor],
+    icons: &[IconRule<'_>],
 ) -> Result<f64, Error> {
     let normal = styles.normal_font();
     let mut pt = base.pt;
@@ -4102,32 +4209,22 @@ fn row_auto_pt(
         }
         pt = pt.max(auto_row_pt(&font.name, font.pt));
     };
-    for ((_, r), cell) in cells {
-        if *r != row {
-            continue;
-        }
-        raise(styles.font(cell.style)?);
-    }
-    // 合并盖住的行没有自己的格子。锚点的字仍把这些行加高，隐藏的锚点也算。
-    if let Some(list) = sheet.child_by_local("mergeCells") {
-        for el in list.children_by_local("mergeCell") {
-            let Some(raw) = el.attr("ref") else {
-                continue;
-            };
-            let (a, b) = a1::parse_range(raw).map_err(|_| unsupported())?;
-            let r0 = a.row.min(b.row);
-            let r1 = a.row.max(b.row);
-            if row < r0 || row > r1 || row == r0 {
-                continue;
-            }
-            let anchor = cells.get(&(a.col.min(b.col), r0));
-            let Some(cell) = anchor else {
-                continue;
-            };
+    for col in cols_in_row {
+        if let Some(cell) = cells.get(&(*col, row)) {
             raise(styles.font(cell.style)?);
         }
     }
-    if row_has_icon_set(&parsed_icon_rules(sheet)?, row) {
+    // 合并盖住的行没有自己的格子。锚点的字仍把这些行加高，隐藏的锚点也算。
+    for anchor in anchors {
+        if row <= anchor.r0 || row > anchor.r1 {
+            continue;
+        }
+        let Some(cell) = cells.get(&(anchor.col, anchor.r0)) else {
+            continue;
+        };
+        raise(styles.font(cell.style)?);
+    }
+    if row_has_icon_set(icons, row) {
         pt = pt.max(super::icon_set::ICON_AUTO_ROW_MIN_PT);
     }
     Ok(pt)
@@ -8645,6 +8742,71 @@ mod tests {
             map_rect_into_dest(44, 44, 177, 110, (44, 44, 177, 110), (44, 44, 179, 110)).unwrap(),
             (44, 44, 179, 110)
         );
+    }
+
+    #[test]
+    fn many_horizontal_merges_keep_default_row_height() {
+        let n = 4000u32;
+        let mut rows = String::from("<sheetData>");
+        let mut merges = String::from("<mergeCells>");
+        for r in 1..=n {
+            rows.push_str(&format!("<row r=\"{r}\"><c r=\"A{r}\"><v>1</v></c></row>"));
+            merges.push_str(&format!("<mergeCell ref=\"A{r}:B{r}\"/>"));
+        }
+        rows.push_str("</sheetData>");
+        merges.push_str("</mergeCells>");
+        let xml = format!("<worksheet><dimension ref=\"A1:B{n}\"/>{rows}{merges}</worksheet>");
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let styles = Styles::normal();
+        let mut session = None;
+        let cells = read_cells(&doc.root, &[], &mut session).unwrap();
+        let started = std::time::Instant::now();
+        let sizes = row_sizes(&doc.root, &styles, &cells, 1, n).unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed.as_secs() < 2,
+            "横向合并不应按行重扫，耗时 {elapsed:?}"
+        );
+        assert_eq!(sizes.len(), n as usize);
+        assert!(sizes.iter().all(|px| *px == 19));
+    }
+
+    #[test]
+    fn vertical_merge_raises_covered_rows_from_anchor_font() {
+        let xml = r#"<worksheet>
+            <dimension ref="A1:A4"/>
+            <sheetData>
+                <row r="1"><c r="A1" s="1"><v>1</v></c></row>
+            </sheetData>
+            <mergeCells><mergeCell ref="A1:A3"/></mergeCells>
+        </worksheet>"#;
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let mut styles = Styles::normal();
+        styles.fonts.push(FontInfo {
+            name: "微软雅黑".into(),
+            pt: 18.0,
+            bold: false,
+            italic: false,
+            color: Some([0, 0, 0]),
+        });
+        styles.xfs.push(Xf {
+            font: 1,
+            fill: 0,
+            edges: Edges::default(),
+            num_fmt: 0,
+            h_align: HAlign::General,
+            v_align: VAlign::Bottom,
+            wrap: false,
+            indent: 0,
+            reading_order: 0,
+            rotation: 0,
+            justify_last_line: false,
+        });
+        let mut session = None;
+        let cells = read_cells(&doc.root, &[], &mut session).unwrap();
+        let sizes = row_sizes(&doc.root, &styles, &cells, 1, 4).unwrap();
+        let tall = excel_row_px_at(auto_row_pt("微软雅黑", 18.0), RenderDpi::DEFAULT);
+        assert_eq!(sizes, vec![tall, tall, tall, 19]);
     }
 }
 

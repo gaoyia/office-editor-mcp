@@ -1,16 +1,15 @@
-use std::collections::HashMap;
-use std::io::Cursor;
+use super::super::export::ExportedMedia;
+use super::super::numbering;
+use super::super::styles;
 use crate::error::{Error, ErrorKind, IdReason};
 use crate::opc::{self, Package};
 use crate::render_dpi::RenderDpi;
 use crate::xlsx::Face;
 use crate::xml::{self, Element, Node};
-use super::super::export::ExportedMedia;
-use super::super::numbering;
-use super::super::styles;
+use std::collections::HashMap;
+use std::io::Cursor;
 
 use super::*;
-
 
 pub(super) fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
     if el.element_children().next().is_some() {
@@ -590,7 +589,10 @@ pub(super) fn stash_frame_para(
     Ok(())
 }
 
-pub(super) fn official_dropcap_typo_extent(line: &PendingText, dpi: RenderDpi) -> Result<(i64, i64), Error> {
+pub(super) fn official_dropcap_typo_extent(
+    line: &PendingText,
+    dpi: RenderDpi,
+) -> Result<(i64, i64), Error> {
     // Official Export of drop/margin + wrap=around + hSpace on a short
     // default 11 pt Latin letter does not enlarge the letter, does not
     // honor lines as wrap height, and uses the typo width of the letter
@@ -957,7 +959,13 @@ pub(super) fn tab_segments(
     dpi: RenderDpi,
     bold: bool,
     italic: bool,
-) -> Result<(Vec<(i64, String)>, Vec<(i64, i64, super::story_build::PtabLeader)>), Error> {
+) -> Result<
+    (
+        Vec<(i64, String)>,
+        Vec<(i64, i64, super::story_build::PtabLeader)>,
+    ),
+    Error,
+> {
     if text.ends_with('\t')
         || text.contains('\n')
         || text.contains('\u{0c}')
@@ -1021,7 +1029,6 @@ pub(super) fn em_dot_extra_twip(sz: u32, em: EmKind) -> i64 {
         EmKind::None => 0,
     }
 }
-
 
 /// Official run-bdr origin shift: shadow solid +(sz,sz) (t577); none+space
 /// +(space,space) twip with no stroke (t594).
@@ -1089,11 +1096,10 @@ pub(super) fn paint_run_bdr(
         RunBorderKind::ThinThickLargeGap | RunBorderKind::ThickThinLargeGap => {
             bdr.space_twip.saturating_add(sz).saturating_add(45)
         }
-        RunBorderKind::ThinThickThinLargeGap => {
-            bdr.space_twip
-                .saturating_add(sz.saturating_mul(2))
-                .saturating_add(60)
-        }
+        RunBorderKind::ThinThickThinLargeGap => bdr
+            .space_twip
+            .saturating_add(sz.saturating_mul(2))
+            .saturating_add(60),
         RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave => {
             let outer = (sz / 2).max(15);
             bdr.space_twip
@@ -1102,9 +1108,7 @@ pub(super) fn paint_run_bdr(
         }
         // Official (t599) wave family @sz=4: art band ~3pt (=60twip) beyond space.
         // Measured vs dashed: outer +7..8px @96 (~space+60 vs space+sz).
-        RunBorderKind::Wave | RunBorderKind::DashDotStroked => {
-            bdr.space_twip.saturating_add(60)
-        }
+        RunBorderKind::Wave | RunBorderKind::DashDotStroked => bdr.space_twip.saturating_add(60),
         RunBorderKind::DoubleWave => bdr.space_twip.saturating_add(105),
         _ => bdr.space_twip.saturating_add(sz),
     };
@@ -1142,9 +1146,7 @@ pub(super) fn paint_run_bdr(
         RunBorderKind::ThinThickThinSmallGap => Some((vec![15, th, 15], 15)),
         RunBorderKind::ThinThickMediumGap => Some((vec![th, thin_med], thin_med)),
         RunBorderKind::ThickThinMediumGap => Some((vec![thin_med, th], thin_med)),
-        RunBorderKind::ThinThickThinMediumGap => {
-            Some((vec![thin_med, th, thin_med], thin_med))
-        }
+        RunBorderKind::ThinThickThinMediumGap => Some((vec![thin_med, th, thin_med], thin_med)),
         RunBorderKind::ThinThickLargeGap => Some((vec![30, 15], sz)),
         RunBorderKind::ThickThinLargeGap => Some((vec![15, 30], sz)),
         RunBorderKind::ThinThickThinLargeGap => Some((vec![15, 30, 15], sz)),
@@ -1293,7 +1295,6 @@ fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i
     }
 }
 
-
 pub(super) fn threed_run_shade_triplet(color: [u8; 3]) -> ([u8; 3], [u8; 3], [u8; 3]) {
     if color == [0, 0, 0] {
         ([192, 192, 192], [96, 96, 96], [0, 0, 0])
@@ -1407,7 +1408,6 @@ fn paint_threed_bdr_box(
     }
 }
 
-
 /// Official (t599): wave / dashDotStroked / doubleWave border-art diagonals.
 /// PDF uses soft-mask tiles; we stamp 15-twip (1px@96) squares along locked
 /// diagonal segments. Period 120twip (~8px@96); band depth from pad.
@@ -1457,10 +1457,7 @@ pub(super) fn paint_wave_art_bdr_box(
                 // top \
                 stamp(x.saturating_add(dx), y0.saturating_add(dx));
                 // bottom /
-                stamp(
-                    x.saturating_add(dx),
-                    y1.saturating_sub(dx),
-                );
+                stamp(x.saturating_add(dx), y1.saturating_sub(dx));
                 if dense {
                     stamp(
                         x.saturating_add(dx).saturating_add(px),
@@ -1751,8 +1748,7 @@ pub(super) fn text_align_dy_twip(line: &PendingText) -> Result<i64, Error> {
         // shift). Measured auto: 240/360/480/600/720/800/900/960/1080/1200;
         // atLeast: 240/360/480/720/960/1200/1440.
         LineSpacing::Auto {
-            two_hundred_fortieths: 240 | 360 | 480 | 600 | 720 | 800 | 900 | 960
-                | 1080 | 1200,
+            two_hundred_fortieths: 240 | 360 | 480 | 600 | 720 | 800 | 900 | 960 | 1080 | 1200,
         }
         | LineSpacing::AtLeast(240 | 360 | 480 | 720 | 960 | 1200 | 1440) => Ok(0),
         LineSpacing::Exact(_) => Ok(match line.text_align {
@@ -1764,7 +1760,6 @@ pub(super) fn text_align_dy_twip(line: &PendingText) -> Result<i64, Error> {
         _ => Err(unsupported()),
     }
 }
-
 
 /// Official (t601): eastAsianLayout vert=1 — GDI +90, advance up.
 /// Measured on short CJK (≤4) and Latin Hello (5) (t471u ea-vert1).
@@ -1916,7 +1911,17 @@ pub(super) fn place_text_row(
     // Official (t601): combine=1 → paint glyphs at half sz; line metrics stay body sz.
     if line.ea_combine {
         return place_ea_combine_row(
-            page, line, row, typo_left, content_w, origin_left, content_right, y, dpi, first_typo, last_typo,
+            page,
+            line,
+            row,
+            typo_left,
+            content_w,
+            origin_left,
+            content_right,
+            y,
+            dpi,
+            first_typo,
+            last_typo,
         );
     }
     if line.outline
@@ -1957,9 +1962,7 @@ pub(super) fn place_text_row(
     if (line.emboss || line.imprint) && line.shadow {
         return Err(unsupported());
     }
-    if !line.bar_tabs_twip.is_empty()
-        && (line.frame.is_some() || line.list_marker.is_some())
-    {
+    if !line.bar_tabs_twip.is_empty() && (line.frame.is_some() || line.list_marker.is_some()) {
         // Official tabs bar + frame/list was not measured.
         return Err(unsupported());
     }
@@ -2014,10 +2017,7 @@ pub(super) fn place_text_row(
         )?;
         push_shd_paint(page, typo_left, y, tw.max(0), height, paint);
     }
-    let bdr_shadow_shift = line
-        .run_bdr
-        .map(run_bdr_origin_shift_twip)
-        .unwrap_or(0);
+    let bdr_shadow_shift = line.run_bdr.map(run_bdr_origin_shift_twip).unwrap_or(0);
     if let Some(bdr) = line.run_bdr {
         // Official: outer box = typo box inflated by 2*(space+sz), top-left at typo origin.
         // Height is the plain line advance (not em_dot_extra); em/ul marks may
@@ -2088,10 +2088,7 @@ pub(super) fn place_text_row(
         }
         let mut prefix_left = typo_left;
         let mut suffix_left = typo_left;
-        for (seg, seg_jc) in [
-            (prefix, None),
-            (suffix, Some(jc)),
-        ] {
+        for (seg, seg_jc) in [(prefix, None), (suffix, Some(jc))] {
             let left_twip = align_text_left(
                 typo_left,
                 content_w,
@@ -2281,35 +2278,11 @@ pub(super) fn place_text_row(
     let em_ok = match line.em {
         EmKind::Comma => matches!(
             line.sz,
-            DEFAULT_SZ
-                | 24
-                | 26
-                | 28
-                | 30
-                | 32
-                | 36
-                | 40
-                | 44
-                | 48
-                | 52
-                | 56
+            DEFAULT_SZ | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56
         ),
         EmKind::Circle => matches!(
             line.sz,
-            DEFAULT_SZ
-                | 24
-                | 26
-                | 28
-                | 30
-                | 32
-                | 36
-                | 40
-                | 44
-                | 48
-                | 52
-                | 56
-                | 60
-                | 64
+            DEFAULT_SZ | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64
         ),
         _ => true,
     };
@@ -2366,35 +2339,35 @@ pub(super) fn place_text_row(
     } else {
         typo_width_twip(measured, line.sz, &line.fonts, dpi, line.bold, line.italic)?
     };
-    let (justify, justify_gap_twip, justify_rem, w_scale_pct) =
-        if let Some(fit_w) = line.fit_text_twip {
-            // Official (t580): fitText val>0 and natural ≤ val expands equal
-            // inter-char gaps to fill val twips (Distribute).
-            // Official (t589): natural > val compresses via the same advance
-            // scale as w:w, pct = round(val * 100 / natural) on Latin Hello
-            // (byte-identical to the matching w:w). Single-char with natural ≤
-            // val stays distribute (no gaps ≡ omitted).
-            if line.char_spacing_twip != 0
-                || line.w_scale_pct != 100
-                || line.pair_kern
-                || line.bidi
-                || !matches!(line.jc.unwrap_or(AlignPara::Left), AlignPara::Left)
-            {
-                return Err(unsupported());
-            }
-            if typo_w > fit_w {
-                let pct = ((fit_w.saturating_mul(100) + typo_w / 2) / typo_w).clamp(1, 99);
-                let (j, g, r) = justify_plan(row, line.jc, last_typo, content_w, typo_w)?;
-                (j, g, r, pct as u32)
-            } else {
-                let (j, g, r) =
-                    justify_plan(row, Some(AlignPara::Distribute), true, fit_w, typo_w)?;
-                (j, g, r, 100u32)
-            }
-        } else {
+    let (justify, justify_gap_twip, justify_rem, w_scale_pct) = if let Some(fit_w) =
+        line.fit_text_twip
+    {
+        // Official (t580): fitText val>0 and natural ≤ val expands equal
+        // inter-char gaps to fill val twips (Distribute).
+        // Official (t589): natural > val compresses via the same advance
+        // scale as w:w, pct = round(val * 100 / natural) on Latin Hello
+        // (byte-identical to the matching w:w). Single-char with natural ≤
+        // val stays distribute (no gaps ≡ omitted).
+        if line.char_spacing_twip != 0
+            || line.w_scale_pct != 100
+            || line.pair_kern
+            || line.bidi
+            || !matches!(line.jc.unwrap_or(AlignPara::Left), AlignPara::Left)
+        {
+            return Err(unsupported());
+        }
+        if typo_w > fit_w {
+            let pct = ((fit_w.saturating_mul(100) + typo_w / 2) / typo_w).clamp(1, 99);
             let (j, g, r) = justify_plan(row, line.jc, last_typo, content_w, typo_w)?;
-            (j, g, r, line.w_scale_pct)
-        };
+            (j, g, r, pct as u32)
+        } else {
+            let (j, g, r) = justify_plan(row, Some(AlignPara::Distribute), true, fit_w, typo_w)?;
+            (j, g, r, 100u32)
+        }
+    } else {
+        let (j, g, r) = justify_plan(row, line.jc, last_typo, content_w, typo_w)?;
+        (j, g, r, line.w_scale_pct)
+    };
     page.texts.push(TextLine {
         text: row.to_string(),
         sz: paint_sz,
@@ -2430,14 +2403,21 @@ pub(super) fn place_text_row(
         auto_space: line.auto_space,
     });
     // Official leading ptab center|right + leader (t573): fill [body, text).
-    push_ptab_leader_fill(page, line, y, content_w, dpi, typo_left, left_twip, line.ptab_leader)?;
+    push_ptab_leader_fill(
+        page,
+        line,
+        y,
+        content_w,
+        dpi,
+        typo_left,
+        left_twip,
+        line.ptab_leader,
+    )?;
     if line.em != EmKind::None {
         place_em_marks(page, line, row, left_twip, y, content_w, dpi)?;
     }
     Ok(())
 }
-
-
 
 /// Place em marks for one mixed/smallCaps seg. Mark face/dy keyed by body_sz
 /// (official run size); letter advances keyed by paint_sz.
@@ -2461,11 +2441,7 @@ pub(super) fn place_em_marks_on_run(
         EmKind::None => return Ok(()),
         EmKind::Dot | EmKind::UnderDot => ("宋体", '．', i64::from(body_sz) * 10 * 5 / 13),
         EmKind::Comma => ("Yu Gothic", '、', -i64::from(body_sz) * 10 * 72 / 55),
-        EmKind::Circle => (
-            "Malgun Gothic",
-            '˚',
-            -i64::from(body_sz) * 10 * 5 / 13,
-        ),
+        EmKind::Circle => ("Malgun Gothic", '˚', -i64::from(body_sz) * 10 * 5 / 13),
     };
     let mark_fonts = RunFonts {
         ascii: font.into(),
@@ -2486,15 +2462,7 @@ pub(super) fn place_em_marks_on_run(
             return Err(unsupported());
         }
         let g = ch.to_string();
-        let adv = typo_width_twip_scaled(
-            &g,
-            paint_sz,
-            fonts,
-            dpi,
-            bold,
-            italic,
-            w_scale_pct,
-        )?;
+        let adv = typo_width_twip_scaled(&g, paint_sz, fonts, dpi, bold, italic, w_scale_pct)?;
         if !ch.is_whitespace() {
             let mark_left = x + adv / 2 - ink_cx_twip;
             page.texts.push(TextLine {
@@ -2536,7 +2504,6 @@ pub(super) fn place_em_marks_on_run(
     }
     Ok(())
 }
-
 
 fn ptab_leader_char(leader: super::story_build::PtabLeader) -> Option<char> {
     use super::story_build::PtabLeader;
@@ -3533,9 +3500,11 @@ pub(super) fn wrap_mixed_lines(
     content_w: i64,
     dpi: RenderDpi,
 ) -> Result<Vec<MixedLine>, Error> {
-    if mixed.parts.iter().any(|part| {
-        matches!(part, InlinePart::Text { em, .. } if *em != EmKind::None)
-    }) {
+    if mixed
+        .parts
+        .iter()
+        .any(|part| matches!(part, InlinePart::Text { em, .. } if *em != EmKind::None))
+    {
         // Official em + smallCaps packs as Mixed (Baseline + SameBaseline).
         // Allow em only on text-only Baseline/SameBaseline short lines.
         if mixed
@@ -3561,27 +3530,26 @@ pub(super) fn wrap_mixed_lines(
     if mixed.parts.iter().any(|part| {
         matches!(
             part,
-            InlinePart::Text {
-                emboss: true,
-                ..
-            } | InlinePart::Text {
-                imprint: true,
-                ..
-            } | InlinePart::Text {
-                shadow: true,
-                ..
-            }
+            InlinePart::Text { emboss: true, .. }
+                | InlinePart::Text { imprint: true, .. }
+                | InlinePart::Text { shadow: true, .. }
         )
     }) {
         // Official emboss/imprint/shadow on Mixed packing was not measured.
         return Err(unsupported());
     }
-    if mixed.parts.iter().any(|part| {
-        matches!(part, InlinePart::Text { outline, .. } if *outline)
-    }) {
+    if mixed
+        .parts
+        .iter()
+        .any(|part| matches!(part, InlinePart::Text { outline, .. } if *outline))
+    {
         // Official smallCaps + outline packs as Mixed (Baseline + SameBaseline).
         // Allow outline only on text-only Baseline/SameBaseline short lines.
-        if mixed.parts.iter().any(|part| !matches!(part, InlinePart::Text { .. })) {
+        if mixed
+            .parts
+            .iter()
+            .any(|part| !matches!(part, InlinePart::Text { .. }))
+        {
             return Err(unsupported());
         }
         if mixed.parts.iter().any(|part| {
@@ -3621,29 +3589,28 @@ pub(super) fn wrap_mixed_lines(
     let left_base_px = dpi.twip_to_px_f(left_base) + 0.032;
     let mut height = 0i64;
 
-    let flush =
-        |lines: &mut Vec<MixedLine>,
-         segs: &mut Vec<MixedSeg>,
-         x: &mut i64,
-         x_px: &mut f64,
-         height: &mut i64| {
-            if segs.is_empty() {
-                return;
-            }
-            let taken = std::mem::take(segs);
-            let h = recompute_mixed_height(&taken, *height);
-            lines.push(MixedLine {
-                height_twip: h,
-                segs: taken,
-                shd_fill: mixed.shd_fill,
-                shd_left_twip: left_base,
-                shd_width_twip: content_w,
-                auto_space: mixed.auto_space,
-            });
-            *x = 0;
-            *x_px = 0.0;
-            *height = 0;
-        };
+    let flush = |lines: &mut Vec<MixedLine>,
+                 segs: &mut Vec<MixedSeg>,
+                 x: &mut i64,
+                 x_px: &mut f64,
+                 height: &mut i64| {
+        if segs.is_empty() {
+            return;
+        }
+        let taken = std::mem::take(segs);
+        let h = recompute_mixed_height(&taken, *height);
+        lines.push(MixedLine {
+            height_twip: h,
+            segs: taken,
+            shd_fill: mixed.shd_fill,
+            shd_left_twip: left_base,
+            shd_width_twip: content_w,
+            auto_space: mixed.auto_space,
+        });
+        *x = 0;
+        *x_px = 0.0;
+        *height = 0;
+    };
 
     for part in &mixed.parts {
         match part {
@@ -3732,9 +3699,7 @@ pub(super) fn wrap_mixed_lines(
                     .glyphs
                     .iter()
                     .max_by_key(|g| g.sz)
-                    .map(|g| {
-                        typo_width_px_xps_origin(&g.text, g.sz, &fonts, dpi, *bold, *italic)
-                    })
+                    .map(|g| typo_width_px_xps_origin(&g.text, g.sz, &fonts, dpi, *bold, *italic))
                     .transpose()?
                     .unwrap_or(w as f64 * dpi.get() / 1440.0);
                 segs.push(MixedSeg::Ruby {
@@ -3927,9 +3892,7 @@ pub(super) fn wrap_mixed_lines(
                                 *char_spacing_twip,
                             )?;
                             let chunk_px = if *w_scale_pct == 100 && *char_spacing_twip == 0 {
-                                typo_width_px_xps_origin(
-                                    &chunk, *sz, fonts, dpi, *bold, *italic,
-                                )?
+                                typo_width_px_xps_origin(&chunk, *sz, fonts, dpi, *bold, *italic)?
                             } else {
                                 tw as f64 * dpi.get() / 1440.0
                             };
@@ -4044,12 +4007,8 @@ pub(super) fn place_mixed_line(
                 run_bdr,
                 em,
             } => {
-                let bdr_shadow_shift = run_bdr
-                    .map(run_bdr_origin_shift_twip)
-                    .unwrap_or(0);
-                let bdr_content_inset = run_bdr
-                    .map(run_bdr_threed_content_inset_twip)
-                    .unwrap_or(0);
+                let bdr_shadow_shift = run_bdr.map(run_bdr_origin_shift_twip).unwrap_or(0);
+                let bdr_content_inset = run_bdr.map(run_bdr_threed_content_inset_twip).unwrap_or(0);
                 if let Some(bdr) = run_bdr {
                     // Official per-run bdr on mixed packing (e.g. Hi + bdr(Hello)):
                     // one box around that seg only; height = mixed line box
@@ -4289,11 +4248,7 @@ pub(super) fn place_mixed_line(
                         // Prefer unrounded center for rt over integer twip pad
                         // so just_ruby≈0.11 and t_ruby≈0.31 can diverge.
                         let origin_x = if layout.glyphs.len() >= 2 {
-                            let base = layout
-                                .glyphs
-                                .iter()
-                                .max_by_key(|x| x.sz)
-                                .unwrap_or(g);
+                            let base = layout.glyphs.iter().max_by_key(|x| x.sz).unwrap_or(g);
                             if g.sz < base.sz && g.escapement_deg.abs() < 1e-9 {
                                 let base_px = typo_width_px_xps_origin(
                                     &base.text, base.sz, fonts, dpi, *bold, *italic,
@@ -4432,8 +4387,7 @@ pub(super) fn place_mixed_line(
             } => {
                 // Official (t584): BODY_SEP_TOP_TWIP below the line box top.
                 let adv = line_advance_twip(DEFAULT_SZ)?;
-                let line_top = top_twip
-                    .saturating_add(line.height_twip.saturating_sub(adv).max(0));
+                let line_top = top_twip.saturating_add(line.height_twip.saturating_sub(adv).max(0));
                 let rule_top = line_top.saturating_add(BODY_SEP_TOP_TWIP);
                 if rule_top < 0 {
                     return Err(unsupported());
@@ -4450,4 +4404,3 @@ pub(super) fn place_mixed_line(
     }
     Ok(())
 }
-

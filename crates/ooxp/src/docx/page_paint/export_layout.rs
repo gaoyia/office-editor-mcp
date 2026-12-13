@@ -1,13 +1,13 @@
-use std::collections::HashMap;
-use std::io::Cursor;
+use super::super::export::ExportedMedia;
+use super::super::numbering;
+use super::super::styles;
 use crate::error::{Error, ErrorKind, IdReason};
 use crate::opc::{self, Package};
 use crate::render_dpi::RenderDpi;
 use crate::xlsx::Face;
 use crate::xml::{self, Element, Node};
-use super::super::export::ExportedMedia;
-use super::super::numbering;
-use super::super::styles;
+use std::collections::HashMap;
+use std::io::Cursor;
 
 use super::*;
 
@@ -667,9 +667,7 @@ pub(super) fn page_border_side_pad(side: PageBorderSide) -> i64 {
                 .saturating_add(outer.saturating_mul(2))
         }
         // Official (t599/t604): wave family art band beyond space (run pad).
-        RunBorderKind::Wave | RunBorderKind::DashDotStroked => {
-            side.space_twip.saturating_add(60)
-        }
+        RunBorderKind::Wave | RunBorderKind::DashDotStroked => side.space_twip.saturating_add(60),
         RunBorderKind::DoubleWave => side.space_twip.saturating_add(105),
         _ => side.space_twip.saturating_add(sz),
     }
@@ -868,11 +866,7 @@ fn apply_doc_grid_lines_first_line(
     for (i, line) in page.texts.iter_mut().enumerate() {
         let i64_i = i64::try_from(i).map_err(|_| unsupported())?;
         let top = first_top
-            .checked_add(
-                i64_i
-                    .checked_mul(snapped)
-                    .ok_or_else(unsupported)?,
-            )
+            .checked_add(i64_i.checked_mul(snapped).ok_or_else(unsupported)?)
             .ok_or_else(unsupported)?;
         if top < 0 {
             return Err(unsupported());
@@ -919,7 +913,10 @@ pub(super) fn doc_grid_lines_pitch(sect: &Element) -> Result<Option<i64>, Error>
     // charSpace=0 on that linesAndChars sample is also identical.
     // Official (t603/t605): snapToChars + linePitch>0 uses the same first-line
     // vertical snap as lines; +99twip x nudge; nonzero charSpace residuals noted.
-    if matches!(ty, Some("lines") | Some("linesAndChars") | Some("snapToChars")) {
+    if matches!(
+        ty,
+        Some("lines") | Some("linesAndChars") | Some("snapToChars")
+    ) {
         if saw_char_space && ty == Some("lines") {
             return Ok(None);
         }
@@ -1049,10 +1046,7 @@ fn apply_ln_num_count_by_one(
         if line.sz != DEFAULT_SZ || line.body_sz != DEFAULT_SZ || line.bold || line.italic {
             return Err(unsupported());
         }
-        let n = spec
-            .first
-            .checked_add(i as i64)
-            .ok_or_else(unsupported)?;
+        let n = spec.first.checked_add(i as i64).ok_or_else(unsupported)?;
         if n <= 0 {
             return Err(unsupported());
         }
@@ -1094,10 +1088,7 @@ fn doc_grid_shift_and_snapped(pitch: i64, sz: u32) -> Result<(i64, i64), Error> 
     if natural <= 0 {
         return Err(unsupported());
     }
-    let slots = natural
-        .checked_add(pitch - 1)
-        .ok_or_else(unsupported)?
-        / pitch;
+    let slots = natural.checked_add(pitch - 1).ok_or_else(unsupported)? / pitch;
     let snapped = slots.checked_mul(pitch).ok_or_else(unsupported)?;
     let extra = snapped.checked_sub(natural).ok_or_else(unsupported)?;
     if extra < 0 {
@@ -1155,13 +1146,22 @@ fn page_content_y_span(page: &Page) -> Option<(i64, i64)> {
         note(tbl.top_twip, tbl.top_twip.saturating_add(h));
     }
     for r in &page.rules {
-        note(r.top_twip, r.top_twip.saturating_add(r.thickness_twip.max(1)));
+        note(
+            r.top_twip,
+            r.top_twip.saturating_add(r.thickness_twip.max(1)),
+        );
     }
     for r in &page.fills {
-        note(r.top_twip, r.top_twip.saturating_add(r.thickness_twip.max(1)));
+        note(
+            r.top_twip,
+            r.top_twip.saturating_add(r.thickness_twip.max(1)),
+        );
     }
     for m in &page.maths {
-        note(m.top_twip, m.top_twip.saturating_add(m.layout.height_twip.max(1)));
+        note(
+            m.top_twip,
+            m.top_twip.saturating_add(m.layout.height_twip.max(1)),
+        );
     }
     for (_, y) in &page.comment_anchors {
         note(*y, y.saturating_add(1));
@@ -2133,7 +2133,12 @@ pub(super) fn ensure_space(
     Ok(())
 }
 
-pub(super) fn start_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &mut bool, margin_top: i64) {
+pub(super) fn start_new_page(
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    margin_top: i64,
+) {
     if *at_page_top {
         return;
     }
@@ -2146,7 +2151,12 @@ pub(super) fn start_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &m
 /// Official leading type=page/column with following text, and a
 /// pending type=column at the top of an empty page, still emit the
 /// new page (the current page may be blank of typo and ink).
-pub(super) fn force_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &mut bool, margin_top: i64) {
+pub(super) fn force_new_page(
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    margin_top: i64,
+) {
     seal_laid_bottom(pages, *y);
     pages.push(Page::default());
     *y = margin_top;
@@ -2260,7 +2270,11 @@ pub(super) fn para_first_need(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> 
     }
 }
 
-pub(super) fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i64, Error> {
+pub(super) fn para_block_height(
+    para: &StoryPara,
+    body_w: i64,
+    dpi: RenderDpi,
+) -> Result<i64, Error> {
     match para {
         StoryPara::Empty(flow) => Ok(flow
             .before
@@ -2338,7 +2352,13 @@ pub(super) fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -
     }
 }
 
-pub(super) fn lines_fitting_now(y: i64, first_lead: i64, adv: i64, n: usize, page_bottom: i64) -> usize {
+pub(super) fn lines_fitting_now(
+    y: i64,
+    first_lead: i64,
+    adv: i64,
+    n: usize,
+    page_bottom: i64,
+) -> usize {
     if n == 0 || adv <= 0 {
         return 0;
     }
@@ -3163,9 +3183,7 @@ pub(super) fn layout_story(
                     return Err(unsupported());
                 }
                 reject_unmeasured_mirror_indents(line, pages.len().saturating_sub(1), n)?;
-                if n_cols > 1
-                    && (line.vert_align != VertAlign::Baseline || line.pbdr.is_some())
-                {
+                if n_cols > 1 && (line.vert_align != VertAlign::Baseline || line.pbdr.is_some()) {
                     // Official t474: a two-column paragraph wraps inside the
                     // column width and continues on the next line of the same
                     // column. vertAlign or pBdr plus columns stays NI.
@@ -3317,9 +3335,7 @@ pub(super) fn layout_story(
                     let border_y0 = typo_box_top.saturating_sub(top_pad);
                     let v_extend = if merge_next {
                         official_between_rule(line, story, idx, n)?
-                            .map(|side| {
-                                page_border_side_pad(side).saturating_add(side.space_twip)
-                            })
+                            .map(|side| page_border_side_pad(side).saturating_add(side.space_twip))
                             .unwrap_or(0)
                     } else {
                         0
@@ -3395,4 +3411,3 @@ pub(super) fn layout_story(
     seal_laid_bottom(&mut pages, y);
     Ok(pages)
 }
-

@@ -1,7 +1,11 @@
 use super::*;
 
-
-pub(super) fn insert_note_on_first_para(src: &std::path::Path, tag: &str, op: &str, text: &str) -> PathBuf {
+pub(super) fn insert_note_on_first_para(
+    src: &std::path::Path,
+    tag: &str,
+    op: &str,
+    text: &str,
+) -> PathBuf {
     let id = first_para_id(src);
     let out = src.with_file_name(format!("{tag}.docx"));
     if out.exists() {
@@ -375,7 +379,11 @@ pub(super) fn rewrite_settings_footnote_fmt(src: &std::path::Path, fmt: &str) ->
     out
 }
 
-pub(super) fn insert_math_on_first_para(src: &std::path::Path, tag: &str, op: serde_json::Value) -> PathBuf {
+pub(super) fn insert_math_on_first_para(
+    src: &std::path::Path,
+    tag: &str,
+    op: serde_json::Value,
+) -> PathBuf {
     let id = first_para_id(src);
     let out = src.with_file_name(format!("{tag}.docx"));
     if out.exists() {

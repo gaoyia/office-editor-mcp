@@ -845,7 +845,13 @@ pub(crate) fn paint_outer_shadow(
         }
     }
     if radius > 0 {
-        shadow_a = box_blur_approx_passes(bw as u32, bh as u32, &shadow_a, radius, OUTER_SHADOW_BLUR_PASSES as u32);
+        shadow_a = box_blur_approx_passes(
+            bw as u32,
+            bh as u32,
+            &shadow_a,
+            radius,
+            OUTER_SHADOW_BLUR_PASSES as u32,
+        );
     }
     let color = [
         f64::from(shadow.color[0]),
@@ -1736,7 +1742,13 @@ fn paint_outer_shadow_transformed(
         }
     }
     if radius > 0 {
-        shadow_a = box_blur_approx_passes(bw as u32, bh as u32, &shadow_a, radius, OUTER_SHADOW_BLUR_PASSES as u32);
+        shadow_a = box_blur_approx_passes(
+            bw as u32,
+            bh as u32,
+            &shadow_a,
+            radius,
+            OUTER_SHADOW_BLUR_PASSES as u32,
+        );
     }
     let color = [
         f64::from(shadow.color[0]),

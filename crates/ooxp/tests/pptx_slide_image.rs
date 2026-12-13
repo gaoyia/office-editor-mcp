@@ -4951,7 +4951,6 @@ fn preset_diamond_triangle_ellipse_dash_outlines_differ_from_solid() {
     }
 }
 
-
 #[test]
 fn shape_compound_ln_outlines_differ_from_sng() {
     // Official Slide.Export paints a:ln cmpd=dbl|thickThin|thinThick|tri as
@@ -5083,9 +5082,21 @@ fn ln_align_in_keeps_rect_stroke_inside_path() {
     assert_eq!(w, 1280);
     // Geom box (192,96)-(352,176). Stroke 16px: ctr spills to x=184; in stays >=192.
     let page = [0xFF, 0xFF, 0xFF];
-    assert_ne!(pixel(&rgb_ctr, w, 184, 136), page, "ctr stroke spills outside the path");
-    assert_eq!(pixel(&rgb_in, w, 184, 136), page, "in stroke must not spill outside");
-    assert_ne!(pixel(&rgb_in, w, 200, 136), page, "in stroke still paints inside the path");
+    assert_ne!(
+        pixel(&rgb_ctr, w, 184, 136),
+        page,
+        "ctr stroke spills outside the path"
+    );
+    assert_eq!(
+        pixel(&rgb_in, w, 184, 136),
+        page,
+        "in stroke must not spill outside"
+    );
+    assert_ne!(
+        pixel(&rgb_in, w, 200, 136),
+        page,
+        "in stroke still paints inside the path"
+    );
 }
 
 #[test]
@@ -5160,9 +5171,21 @@ fn round_rect_ln_align_and_dash_match_official_rules() {
     assert_eq!(w, 1280);
     let page = [0xFF, 0xFF, 0xFF];
     // Geom box ~ (192,96). Stroke 16px: ctr spills to y=88; in stays on/inside y>=96.
-    assert_ne!(pixel(&rgb_ctr, w, 360, 88), page, "ctr roundRect stroke spills outside");
-    assert_eq!(pixel(&rgb_in, w, 360, 88), page, "in roundRect stroke must not spill outside");
-    assert_ne!(pixel(&rgb_in, w, 360, 100), page, "in roundRect stroke paints inside");
+    assert_ne!(
+        pixel(&rgb_ctr, w, 360, 88),
+        page,
+        "ctr roundRect stroke spills outside"
+    );
+    assert_eq!(
+        pixel(&rgb_in, w, 360, 88),
+        page,
+        "in roundRect stroke must not spill outside"
+    );
+    assert_ne!(
+        pixel(&rgb_in, w, 360, 100),
+        page,
+        "in roundRect stroke paints inside"
+    );
     assert_ne!(
         rgb_dash, rgb_ctr,
         "roundRect prstDash=dash must differ from solid outline"
@@ -5297,7 +5320,6 @@ fn ellipse_solid_outline_keeps_blue_ring_against_fill() {
         "left outline must stay blue, not buried by fill"
     );
 }
-
 
 #[test]
 fn table_cell_grad_fill_differs_from_empty() {
@@ -13563,7 +13585,14 @@ fn export_soft_edge(tag: &str, prst: &str, cx_px: i64, cy_px: i64) -> (u32, Vec<
     export_slide_png(&deck, &format!("{tag}-out"))
 }
 
-fn soft_edge_feathers(rgb: &[u8], w: u32, inside_x: u32, inside_y: u32, fringe_x: u32, fringe_y: u32) {
+fn soft_edge_feathers(
+    rgb: &[u8],
+    w: u32,
+    inside_x: u32,
+    inside_y: u32,
+    fringe_x: u32,
+    fringe_y: u32,
+) {
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
     assert_eq!(

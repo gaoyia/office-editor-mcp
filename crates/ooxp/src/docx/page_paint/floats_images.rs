@@ -1,23 +1,30 @@
-use std::collections::HashMap;
-use std::io::Cursor;
+use super::super::export::ExportedMedia;
+use super::super::numbering;
+use super::super::styles;
 use crate::error::{Error, ErrorKind, IdReason};
 use crate::opc::{self, Package};
 use crate::render_dpi::RenderDpi;
 use crate::xlsx::Face;
 use crate::xml::{self, Element, Node};
-use super::super::export::ExportedMedia;
-use super::super::numbering;
-use super::super::styles;
+use std::collections::HashMap;
+use std::io::Cursor;
 
 use super::*;
-
 
 pub(super) fn twip_px_unclamped(twip: i64, dpi: RenderDpi) -> Result<u32, Error> {
     let px = dpi.twip_to_px_round(twip);
     u32::try_from(px).map_err(|_| unsupported())
 }
 
-pub(super) fn blend(rgb: &mut [u8], width: u32, height: u32, x: i32, y: i32, color: [u8; 3], cov: u8) {
+pub(super) fn blend(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    color: [u8; 3],
+    cov: u8,
+) {
     if cov == 0 || x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
         return;
     }
@@ -145,7 +152,15 @@ pub(super) fn px_to_twip(px: i64, dpi: RenderDpi) -> i64 {
     (px as f64 * 1440.0 / dpi.get()).round() as i64
 }
 
-pub(super) fn blend_rgba(dst: &mut [u8], width: u32, height: u32, x: i32, y: i32, color: [u8; 3], cov: u8) {
+pub(super) fn blend_rgba(
+    dst: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    color: [u8; 3],
+    cov: u8,
+) {
     if cov == 0 || x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
         return;
     }
@@ -668,7 +683,7 @@ pub(super) fn render_text_watermark(
     let mut emboss = false;
     let mut imprint = false;
     let mut shadow = false;
-                let mut run_bdr = None;
+    let mut run_bdr = None;
     let mut pair_kern = false;
     let mut fit_text_twip = None;
     let mut ea_layout = EaLayout::default();
@@ -1458,7 +1473,8 @@ pub(super) fn decode_pic_frame(
     let blip = blip_fill.child_by_local("blip").ok_or_else(unsupported)?;
     let alpha_mod = blip_alpha_mod(blip)?;
     let rid = super::super::picture::blip_embed(drawing).ok_or_else(unsupported)?;
-    if super::super::picture::blip_link(drawing).is_some() && super::super::picture::blip_embed(drawing).is_none()
+    if super::super::picture::blip_link(drawing).is_some()
+        && super::super::picture::blip_embed(drawing).is_none()
     {
         return Err(unsupported());
     }
@@ -1854,7 +1870,9 @@ pub(super) fn precede_of_parts(
     ))
 }
 
-pub(super) fn precede_wrap_of(texts: &[(String, u32, &RunFonts, bool, bool)]) -> Option<FloatPrecedeWrap> {
+pub(super) fn precede_wrap_of(
+    texts: &[(String, u32, &RunFonts, bool, bool)],
+) -> Option<FloatPrecedeWrap> {
     let (_first_text, first_sz, first_fonts, first_bold, first_italic) = texts.first()?;
     if first_fonts.cs_on {
         return None;
@@ -2032,9 +2050,7 @@ pub(super) fn line_from_box(
     match precede {
         FloatPrecede::Complex => Err(unsupported()),
         FloatPrecede::Simple {
-            full_twip,
-            line_sz,
-            ..
+            full_twip, line_sz, ..
         } => {
             let span = line_advance_twip(line_sz)?;
             if full_twip <= content_w {
@@ -2054,7 +2070,8 @@ pub(super) fn line_from_box(
             if rows.is_empty() {
                 return Err(unsupported());
             }
-            let line_index = u64::try_from(rows.len().saturating_sub(1)).map_err(|_| unsupported())?;
+            let line_index =
+                u64::try_from(rows.len().saturating_sub(1)).map_err(|_| unsupported())?;
             let origin = para_top.saturating_add(line_offset_twip(line_index, line_sz)?);
             Ok((origin, span))
         }
@@ -2117,9 +2134,7 @@ pub(super) fn resolve_pos_v(
                 VFrom::Page => 0,
                 VFrom::Margin => margin_top,
                 VFrom::Paragraph => para_top,
-                VFrom::Line => {
-                    line_from_box(precede, precede_wrap, content_w, para_top, dpi)?.0
-                }
+                VFrom::Line => line_from_box(precede, precede_wrap, content_w, para_top, dpi)?.0,
             };
             Ok(origin.saturating_add(emu_twip(*emu)?))
         }
@@ -2253,7 +2268,12 @@ pub(super) fn current_page(pages: &[Page]) -> usize {
     pages.len().saturating_sub(1)
 }
 
-pub(super) fn top_and_bottom_bump(boxes: &[WrapBox], page: usize, line_y: i64, line_h: i64) -> Option<i64> {
+pub(super) fn top_and_bottom_bump(
+    boxes: &[WrapBox],
+    page: usize,
+    line_y: i64,
+    line_h: i64,
+) -> Option<i64> {
     let mut bump = None;
     for b in boxes
         .iter()
@@ -2268,7 +2288,12 @@ pub(super) fn top_and_bottom_bump(boxes: &[WrapBox], page: usize, line_y: i64, l
     bump
 }
 
-pub(super) fn square_bottom_bump(boxes: &[WrapBox], page: usize, line_y: i64, line_h: i64) -> Option<i64> {
+pub(super) fn square_bottom_bump(
+    boxes: &[WrapBox],
+    page: usize,
+    line_y: i64,
+    line_h: i64,
+) -> Option<i64> {
     let mut bump = None;
     for b in boxes
         .iter()
@@ -2452,7 +2477,9 @@ pub(super) enum FloatSegBreak {
     Page,
 }
 
-pub(super) fn float_text_sections(text: &str) -> Result<Vec<(String, Option<FloatSegBreak>)>, Error> {
+pub(super) fn float_text_sections(
+    text: &str,
+) -> Result<Vec<(String, Option<FloatSegBreak>)>, Error> {
     let mut out = Vec::new();
     let mut cur = String::new();
     for ch in text.chars() {
@@ -2485,7 +2512,11 @@ pub(super) fn typo_special(line: &PendingText) -> bool {
         || line.w_scale_pct != 100
 }
 
-pub(super) fn pending_typo_width(line: &PendingText, text: &str, dpi: RenderDpi) -> Result<i64, Error> {
+pub(super) fn pending_typo_width(
+    line: &PendingText,
+    text: &str,
+    dpi: RenderDpi,
+) -> Result<i64, Error> {
     if line.w_scale_pct != 100 {
         typo_width_twip_scaled(
             text,
@@ -2598,4 +2629,3 @@ pub(super) fn push_pending_float_text(
     });
     Ok(())
 }
-

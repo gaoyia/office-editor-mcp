@@ -10,7 +10,6 @@ use zip::{ZipArchive, ZipWriter};
 
 static SEQ: AtomicU32 = AtomicU32::new(0);
 
-
 mod suite_00;
 mod suite_01;
 mod suite_02;

@@ -54,7 +54,6 @@ fn unsupported() -> Error {
     Error::with_path(ErrorKind::PageImageUnsupported, "id")
 }
 
-
 /// Official ExportAsFixedFormat (t499): `ruby` with empty `rt`, empty `rubyPr`
 /// (no pr children), and a non-empty `rubyBase` is typo-identical to the base
 /// runs alone. Returns true when the caller should unwrap `rubyBase` children.
