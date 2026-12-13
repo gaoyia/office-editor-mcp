@@ -346,14 +346,29 @@ pub(super) fn layout_text_with_floats(
     }
     if !deferred_idx.is_empty() {
         // Official page-blocking exterior wrapPolygon (MS-OI29500 21600-space
-        // extending outside the picture, e.g. tight-rectemu): float goes on a
-        // later page. Word default widow/orphan keeps a 2-line window with the
-        // float; the float page exclusion leaves only a bottom typo slot, so
-        // the earlier peeled line takes its own intermediate page. Measured
-        // tight-rectemu ExportAsFixedFormat is 4 + 1 + (blip + remnant).
+        // extending outside the picture): exclusion covers the content box, so
+        // the float is deferred onto a later page. That float page still has no
+        // square_gaps; Word paints the paragraph remnant at the unquantized
+        // content-box bottom edge (margin_top+body_h; tight-rectemu PDF page3
+        // text top ≈772pt on A4, glyphs into the bottom margin) — not at
+        // quantized page_bottom-adv.
+        //
+        // Remnant slots on the float page: 1 (that bottom edge). With default
+        // widowControl, Word will not leave the paragraph's last typo line
+        // alone after the break that precedes the float page, so one companion
+        // line is peeled with the remnant. The companion cannot share the
+        // float page, so it takes an intermediate page. Official
+        // ExportAsFixedFormat for the measured exterior-EMU sample is
+        // (full-width lines) + 1 companion + (blip + remnant).
+        let remnant_slots: usize = 1;
+        let peel_n = if line.widow_control {
+            remnant_slots.saturating_add(1)
+        } else {
+            remnant_slots
+        };
         let mut peeled: Vec<TextLine> = Vec::new();
         if let Some(last) = pages.last_mut() {
-            while peeled.len() < 2 {
+            while peeled.len() < peel_n {
                 match last.texts.pop() {
                     Some(t) => peeled.push(t),
                     None => break,
@@ -361,7 +376,8 @@ pub(super) fn layout_text_with_floats(
             }
         }
         peeled.reverse();
-        if peeled.len() >= 2 {
+        let companion = peeled.len().saturating_sub(remnant_slots);
+        for _ in 0..companion {
             start_new_page(pages, y, at_page_top, margin_top);
             let mut mid = peeled.remove(0);
             mid.top_twip = *y;
@@ -396,9 +412,8 @@ pub(super) fn layout_text_with_floats(
             )?;
         }
         if let Some(mut last) = peeled.pop() {
-            // Remnant sits at the content bottom on the float page (official
-            // page3 y≈772 on default A4), not beside the picture.
-            let top = page_bottom.saturating_sub(adv).max(margin_top);
+            // Official remnant top = content bottom edge (not page_bottom-adv).
+            let top = margin_top.saturating_add(body_h).max(margin_top);
             last.top_twip = top;
             pages
                 .last_mut()
