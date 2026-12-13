@@ -97,6 +97,7 @@ pub(super) fn parse_insert_pic(
             "tint",
             "shadow",
             "reflection",
+            "glow",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -126,6 +127,7 @@ pub(super) fn parse_insert_pic(
     let color = parse_picture_color_at(obj, &format!("ops[{i}]"), "insertPicture")?;
     let shadow = parse_picture_shadow_at(obj, &format!("ops[{i}]"))?;
     let reflection = parse_picture_reflection_at(obj, &format!("ops[{i}]"))?;
+    let glow = parse_picture_glow_at(obj, &format!("ops[{i}]"))?;
     let line = parse_picture_line_at(obj, &format!("ops[{i}]"))?;
     reject_line_without_color(&line, "insertPicture", &format!("ops[{i}]"))?;
     let geom = parse_picture_geom_at(obj, &format!("ops[{i}]"))?;
@@ -165,6 +167,7 @@ pub(super) fn parse_insert_pic(
             color: color.clone(),
             shadow: shadow.clone(),
             reflection: reflection.clone(),
+            glow: glow.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -205,6 +208,7 @@ pub(super) fn parse_insert_pic(
             color: color.clone(),
             shadow: shadow.clone(),
             reflection: reflection.clone(),
+            glow: glow.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -296,6 +300,7 @@ pub(super) fn parse_insert_pic(
         color,
         shadow,
         reflection,
+        glow,
         line,
         geom,
     })
@@ -1623,6 +1628,71 @@ pub(super) fn parse_set_pic_reflection(
         target,
         reflection,
     })
+}
+
+pub(crate) fn parse_picture_glow_at(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<FieldIn<PictureGlow>, Error> {
+    let path = format!("{prefix}.glow");
+    match obj.get("glow") {
+        None => Ok(FieldIn::Absent),
+        Some(Value::Null) => Ok(FieldIn::Clear),
+        Some(Value::Object(map)) => {
+            for key in map.keys() {
+                if key != "color" && key != "rad" {
+                    return Err(Error::with_path(
+                        ErrorKind::UnknownField { field: key.clone() },
+                        format!("{path}.{key}"),
+                    ));
+                }
+            }
+            let color = match map.get("color") {
+                Some(value) => {
+                    crate::drawing_line::parse_effect_color(value, &format!("{path}.color"))?
+                }
+                None => {
+                    return Err(Error::with_path(
+                        ErrorKind::MissingField {
+                            field: "color".into(),
+                        },
+                        format!("{path}.color"),
+                    ));
+                }
+            };
+            Ok(FieldIn::Set(PictureGlow {
+                color,
+                rad: opt_bounded(map, &path, "rad", 0, 0, COORD_MAX)?,
+            }))
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "glow".into(),
+                expected: TypeName::Object,
+            },
+            path,
+        )),
+    }
+}
+
+pub(super) fn parse_set_pic_glow(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureGlowOp, Error> {
+    deny_keys(obj, i, &["op", "id", "glow"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let glow = parse_picture_glow_at(obj, &format!("ops[{i}]"))?;
+    if matches!(glow, FieldIn::Absent) {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureGlow".into(),
+                field: "glow".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureGlowOp { id, target, glow })
 }
 
 pub(super) fn parse_set_pic_anchor(

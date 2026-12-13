@@ -459,6 +459,7 @@
         },
         "shadow": { "allOf": [{ "$ref": "#/$defs/pictureShadow" }] },
         "reflection": { "allOf": [{ "$ref": "#/$defs/pictureReflection" }] },
+        "glow": { "allOf": [{ "$ref": "#/$defs/pictureGlow" }] },
         "lineWidth": {
           "type": "integer",
           "minimum": 1
@@ -622,6 +623,7 @@
         },
         "shadow": { "allOf": [{ "$ref": "#/$defs/pictureShadow" }] },
         "reflection": { "allOf": [{ "$ref": "#/$defs/pictureReflection" }] },
+        "glow": { "allOf": [{ "$ref": "#/$defs/pictureGlow" }] },
         "lineWidth": {
           "type": "integer",
           "minimum": 1

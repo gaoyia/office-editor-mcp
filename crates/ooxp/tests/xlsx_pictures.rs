@@ -212,6 +212,7 @@ fn insert_inspect_replace_size_anchor_delete_export() {
             "tint",
             "shadow",
             "reflection",
+            "glow",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -360,6 +361,7 @@ fn insert_two_cell_and_reject_size() {
             "tint",
             "shadow",
             "reflection",
+            "glow",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -2565,6 +2567,144 @@ fn picture_reflection_writes_attributes_then_drops_the_element() {
             "op": "setPictureReflection",
             "id": "para:1",
             "reflection": {}
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_glow_writes_color_and_radius_then_drops_the_element() {
+    let png = write_png("glow", PNG_1X1);
+    let made = tmp("glow-on").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": made.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "reflection": { "sy": -100000 },
+                "glow": { "color": "00B0F0", "rad": 0 }
+            }],
+            "headerFooters": [{
+                "kind": "odd",
+                "side": "header",
+                "pictures": [{
+                    "file": png.to_string_lossy(),
+                    "glow": { "color": { "scheme": "accent1", "lumMod": 60000 }, "rad": 127000 }
+                }]
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let tree = inspect_scope(&made, json!({ "pictures": true, "headerFooter": true }));
+    let pic = &tree["sheets"][0]["pictures"][0];
+    assert_eq!(pic["glow"]["color"], "00B0F0");
+    assert_eq!(pic["glow"]["rad"], 0);
+    assert_eq!(pic["reflection"]["sy"], -100000);
+    let hf = &tree["sheets"][0]["headerFooters"][0]["pictures"][0];
+    assert_eq!(hf["glow"]["color"]["scheme"], "accent1");
+    assert_eq!(hf["glow"]["color"]["lumMod"], 60000);
+    assert_eq!(hf["glow"]["rad"], 127000);
+    let xmls = drawing_xml(&made);
+    let sheet_xml = xmls
+        .iter()
+        .find(|(_, xml)| xml.contains("00B0F0"))
+        .map(|(_, xml)| xml.as_str())
+        .unwrap();
+    assert!(sheet_xml.contains("<a:glow>"), "{sheet_xml}");
+    assert!(!sheet_xml.contains("rad="), "{sheet_xml}");
+    assert!(sheet_xml.contains("a:reflection"), "{sheet_xml}");
+    let hf_xml = xmls
+        .iter()
+        .find(|(_, xml)| xml.contains("lumMod"))
+        .map(|(_, xml)| xml.as_str())
+        .unwrap();
+    assert!(hf_xml.contains("rad=\"127000\""), "{hf_xml}");
+
+    let cleared = tmp("glow-off").with_extension("xlsx");
+    apply(
+        &made,
+        &cleared,
+        json!([{
+            "op": "setPictureGlow",
+            "id": "sheet:Sheet1/pic:1",
+            "glow": null
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&cleared)
+        .into_iter()
+        .find(|(_, xml)| xml.contains("reflection"))
+        .unwrap()
+        .1;
+    assert!(!xml.contains("glow"), "{xml}");
+    assert!(xml.contains("reflection"), "{xml}");
+    let pic = &inspect_pics(&cleared)["sheets"][0]["pictures"][0];
+    assert!(pic["glow"].is_null());
+    assert_eq!(pic["reflection"]["sy"], -100000);
+
+    let err = apply(
+        &cleared,
+        &tmp("glow-empty").with_extension("xlsx"),
+        json!([{ "op": "setPictureGlow", "id": "sheet:Sheet1/pic:1" }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": tmp("glow-range").with_extension("xlsx").to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "glow": { "rad": 127000 }
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": tmp("glow-neg").with_extension("xlsx").to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "glow": { "color": "000000", "rad": -1 }
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let doc = tmp("glow-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &doc,
+        &tmp("glow-docx-op").with_extension("docx"),
+        json!([{
+            "op": "setPictureGlow",
+            "id": "para:1",
+            "glow": { "color": "000000" }
         }]),
     )
     .unwrap_err();

@@ -12,11 +12,11 @@ use super::a1;
 use super::hf;
 use super::request::{
     DeletePictureOp, FieldIn, HfSlot, HslPatch, InsertPictureOp, LineColorIn, PictureColor,
-    PictureCrop, PictureFill, PictureGeom, PictureLine, PictureLocks, PictureLum,
+    PictureCrop, PictureFill, PictureGeom, PictureGlow, PictureLine, PictureLocks, PictureLum,
     PictureReflection, PictureShadow, PictureXfrm, ReplacePictureOp, SetPictureAnchorOp,
-    SetPictureColorOp, SetPictureCropOp, SetPictureFillRectOp, SetPictureGeomOp, SetPictureLineOp,
-    SetPictureLocksOp, SetPictureLumOp, SetPictureReflectionOp, SetPictureShadowOp,
-    SetPictureSizeOp, SetPictureXfrmOp, TintPatch,
+    SetPictureColorOp, SetPictureCropOp, SetPictureFillRectOp, SetPictureGeomOp, SetPictureGlowOp,
+    SetPictureLineOp, SetPictureLocksOp, SetPictureLumOp, SetPictureReflectionOp,
+    SetPictureShadowOp, SetPictureSizeOp, SetPictureXfrmOp, TintPatch,
 };
 use super::REL_NS;
 
@@ -462,6 +462,7 @@ pub struct PicInfo {
     pub tint: Option<Value>,
     pub shadow: Option<Value>,
     pub reflection: Option<Value>,
+    pub glow: Option<Value>,
     pub line_width: Option<i64>,
     pub line_color: Option<Value>,
     pub line_dash: Option<String>,
@@ -683,6 +684,7 @@ fn pic_to_json(p: &PicInfo) -> Value {
     m.insert("tint".into(), json!(p.tint));
     m.insert("shadow".into(), json!(p.shadow));
     m.insert("reflection".into(), json!(p.reflection));
+    m.insert("glow".into(), json!(p.glow));
     m.insert("lineWidth".into(), json!(p.line_width));
     m.insert("lineColor".into(), json!(p.line_color));
     m.insert("lineDash".into(), json!(p.line_dash));
@@ -856,6 +858,7 @@ pub fn insert_picture(
         apply_pic_geom(&mut pic, &op.geom);
         apply_pic_shadow(&mut pic, &op.shadow, false, file_field)?;
         apply_pic_reflection(&mut pic, &op.reflection, false, file_field)?;
+        apply_pic_glow(&mut pic, &op.glow, false, file_field)?;
         if let Some(svg) = svg_rid {
             crate::svg::set_svg_blip(&mut pic, &svg);
         }
@@ -901,6 +904,7 @@ pub fn insert_picture(
     apply_pic_geom(&mut anchor, &op.geom);
     apply_pic_shadow(&mut anchor, &op.shadow, false, file_field)?;
     apply_pic_reflection(&mut anchor, &op.reflection, false, file_field)?;
+    apply_pic_glow(&mut anchor, &op.glow, false, file_field)?;
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut anchor, &svg);
     }
@@ -1282,6 +1286,30 @@ pub fn set_picture_reflection(
         hf_el: hf_el.as_ref(),
     };
     if !update_reflection(&mut doc.root, &search, &op.reflection, &path)? {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_glow(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureGlowOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].glow");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_glow(&mut doc.root, &search, &op.glow, &path)? {
         return Err(Error::with_path(
             ErrorKind::PictureNotFound { id: op.id.clone() },
             path,
@@ -1868,6 +1896,7 @@ pub(crate) fn pic_info_at(
     let color = read_pic_color(pic);
     let shadow = read_pic_shadow(pic);
     let reflection = read_pic_reflection(pic);
+    let glow = read_pic_glow(pic);
     let (line_width, line_color, line_dash) = read_pic_line(pic);
     let (prst, av_lst) = read_pic_geom(pic);
     let cell = matches!(kind, AnchorKind::TwoCell | AnchorKind::OneCell);
@@ -1932,6 +1961,7 @@ pub(crate) fn pic_info_at(
         tint: color.4,
         shadow,
         reflection,
+        glow,
         line_width,
         line_color,
         line_dash,
@@ -3774,6 +3804,28 @@ fn update_reflection(
     })
 }
 
+fn update_glow(
+    root: &mut Element,
+    search: &PicSearch<'_>,
+    glow: &FieldIn<PictureGlow>,
+    path: &str,
+) -> Result<bool, Error> {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_glow(anchor, glow, true, path)?;
+        Ok(true)
+    })
+}
+
 /// 阴影写在 `spPr/a:effectLst`。一次只留一种。已有 `a:effectDag` 时不另写。
 pub(crate) fn apply_pic_shadow(
     host: &mut Element,
@@ -3976,6 +4028,68 @@ fn write_pic_reflection(
     Ok(())
 }
 
+/// 发光写在 `spPr/a:effectLst/a:glow`。不改已有阴影和映像。
+pub(crate) fn apply_pic_glow(
+    host: &mut Element,
+    glow: &FieldIn<PictureGlow>,
+    clear: bool,
+    path: &str,
+) -> Result<(), Error> {
+    match glow {
+        FieldIn::Absent => Ok(()),
+        FieldIn::Clear if !clear => Ok(()),
+        FieldIn::Clear => clear_pic_glow(host, path),
+        FieldIn::Set(spec) => write_pic_glow(host, spec, path),
+    }
+}
+
+fn clear_pic_glow(host: &mut Element, path: &str) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    reject_effect_dag(sp, "glow", path)?;
+    let empty = {
+        let Some(lst) = sp.child_by_local_mut("effectLst") else {
+            return Ok(());
+        };
+        drop_direct(lst, "glow");
+        lst.element_children().next().is_none()
+    };
+    if empty {
+        drop_direct(sp, "effectLst");
+    }
+    Ok(())
+}
+
+fn write_pic_glow(host: &mut Element, spec: &PictureGlow, path: &str) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    reject_effect_dag(sp, "glow", path)?;
+    if sp.child_by_local("effectLst").is_none() {
+        let at = sp
+            .children
+            .iter()
+            .position(|n| {
+                matches!(n, Node::Element(el) if matches!(el.local_name(), "scene3d" | "sp3d" | "extLst"))
+            })
+            .unwrap_or(sp.children.len());
+        sp.children
+            .insert(at, Node::Element(Element::new("a:effectLst")));
+    }
+    let Some(lst) = sp.child_by_local_mut("effectLst") else {
+        return Ok(());
+    };
+    drop_direct(lst, "glow");
+    let mut el = Element::new("a:glow");
+    if let Some(n) = spec.rad {
+        el.set_attr("rad", n.to_string());
+    }
+    el.push_element(crate::drawing_line::color_choice(&spec.color));
+    insert_effect_child(lst, "glow", el);
+    Ok(())
+}
+
 fn reject_effect_dag(sp: &Element, field: &str, path: &str) -> Result<(), Error> {
     if sp.child_by_local("effectDag").is_some() {
         return Err(Error::with_path(
@@ -4019,6 +4133,30 @@ fn insert_effect_child(lst: &mut Element, local: &str, child: Element) {
         })
         .unwrap_or(lst.children.len());
     lst.children.insert(at, Node::Element(child));
+}
+
+fn read_pic_glow(pic: &Element) -> Option<Value> {
+    let sp = pic.child_by_local("spPr")?;
+    if sp.child_by_local("effectDag").is_some() {
+        return None;
+    }
+    let el = sp.child_by_local("effectLst")?.child_by_local("glow")?;
+    let kids: Vec<_> = el.element_children().collect();
+    if kids.len() != 1 {
+        return None;
+    }
+    let color = crate::drawing_line::read_color_choice(kids[0])?;
+    for (name, _) in &el.attrs {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if local != "rad" {
+            return None;
+        }
+    }
+    let rad = reflection_coord(el, "rad")?;
+    let mut map = Map::new();
+    map.insert("color".into(), color);
+    map.insert("rad".into(), json!(rad));
+    Some(Value::Object(map))
 }
 
 fn read_pic_reflection(pic: &Element) -> Option<Value> {

@@ -252,6 +252,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             "setPictureReflection" => {
                 XlsxOp::SetPictureReflection(parse_set_pic_reflection(obj, i)?)
             }
+            "setPictureGlow" => XlsxOp::SetPictureGlow(parse_set_pic_glow(obj, i)?),
             "setPictureAnchor" => XlsxOp::SetPictureAnchor(parse_set_pic_anchor(obj, i)?),
             "insertChart" => XlsxOp::InsertChart(parse_insert_chart(obj, i)?),
             "insertChartSheet" => XlsxOp::InsertChartSheet(parse_insert_chart_sheet(obj, i)?),
