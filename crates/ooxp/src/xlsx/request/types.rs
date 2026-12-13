@@ -1779,6 +1779,7 @@ pub struct InsertTextBoxOp {
     pub to_off_y: i64,
     pub format: Option<crate::drawing_text::TextFormat>,
     pub rel: Option<RelBox>,
+    pub xfrm: PictureXfrm,
 }
 
 #[derive(Debug, Clone)]
@@ -1797,6 +1798,7 @@ pub struct InsertShapeOp {
     pub prst: String,
     pub format: Option<crate::drawing_text::TextFormat>,
     pub rel: Option<RelBox>,
+    pub xfrm: PictureXfrm,
 }
 
 #[derive(Debug, Clone)]
@@ -1813,6 +1815,7 @@ pub struct InsertConnectorOp {
     pub to_off_y: i64,
     pub prst: String,
     pub rel: Option<RelBox>,
+    pub xfrm: PictureXfrm,
 }
 
 #[derive(Debug, Clone)]
@@ -1901,6 +1904,14 @@ pub struct SetShapeFormatOp {
     pub target: SheetDrawId,
     pub kind: DrawObjKind,
     pub format: crate::drawing_text::TextFormat,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetShapeXfrmOp {
+    pub id: String,
+    pub target: SheetDrawId,
+    pub kind: DrawObjKind,
+    pub xfrm: PictureXfrm,
 }
 
 #[derive(Debug, Clone)]
@@ -2144,6 +2155,7 @@ pub enum XlsxOp {
     SetShapeText(SetShapeTextOp),
     SetShapeRuns(SetShapeRunsOp),
     SetShapeFormat(SetShapeFormatOp),
+    SetShapeXfrm(SetShapeXfrmOp),
     InsertSmartArt(InsertSmartArtOp),
     DeleteSmartArt(DeleteSmartArtOp),
     SetSmartArtText(SetSmartArtTextOp),

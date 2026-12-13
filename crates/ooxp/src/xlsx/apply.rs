@@ -1245,6 +1245,17 @@ fn apply_pkg(
                 let doc = dirty_of(&mut dirty_sheets, &part);
                 shape::set_shape_format(&mut pkg, &doc.root, &part, op, i)?;
             }
+            XlsxOp::SetShapeXfrm(op) => {
+                let (part, _) = require_ws_or_chartsheet(
+                    &sheet_index,
+                    &op.target.sheet,
+                    i,
+                    ErrorKind::InsertTextBoxWorksheetOnly,
+                )?;
+                load_dirty(&pkg, &mut dirty_sheets, &part, false)?;
+                let doc = dirty_of(&mut dirty_sheets, &part);
+                shape::set_shape_xfrm(&mut pkg, &doc.root, &part, op, i)?;
+            }
             XlsxOp::InsertSmartArt(op) => {
                 let part = require_drawing_worksheet(
                     &sheet_index,

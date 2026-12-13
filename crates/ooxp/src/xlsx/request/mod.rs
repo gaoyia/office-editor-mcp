@@ -401,6 +401,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             "setShapeText" => XlsxOp::SetShapeText(parse_set_shape_text(obj, i)?),
             "setShapeRuns" => XlsxOp::SetShapeRuns(parse_set_shape_runs(obj, i)?),
             "setShapeFormat" => XlsxOp::SetShapeFormat(parse_set_shape_format(obj, i)?),
+            "setShapeXfrm" => XlsxOp::SetShapeXfrm(parse_set_shape_xfrm(obj, i)?),
             "insertSmartArt" => XlsxOp::InsertSmartArt(parse_insert_smartart(obj, i)?),
             "deleteSmartArt" => XlsxOp::DeleteSmartArt(parse_delete_smartart(obj, i)?),
             "setSmartArtText" => XlsxOp::SetSmartArtText(parse_set_smartart_text(obj, i)?),

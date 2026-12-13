@@ -1736,7 +1736,7 @@ pub(crate) fn pic_info_at(
     let (cx, cy) = read_ext(anchor);
     let (pos_x, pos_y) = read_pos(anchor);
     let (from_x, from_y, to_x, to_y) = super::chart_drawing::read_rel_box(anchor);
-    let (flip_h, flip_v, rot) = read_pic_xfrm(pic);
+    let (flip_h, flip_v, rot) = read_host_xfrm(pic);
     let (no_change_aspect, prefer_relative_resize) = read_pic_locks(pic);
     let (src_l, src_t, src_r, src_b) = read_pic_crop(pic);
     let (fill_l, fill_t, fill_r, fill_b) = read_pic_fill(pic);
@@ -2771,8 +2771,8 @@ fn xfrm_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
     sp.child_by_local_mut("xfrm")
 }
 
-fn read_pic_xfrm(pic: &Element) -> (bool, bool, i64) {
-    let Some(xfrm) = pic
+pub(crate) fn read_host_xfrm(host: &Element) -> (bool, bool, i64) {
+    let Some(xfrm) = host
         .child_by_local("spPr")
         .and_then(|sp| sp.child_by_local("xfrm"))
     else {

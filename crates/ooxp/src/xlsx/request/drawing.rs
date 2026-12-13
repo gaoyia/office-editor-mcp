@@ -92,6 +92,9 @@ pub(super) fn parse_insert_textbox(
             "lnSpc",
             "spc",
             "kern",
+            "flipH",
+            "flipV",
+            "rot",
         ],
     )?;
     let id = require_id(obj, i)?;
@@ -111,6 +114,7 @@ pub(super) fn parse_insert_textbox(
         to_off_y: a.to_off_y,
         format: crate::drawing_text::parse(obj, &format!("ops[{i}]"), false)?,
         rel: a.rel,
+        xfrm: parse_picture_xfrm_at(obj, &format!("ops[{i}]"))?,
     })
 }
 
@@ -155,6 +159,9 @@ pub(super) fn parse_insert_shape(
             "lnSpc",
             "spc",
             "kern",
+            "flipH",
+            "flipV",
+            "rot",
         ],
     )?;
     let id = require_id(obj, i)?;
@@ -175,6 +182,7 @@ pub(super) fn parse_insert_shape(
         prst: parse_shape_prst(obj, i)?,
         format: crate::drawing_text::parse(obj, &format!("ops[{i}]"), false)?,
         rel: a.rel,
+        xfrm: parse_picture_xfrm_at(obj, &format!("ops[{i}]"))?,
     })
 }
 
@@ -187,7 +195,7 @@ pub(super) fn parse_insert_connector(
         i,
         &[
             "op", "id", "cx", "cy", "from", "to", "anchor", "fromOffX", "fromOffY", "toOffX",
-            "toOffY", "fromX", "fromY", "toX", "toY", "prst",
+            "toOffY", "fromX", "fromY", "toX", "toY", "prst", "flipH", "flipV", "rot",
         ],
     )?;
     let id = require_id(obj, i)?;
@@ -206,6 +214,32 @@ pub(super) fn parse_insert_connector(
         to_off_y: a.to_off_y,
         prst: parse_connector_prst(obj, i)?,
         rel: a.rel,
+        xfrm: parse_picture_xfrm_at(obj, &format!("ops[{i}]"))?,
+    })
+}
+
+pub(super) fn parse_set_shape_xfrm(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetShapeXfrmOp, Error> {
+    deny_keys(obj, i, &["op", "id", "flipH", "flipV", "rot"])?;
+    let id = require_id(obj, i)?;
+    let (target, kind) = shape::parse_drawing_obj_id(&id, i)?;
+    let xfrm = parse_picture_xfrm_at(obj, &format!("ops[{i}]"))?;
+    if xfrm.flip_h.is_none() && xfrm.flip_v.is_none() && xfrm.rot.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setShapeXfrm".into(),
+                field: "flipH".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetShapeXfrmOp {
+        id,
+        target,
+        kind,
+        xfrm,
     })
 }
 

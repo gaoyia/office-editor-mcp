@@ -11,6 +11,9 @@
       "docx",
       "pptx"
     ],
+    "setShapeXfrmOp": [
+      "xlsx"
+    ],
     "deleteConnectorOp": [
       "xlsx",
       "docx",
@@ -226,6 +229,15 @@
           "type": "integer",
           "minimum": 1
         },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
+        },
         "prst": {
           "$ref": "#/$defs/shapePrst"
         },
@@ -425,6 +437,15 @@
           "type": "integer",
           "minimum": 0
         },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
+        },
         "start": {
           "$ref": "#/$defs/connectorEnd"
         },
@@ -432,6 +453,53 @@
           "$ref": "#/$defs/connectorEnd"
         }
       }
+    },
+    "setShapeXfrmOp": {
+      "description": "改形状、文本框或连接线的翻转和旋转。",
+      "descriptionEn": "Change the flip and rotation of a shape, text box, or connector.",
+      "limits": "仅 xlsx。id 必须是文本框、形状或连接线 id。对图 id 报 InvalidId。flipH、flipV、rot 至少给一个，否则报 InvalidField。true 写 \"1\"，false 删掉该属性。rot 为 0 删掉该属性，非 0 写入。没点名的字段保持原值。不改 off / ext，不改 a:bodyPr/@vert。docx / pptx 上发此 op 报 InvalidField。",
+      "limitsEn": "xlsx only. id must be a text box, shape, or connector id. A picture id returns InvalidId. Give at least one of flipH, flipV, and rot, or InvalidField is returned. true writes \"1\"; false removes that attribute. rot 0 removes the attribute; any other integer is written. Unnamed fields stay. off / ext and a:bodyPr/@vert stay. This op on docx / pptx returns InvalidField.",
+      "type": "object",
+      "required": [
+        "op",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "setShapeXfrm"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "flipH"
+          ]
+        },
+        {
+          "required": [
+            "flipV"
+          ]
+        },
+        {
+          "required": [
+            "rot"
+          ]
+        }
+      ]
     },
     "deleteConnectorOp": {
       "description": "删掉一条连接线。",

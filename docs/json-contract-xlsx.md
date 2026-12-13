@@ -246,6 +246,7 @@ docx 见 [docx 分册](json-contract-docx.md#insertmath)。pptx 见 [pptx 分册
 对 `dialogsheet` / `macrosheet` 报 `NotImplemented`。
 `deleteTextBox` 的 `id` 必须是 xlsx 文本框 id。`setTextBoxSize` / `setTextBoxAnchor` 的 `id` 可以是文本框 id、形状 id 或连接线 id。
 `setShapeText` / `setShapeFormat` 的 `id` 必须是文本框 id 或形状 id；对连接线 id 报 `InvalidId`。
+`setShapeXfrm` 的 `id` 必须是文本框 id、形状 id 或连接线 id。对图 id 报 `InvalidId`。docx / pptx 上发此 op 报 `InvalidField`。
 `setTextBoxWrap` / `setTextBoxFill` / `setTextBoxLine` / `setTextBoxDirection` / `setTextBoxTextAnchor` 是 Word 框属性，xlsx 上报 `InvalidField`。
 
 `insertShape` 的 `id` 必须是 `sheet:{name}`，且该表 `kind` 为 `worksheet` 或 `chartsheet`。
@@ -1293,7 +1294,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
   `nameRef` / `catRef` / `valRef` / `sizeRef` 取对应 `c:f` 原文；没有公式则为 `null`。单元格值与 chart cache 不一致时该系列 `cacheStale: true`。
 - `scope.textBoxes` 为 `true` 时，每张 `worksheet` 与 `chartsheet` 带 `textBoxes`。没有文本框时为空数组。
   按该表 worksheet drawing 部件顺序、同一部件内按锚点文档顺序，组合里符合条件的框展开后仍按遇到的顺序。
-  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `text`，
+  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `flipH`、`flipV`、`rot`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`、`hyperlink`。
   `cNvPrId` / `name` / `anchor` / 位置字段 / `stable` 规则与图相同。`text` 取 `xdr:txBody` 可见 `a:t`，规则对齐 pptx 形状 `text`。不把框内字做成段落树。
   Chart Drawing 上的框 `anchor` 为 `relSize` / `absSize`。框内垂直对齐是 `textAnchor`。格式键规则与 pptx 形状相同，见 [json-contract.md](json-contract.md#setshapeformat)。
@@ -1304,13 +1305,14 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
   `text` 为该 `oMath` 内 `m:t` 拼接；忽略 `a:fld` 外壳。不把 OMML 原文、不把 `expr` 放进树。
   Fallback 文本框不进 `textBoxes`。docx / pptx 见各自分册。
 - `scope.shapes` 为 `true` 时，每张 `worksheet` 与 `chartsheet` 带 `shapes`。没有形状时为空数组。顺序与文本框相同。
-  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `prst`，有 `xdr:txBody` 再跟 `text`，
+  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `flipH`、`flipV`、`rot`、`prst`，有 `xdr:txBody` 再跟 `text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`，最后 `stable`、`hyperlink`。
   `prst` 取 `a:prstGeom/@prst`，没有则为 `null`。`text` 规则与文本框相同。没有 `txBody` 则没有 `text` 与格式键。
   `hyperlink` 规则与图相同。连接线没有该字段。
 - `scope.connectors` 为 `true` 时，每张 `worksheet` 与 `chartsheet` 带 `connectors`。没有连接线时为空数组。顺序与文本框相同。
-  每条字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `prst`、`stable`。
+  每条字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `flipH`、`flipV`、`rot`、`prst`、`stable`。
   `prst` 取 `a:prstGeom/@prst`，没有则为 `null`。不报 `text`。
+  这三类的 `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。读法和工作表图相同。
 - `scope.smartArt` 为 `true` 时，每张 `worksheet` 带 `smartArts`。没有图示时为空数组。顺序与文本框相同。
   每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `layout`、`colors`、`style`、`points`、`stable`、`hyperlink`。
   `layout` / `colors` / `style` / `points` 规则与 docx / pptx SmartArt 相同。四条关系从 **drawing** `.rels` 解。
@@ -1601,6 +1603,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
 | `maths[].from` | 可选。左上角单元格，A1。省略当作 `A1` |
 | `maths[]` 的 `to` / `anchor` / 偏移 / `cx` / `cy` | 可选。规则与 `insertMath` 相同 |
 | `shapes[].prst` | 可选。省略为 `rect`。必须是 pptx `insertShape` 那份可写预设名。连接线几何名报 `InvalidField` |
+| `textBoxes[]` / `shapes[]` / `connectors[]` 的 `flipH` / `flipV` / `rot` | 可选。与 `setShapeXfrm` 相同。`false` 与 `0` 不写属性 |
 | `connectors[].prst` | 可选。缺省 `straightConnector1`。允许取值与 `insertConnector` 相同 |
 | `smartArts[].layout` | 必须。`list` / `org` / `cycle` |
 | `smartArts[].points` | 可选。字段与 `insertSmartArt` 相同 |
@@ -2790,7 +2793,7 @@ docx / pptx 上发此 op 报 `InvalidField`。create 可写允许编辑区域。
 `insertCustomView` / `deleteCustomView` / `showCustomView` 脏 `/xl/workbook.xml` 的 `customWorkbookViews` 以及各表
 `customSheetViews` / 当前 `sheetViews` / 可选 `pageMargins`，不新建部件。
 页眉图还可以脏 `drawingHF` 指向的 drawing、工作表 `.rels`、`/xl/media/…` 与 `[Content_Types].xml`。
-文本框、形状与连接线 op、`groupShapes` / `ungroup` 以及 `setShapeText` / `setShapeFormat` 还可以脏 worksheet drawing 及其 `.rels`。
+文本框、形状与连接线 op、`groupShapes` / `ungroup` 以及 `setShapeText` / `setShapeFormat` / `setShapeXfrm` 还可以脏 worksheet drawing 及其 `.rels`。
 `insertOle` / `deleteOle` / `setOleSize` 还可以脏工作表 `oleObjects`、worksheet drawing、`legacyDrawing` VML、工作表 `.rels`、VML `.rels`、
 `/xl/embeddings/…`、`/xl/media/…` 与 `[Content_Types].xml`。
 `insertModel3d` / `replaceModel3d` / `deleteModel3d` 还可以脏 worksheet drawing、drawing `.rels`、`/xl/media/…` 与 `[Content_Types].xml`。
@@ -3423,6 +3426,11 @@ docx / pptx 上发此 op 报 `InvalidField`。pptx 改画布坐标请用 `setPic
   - 省略为 `rect`
   - 必须是 pptx `insertShape` 那份可写预设名
   - 连接线几何名报 `InvalidField`，请用 `insertConnector`
+- **`flipH` / `flipV` / `rot`**
+  - 可选
+  - 与 `setShapeXfrm` 相同
+  - `false` 与 `0` 不写属性
+  - 三项都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`
 - **`x` / `y`**
   - 禁止
   - 出现报 `InvalidField`
@@ -3453,6 +3461,9 @@ docx / pptx 上发此 op 报 `InvalidField`。pptx 改画布坐标请用 `setPic
   - 可选
   - 缺省 `straightConnector1`
   - 允许 `line`、`straightConnector1`、`bentConnector2`–`5`、`curvedConnector2`–`5`
+- **`flipH` / `flipV` / `rot`**
+  - 可选
+  - 与 `insertShape` 相同
 - **`x` / `y`**
   - 禁止
   - 出现报 `InvalidField`

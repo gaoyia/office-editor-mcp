@@ -62,13 +62,13 @@ docx 见 [`roadmap/docx.md`](docx.md)。pptx 见 [`roadmap/pptx.md`](pptx.md)。
 | 9 | `.plan/2026年-9月-27日-✅-xlsx-打印设置.md` | 页眉页脚已过 |
 | 10 | `.plan/2026年-9月-27日-✅-xlsx-视图与筛选.md` | 表格（表上的筛选跟 `table` 走） |
 | 11 | `.plan/2026年-9月-27日-✅-xlsx-批注.md` | 无（不要套 docx 的 `comment:{w:id}`） |
-| 12 | `.plan/2026年-9月-27日-✅-xlsx-形状与SmartArt.md` | 工作表图已过 |
+| 12 | `.plan/2026年-9月-27日-✅-xlsx-形状与SmartArt.md` | 工作表图已过。形状和文本框可写翻转与旋转 |
 | 13 | `.plan/2026年-9月-27日-✅-xlsx-超链接.md` | 无 |
 | 14 | `.plan/2026年-9月-27日-✅-xlsx-迷你图.md` | 无 |
 | 15 | `.plan/2026年-9月-27日-✅-xlsx-保护.md` | 无 |
 | 16 | `.plan/2026年-9月-27日-✅-xlsx-create页眉页脚.md` | 页眉页脚 apply 已过 |
 | 17 | `.plan/2026年-9月-27日-✅-xlsx-锚点剩余.md` | 工作表图已过 |
-| 18 | `.plan/2026年-9月-29日-✅-xlsx-无txBox形状与连接线.md` | 形状与 SmartArt |
+| 18 | `.plan/2026年-9月-29日-✅-xlsx-无txBox形状与连接线.md` | 形状与 SmartArt。连接线可写翻转与旋转 |
 | 19 | `.plan/2026年-9月-29日-✅-xlsx-组合.md` | 工作表图 |
 | 20 | `.plan/2026年-9月-29日-✅-xlsx-OLE.md` | 工作表图 |
 | 21 | `.plan/2026年-9月-29日-✅-xlsx-切片器.md` | 数据透视、表格 |

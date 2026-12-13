@@ -351,6 +351,11 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - docx / pptx 的 `insertPicture` 出现 `fillL` / `fillT` / `fillR` / `fillB` 或 `lineWidth` / `lineColor` / `lineDash` 报 `InvalidField`
 - docx / pptx 的 `insertPicture` 出现 `srcL` / `srcT` / `srcR` / `srcB` 报 `InvalidField`
 - `setPictureXfrm` 的 `flipH` / `flipV` / `rot` 一个都不给报 `InvalidField`
+- `setShapeXfrm` 的 `id` 必须是 xlsx 文本框 id、形状 id 或连接线 id
+- 对图 id 发 `setShapeXfrm` 报 `InvalidId`
+- `setShapeXfrm` 的 `flipH` / `flipV` / `rot` 一个都不给报 `InvalidField`
+- docx / pptx 上发 `setShapeXfrm` 报 `InvalidField`
+- docx / pptx 的 `insertTextBox` / `insertShape` / `insertConnector` 出现 `flipH` / `flipV` / `rot` 报 `InvalidField`
 - xlsx `twoCell` 图的 `setPictureSize` 出现 `cx` / `cy`、或 `oneCell` / `absolute` 上出现 `to`，报 `InvalidField`
 - `setPictureAnchor` 互转缺 `posX` / `posY` / `from` / `to` / `cx` / `cy` 时报 `InvalidField`，不写文件
 - 读不到图片 `file` 报 `Io`
@@ -695,7 +700,7 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
   - `setShapeText`
   - `setShapeFormat`
   - 文本框：`insertTextBox`、`deleteTextBox`、`setTextBoxSize`、`setTextBoxAnchor`
-  - 形状与连接线：`insertShape`、`deleteShape`、`insertConnector`、`deleteConnector`
+  - 形状与连接线：`insertShape`、`deleteShape`、`insertConnector`、`deleteConnector`、`setShapeXfrm`
   - SmartArt（含 `setSmartArtAnchor`，不含 `setSmartArtPos` / `setSmartArtWrap`）
   - 超链接：`insertHyperlink`、`setHyperlink`、`deleteHyperlink`
   - 迷你图：`insertSparkline`、`setSparkline`、`deleteSparkline`
