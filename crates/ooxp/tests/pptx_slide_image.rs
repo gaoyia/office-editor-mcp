@@ -1,4 +1,4 @@
-//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画），以及 Windows 上的 JPEG、GIF、BMP、TIFF、WebP，以及 EMF 和 WMF、不透明的两种纯色预设图案填充、实心矩形、形状图片填充、渐变、多行文本（rPr 斜体、cap=all 大写、a:fld 按其 a:t）、水平或垂直的直线，以及已覆盖的幻灯片图表子集。没有本页页底时铺白。
+//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画），以及 JPEG、GIF、BMP、TIFF、WebP（各平台），以及 Windows 上的 EMF 和 WMF、不透明的两种纯色预设图案填充、实心矩形、形状图片填充、渐变、多行文本（rPr 斜体、cap=all 大写、a:fld 按其 a:t）、水平或垂直的直线，以及已覆盖的幻灯片图表子集。没有本页页底时铺白。
 
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -10574,7 +10574,6 @@ fn assert_unique_4x4_at(rgb: &[u8], w: u32, x0: u32, y0: u32, flip_h: bool) {
 #[test]
 fn jpeg_gif_bmp_and_tiff_pictures_are_drawn() {
     let bg = rgb_at(0xAABBCC);
-    #[cfg(windows)]
     {
         let (w, h, rgb) = export_picture_bytes(
             "pic-bmp",
@@ -10621,53 +10620,11 @@ fn jpeg_gif_bmp_and_tiff_pictures_are_drawn() {
         );
         assert_eq!(pixel(&rgb, w, 191, 96), bg);
     }
-    #[cfg(not(windows))]
-    {
-        // 这些格式没有跨平台解码器。页要导出，图所在处保持页底，不能把整页判成未实现。
-        let _ = bg;
-        assert_undecoded_picture_skipped(
-            "pic-jpg-skip",
-            &raster_fixture("left-red-right-blue-32x16.jpg"),
-            "jpg",
-            32 * 9525,
-            16 * 9525,
-            192 + 8,
-            96 + 8,
-        );
-        assert_undecoded_picture_skipped(
-            "pic-gif-skip",
-            &raster_fixture("unique-4x4.gif"),
-            "gif",
-            4 * 9525,
-            4 * 9525,
-            192 + 2,
-            96 + 2,
-        );
-        assert_undecoded_picture_skipped(
-            "pic-tif-skip",
-            &raster_fixture("unique-4x4.tif"),
-            "tif",
-            4 * 9525,
-            4 * 9525,
-            192 + 2,
-            96 + 2,
-        );
-        assert_undecoded_picture_skipped(
-            "pic-bmp-skip",
-            &raster_fixture("unique-4x4.bmp"),
-            "bmp",
-            4 * 9525,
-            4 * 9525,
-            192 + 2,
-            96 + 2,
-        );
-    }
 }
 
 #[test]
 fn bmp_picture_flip_and_shape_fill_reuse_the_png_path() {
     let bg = rgb_at(0xAABBCC);
-    #[cfg(windows)]
     {
         let src = picture_from_bytes(
             "pic-bmp-flip-src",
@@ -10707,10 +10664,6 @@ fn bmp_picture_flip_and_shape_fill_reuse_the_png_path() {
         assert_ne!(pixel(&rgb, w, 196, 100), bg);
         assert_eq!(pixel(&rgb, w, 191, 96), bg);
     }
-    #[cfg(not(windows))]
-    {
-        let _ = bg;
-    }
 }
 
 fn assert_green_at(rgb: &[u8], w: u32, x: u32, y: u32, tag: &str) {
@@ -10737,31 +10690,23 @@ fn webp_picture_deck(tag: &str, cx: i64, cy: i64) -> std::path::PathBuf {
 #[test]
 fn webp_emf_and_wmf_pictures_are_drawn() {
     let bg = rgb_at(0xAABBCC);
+    let webp = webp_picture_deck("pic-webp", 8 * 9525, 8 * 9525);
+    let (w, _, rgb) = {
+        let out = tmp("pic-webp-out").with_extension("png");
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "exportSlideImage",
+            "path": webp.to_string_lossy(),
+            "id": "slide:1",
+            "output": out.to_string_lossy()
+        }));
+        decode_rgb(&std::fs::read(&out).unwrap())
+    };
+    assert_eq!((w, 720), (1280, 720));
+    assert_green_at(&rgb, w, 192 + 4, 96 + 4, "webp");
+    assert_eq!(pixel(&rgb, w, 191, 96), bg);
     #[cfg(windows)]
     {
-        let webp = webp_picture_deck("pic-webp", 8 * 9525, 8 * 9525);
-        let (w, _, rgb) = {
-            let out = tmp("pic-webp-out").with_extension("png");
-            run_ok(json!({
-                "schemaVersion": 1,
-                "action": "exportSlideImage",
-                "path": webp.to_string_lossy(),
-                "id": "slide:1",
-                "output": out.to_string_lossy()
-            }));
-            decode_rgb(&std::fs::read(&out).unwrap())
-        };
-        assert_eq!((w, 720), (1280, 720));
-        // 图在 (192, 96)，8×8 像素。没有 WebP 的 WIC 解码器时这张图被跳过，整块仍是页底。
-        let webp_skipped =
-            (0..8).all(|dy| (0..8).all(|dx| pixel(&rgb, w, 192 + dx, 96 + dy) == bg));
-        if webp_skipped {
-            assert_eq!(pixel(&rgb, w, 191, 96), bg);
-        } else {
-            assert_green_at(&rgb, w, 192 + 4, 96 + 4, "webp");
-            assert_eq!(pixel(&rgb, w, 191, 96), bg);
-        }
-
         let (w, _, rgb) = export_picture_bytes(
             "pic-emf",
             &raster_fixture("solid-green-32x32.emf"),
@@ -10784,19 +10729,6 @@ fn webp_emf_and_wmf_pictures_are_drawn() {
     }
     #[cfg(not(windows))]
     {
-        let webp = webp_picture_deck("pic-webp-skip", 8 * 9525, 8 * 9525);
-        let (w, _, rgb) = {
-            let out = tmp("pic-webp-skip-out").with_extension("png");
-            run_ok(json!({
-                "schemaVersion": 1,
-                "action": "exportSlideImage",
-                "path": webp.to_string_lossy(),
-                "id": "slide:1",
-                "output": out.to_string_lossy()
-            }));
-            decode_rgb(&std::fs::read(&out).unwrap())
-        };
-        assert_eq!(pixel(&rgb, w, 192 + 4, 96 + 4), bg, "webp 解不了就跳过该图");
         assert_undecoded_picture_skipped(
             "pic-emf-skip",
             &raster_fixture("solid-green-32x32.emf"),

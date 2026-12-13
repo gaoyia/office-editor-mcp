@@ -118,6 +118,188 @@ fn book_with_picture(cx: i64) -> PathBuf {
 }
 
 #[test]
+fn an_unscaled_jpeg_follows_the_png_placement() {
+    let jpeg = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pptx-raster/left-red-right-blue-32x16.jpg");
+    let src = tmp("jpeg-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "workbook": { "sheets": [{ "name": "Sheet1", "cells": [{ "ref": "A1", "value": "" }] }] }
+    }));
+    let shaped = tmp("jpeg");
+    let px = 9525;
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": shaped.to_string_lossy(),
+        "ops": [
+            { "op": "setRowHeight", "id": "sheet:Sheet1", "row": 1, "height": 30 },
+            { "op": "insertPicture", "id": "sheet:Sheet1", "file": jpeg.to_string_lossy(),
+              "from": "A1", "fromOffX": px, "fromOffY": px, "cx": 32 * px, "cy": 16 * px }
+        ]
+    }));
+    let (w, h, rgb) = decode_png(&export(&shaped).unwrap());
+    assert!(w > 32 && h > 16, "{w}x{h}");
+    let left = pixel(&rgb, w, 4, 8);
+    let right = pixel(&rgb, w, 28, 8);
+    assert!(
+        left[0] > 180 && left[0] > left[2] + 40,
+        "左半应偏红 {left:?}"
+    );
+    assert!(
+        right[2] > 180 && right[2] > right[0] + 40,
+        "右半应偏蓝 {right:?}"
+    );
+}
+
+fn raster_fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pptx-raster")
+        .join(name)
+}
+
+fn book_with_raster(file: &Path, px_w: i64, px_h: i64) -> PathBuf {
+    let src = tmp("raster-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "workbook": { "sheets": [{ "name": "Sheet1", "cells": [{ "ref": "A1", "value": "" }] }] }
+    }));
+    let shaped = tmp("raster");
+    let px = 9525;
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": shaped.to_string_lossy(),
+        "ops": [
+            { "op": "setRowHeight", "id": "sheet:Sheet1", "row": 1, "height": 30 },
+            { "op": "insertPicture", "id": "sheet:Sheet1", "file": file.to_string_lossy(),
+              "from": "A1", "fromOffX": px, "fromOffY": px, "cx": px_w * px, "cy": px_h * px }
+        ]
+    }));
+    shaped
+}
+
+#[test]
+fn gif_bmp_and_tiff_copy_the_corner_pixels() {
+    for name in ["unique-4x4.gif", "unique-4x4.bmp", "unique-4x4.tif"] {
+        let book = book_with_raster(&raster_fixture(name), 4, 4);
+        let (w, _, rgb) = decode_png(&export(&book).unwrap());
+        assert_eq!(pixel(&rgb, w, 1, 1), [0xFF, 0x00, 0x00], "{name}");
+        assert_eq!(pixel(&rgb, w, 2, 1), [0x00, 0xFF, 0x00], "{name}");
+        assert_eq!(pixel(&rgb, w, 4, 4), [0x0D, 0x0E, 0x0F], "{name}");
+    }
+}
+
+#[test]
+fn a_straight_alpha_png_blends_over_white() {
+    let png = tmp("alpha").with_extension("png");
+    let mut data = Vec::new();
+    for _ in 0..16 {
+        data.extend_from_slice(&[255, 0, 0, 128]);
+    }
+    let file = std::fs::File::create(&png).unwrap();
+    let mut encoder = png::Encoder::new(file, 4, 4);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&data)
+        .unwrap();
+    let book = book_with_raster(&png, 4, 4);
+    let (w, _, rgb) = decode_png(&export(&book).unwrap());
+    // 128/255 红叠白：源和目标各自四舍五入后再相加，得到 (255, 127, 127)。
+    assert_eq!(pixel(&rgb, w, 1, 1), [255, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 127, 127]);
+}
+
+#[test]
+fn a_grayscale_png_expands_to_black() {
+    let png = tmp("gray").with_extension("png");
+    let file = std::fs::File::create(&png).unwrap();
+    let mut encoder = png::Encoder::new(file, 4, 4);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&[0u8; 16])
+        .unwrap();
+    let book = book_with_raster(&png, 4, 4);
+    let (w, _, rgb) = decode_png(&export(&book).unwrap());
+    assert_eq!(pixel(&rgb, w, 1, 1), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 4, 4), [0, 0, 0]);
+}
+
+fn replace_media(src: &Path, dst: &Path, bytes: &[u8]) {
+    let file = std::fs::File::open(src).unwrap();
+    let mut archive = ZipArchive::new(file).unwrap();
+    let out = std::fs::File::create(dst).unwrap();
+    let mut writer = ZipWriter::new(out);
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).unwrap();
+        let name = entry.name().to_string();
+        writer
+            .start_file(
+                name.clone(),
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .unwrap();
+        if name.contains("xl/media/") {
+            writer.write_all(bytes).unwrap();
+        } else {
+            std::io::copy(&mut entry, &mut writer).unwrap();
+        }
+    }
+    writer.finish().unwrap();
+}
+
+#[test]
+fn an_unscaled_webp_is_green() {
+    let png = tmp("webp-host").with_extension("png");
+    let file = std::fs::File::create(&png).unwrap();
+    let mut encoder = png::Encoder::new(file, 8, 8);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&vec![0u8, 255, 0].repeat(64))
+        .unwrap();
+    let host = book_with_raster(&png, 8, 8);
+    let shaped = tmp("webp");
+    replace_media(
+        &host,
+        &shaped,
+        &std::fs::read(raster_fixture("solid-green-8x8.webp")).unwrap(),
+    );
+    let (w, _, rgb) = decode_png(&export(&shaped).unwrap());
+    let px = pixel(&rgb, w, 4, 4);
+    assert!(px[1] > 140 && px[0] < 80 && px[2] < 80, "{px:?}");
+}
+
+#[test]
+fn an_emf_picture_paints_on_windows() {
+    let book = book_with_raster(&raster_fixture("solid-green-32x32.emf"), 32, 32);
+    #[cfg(windows)]
+    {
+        let (w, _, rgb) = decode_png(&export(&book).unwrap());
+        let px = pixel(&rgb, w, 16, 16);
+        assert!(px[1] > 140 && px[0] < 80, "{px:?}");
+    }
+    #[cfg(not(windows))]
+    {
+        assert_eq!(export(&book).unwrap_err().code(), ErrorCode::NotImplemented);
+    }
+}
+
+#[test]
 fn an_unscaled_png_is_copied_pixel_for_pixel() {
     let book = book_with_picture(4 * 9525);
     let (w, h, rgb) = decode_png(&export(&book).unwrap());

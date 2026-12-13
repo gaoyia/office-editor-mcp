@@ -23,6 +23,7 @@ mod opc;
 mod password;
 mod pptx;
 mod props;
+mod raster;
 pub(crate) mod render_dpi;
 mod shape_runs;
 mod smartart;

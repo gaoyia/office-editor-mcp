@@ -139,7 +139,7 @@ fn page_blip_fill(pr: &Element) -> Option<&Element> {
     fill
 }
 
-/// 只画没有旋转、没有裁剪、拉伸铺满或基本平铺、全部不透明的嵌入 PNG，或 Windows 上同样条件的 JPEG / GIF / BMP / TIFF / WebP，以及 EMF / WMF。其余页底图返回 false，由调用方铺白。
+/// 只画没有旋转、没有裁剪、拉伸铺满或基本平铺、全部不透明的嵌入 PNG，或各平台同样条件的 JPEG / GIF / BMP / TIFF / WebP，以及 Windows 上的 EMF / WMF。其余页底图返回 false，由调用方铺白。
 /// 不走 t93u 对透明放大的残差接受。负 fillRect、裁剪平铺等未覆盖变体仍铺白，不因此让整页失败。
 fn paint_opaque_page_blip(
     pkg: &Package,

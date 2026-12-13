@@ -13,7 +13,6 @@
 //! 上边和左边的外框盖住矩形。
 
 use std::collections::{HashMap, HashSet};
-use std::io::Cursor;
 
 use crate::error::{Error, ErrorKind, IdReason};
 use crate::opc::{Package, Relationships};
@@ -560,7 +559,8 @@ struct SheetPng {
     y0: i32,
     w: u32,
     h: u32,
-    rgb: Vec<u8>,
+    /// 直通 RGBA。不透明像素 alpha 为 255。
+    rgba: Vec<u8>,
 }
 
 enum Overlay {
@@ -723,7 +723,13 @@ fn plain_rects(
                 if image_w != w || image_h != h {
                     return Err(unsupported());
                 }
-                out.push(Overlay::Png(SheetPng { x0, y0, w, h, rgb }));
+                out.push(Overlay::Png(SheetPng {
+                    x0,
+                    y0,
+                    w,
+                    h,
+                    rgba: expand_rgb(&rgb),
+                }));
             } else {
                 return Err(unsupported());
             }
@@ -2221,8 +2227,17 @@ fn paint_plain_rects(canvas: &mut Canvas, shapes: &[Overlay]) -> Result<(), Erro
                         if x <= 0 {
                             continue;
                         }
-                        let i = (row * shape.w + col) as usize * 3;
-                        canvas.put(x, y, [shape.rgb[i], shape.rgb[i + 1], shape.rgb[i + 2]]);
+                        let i = (row * shape.w + col) as usize * 4;
+                        let alpha = shape.rgba[i + 3];
+                        if alpha == 0 {
+                            continue;
+                        }
+                        let color = [shape.rgba[i], shape.rgba[i + 1], shape.rgba[i + 2]];
+                        if alpha == 255 {
+                            canvas.put(x, y, color);
+                        } else {
+                            canvas.blend_src_over(x, y, color, alpha);
+                        }
                     }
                 }
             }
@@ -2242,6 +2257,7 @@ fn paint_plain_rects(canvas: &mut Canvas, shapes: &[Overlay]) -> Result<(), Erro
 }
 
 /// 目标框正好等于要贴的像素时，按原图贴上。整像素裁剪且不缩放时贴这一块。
+/// PNG、JPEG、GIF、BMP、TIFF、WebP 在各平台用库内解码。半透明按 SourceOver 叠上。
 fn sheet_png(
     pkg: &Package,
     drawing_part: &str,
@@ -2268,46 +2284,55 @@ fn sheet_png(
         .ok_or_else(unsupported)?;
     let media = crate::opc::resolve_id(pkg, drawing_part, rid).map_err(|_| unsupported())?;
     let bytes = pkg.get(&media).map_err(|_| unsupported())?;
-    let (image_w, image_h, rgb) = decode_opaque_png(bytes)?;
-    let rgb = match source_window(pic, image_w, image_h)? {
+    let (image_w, image_h, rgba) = decode_sheet_image(bytes)?;
+    let rgba = match source_window(pic, image_w, image_h)? {
         None => {
             // 无裁剪：仍只认 1:1 原像素拷贝。纯放大另案。
             // twoCell 钳成格边残余、未钳位框仍与原图 1:1 时，官方把原图缩小进残余框
-            //（滤波，不是裁掉多出来的行/列）。一般缩小仍 NI。
+            //（滤波，不是裁掉多出来的行/列）。带透明像素的缩小，以及一般缩小，仍 NI。
             if image_w == w && image_h == h {
-                rgb
+                rgba
             } else if image_w == natural_w
                 && image_h == natural_h
                 && w <= image_w
                 && h <= image_h
                 && (w < image_w || h < image_h)
+                && crate::raster::is_straight_opaque(&rgba)
             {
-                match scale_crop_rgb(&rgb, image_w, image_h, 0, 0, image_w, image_h, x0, y0, w, h) {
+                let rgb = strip_rgb(&rgba);
+                let scaled = match scale_crop_rgb(
+                    &rgb, image_w, image_h, 0, 0, image_w, image_h, x0, y0, w, h,
+                ) {
                     Ok(scaled) => scaled,
                     // Windows 走 GDI+。没有 GDI+ 时按面积平均缩小进同一残余框。
                     Err(err) if cfg!(windows) => return Err(err),
                     Err(_) => area_average_downscale(&rgb, image_w, image_h, w, h)?,
-                }
+                };
+                expand_rgb(&scaled)
             } else {
                 return Err(unsupported());
             }
         }
         Some((left, top, src_w, src_h)) => {
             if src_w == w && src_h == h {
-                crop_rgb(&rgb, image_w, left, top, w, h)
+                crop_rgba(&rgba, image_w, left, top, w, h)
             } else if src_w <= w && src_h <= h {
                 // 整像素裁剪后再放大（两边都不缩小）。缩小/一边放一边缩 → NI。
                 // 公开 GDI+：源矩形画在原图上，相位用真实 dest（与 PPT 同源路径）。
-                // Excel 是否同滤波另由 CopyPicture oracle 锁，不假定与 PPT 差 0。
-                scale_crop_rgb(
-                    &rgb, image_w, image_h, left, top, src_w, src_h, x0, y0, w, h,
-                )?
+                // 放大结果保留 alpha。没有 GDI+ 时这一档仍未实现。
+                scale_device_rgba_window(
+                    &rgba, image_w, image_h, left, top, src_w, src_h, x0, y0, w, h,
+                )
+                .ok_or_else(unsupported)?
             } else {
                 return Err(unsupported());
             }
         }
     };
-    Ok(SheetPng { x0, y0, w, h, rgb })
+    if rgba.len() != (w as usize) * (h as usize) * 4 {
+        return Err(unsupported());
+    }
+    Ok(SheetPng { x0, y0, w, h, rgba })
 }
 
 /// 裁剪四边落到整像素时返回原图窗口。没有裁剪或全 0 时返回 `None`。
@@ -2455,12 +2480,28 @@ fn percent_px(pct: i64, extent: u32) -> Option<u32> {
     Some(n as u32)
 }
 
-fn crop_rgb(rgb: &[u8], image_w: u32, left: u32, top: u32, w: u32, h: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity((w * h * 3) as usize);
+fn crop_rgba(rgba: &[u8], image_w: u32, left: u32, top: u32, w: u32, h: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
     for row in 0..h {
-        let start = (((top + row) * image_w + left) * 3) as usize;
-        let end = start + (w as usize) * 3;
-        out.extend_from_slice(&rgb[start..end]);
+        let start = (((top + row) * image_w + left) * 4) as usize;
+        let end = start + (w as usize) * 4;
+        out.extend_from_slice(&rgba[start..end]);
+    }
+    out
+}
+
+fn expand_rgb(rgb: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgb.len() / 3 * 4);
+    for chunk in rgb.as_chunks::<3>().0 {
+        out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+    }
+    out
+}
+
+fn strip_rgb(rgba: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgba.len() / 4 * 3);
+    for chunk in rgba.as_chunks::<4>().0 {
+        out.extend_from_slice(&chunk[..3]);
     }
     out
 }
@@ -2523,36 +2564,73 @@ fn accept_sheet_pic(pic: &Element) -> Result<(), Error> {
     Ok(())
 }
 
+/// 工作表插图。PNG / JPEG / GIF / BMP / TIFF / WebP 各平台都能解。
+/// EMF / WMF 只在 Windows 上用 GDI+。解不开的字节仍未实现。
+fn decode_sheet_image(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Error> {
+    if let Some(decoded) = crate::raster::decode_portable_rgba(bytes) {
+        return Ok(decoded);
+    }
+    if is_emf(bytes) || is_wmf(bytes) {
+        let Some((w, h, rgba)) = super::chart_gdi::decode_device_raster(bytes) else {
+            return Err(unsupported());
+        };
+        if rgba.len() != (w as usize) * (h as usize) * 4 {
+            return Err(unsupported());
+        }
+        return Ok((w, h, rgba));
+    }
+    Err(unsupported())
+}
+
+fn is_emf(bytes: &[u8]) -> bool {
+    bytes.len() >= 44 && u32_le(bytes, 0) == Some(1) && u32_le(bytes, 40) == Some(0x464D_4520)
+}
+
+fn is_wmf(bytes: &[u8]) -> bool {
+    if bytes.len() >= 4 && bytes.starts_with(&[0xD7, 0xCD, 0xC6, 0x9A]) {
+        return true;
+    }
+    let Some(mt_type) = u16_le(bytes, 0) else {
+        return false;
+    };
+    let Some(header_size) = u16_le(bytes, 2) else {
+        return false;
+    };
+    let Some(version) = u16_le(bytes, 4) else {
+        return false;
+    };
+    (mt_type == 1 || mt_type == 2) && header_size == 9 && (version == 0x0100 || version == 0x0300)
+}
+
+fn u16_le(bytes: &[u8], at: usize) -> Option<u16> {
+    bytes
+        .get(at..at + 2)?
+        .try_into()
+        .ok()
+        .map(u16::from_le_bytes)
+}
+
+fn u32_le(bytes: &[u8], at: usize) -> Option<u32> {
+    bytes
+        .get(at..at + 4)?
+        .try_into()
+        .ok()
+        .map(u32::from_le_bytes)
+}
+
 fn decode_opaque_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Error> {
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err(unsupported());
     }
-    let decoder = png::Decoder::new(Cursor::new(bytes));
-    let mut reader = decoder.read_info().map_err(|_| unsupported())?;
-    if reader.info().bit_depth != png::BitDepth::Eight {
+    let (w, h, rgba) = crate::raster::decode_portable_rgba(bytes).ok_or_else(unsupported)?;
+    if !crate::raster::is_straight_opaque(&rgba) {
         return Err(unsupported());
     }
-    let mut buf = vec![0; reader.output_buffer_size()];
-    let frame = reader.next_frame(&mut buf).map_err(|_| unsupported())?;
-    let raw = &buf[..frame.buffer_size()];
-    let rgb = match frame.color_type {
-        png::ColorType::Rgb => raw.to_vec(),
-        png::ColorType::Rgba => {
-            let mut out = Vec::with_capacity(raw.len() / 4 * 3);
-            for chunk in raw.as_chunks::<4>().0 {
-                if chunk[3] != 255 {
-                    return Err(unsupported());
-                }
-                out.extend_from_slice(&chunk[..3]);
-            }
-            out
-        }
-        _ => return Err(unsupported()),
-    };
-    if rgb.len() != (frame.width as usize) * (frame.height as usize) * 3 {
+    let rgb = strip_rgb(&rgba);
+    if rgb.len() != (w as usize) * (h as usize) * 3 {
         return Err(unsupported());
     }
-    Ok((frame.width, frame.height, rgb))
+    Ok((w, h, rgb))
 }
 
 fn crosses_hidden(x0: i32, y0: i32, x1: i32, y1: i32, cols: &[i32], rows: &[i32]) -> bool {
@@ -4379,6 +4457,26 @@ impl Canvas {
             let src = u16::from(*src);
             self.px[i + k] =
                 ((src * u16::from(cov) + dst * u16::from(255 - cov) + 127) / 255) as u8;
+        }
+    }
+
+    /// 与幻灯片 `blend_src_over` 相同：源和目标各自四舍五入后再相加。
+    fn blend_src_over(&mut self, x: i32, y: i32, color: [u8; 3], cov: u8) {
+        let x = x - self.ox;
+        let y = y - self.oy;
+        if cov == 0 || x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return;
+        }
+        if cov == 255 {
+            self.put(x + self.ox, y + self.oy, color);
+            return;
+        }
+        let i = (y * self.w + x) as usize * 3;
+        let c = u16::from(cov);
+        let inv = 255 - c;
+        for (k, src) in color.into_iter().enumerate() {
+            let dst = u16::from(self.px[i + k]);
+            self.px[i + k] = ((u16::from(src) * c + 127) / 255 + (dst * inv + 127) / 255) as u8;
         }
     }
 
