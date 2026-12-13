@@ -63,6 +63,10 @@ pub(crate) fn parse_picture(
                 | "rot"
                 | "noChangeAspect"
                 | "preferRelativeResize"
+                | "srcL"
+                | "srcT"
+                | "srcR"
+                | "srcB"
         ) {
             return Err(Error::with_path(
                 ErrorKind::UnknownField { field: k.clone() },
@@ -181,5 +185,6 @@ pub(crate) fn parse_picture(
         rel: None,
         xfrm: super::picture::parse_picture_xfrm_at(obj, prefix)?,
         locks: super::picture::parse_picture_locks_at(obj, prefix)?,
+        crop: super::picture::parse_picture_crop_at(obj, prefix)?,
     })
 }

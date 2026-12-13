@@ -32,6 +32,9 @@
     ],
     "setPictureLocksOp": [
       "xlsx"
+    ],
+    "setPictureCropOp": [
+      "xlsx"
     ]
   },
   "$defs": {
@@ -240,6 +243,26 @@
           "type": "boolean",
           "description": "仅 xlsx。写在 cNvPicPr 上。省略或 true 不写。false 写 \"0\"。",
           "descriptionEn": "xlsx only. On cNvPicPr. Omitted or true does not write the attribute. false writes \"0\"."
+        },
+        "srcL": {
+          "type": "integer",
+          "description": "仅 xlsx。a:srcRect/@l。100000 为 100%。0 或省略不写。",
+          "descriptionEn": "xlsx only. a:srcRect/@l. 100000 is 100%. 0 or omitted does not write the attribute."
+        },
+        "srcT": {
+          "type": "integer",
+          "description": "仅 xlsx。a:srcRect/@t。100000 为 100%。0 或省略不写。",
+          "descriptionEn": "xlsx only. a:srcRect/@t. 100000 is 100%. 0 or omitted does not write the attribute."
+        },
+        "srcR": {
+          "type": "integer",
+          "description": "仅 xlsx。a:srcRect/@r。100000 为 100%。0 或省略不写。",
+          "descriptionEn": "xlsx only. a:srcRect/@r. 100000 is 100%. 0 or omitted does not write the attribute."
+        },
+        "srcB": {
+          "type": "integer",
+          "description": "仅 xlsx。a:srcRect/@b。100000 为 100%。0 或省略不写。",
+          "descriptionEn": "xlsx only. a:srcRect/@b. 100000 is 100%. 0 or omitted does not write the attribute."
         }
       }
     },
@@ -404,6 +427,61 @@
         {
           "required": [
             "preferRelativeResize"
+          ]
+        }
+      ]
+    },
+    "setPictureCropOp": {
+      "description": "改图片的裁剪。",
+      "descriptionEn": "Change a picture's crop.",
+      "limits": "仅 xlsx。srcL、srcT、srcR、srcB 至少给一个，否则报 InvalidField。非 0 写入 a:srcRect 的对应属性，0 删掉该属性。四边属性都没了就删掉 a:srcRect。没点名的边保持原值。负数照写。docx / pptx 上发此 op 报 InvalidField。",
+      "limitsEn": "xlsx only. Give at least one of srcL, srcT, srcR, and srcB, or InvalidField is returned. A non-zero integer is written on a:srcRect; 0 removes that attribute. The element is removed when no edge remains. Unnamed edges stay. Negative values are written as given. This op on docx / pptx returns InvalidField.",
+      "type": "object",
+      "required": [
+        "op",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "setPictureCrop"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "srcL": {
+          "type": "integer"
+        },
+        "srcT": {
+          "type": "integer"
+        },
+        "srcR": {
+          "type": "integer"
+        },
+        "srcB": {
+          "type": "integer"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "srcL"
+          ]
+        },
+        {
+          "required": [
+            "srcT"
+          ]
+        },
+        {
+          "required": [
+            "srcR"
+          ]
+        },
+        {
+          "required": [
+            "srcB"
           ]
         }
       ]

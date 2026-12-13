@@ -366,7 +366,7 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 跨格式 op（图、图表、SmartArt、批注、超链接、文本框、表格插删行列、`setProps`、`setProtection`、`setShapeText` 等）仍写在本文。
 
 不认识的 `op` 报 `UnsupportedOp`，不要忽略。xlsx 认 `setCell`、`setCellStyle`、`setHeaderFooterText`、`replacePicture`、`replaceLegacyPicture`、`deleteLegacyPicture`、`insertPicture`、
-`deletePicture`、`setPictureSize`、`setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
+`deletePicture`、`setPictureSize`、`setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
 `deleteChart`、`setChartTitle`、`setChartSeries`、`addChartSeries`、`deleteChartSeries`、`setChartType`、`setChartAxisTitle`、
 `setChartLegend`、`setChartDataLabels`、`insertTrendline`、`setTrendline`、`deleteTrendline`、`insertErrorBars`、
 `setErrorBars`、`deleteErrorBars`、`setChartSeriesAxis`、`setChartSize`、`setChartAnchor`；
@@ -836,8 +836,14 @@ docx 扩展名变了就写新的 `/word/media/imageN.*`；xlsx 写新的 `/xl/me
   - 省略或 `true` 不写该属性
   - `false` 写 `preferRelativeResize="0"`
   - docx / pptx 上出现报 `InvalidField`
+- **`srcL` / `srcT` / `srcR` / `srcB`**
+  - xlsx 可选，整数
+  - 写在 `a:srcRect` 的 `l`、`t`、`r`、`b` 上
+  - `100000` 为 100%。正数向内，负数向外
+  - `0` 或省略不写该属性。四边都没有时不写 `a:srcRect`
+  - docx / pptx 上出现报 `InvalidField`
 
-三项旋转翻转都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`。不改 `cx` / `cy`，也不写 `srcRect`。
+三项旋转翻转都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`。不改 `cx` / `cy`。四边裁剪都省略或为 `0` 时不写 `a:srcRect`。
 
 docx：找不到该段落报 `IdNotFound`。`id` 不是段落 id 报 `InvalidId`。
 `cx` / `cy` 都省略时，位图按像素尺寸、96 dpi 换算成 EMU（`px × 914400 / 96`）；读不出尺寸则用 1 英寸见方（`914400`）。
@@ -1000,6 +1006,34 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 - `noChangeAspect` 可选。`true` 写 `"1"`，`false` 写 `"0"`。
 - `preferRelativeResize` 可选。`false` 在 `cNvPicPr` 上写 `"0"`。`true` 删掉该属性。
 - 两项至少给一个，否则报 `InvalidField`。没点名的字段保持原值。
+- docx / pptx 上发此 op 报 `InvalidField`。
+- 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
+
+### setPictureCrop
+
+改已有 xlsx 图片的 `a:srcRect`。不改显示框，不写 `a:fillRect`。
+
+```json
+{
+  "schemaVersion": 1,
+  "action": "apply",
+  "path": "C:\\data\\book.xlsx",
+  "ops": [
+    {
+      "op": "setPictureCrop",
+      "id": "sheet:Sheet1/pic:1",
+      "srcL": 25000
+    }
+  ]
+}
+```
+
+- `op` 必须是 `"setPictureCrop"`。
+- `id` 与 `setPictureXfrm` 相同。
+- `srcL` / `srcT` / `srcR` / `srcB` 可选，整数，单位与 `insertPicture` 相同。
+- 非 `0` 写入对应属性。`0` 删掉该属性。四边属性都没了就删掉 `a:srcRect`。
+- 四边至少给一个，否则报 `InvalidField`。没点名的边保持原值。
+- 负数照写，不收成 `0`。
 - docx / pptx 上发此 op 报 `InvalidField`。
 - 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
 

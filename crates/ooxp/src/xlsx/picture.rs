@@ -11,8 +11,9 @@ use crate::xml::{Document, Element, Node, DEFAULT_DECL};
 use super::a1;
 use super::hf;
 use super::request::{
-    DeletePictureOp, HfSlot, InsertPictureOp, PictureLocks, PictureXfrm, ReplacePictureOp,
-    SetPictureAnchorOp, SetPictureLocksOp, SetPictureSizeOp, SetPictureXfrmOp,
+    DeletePictureOp, HfSlot, InsertPictureOp, PictureCrop, PictureLocks, PictureXfrm,
+    ReplacePictureOp, SetPictureAnchorOp, SetPictureCropOp, SetPictureLocksOp, SetPictureSizeOp,
+    SetPictureXfrmOp,
 };
 use super::REL_NS;
 
@@ -441,6 +442,10 @@ pub struct PicInfo {
     pub rot: i64,
     pub no_change_aspect: bool,
     pub prefer_relative_resize: bool,
+    pub src_l: i64,
+    pub src_t: i64,
+    pub src_r: i64,
+    pub src_b: i64,
     pub edit_as: Option<EditAs>,
     pub stable: bool,
     pub content_type: Option<String>,
@@ -640,6 +645,10 @@ fn pic_to_json(p: &PicInfo) -> Value {
         "preferRelativeResize".into(),
         json!(p.prefer_relative_resize),
     );
+    m.insert("srcL".into(), json!(p.src_l));
+    m.insert("srcT".into(), json!(p.src_t));
+    m.insert("srcR".into(), json!(p.src_r));
+    m.insert("srcB".into(), json!(p.src_b));
     m.insert("stable".into(), json!(p.stable));
     if let Some(ct) = &p.content_type {
         m.insert("contentType".into(), json!(ct));
@@ -792,6 +801,7 @@ pub fn insert_picture(
         let mut pic = build_pic(cnv, &name, &rid, cx, cy);
         apply_pic_xfrm(&mut pic, &op.xfrm, false);
         apply_pic_locks(&mut pic, &op.locks, false);
+        apply_pic_crop(&mut pic, &op.crop, false);
         if let Some(svg) = svg_rid {
             crate::svg::set_svg_blip(&mut pic, &svg);
         }
@@ -829,6 +839,7 @@ pub fn insert_picture(
     );
     apply_pic_xfrm(&mut anchor, &op.xfrm, false);
     apply_pic_locks(&mut anchor, &op.locks, false);
+    apply_pic_crop(&mut anchor, &op.crop, false);
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut anchor, &svg);
     }
@@ -1018,6 +1029,30 @@ pub fn set_picture_locks(
         hf_el: hf_el.as_ref(),
     };
     if !update_locks(&mut doc.root, &search, &op.locks) {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_crop(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureCropOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_crop(&mut doc.root, &search, &op.crop) {
         return Err(Error::with_path(
             ErrorKind::PictureNotFound { id: op.id.clone() },
             path,
@@ -1598,6 +1633,7 @@ pub(crate) fn pic_info_at(
     let (from_x, from_y, to_x, to_y) = super::chart_drawing::read_rel_box(anchor);
     let (flip_h, flip_v, rot) = read_pic_xfrm(pic);
     let (no_change_aspect, prefer_relative_resize) = read_pic_locks(pic);
+    let (src_l, src_t, src_r, src_b) = read_pic_crop(pic);
     let cell = matches!(kind, AnchorKind::TwoCell | AnchorKind::OneCell);
     Ok(PicInfo {
         id,
@@ -1643,6 +1679,10 @@ pub(crate) fn pic_info_at(
         rot,
         no_change_aspect,
         prefer_relative_resize,
+        src_l,
+        src_t,
+        src_r,
+        src_b,
         edit_as: if kind == AnchorKind::TwoCell {
             Some(parse_edit_as(anchor.attr("editAs")))
         } else {
@@ -2706,6 +2746,108 @@ fn xfrm_flag(value: Option<&str>) -> bool {
         Some(_) => true,
         None => false,
     }
+}
+
+fn update_crop(root: &mut Element, search: &PicSearch<'_>, crop: &PictureCrop) -> bool {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_crop(anchor, crop, true);
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// 裁剪写在 `a:blipFill/a:srcRect`。插入时 `0` 和省略都不写属性。
+pub(crate) fn apply_pic_crop(host: &mut Element, crop: &PictureCrop, clear_defaults: bool) {
+    let edges = [crop.src_l, crop.src_t, crop.src_r, crop.src_b];
+    let write_on = edges.iter().any(|n| n.is_some_and(|v| v != 0));
+    let clear_on = clear_defaults && edges.iter().any(|n| *n == Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    if src_rect_mut(host, write_on).is_none() {
+        return;
+    }
+    write_crop_edge(host, "l", crop.src_l, clear_defaults);
+    write_crop_edge(host, "t", crop.src_t, clear_defaults);
+    write_crop_edge(host, "r", crop.src_r, clear_defaults);
+    write_crop_edge(host, "b", crop.src_b, clear_defaults);
+    drop_empty_src_rect(host);
+}
+
+fn write_crop_edge(host: &mut Element, name: &str, value: Option<i64>, clear_defaults: bool) {
+    let Some(n) = value else {
+        return;
+    };
+    let Some(el) = find_local_mut(host, "srcRect") else {
+        return;
+    };
+    if n != 0 {
+        el.set_attr(name, n.to_string());
+    } else if clear_defaults {
+        el.remove_attr(name);
+    }
+}
+
+fn src_rect_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
+    if find_local_mut(host, "srcRect").is_some() {
+        return find_local_mut(host, "srcRect");
+    }
+    if !create {
+        return None;
+    }
+    let fill = find_local_mut(host, "blipFill")?;
+    let at = fill
+        .children
+        .iter()
+        .position(|n| matches!(n, Node::Element(el) if el.local_name() == "blip"))
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    fill.children
+        .insert(at, Node::Element(Element::new("a:srcRect")));
+    fill.child_by_local_mut("srcRect")
+}
+
+fn drop_empty_src_rect(host: &mut Element) {
+    let Some(fill) = find_local_mut(host, "blipFill") else {
+        return;
+    };
+    let empty = fill
+        .child_by_local("srcRect")
+        .is_some_and(|el| el.attrs.is_empty());
+    if !empty {
+        return;
+    }
+    fill.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "srcRect"));
+}
+
+fn read_pic_crop(pic: &Element) -> (i64, i64, i64, i64) {
+    let Some(rect) = pic
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("srcRect"))
+    else {
+        return (0, 0, 0, 0);
+    };
+    (
+        crop_edge(rect, "l"),
+        crop_edge(rect, "t"),
+        crop_edge(rect, "r"),
+        crop_edge(rect, "b"),
+    )
+}
+
+fn crop_edge(el: &Element, name: &str) -> i64 {
+    el.attr(name).and_then(|raw| raw.parse().ok()).unwrap_or(0)
 }
 
 fn build_pic(cnv: u32, name: &str, rid: &str, cx: i64, cy: i64) -> Element {

@@ -167,6 +167,10 @@ fn create_svg_writes_svgblip_and_inspect_content_type() {
             "rot",
             "noChangeAspect",
             "preferRelativeResize",
+            "srcL",
+            "srcT",
+            "srcR",
+            "srcB",
             "stable",
             "contentType",
             "hyperlink"

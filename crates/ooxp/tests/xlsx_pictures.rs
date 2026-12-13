@@ -195,6 +195,10 @@ fn insert_inspect_replace_size_anchor_delete_export() {
             "rot",
             "noChangeAspect",
             "preferRelativeResize",
+            "srcL",
+            "srcT",
+            "srcR",
+            "srcB",
             "stable",
             "hyperlink"
         ]
@@ -321,6 +325,10 @@ fn insert_two_cell_and_reject_size() {
             "rot",
             "noChangeAspect",
             "preferRelativeResize",
+            "srcL",
+            "srcT",
+            "srcR",
+            "srcB",
             "stable",
             "hyperlink"
         ]
@@ -1107,6 +1115,132 @@ fn picture_locks_keep_the_written_default_and_round_trip_false() {
             "op": "setPictureLocks",
             "id": "para:1",
             "noChangeAspect": false
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_crop_writes_one_edge_and_drops_src_rect_at_zero() {
+    let png = write_png("crop", PNG_1X1);
+    let plain = tmp("crop-plain").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{ "file": png.to_string_lossy(), "from": "B2" }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&plain).pop().unwrap().1;
+    assert!(!xml.contains("srcRect"), "{xml}");
+    let pic = &inspect_pics(&plain)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["srcL"], 0);
+    assert_eq!(pic["srcT"], 0);
+    assert_eq!(pic["srcR"], 0);
+    assert_eq!(pic["srcB"], 0);
+
+    let cropped = tmp("crop-on").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": cropped.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "srcL": 25000,
+                "srcB": -5000
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&cropped).pop().unwrap().1;
+    assert!(xml.contains("l=\"25000\""), "{xml}");
+    assert!(xml.contains("b=\"-5000\""), "{xml}");
+    assert!(!xml.contains(" t=\""), "{xml}");
+    assert!(!xml.contains(" r=\""), "{xml}");
+    let pic = &inspect_pics(&cropped)["sheets"][0]["pictures"][0];
+    let cx = pic["cx"].clone();
+    assert_eq!(pic["srcL"], 25000);
+    assert_eq!(pic["srcT"], 0);
+    assert_eq!(pic["srcR"], 0);
+    assert_eq!(pic["srcB"], -5000);
+
+    let patched = tmp("crop-patch").with_extension("xlsx");
+    apply(
+        &cropped,
+        &patched,
+        json!([{
+            "op": "setPictureCrop",
+            "id": "sheet:Sheet1/pic:1",
+            "srcT": 10000,
+            "srcL": 0
+        }]),
+    )
+    .unwrap();
+    let pic = &inspect_pics(&patched)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["srcL"], 0);
+    assert_eq!(pic["srcT"], 10000);
+    assert_eq!(pic["srcB"], -5000);
+    assert_eq!(pic["cx"], cx);
+    let xml = drawing_xml(&patched).pop().unwrap().1;
+    assert!(xml.contains("t=\"10000\""), "{xml}");
+    assert!(xml.contains("b=\"-5000\""), "{xml}");
+    assert!(!xml.contains(" l=\""), "{xml}");
+
+    let cleared = tmp("crop-clear").with_extension("xlsx");
+    apply(
+        &patched,
+        &cleared,
+        json!([{
+            "op": "setPictureCrop",
+            "id": "sheet:Sheet1/pic:1",
+            "srcT": 0,
+            "srcB": 0
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&cleared).pop().unwrap().1;
+    assert!(!xml.contains("srcRect"), "{xml}");
+    let pic = &inspect_pics(&cleared)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["srcT"], 0);
+    assert_eq!(pic["srcB"], 0);
+
+    let err = apply(
+        &plain,
+        &tmp("crop-empty").with_extension("xlsx"),
+        json!([{
+            "op": "setPictureCrop",
+            "id": "sheet:Sheet1/pic:1"
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let doc = tmp("crop-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &doc,
+        &tmp("crop-docx-out").with_extension("docx"),
+        json!([{
+            "op": "setPictureCrop",
+            "id": "para:1",
+            "srcL": 1000
         }]),
     )
     .unwrap_err();

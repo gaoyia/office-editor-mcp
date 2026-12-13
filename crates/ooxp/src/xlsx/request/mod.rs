@@ -242,6 +242,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             "setPictureSize" => XlsxOp::SetPictureSize(parse_set_pic_size(obj, i)?),
             "setPictureXfrm" => XlsxOp::SetPictureXfrm(parse_set_pic_xfrm(obj, i)?),
             "setPictureLocks" => XlsxOp::SetPictureLocks(parse_set_pic_locks(obj, i)?),
+            "setPictureCrop" => XlsxOp::SetPictureCrop(parse_set_pic_crop(obj, i)?),
             "setPictureAnchor" => XlsxOp::SetPictureAnchor(parse_set_pic_anchor(obj, i)?),
             "insertChart" => XlsxOp::InsertChart(parse_insert_chart(obj, i)?),
             "insertChartSheet" => XlsxOp::InsertChartSheet(parse_insert_chart_sheet(obj, i)?),

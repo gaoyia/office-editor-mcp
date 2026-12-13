@@ -388,6 +388,18 @@
         },
         "preferRelativeResize": {
           "type": "boolean"
+        },
+        "srcL": {
+          "type": "integer"
+        },
+        "srcT": {
+          "type": "integer"
+        },
+        "srcR": {
+          "type": "integer"
+        },
+        "srcB": {
+          "type": "integer"
         }
       }
     },
@@ -455,6 +467,18 @@
         },
         "preferRelativeResize": {
           "type": "boolean"
+        },
+        "srcL": {
+          "type": "integer"
+        },
+        "srcT": {
+          "type": "integer"
+        },
+        "srcR": {
+          "type": "integer"
+        },
+        "srcB": {
+          "type": "integer"
         }
       }
     },

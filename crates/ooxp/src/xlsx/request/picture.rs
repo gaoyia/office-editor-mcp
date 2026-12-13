@@ -80,6 +80,10 @@ pub(super) fn parse_insert_pic(
             "rot",
             "noChangeAspect",
             "preferRelativeResize",
+            "srcL",
+            "srcT",
+            "srcR",
+            "srcB",
         ],
     )?;
     let id = require_id(obj, i)?;
@@ -98,6 +102,7 @@ pub(super) fn parse_insert_pic(
     }
     let xfrm = parse_picture_xfrm_at(obj, &format!("ops[{i}]"))?;
     let locks = parse_picture_locks_at(obj, &format!("ops[{i}]"))?;
+    let crop = parse_picture_crop_at(obj, &format!("ops[{i}]"))?;
     if hf.is_some() {
         for field in [
             "from", "to", "anchor", "fromOffX", "fromOffY", "toOffX", "toOffY", "fromX", "fromY",
@@ -128,6 +133,7 @@ pub(super) fn parse_insert_pic(
             rel: None,
             xfrm,
             locks,
+            crop,
         });
     }
     let rel = parse_rel_box(obj, i)?;
@@ -160,6 +166,7 @@ pub(super) fn parse_insert_pic(
             rel,
             xfrm,
             locks,
+            crop,
         });
     }
     let from = match obj.get("from") {
@@ -243,6 +250,19 @@ pub(super) fn parse_insert_pic(
         rel: None,
         xfrm,
         locks,
+        crop,
+    })
+}
+
+pub(crate) fn parse_picture_crop_at(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<PictureCrop, Error> {
+    Ok(PictureCrop {
+        src_l: opt_i64(obj, prefix, "srcL")?,
+        src_t: opt_i64(obj, prefix, "srcT")?,
+        src_r: opt_i64(obj, prefix, "srcR")?,
+        src_b: opt_i64(obj, prefix, "srcB")?,
     })
 }
 
@@ -412,6 +432,27 @@ pub(super) fn parse_set_pic_locks(
         ));
     }
     Ok(SetPictureLocksOp { id, target, locks })
+}
+
+pub(super) fn parse_set_pic_crop(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureCropOp, Error> {
+    deny_keys(obj, i, &["op", "id", "srcL", "srcT", "srcR", "srcB"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let crop = parse_picture_crop_at(obj, &format!("ops[{i}]"))?;
+    if crop.src_l.is_none() && crop.src_t.is_none() && crop.src_r.is_none() && crop.src_b.is_none()
+    {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureCrop".into(),
+                field: "srcL".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureCropOp { id, target, crop })
 }
 
 pub(super) fn parse_set_pic_anchor(
