@@ -540,7 +540,19 @@ pub(super) fn resolve_field_instr(
         // Official (t581): NUMPAGES / SECTIONPAGES ignore pgNumType fmt (decimal).
         "NUMPAGES" => Ok(ctx.num_pages.to_string()),
         "SECTIONPAGES" => Ok(ctx.section_pages.to_string()),
-        "DATE" | "TIME" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TITLE" | "AUTHOR"
+        // Official t654 fldSimple TIME: ExportAsFixedFormat paints the export-time
+        // local clock, not the cached result (sample cache was "Hello"; PDF text was
+        // "7:18 PM" with creationDate D:20261213191828+08'00'). Format measured from
+        // that PDF / Content.Text: h:mm AM/PM, no leading zero on hour, zero-padded
+        // minutes, single space before uppercase AM/PM. Bare TIME only; \@ stays NI.
+        "TIME" => {
+            let upper = instr.to_ascii_uppercase();
+            if upper.contains("\\@") {
+                return Err(unsupported());
+            }
+            time_field_text()
+        }
+        "DATE" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TITLE" | "AUTHOR"
         | "LASTSAVEDBY" | "FILENAME" | "SUBJECT" | "KEYWORDS" | "COMMENTS" | "COMPANY"
         | "MANAGER" | "DOCPROPERTY" => Ok(cached.to_string()),
         // Official typo of a short unwrapped TOC field paints the cached
@@ -4433,6 +4445,54 @@ pub(super) fn accept_content_part_or_ink(el: &Element) -> Result<(), Error> {
 /// monthLong=December, monthShort=12, dayLong=Friday (weekday), dayShort=11,
 /// yearLong=2026, yearShort=26. Do not treat as omitted (unlike bare
 /// month/day/year form marks).
+/// Bare TIME field text from GetLocalTime. Format measured from official Word
+/// ExportAsFixedFormat (t654): h:mm AM/PM with a single space (e.g. "7:18 PM",
+/// "12:15 AM"). Do not paint the fldSimple cache.
+/// Measured official TIME default: h:mm AM/PM (single space, no hour pad).
+pub(super) fn format_time_hmm_ampm(hour: u32, minute: u32) -> Result<String, Error> {
+    if minute > 59 {
+        return Err(unsupported());
+    }
+    let (h12, ampm) = match hour {
+        0 => (12u32, "AM"),
+        1..=11 => (hour, "AM"),
+        12 => (12, "PM"),
+        13..=23 => (hour - 12, "PM"),
+        _ => return Err(unsupported()),
+    };
+    Ok(format!("{}:{:02} {}", h12, minute, ampm))
+}
+
+pub(super) fn time_field_text() -> Result<String, Error> {
+    let (hour, minute) = local_hm()?;
+    format_time_hmm_ampm(hour, minute)
+}
+
+fn local_hm() -> Result<(u32, u32), Error> {
+    #[cfg(windows)]
+    {
+        let mut time = DatePartSystemTime {
+            year: 0,
+            month: 0,
+            day_of_week: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        unsafe { GetLocalTimeDatePart(&mut time) };
+        if time.hour > 23 || time.minute > 59 {
+            return Err(unsupported());
+        }
+        Ok((u32::from(time.hour), u32::from(time.minute)))
+    }
+    #[cfg(not(windows))]
+    {
+        Err(unsupported())
+    }
+}
+
 pub(super) fn date_part_text(kind: &str) -> Result<String, Error> {
     let (year, month, day, wday) = local_ymd_wday()?;
     Ok(match kind {
@@ -5316,4 +5376,21 @@ pub(super) fn accept_background_auto(el: &Element) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod time_field_tests {
+    use super::format_time_hmm_ampm;
+
+    #[test]
+    fn time_format_matches_official_t654() {
+        // Official PDF creationDate 00:15:24+08 -> text "12:15 AM"
+        assert_eq!(format_time_hmm_ampm(0, 15).unwrap(), "12:15 AM");
+        // Fresh export 19:18:28+08 -> text "7:18 PM"
+        assert_eq!(format_time_hmm_ampm(19, 18).unwrap(), "7:18 PM");
+        assert_eq!(format_time_hmm_ampm(12, 0).unwrap(), "12:00 PM");
+        assert_eq!(format_time_hmm_ampm(1, 5).unwrap(), "1:05 AM");
+        assert!(format_time_hmm_ampm(24, 0).is_err());
+        assert!(format_time_hmm_ampm(0, 60).is_err());
+    }
 }
