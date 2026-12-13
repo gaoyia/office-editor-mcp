@@ -220,6 +220,7 @@ pub(crate) fn parse_hf_picture(
                 | "glow"
                 | "softEdge"
                 | "bevel"
+                | "scene3d"
                 | "lineWidth"
                 | "lineColor"
                 | "lineDash"
@@ -288,6 +289,7 @@ pub(crate) fn parse_hf_picture(
         glow: super::picture::parse_picture_glow_at(obj, prefix)?,
         soft_edge: super::picture::parse_picture_soft_edge_at(obj, prefix)?,
         bevel: super::picture::parse_picture_bevel_at(obj, prefix)?,
+        scene3d: super::picture::parse_picture_scene3d_at(obj, prefix)?,
         line: {
             let line = super::picture::parse_picture_line_at(obj, prefix)?;
             super::picture::reject_line_without_color(&line, "create", prefix)?;

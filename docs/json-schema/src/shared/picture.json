@@ -75,6 +75,9 @@
     ],
     "setPictureBevelOp": [
       "xlsx"
+    ],
+    "setPictureScene3dOp": [
+      "xlsx"
     ]
   },
   "$defs": {
@@ -412,6 +415,11 @@
           "description": "仅 xlsx。顶面 a:bevelT。缺省宽高和 circle 不写。不写底面、挤出和轮廓。docx / pptx 不认。",
           "descriptionEn": "xlsx only. Top bevel a:bevelT. Default width, height, and circle are omitted. Bottom bevel, extrusion, and contour are not written. docx and pptx reject it.",
           "allOf": [{ "$ref": "#/$defs/pictureBevel" }]
+        },
+        "scene3d": {
+          "description": "仅 xlsx。a:scene3d 的相机和灯光。不写 backdrop，不改 a:xfrm/@rot。docx / pptx 不认。",
+          "descriptionEn": "xlsx only. Camera and light rig on a:scene3d. backdrop is not written and a:xfrm/@rot is left alone. docx and pptx reject it.",
+          "allOf": [{ "$ref": "#/$defs/pictureScene3d" }]
         },
         "lineWidth": {
           "type": "integer",
@@ -1097,6 +1105,107 @@
           "anyOf": [
             { "type": "null" },
             { "$ref": "#/$defs/pictureBevel" }
+          ]
+        }
+      }
+    },
+    "pictureSphereRot": {
+      "description": "相机或灯光上的 a:rot。三项都必填，0 也写进包。",
+      "descriptionEn": "a:rot on a camera or light rig. All three angles are required, including 0.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lat", "lon", "rev"],
+      "properties": {
+        "lat": { "type": "integer", "minimum": 0, "maximum": 21599999 },
+        "lon": { "type": "integer", "minimum": 0, "maximum": 21599999 },
+        "rev": { "type": "integer", "minimum": 0, "maximum": 21599999 }
+      }
+    },
+    "pictureCamera": {
+      "description": "a:camera。prst 必填。fov 不给则不写。zoom 缺省 100000 不写。",
+      "descriptionEn": "a:camera. prst is required. fov is omitted when absent. The default zoom 100000 is omitted.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prst"],
+      "properties": {
+        "prst": {
+          "enum": [
+            "legacyObliqueTopLeft", "legacyObliqueTop", "legacyObliqueTopRight",
+            "legacyObliqueLeft", "legacyObliqueFront", "legacyObliqueRight",
+            "legacyObliqueBottomLeft", "legacyObliqueBottom", "legacyObliqueBottomRight",
+            "legacyPerspectiveTopLeft", "legacyPerspectiveTop", "legacyPerspectiveTopRight",
+            "legacyPerspectiveLeft", "legacyPerspectiveFront", "legacyPerspectiveRight",
+            "legacyPerspectiveBottomLeft", "legacyPerspectiveBottom", "legacyPerspectiveBottomRight",
+            "orthographicFront",
+            "isometricTopUp", "isometricTopDown", "isometricBottomUp", "isometricBottomDown",
+            "isometricLeftUp", "isometricLeftDown", "isometricRightUp", "isometricRightDown",
+            "isometricOffAxis1Left", "isometricOffAxis1Right", "isometricOffAxis1Top",
+            "isometricOffAxis2Left", "isometricOffAxis2Right", "isometricOffAxis2Top",
+            "isometricOffAxis3Left", "isometricOffAxis3Right", "isometricOffAxis3Bottom",
+            "isometricOffAxis4Left", "isometricOffAxis4Right", "isometricOffAxis4Bottom",
+            "obliqueTopLeft", "obliqueTop", "obliqueTopRight", "obliqueLeft", "obliqueRight",
+            "obliqueBottomLeft", "obliqueBottom", "obliqueBottomRight",
+            "perspectiveFront", "perspectiveLeft", "perspectiveRight",
+            "perspectiveAbove", "perspectiveBelow",
+            "perspectiveAboveLeftFacing", "perspectiveAboveRightFacing",
+            "perspectiveContrastingLeftFacing", "perspectiveContrastingRightFacing",
+            "perspectiveHeroicLeftFacing", "perspectiveHeroicRightFacing",
+            "perspectiveHeroicExtremeLeftFacing", "perspectiveHeroicExtremeRightFacing",
+            "perspectiveRelaxed", "perspectiveRelaxedModerately"
+          ]
+        },
+        "fov": { "type": "integer", "minimum": 0, "maximum": 10800000 },
+        "zoom": { "type": "integer", "minimum": 0 },
+        "rot": { "$ref": "#/$defs/pictureSphereRot" }
+      }
+    },
+    "pictureLightRig": {
+      "description": "a:lightRig。rig 与 dir 都必填。rot 不给则不写。",
+      "descriptionEn": "a:lightRig. rig and dir are required. rot is omitted when absent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rig", "dir"],
+      "properties": {
+        "rig": {
+          "enum": [
+            "legacyFlat1", "legacyFlat2", "legacyFlat3", "legacyFlat4",
+            "legacyNormal1", "legacyNormal2", "legacyNormal3", "legacyNormal4",
+            "legacyHarsh1", "legacyHarsh2", "legacyHarsh3", "legacyHarsh4",
+            "threePt", "balanced", "soft", "harsh", "flood", "contrasting",
+            "morning", "sunrise", "sunset", "chilly", "freezing", "flat",
+            "twoPt", "glow", "brightRoom"
+          ]
+        },
+        "dir": { "enum": ["tl", "t", "tr", "l", "r", "bl", "b", "br"] },
+        "rot": { "$ref": "#/$defs/pictureSphereRot" }
+      }
+    },
+    "pictureScene3d": {
+      "description": "图片三维旋转。相机和灯光都必填。不写 backdrop。",
+      "descriptionEn": "Picture 3-D rotation. Camera and light rig are required. backdrop is not written.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["camera", "lightRig"],
+      "properties": {
+        "camera": { "$ref": "#/$defs/pictureCamera" },
+        "lightRig": { "$ref": "#/$defs/pictureLightRig" }
+      }
+    },
+    "setPictureScene3dOp": {
+      "description": "改 xlsx 图片的三维旋转。",
+      "descriptionEn": "Change the 3-D rotation of an xlsx picture.",
+      "limits": "scene3d 必须给出，否则报 InvalidField。null 删掉 a:scene3d。对象换掉原来的场景。docx / pptx 报 InvalidField。",
+      "limitsEn": "scene3d is required, or InvalidField is returned. null removes a:scene3d. An object replaces the previous scene. docx and pptx return InvalidField.",
+      "type": "object",
+      "required": ["op", "id", "scene3d"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "setPictureScene3d" },
+        "id": { "type": "string", "minLength": 1 },
+        "scene3d": {
+          "anyOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/pictureScene3d" }
           ]
         }
       }

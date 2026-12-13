@@ -366,7 +366,7 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 跨格式 op（图、图表、SmartArt、批注、超链接、文本框、表格插删行列、`setProps`、`setProtection`、`setShapeText` 等）仍写在本文。
 
 不认识的 `op` 报 `UnsupportedOp`，不要忽略。xlsx 认 `setCell`、`setCellStyle`、`setHeaderFooterText`、`replacePicture`、`replaceLegacyPicture`、`deleteLegacyPicture`、`insertPicture`、
-`deletePicture`、`setPictureSize`、`setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge`、`setPictureBevel`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
+`deletePicture`、`setPictureSize`、`setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge`、`setPictureBevel`、`setPictureScene3d`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
 `deleteChart`、`setChartTitle`、`setChartSeries`、`addChartSeries`、`deleteChartSeries`、`setChartType`、`setChartAxisTitle`、
 `setChartLegend`、`setChartDataLabels`、`insertTrendline`、`setTrendline`、`deleteTrendline`、`insertErrorBars`、
 `setErrorBars`、`deleteErrorBars`、`setChartSeriesAxis`、`setChartSize`、`setChartAnchor`；
@@ -391,7 +391,7 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 docx 认 `setParaText`、`setHeaderFooterDistance`、`setPageMargin`、`setPageSize`、`setColumns`、`setVerticalAlign`、
 `setLineNumbering`、`setDocGrid`、`setRtlGutter`、`setMirrorMargins`、`setGutterAtTop`、`setHeaderFooterLink`、
 `insertHeaderFooter`、`setTitlePage`、`setEvenAndOddHeaders`、图片 op（含 `setPictureWrap`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`，
-不含 `setPictureAnchor`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge`、`setPictureBevel`）、文本框 op、组合与连接线 op（`insertConnector`、`deleteConnector`、`groupShapes`、`ungroup`）、
+不含 `setPictureAnchor`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge`、`setPictureBevel`、`setPictureScene3d`）、文本框 op、组合与连接线 op（`insertConnector`、`deleteConnector`、`groupShapes`、`ungroup`）、
 无框形状 op（`insertShape`、`deleteShape`、`setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`、`setShapeXfrm`；
 不含 `setShapeGeom`、`setConnector`、`setShapeFormat`）、`insertPara` / `deletePara`、
 表格 op（`insertTable`、`deleteTable`、`insertRow`、`deleteRow`、`insertCol`、`deleteCol`、`mergeCells`、`splitCells`、
@@ -419,7 +419,7 @@ pptx 认 `setShapeText`、`setShapeFormat`、形状管理 op（`insertShape`、`
 `setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`、`setShapeGeom`、`setShapeXfrm`）、`setPageBackground`、表格 op（`insertTable`、`deleteTable`、`insertRow`、`deleteRow`、
 `insertCol`、`deleteCol`、`setTableCellText`、`setTableCellFill`、`setTableCellBorders`、`setTableCellInset`、`setTableCellPr`、`setTableStyleRef`、`setTablePos`、`setTableSize`、`setTableColWidths`、`setTableTrHeight`；
 不含 `mergeCells`、`splitCells`）、`setNotesText`、批注 op（`insertComment`、`deleteComment`、`replyComment`、`setCommentText`、
-`setCommentMeta`、`setCommentDone`）、`replacePicture`、`insertPicture`、`deletePicture`、`setPictureSize`、`setPicturePos`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`（不含 `setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge`、`setPictureBevel`）、
+`setCommentMeta`、`setCommentDone`）、`replacePicture`、`insertPicture`、`deletePicture`、`setPictureSize`、`setPicturePos`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`（不含 `setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge`、`setPictureBevel`、`setPictureScene3d`）、
 以及图表 op（`insertChart`、`deleteChart`、`setChartTitle`、`setChartSeries`、`addChartSeries`、`deleteChartSeries`、
 `setChartType`、`setChartAxisTitle`、`setChartLegend`、`setChartDataLabels`、`insertTrendline`、`setTrendline`、
 `deleteTrendline`、`insertErrorBars`、`setErrorBars`、`deleteErrorBars`、`setChartSeriesAxis`、`setChartSize`、`setChartPos`；
@@ -943,6 +943,24 @@ docx 扩展名变了就写新的 `/word/media/imageN.*`；xlsx 写新的 `/xl/me
   - `prst` 取 `relaxedInset`、`circle`、`slope`、`cross`、`angle`、`softRound`、`convex`、`coolSlant`、`divot`、`riblet`、`hardEdge`、`artDeco`。缺省 `circle`。等于缺省或省略不写
   - 空对象写成没有属性的 `a:bevelT`。省略整个对象不写
   - docx / pptx 上出现报 `InvalidField`
+- **`scene3d`**
+  - 仅 xlsx，可选，对象
+  - 写在图片 `spPr/a:scene3d`。不改 `a:xfrm/@rot`，不写 `a:backdrop`
+  - `camera` 与 `lightRig` 都必填
+  - `camera.prst` 必填，取 `ST_PresetCameraType`
+  - 斜向旧相机是 `legacyObliqueTopLeft`、`legacyObliqueTop`、`legacyObliqueTopRight`、`legacyObliqueLeft`、`legacyObliqueFront`、`legacyObliqueRight`、`legacyObliqueBottomLeft`、`legacyObliqueBottom`、`legacyObliqueBottomRight`
+  - 透视旧相机是 `legacyPerspectiveTopLeft`、`legacyPerspectiveTop`、`legacyPerspectiveTopRight`、`legacyPerspectiveLeft`、`legacyPerspectiveFront`、`legacyPerspectiveRight`、`legacyPerspectiveBottomLeft`、`legacyPerspectiveBottom`、`legacyPerspectiveBottomRight`
+  - 正交与等轴是 `orthographicFront`、`isometricTopUp`、`isometricTopDown`、`isometricBottomUp`、`isometricBottomDown`、`isometricLeftUp`、`isometricLeftDown`、`isometricRightUp`、`isometricRightDown`
+  - 偏轴等轴是 `isometricOffAxis1Left`、`isometricOffAxis1Right`、`isometricOffAxis1Top`、`isometricOffAxis2Left`、`isometricOffAxis2Right`、`isometricOffAxis2Top`、`isometricOffAxis3Left`、`isometricOffAxis3Right`、`isometricOffAxis3Bottom`、`isometricOffAxis4Left`、`isometricOffAxis4Right`、`isometricOffAxis4Bottom`
+  - 斜向是 `obliqueTopLeft`、`obliqueTop`、`obliqueTopRight`、`obliqueLeft`、`obliqueRight`、`obliqueBottomLeft`、`obliqueBottom`、`obliqueBottomRight`
+  - 透视是 `perspectiveFront`、`perspectiveLeft`、`perspectiveRight`、`perspectiveAbove`、`perspectiveBelow`、`perspectiveAboveLeftFacing`、`perspectiveAboveRightFacing`、`perspectiveContrastingLeftFacing`、`perspectiveContrastingRightFacing`、`perspectiveHeroicLeftFacing`、`perspectiveHeroicRightFacing`、`perspectiveHeroicExtremeLeftFacing`、`perspectiveHeroicExtremeRightFacing`、`perspectiveRelaxed`、`perspectiveRelaxedModerately`
+  - `camera.fov` 可选，角度 `0` 到 `10800000`。不给则不写
+  - `camera.zoom` 是非负整数，`100000` 为 100%。缺省 `100000`。等于缺省或省略不写
+  - `lightRig.rig` 必填，取 `legacyFlat1` 到 `legacyFlat4`、`legacyNormal1` 到 `legacyNormal4`、`legacyHarsh1` 到 `legacyHarsh4`、`threePt`、`balanced`、`soft`、`harsh`、`flood`、`contrasting`、`morning`、`sunrise`、`sunset`、`chilly`、`freezing`、`flat`、`twoPt`、`glow`、`brightRoom`
+  - `lightRig.dir` 必填，取 `tl`、`t`、`tr`、`l`、`r`、`bl`、`b`、`br`
+  - `camera.rot` 与 `lightRig.rot` 可选。不给则不写 `a:rot`
+  - 给了 `rot` 时，`lat`、`lon`、`rev` 都必填，角度 `0` 到 `21599999`。`0` 也写进包
+  - 省略整个对象不写。docx / pptx 上出现报 `InvalidField`
 - **`lineWidth`**
   - 可选，正整数，EMU
   - 写在图片 `a:ln/@w`
@@ -1486,6 +1504,36 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 - `bevel` 必须给出。对象的字段与 `insertPicture` 的 `bevel` 相同。
 - `null` 删掉 `a:bevelT`。`a:sp3d` 因此没有子元素、也没有属性时，把 `a:sp3d` 也删掉。
 - 给出对象时换掉原来的顶面棱台。没点名的属性按缺省处理，不留在包里。
+- docx / pptx 上发此 op 报 `InvalidField`。
+- 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
+
+### setPictureScene3d
+
+改已有 xlsx 图片 `spPr/a:scene3d`。不改 `a:xfrm/@rot`，不写 `a:backdrop`，不改阴影、映像、发光、柔化边缘和棱台。
+
+```json
+{
+  "schemaVersion": 1,
+  "action": "apply",
+  "path": "C:\\data\\book.xlsx",
+  "ops": [
+    {
+      "op": "setPictureScene3d",
+      "id": "sheet:Sheet1/pic:1",
+      "scene3d": {
+        "camera": { "prst": "perspectiveFront", "fov": 2700000 },
+        "lightRig": { "rig": "threePt", "dir": "t" }
+      }
+    }
+  ]
+}
+```
+
+- `op` 必须是 `"setPictureScene3d"`。
+- `id` 必须是 xlsx 图 id。工作表图、图表工作表 Chart Drawing 图和页眉图同一套。
+- `scene3d` 必须给出。对象的字段与 `insertPicture` 的 `scene3d` 相同。
+- `null` 删掉 `a:scene3d`。
+- 给出对象时换掉原来的三维旋转。没点名的 `fov`、`zoom` 和 `rot` 按缺省处理，不留在包里。
 - docx / pptx 上发此 op 报 `InvalidField`。
 - 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
 

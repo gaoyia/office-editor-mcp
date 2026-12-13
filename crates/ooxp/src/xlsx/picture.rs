@@ -13,11 +13,11 @@ use super::hf;
 use super::request::{
     DeletePictureOp, FieldIn, HfSlot, HslPatch, InsertPictureOp, LineColorIn, PictureBevel,
     PictureColor, PictureCrop, PictureFill, PictureGeom, PictureGlow, PictureLine, PictureLocks,
-    PictureLum, PictureReflection, PictureShadow, PictureSoftEdge, PictureXfrm, ReplacePictureOp,
-    SetPictureAnchorOp, SetPictureBevelOp, SetPictureColorOp, SetPictureCropOp,
+    PictureLum, PictureReflection, PictureScene3d, PictureShadow, PictureSoftEdge, PictureXfrm,
+    ReplacePictureOp, SetPictureAnchorOp, SetPictureBevelOp, SetPictureColorOp, SetPictureCropOp,
     SetPictureFillRectOp, SetPictureGeomOp, SetPictureGlowOp, SetPictureLineOp, SetPictureLocksOp,
-    SetPictureLumOp, SetPictureReflectionOp, SetPictureShadowOp, SetPictureSizeOp,
-    SetPictureSoftEdgeOp, SetPictureXfrmOp, TintPatch,
+    SetPictureLumOp, SetPictureReflectionOp, SetPictureScene3dOp, SetPictureShadowOp,
+    SetPictureSizeOp, SetPictureSoftEdgeOp, SetPictureXfrmOp, TintPatch,
 };
 use super::REL_NS;
 
@@ -466,6 +466,7 @@ pub struct PicInfo {
     pub glow: Option<Value>,
     pub soft_edge: Option<Value>,
     pub bevel: Option<Value>,
+    pub scene3d: Option<Value>,
     pub line_width: Option<i64>,
     pub line_color: Option<Value>,
     pub line_dash: Option<String>,
@@ -690,6 +691,7 @@ fn pic_to_json(p: &PicInfo) -> Value {
     m.insert("glow".into(), json!(p.glow));
     m.insert("softEdge".into(), json!(p.soft_edge));
     m.insert("bevel".into(), json!(p.bevel));
+    m.insert("scene3d".into(), json!(p.scene3d));
     m.insert("lineWidth".into(), json!(p.line_width));
     m.insert("lineColor".into(), json!(p.line_color));
     m.insert("lineDash".into(), json!(p.line_dash));
@@ -866,6 +868,7 @@ pub fn insert_picture(
         apply_pic_glow(&mut pic, &op.glow, false, file_field)?;
         apply_pic_soft_edge(&mut pic, &op.soft_edge, false, file_field)?;
         apply_pic_bevel(&mut pic, &op.bevel, false, file_field)?;
+        apply_pic_scene3d(&mut pic, &op.scene3d, false, file_field)?;
         if let Some(svg) = svg_rid {
             crate::svg::set_svg_blip(&mut pic, &svg);
         }
@@ -914,6 +917,7 @@ pub fn insert_picture(
     apply_pic_glow(&mut anchor, &op.glow, false, file_field)?;
     apply_pic_soft_edge(&mut anchor, &op.soft_edge, false, file_field)?;
     apply_pic_bevel(&mut anchor, &op.bevel, false, file_field)?;
+    apply_pic_scene3d(&mut anchor, &op.scene3d, false, file_field)?;
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut anchor, &svg);
     }
@@ -1367,6 +1371,30 @@ pub fn set_picture_bevel(
         hf_el: hf_el.as_ref(),
     };
     if !update_bevel(&mut doc.root, &search, &op.bevel, &path)? {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_scene3d(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureScene3dOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].scene3d");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_scene3d(&mut doc.root, &search, &op.scene3d, &path)? {
         return Err(Error::with_path(
             ErrorKind::PictureNotFound { id: op.id.clone() },
             path,
@@ -1956,6 +1984,7 @@ pub(crate) fn pic_info_at(
     let glow = read_pic_glow(pic);
     let soft_edge = read_pic_soft_edge(pic);
     let bevel = read_pic_bevel(pic);
+    let scene3d = read_pic_scene3d(pic);
     let (line_width, line_color, line_dash) = read_pic_line(pic);
     let (prst, av_lst) = read_pic_geom(pic);
     let cell = matches!(kind, AnchorKind::TwoCell | AnchorKind::OneCell);
@@ -2023,6 +2052,7 @@ pub(crate) fn pic_info_at(
         glow,
         soft_edge,
         bevel,
+        scene3d,
         line_width,
         line_color,
         line_dash,
@@ -3931,6 +3961,28 @@ fn update_bevel(
     })
 }
 
+fn update_scene3d(
+    root: &mut Element,
+    search: &PicSearch<'_>,
+    scene3d: &FieldIn<PictureScene3d>,
+    path: &str,
+) -> Result<bool, Error> {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_scene3d(anchor, scene3d, true, path)?;
+        Ok(true)
+    })
+}
+
 /// 阴影写在 `spPr/a:effectLst`。一次只留一种。已有 `a:effectDag` 时不另写。
 pub(crate) fn apply_pic_shadow(
     host: &mut Element,
@@ -4330,6 +4382,79 @@ fn write_pic_bevel(host: &mut Element, spec: &PictureBevel) -> Result<(), Error>
     Ok(())
 }
 
+/// 三维旋转写在 `spPr/a:scene3d`。不改 `a:xfrm/@rot`，不写背景。
+pub(crate) fn apply_pic_scene3d(
+    host: &mut Element,
+    scene3d: &FieldIn<PictureScene3d>,
+    clear: bool,
+    _path: &str,
+) -> Result<(), Error> {
+    match scene3d {
+        FieldIn::Absent => Ok(()),
+        FieldIn::Clear if !clear => Ok(()),
+        FieldIn::Clear => clear_pic_scene3d(host),
+        FieldIn::Set(spec) => write_pic_scene3d(host, spec),
+    }
+}
+
+fn clear_pic_scene3d(host: &mut Element) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    drop_direct(sp, "scene3d");
+    Ok(())
+}
+
+fn write_pic_scene3d(host: &mut Element, spec: &PictureScene3d) -> Result<(), Error> {
+    let Some(sp) = find_local_mut(host, "spPr") else {
+        return Ok(());
+    };
+    drop_direct(sp, "scene3d");
+    let mut scene = Element::new("a:scene3d");
+    scene.push_element(camera_element(&spec.camera));
+    scene.push_element(light_element(&spec.light_rig));
+    let at = sp
+        .children
+        .iter()
+        .position(
+            |n| matches!(n, Node::Element(el) if matches!(el.local_name(), "sp3d" | "extLst")),
+        )
+        .unwrap_or(sp.children.len());
+    sp.children.insert(at, Node::Element(scene));
+    Ok(())
+}
+
+fn camera_element(camera: &super::request::PictureCamera) -> Element {
+    let mut el = Element::new("a:camera").with_attr("prst", &camera.prst);
+    if let Some(fov) = camera.fov {
+        el.set_attr("fov", fov.to_string());
+    }
+    if let Some(zoom) = camera.zoom {
+        el.set_attr("zoom", zoom.to_string());
+    }
+    if let Some(rot) = &camera.rot {
+        el.push_element(sphere_element(rot));
+    }
+    el
+}
+
+fn light_element(light: &super::request::PictureLightRig) -> Element {
+    let mut el = Element::new("a:lightRig")
+        .with_attr("rig", &light.rig)
+        .with_attr("dir", &light.dir);
+    if let Some(rot) = &light.rot {
+        el.push_element(sphere_element(rot));
+    }
+    el
+}
+
+fn sphere_element(rot: &super::request::SphereRot) -> Element {
+    Element::new("a:rot")
+        .with_attr("lat", rot.lat.to_string())
+        .with_attr("lon", rot.lon.to_string())
+        .with_attr("rev", rot.rev.to_string())
+}
+
 fn reject_effect_dag(sp: &Element, field: &str, path: &str) -> Result<(), Error> {
     if sp.child_by_local("effectDag").is_some() {
         return Err(Error::with_path(
@@ -4373,6 +4498,109 @@ fn insert_effect_child(lst: &mut Element, local: &str, child: Element) {
         })
         .unwrap_or(lst.children.len());
     lst.children.insert(at, Node::Element(child));
+}
+
+fn read_pic_scene3d(pic: &Element) -> Option<Value> {
+    let el = pic.child_by_local("spPr")?.child_by_local("scene3d")?;
+    if !el.attrs.is_empty() {
+        return None;
+    }
+    let kids: Vec<_> = el.element_children().collect();
+    if kids.len() != 2 {
+        return None;
+    }
+    let camera = kids.iter().find(|child| child.local_name() == "camera")?;
+    let light = kids.iter().find(|child| child.local_name() == "lightRig")?;
+    let camera_value = read_camera(camera)?;
+    let light_value = read_light(light)?;
+    let mut map = Map::new();
+    map.insert("camera".into(), camera_value);
+    map.insert("lightRig".into(), light_value);
+    Some(Value::Object(map))
+}
+
+fn read_camera(el: &Element) -> Option<Value> {
+    for (name, _) in &el.attrs {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if local != "prst" && local != "fov" && local != "zoom" {
+            return None;
+        }
+    }
+    let prst = el.attr("prst")?;
+    if !super::request::CAMERA_PRST.contains(&prst) {
+        return None;
+    }
+    let fov = match el.attr("fov") {
+        None => Value::Null,
+        Some(raw) => json!(raw
+            .parse::<i64>()
+            .ok()
+            .filter(|n| (0..=10_800_000).contains(n))?),
+    };
+    let zoom = match el.attr("zoom") {
+        None => 100_000,
+        Some(raw) => raw.parse::<i64>().ok().filter(|n| *n >= 0)?,
+    };
+    let rot = read_sphere(el)?;
+    let mut map = Map::new();
+    map.insert("prst".into(), json!(prst));
+    map.insert("fov".into(), fov);
+    map.insert("zoom".into(), json!(zoom));
+    map.insert("rot".into(), rot);
+    Some(Value::Object(map))
+}
+
+fn read_light(el: &Element) -> Option<Value> {
+    for (name, _) in &el.attrs {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if local != "rig" && local != "dir" {
+            return None;
+        }
+    }
+    let rig = el.attr("rig")?;
+    let dir = el.attr("dir")?;
+    if !super::request::LIGHT_RIG.contains(&rig) || !super::request::LIGHT_DIR.contains(&dir) {
+        return None;
+    }
+    let rot = read_sphere(el)?;
+    let mut map = Map::new();
+    map.insert("rig".into(), json!(rig));
+    map.insert("dir".into(), json!(dir));
+    map.insert("rot".into(), rot);
+    Some(Value::Object(map))
+}
+
+fn read_sphere(parent: &Element) -> Option<Value> {
+    let kids: Vec<_> = parent.element_children().collect();
+    if kids.is_empty() {
+        return Some(Value::Null);
+    }
+    if kids.len() != 1 || kids[0].local_name() != "rot" {
+        return None;
+    }
+    let el = kids[0];
+    if el.element_children().next().is_some() {
+        return None;
+    }
+    for (name, _) in &el.attrs {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        if local != "lat" && local != "lon" && local != "rev" {
+            return None;
+        }
+    }
+    let lat = read_fixed_angle(el, "lat")?;
+    let lon = read_fixed_angle(el, "lon")?;
+    let rev = read_fixed_angle(el, "rev")?;
+    let mut map = Map::new();
+    map.insert("lat".into(), json!(lat));
+    map.insert("lon".into(), json!(lon));
+    map.insert("rev".into(), json!(rev));
+    Some(Value::Object(map))
+}
+
+fn read_fixed_angle(el: &Element, name: &str) -> Option<i64> {
+    let n: i64 = el.attr(name)?.parse().ok()?;
+    (0..21_600_000).contains(&n).then_some(n)
 }
 
 fn read_pic_bevel(pic: &Element) -> Option<Value> {

@@ -215,6 +215,7 @@ fn insert_inspect_replace_size_anchor_delete_export() {
             "glow",
             "softEdge",
             "bevel",
+            "scene3d",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -366,6 +367,7 @@ fn insert_two_cell_and_reject_size() {
             "glow",
             "softEdge",
             "bevel",
+            "scene3d",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -2965,6 +2967,163 @@ fn picture_bevel_writes_top_face_then_drops_the_element() {
             "op": "setPictureBevel",
             "id": "para:1",
             "bevel": {}
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_scene3d_writes_camera_and_light_then_drops_the_element() {
+    let png = write_png("scene", PNG_1X1);
+    let made = tmp("scene-on").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": made.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "rot": 5400000,
+                "bevel": { "prst": "slope" },
+                "scene3d": {
+                    "camera": { "prst": "orthographicFront", "zoom": 100000 },
+                    "lightRig": { "rig": "threePt", "dir": "t" }
+                }
+            }],
+            "headerFooters": [{
+                "kind": "odd",
+                "side": "header",
+                "pictures": [{
+                    "file": png.to_string_lossy(),
+                    "scene3d": {
+                        "camera": {
+                            "prst": "perspectiveFront",
+                            "fov": 2700000,
+                            "zoom": 50000,
+                            "rot": { "lat": 0, "lon": 0, "rev": 0 }
+                        },
+                        "lightRig": {
+                            "rig": "soft",
+                            "dir": "tl",
+                            "rot": { "lat": 18900000, "lon": 0, "rev": 0 }
+                        }
+                    }
+                }]
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let tree = inspect_scope(&made, json!({ "pictures": true, "headerFooter": true }));
+    let pic = &tree["sheets"][0]["pictures"][0];
+    assert_eq!(pic["rot"], 5400000);
+    assert_eq!(pic["bevel"]["prst"], "slope");
+    assert_eq!(pic["scene3d"]["camera"]["prst"], "orthographicFront");
+    assert!(pic["scene3d"]["camera"]["fov"].is_null());
+    assert_eq!(pic["scene3d"]["camera"]["zoom"], 100000);
+    assert!(pic["scene3d"]["camera"]["rot"].is_null());
+    assert_eq!(pic["scene3d"]["lightRig"]["rig"], "threePt");
+    assert_eq!(pic["scene3d"]["lightRig"]["dir"], "t");
+    assert!(pic["scene3d"]["lightRig"]["rot"].is_null());
+    let hf = &tree["sheets"][0]["headerFooters"][0]["pictures"][0];
+    assert_eq!(hf["scene3d"]["camera"]["fov"], 2700000);
+    assert_eq!(hf["scene3d"]["camera"]["zoom"], 50000);
+    assert_eq!(hf["scene3d"]["camera"]["rot"]["lat"], 0);
+    assert_eq!(hf["scene3d"]["lightRig"]["rot"]["lat"], 18900000);
+    let xmls = drawing_xml(&made);
+    let sheet_xml = xmls
+        .iter()
+        .find(|(_, xml)| xml.contains("orthographicFront"))
+        .map(|(_, xml)| xml.as_str())
+        .unwrap();
+    assert!(sheet_xml.contains("rot=\"5400000\""), "{sheet_xml}");
+    assert!(!sheet_xml.contains("fov="), "{sheet_xml}");
+    assert!(!sheet_xml.contains("zoom="), "{sheet_xml}");
+    assert!(!sheet_xml.contains("backdrop"), "{sheet_xml}");
+    assert!(sheet_xml.contains("prst=\"slope\""), "{sheet_xml}");
+    let hf_xml = xmls
+        .iter()
+        .find(|(_, xml)| xml.contains("perspectiveFront"))
+        .map(|(_, xml)| xml.as_str())
+        .unwrap();
+    assert!(hf_xml.contains("lat=\"0\""), "{hf_xml}");
+    assert!(hf_xml.contains("fov=\"2700000\""), "{hf_xml}");
+    assert!(hf_xml.contains("zoom=\"50000\""), "{hf_xml}");
+
+    let cleared = tmp("scene-off").with_extension("xlsx");
+    apply(
+        &made,
+        &cleared,
+        json!([{
+            "op": "setPictureScene3d",
+            "id": "sheet:Sheet1/pic:1",
+            "scene3d": null
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&cleared)
+        .into_iter()
+        .find(|(_, xml)| xml.contains("slope"))
+        .unwrap()
+        .1;
+    assert!(!xml.contains("scene3d"), "{xml}");
+    assert!(xml.contains("rot=\"5400000\""), "{xml}");
+    assert!(xml.contains("bevelT"), "{xml}");
+    let pic = &inspect_pics(&cleared)["sheets"][0]["pictures"][0];
+    assert!(pic["scene3d"].is_null());
+    assert_eq!(pic["rot"], 5400000);
+    assert_eq!(pic["bevel"]["prst"], "slope");
+
+    let err = apply(
+        &cleared,
+        &tmp("scene-empty").with_extension("xlsx"),
+        json!([{ "op": "setPictureScene3d", "id": "sheet:Sheet1/pic:1" }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": tmp("scene-fov").with_extension("xlsx").to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "scene3d": {
+                    "camera": { "prst": "perspectiveFront", "fov": 10800001 },
+                    "lightRig": { "rig": "threePt", "dir": "t" }
+                }
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let doc = tmp("scene-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &doc,
+        &tmp("scene-docx-op").with_extension("docx"),
+        json!([{
+            "op": "setPictureScene3d",
+            "id": "para:1",
+            "scene3d": {
+                "camera": { "prst": "orthographicFront" },
+                "lightRig": { "rig": "threePt", "dir": "t" }
+            }
         }]),
     )
     .unwrap_err();

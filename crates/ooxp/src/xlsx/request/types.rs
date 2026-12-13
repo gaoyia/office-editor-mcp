@@ -1377,6 +1377,7 @@ pub struct InsertPictureOp {
     pub glow: FieldIn<PictureGlow>,
     pub soft_edge: FieldIn<PictureSoftEdge>,
     pub bevel: FieldIn<PictureBevel>,
+    pub scene3d: FieldIn<PictureScene3d>,
     pub line: PictureLine,
     pub geom: PictureGeom,
 }
@@ -1499,6 +1500,38 @@ pub struct PictureBevel {
     pub w: Option<i64>,
     pub h: Option<i64>,
     pub prst: Option<String>,
+}
+
+/// `a:rot` 上的纬度、经度和转角。三项都写进包。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SphereRot {
+    pub lat: i64,
+    pub lon: i64,
+    pub rev: i64,
+}
+
+/// `a:camera`。`fov`、`zoom`、`rot` 缺省是 `None`，写入时省略。
+#[derive(Debug, Clone)]
+pub struct PictureCamera {
+    pub prst: String,
+    pub fov: Option<i64>,
+    pub zoom: Option<i64>,
+    pub rot: Option<SphereRot>,
+}
+
+/// `a:lightRig`。`rot` 缺省是 `None`，写入时省略。
+#[derive(Debug, Clone)]
+pub struct PictureLightRig {
+    pub rig: String,
+    pub dir: String,
+    pub rot: Option<SphereRot>,
+}
+
+/// `a:scene3d`。不写 `a:backdrop`。
+#[derive(Debug, Clone)]
+pub struct PictureScene3d {
+    pub camera: PictureCamera,
+    pub light_rig: PictureLightRig,
 }
 
 /// 灰度、黑白、双色、色相饱和度与着色。
@@ -1657,6 +1690,13 @@ pub struct SetPictureBevelOp {
     pub id: String,
     pub target: SheetPicId,
     pub bevel: FieldIn<PictureBevel>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureScene3dOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub scene3d: FieldIn<PictureScene3d>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -2193,6 +2233,7 @@ pub enum XlsxOp {
     SetPictureGlow(SetPictureGlowOp),
     SetPictureSoftEdge(SetPictureSoftEdgeOp),
     SetPictureBevel(SetPictureBevelOp),
+    SetPictureScene3d(SetPictureScene3dOp),
     SetPictureAnchor(SetPictureAnchorOp),
     InsertChart(InsertChartOp),
     InsertChartSheet(InsertChartSheetOp),

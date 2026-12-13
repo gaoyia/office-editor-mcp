@@ -100,6 +100,7 @@ pub(super) fn parse_insert_pic(
             "glow",
             "softEdge",
             "bevel",
+            "scene3d",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -132,6 +133,7 @@ pub(super) fn parse_insert_pic(
     let glow = parse_picture_glow_at(obj, &format!("ops[{i}]"))?;
     let soft_edge = parse_picture_soft_edge_at(obj, &format!("ops[{i}]"))?;
     let bevel = parse_picture_bevel_at(obj, &format!("ops[{i}]"))?;
+    let scene3d = parse_picture_scene3d_at(obj, &format!("ops[{i}]"))?;
     let line = parse_picture_line_at(obj, &format!("ops[{i}]"))?;
     reject_line_without_color(&line, "insertPicture", &format!("ops[{i}]"))?;
     let geom = parse_picture_geom_at(obj, &format!("ops[{i}]"))?;
@@ -174,6 +176,7 @@ pub(super) fn parse_insert_pic(
             glow: glow.clone(),
             soft_edge: soft_edge.clone(),
             bevel: bevel.clone(),
+            scene3d: scene3d.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -217,6 +220,7 @@ pub(super) fn parse_insert_pic(
             glow: glow.clone(),
             soft_edge: soft_edge.clone(),
             bevel: bevel.clone(),
+            scene3d: scene3d.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -311,6 +315,7 @@ pub(super) fn parse_insert_pic(
         glow,
         soft_edge,
         bevel,
+        scene3d,
         line,
         geom,
     })
@@ -1897,6 +1902,443 @@ pub(super) fn parse_set_pic_bevel(
         ));
     }
     Ok(SetPictureBevelOp { id, target, bevel })
+}
+
+pub(crate) const CAMERA_PRST: &[&str] = &[
+    "legacyObliqueTopLeft",
+    "legacyObliqueTop",
+    "legacyObliqueTopRight",
+    "legacyObliqueLeft",
+    "legacyObliqueFront",
+    "legacyObliqueRight",
+    "legacyObliqueBottomLeft",
+    "legacyObliqueBottom",
+    "legacyObliqueBottomRight",
+    "legacyPerspectiveTopLeft",
+    "legacyPerspectiveTop",
+    "legacyPerspectiveTopRight",
+    "legacyPerspectiveLeft",
+    "legacyPerspectiveFront",
+    "legacyPerspectiveRight",
+    "legacyPerspectiveBottomLeft",
+    "legacyPerspectiveBottom",
+    "legacyPerspectiveBottomRight",
+    "orthographicFront",
+    "isometricTopUp",
+    "isometricTopDown",
+    "isometricBottomUp",
+    "isometricBottomDown",
+    "isometricLeftUp",
+    "isometricLeftDown",
+    "isometricRightUp",
+    "isometricRightDown",
+    "isometricOffAxis1Left",
+    "isometricOffAxis1Right",
+    "isometricOffAxis1Top",
+    "isometricOffAxis2Left",
+    "isometricOffAxis2Right",
+    "isometricOffAxis2Top",
+    "isometricOffAxis3Left",
+    "isometricOffAxis3Right",
+    "isometricOffAxis3Bottom",
+    "isometricOffAxis4Left",
+    "isometricOffAxis4Right",
+    "isometricOffAxis4Bottom",
+    "obliqueTopLeft",
+    "obliqueTop",
+    "obliqueTopRight",
+    "obliqueLeft",
+    "obliqueRight",
+    "obliqueBottomLeft",
+    "obliqueBottom",
+    "obliqueBottomRight",
+    "perspectiveFront",
+    "perspectiveLeft",
+    "perspectiveRight",
+    "perspectiveAbove",
+    "perspectiveBelow",
+    "perspectiveAboveLeftFacing",
+    "perspectiveAboveRightFacing",
+    "perspectiveContrastingLeftFacing",
+    "perspectiveContrastingRightFacing",
+    "perspectiveHeroicLeftFacing",
+    "perspectiveHeroicRightFacing",
+    "perspectiveHeroicExtremeLeftFacing",
+    "perspectiveHeroicExtremeRightFacing",
+    "perspectiveRelaxed",
+    "perspectiveRelaxedModerately",
+];
+
+pub(crate) const LIGHT_RIG: &[&str] = &[
+    "legacyFlat1",
+    "legacyFlat2",
+    "legacyFlat3",
+    "legacyFlat4",
+    "legacyNormal1",
+    "legacyNormal2",
+    "legacyNormal3",
+    "legacyNormal4",
+    "legacyHarsh1",
+    "legacyHarsh2",
+    "legacyHarsh3",
+    "legacyHarsh4",
+    "threePt",
+    "balanced",
+    "soft",
+    "harsh",
+    "flood",
+    "contrasting",
+    "morning",
+    "sunrise",
+    "sunset",
+    "chilly",
+    "freezing",
+    "flat",
+    "twoPt",
+    "glow",
+    "brightRoom",
+];
+
+pub(crate) const LIGHT_DIR: &[&str] = &["tl", "t", "tr", "l", "r", "bl", "b", "br"];
+
+const FOV_MAX: i64 = 10_800_000;
+
+pub(crate) fn parse_picture_scene3d_at(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<FieldIn<PictureScene3d>, Error> {
+    let path = format!("{prefix}.scene3d");
+    match obj.get("scene3d") {
+        None => Ok(FieldIn::Absent),
+        Some(Value::Null) => Ok(FieldIn::Clear),
+        Some(Value::Object(map)) => {
+            for key in map.keys() {
+                if key != "camera" && key != "lightRig" {
+                    return Err(Error::with_path(
+                        ErrorKind::UnknownField { field: key.clone() },
+                        format!("{path}.{key}"),
+                    ));
+                }
+            }
+            let camera = parse_camera(map.get("camera"), &path)?;
+            let light_rig = parse_light_rig(map.get("lightRig"), &path)?;
+            Ok(FieldIn::Set(PictureScene3d { camera, light_rig }))
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "scene3d".into(),
+                expected: TypeName::Object,
+            },
+            path,
+        )),
+    }
+}
+
+fn parse_camera(value: Option<&Value>, prefix: &str) -> Result<PictureCamera, Error> {
+    let path = format!("{prefix}.camera");
+    let map = match value {
+        Some(Value::Object(map)) => map,
+        None => {
+            return Err(Error::with_path(
+                ErrorKind::MissingField {
+                    field: "camera".into(),
+                },
+                path,
+            ));
+        }
+        Some(_) => {
+            return Err(Error::with_path(
+                ErrorKind::WrongType {
+                    field: "camera".into(),
+                    expected: TypeName::Object,
+                },
+                path,
+            ));
+        }
+    };
+    for key in map.keys() {
+        if key != "prst" && key != "fov" && key != "zoom" && key != "rot" {
+            return Err(Error::with_path(
+                ErrorKind::UnknownField { field: key.clone() },
+                format!("{path}.{key}"),
+            ));
+        }
+    }
+    let prst = require_enum(map, &path, "prst", CAMERA_PRST)?;
+    Ok(PictureCamera {
+        prst,
+        fov: opt_inclusive(map, &path, "fov", 0, FOV_MAX)?,
+        zoom: opt_nonneg(map, &path, "zoom", Some(100_000))?,
+        rot: parse_sphere(map.get("rot"), &path)?,
+    })
+}
+
+fn parse_light_rig(value: Option<&Value>, prefix: &str) -> Result<PictureLightRig, Error> {
+    let path = format!("{prefix}.lightRig");
+    let map = match value {
+        Some(Value::Object(map)) => map,
+        None => {
+            return Err(Error::with_path(
+                ErrorKind::MissingField {
+                    field: "lightRig".into(),
+                },
+                path,
+            ));
+        }
+        Some(_) => {
+            return Err(Error::with_path(
+                ErrorKind::WrongType {
+                    field: "lightRig".into(),
+                    expected: TypeName::Object,
+                },
+                path,
+            ));
+        }
+    };
+    for key in map.keys() {
+        if key != "rig" && key != "dir" && key != "rot" {
+            return Err(Error::with_path(
+                ErrorKind::UnknownField { field: key.clone() },
+                format!("{path}.{key}"),
+            ));
+        }
+    }
+    Ok(PictureLightRig {
+        rig: require_enum(map, &path, "rig", LIGHT_RIG)?,
+        dir: require_enum(map, &path, "dir", LIGHT_DIR)?,
+        rot: parse_sphere(map.get("rot"), &path)?,
+    })
+}
+
+fn parse_sphere(value: Option<&Value>, prefix: &str) -> Result<Option<SphereRot>, Error> {
+    let path = format!("{prefix}.rot");
+    let map = match value {
+        None => return Ok(None),
+        Some(Value::Object(map)) => map,
+        Some(_) => {
+            return Err(Error::with_path(
+                ErrorKind::WrongType {
+                    field: "rot".into(),
+                    expected: TypeName::Object,
+                },
+                path,
+            ));
+        }
+    };
+    for key in map.keys() {
+        if key != "lat" && key != "lon" && key != "rev" {
+            return Err(Error::with_path(
+                ErrorKind::UnknownField { field: key.clone() },
+                format!("{path}.{key}"),
+            ));
+        }
+    }
+    Ok(Some(SphereRot {
+        lat: require_angle(map, &path, "lat")?,
+        lon: require_angle(map, &path, "lon")?,
+        rev: require_angle(map, &path, "rev")?,
+    }))
+}
+
+fn require_enum(
+    map: &serde_json::Map<String, Value>,
+    prefix: &str,
+    field: &str,
+    allowed: &[&str],
+) -> Result<String, Error> {
+    let path = format!("{prefix}.{field}");
+    match map.get(field) {
+        Some(Value::String(raw)) if allowed.contains(&raw.as_str()) => Ok(raw.clone()),
+        Some(Value::String(_)) => Err(Error::with_path(
+            ErrorKind::UnknownField {
+                field: field.into(),
+            },
+            path,
+        )),
+        None => Err(Error::with_path(
+            ErrorKind::MissingField {
+                field: field.into(),
+            },
+            path,
+        )),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::String,
+            },
+            path,
+        )),
+    }
+}
+
+fn require_angle(
+    map: &serde_json::Map<String, Value>,
+    prefix: &str,
+    field: &str,
+) -> Result<i64, Error> {
+    let path = format!("{prefix}.{field}");
+    match map.get(field) {
+        Some(Value::Number(n)) => {
+            let Some(i) = n.as_i64() else {
+                return Err(Error::with_path(
+                    ErrorKind::WrongType {
+                        field: field.into(),
+                        expected: TypeName::Integer,
+                    },
+                    path,
+                ));
+            };
+            if i < 0 {
+                return Err(Error::with_path(
+                    ErrorKind::MinValue {
+                        field: field.into(),
+                        min: 0,
+                    },
+                    path,
+                ));
+            }
+            if i >= HUE_MAX {
+                return Err(Error::with_path(
+                    ErrorKind::CreateIndexOutOfRange {
+                        field: field.into(),
+                        max: HUE_MAX - 1,
+                    },
+                    path,
+                ));
+            }
+            Ok(i)
+        }
+        None => Err(Error::with_path(
+            ErrorKind::MissingField {
+                field: field.into(),
+            },
+            path,
+        )),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::Integer,
+            },
+            path,
+        )),
+    }
+}
+
+fn opt_inclusive(
+    map: &serde_json::Map<String, Value>,
+    prefix: &str,
+    field: &str,
+    min: i64,
+    max: i64,
+) -> Result<Option<i64>, Error> {
+    let path = format!("{prefix}.{field}");
+    match map.get(field) {
+        None => Ok(None),
+        Some(Value::Number(n)) => {
+            let Some(i) = n.as_i64() else {
+                return Err(Error::with_path(
+                    ErrorKind::WrongType {
+                        field: field.into(),
+                        expected: TypeName::Integer,
+                    },
+                    path,
+                ));
+            };
+            if i < min {
+                return Err(Error::with_path(
+                    ErrorKind::MinValue {
+                        field: field.into(),
+                        min,
+                    },
+                    path,
+                ));
+            }
+            if i > max {
+                return Err(Error::with_path(
+                    ErrorKind::CreateIndexOutOfRange {
+                        field: field.into(),
+                        max,
+                    },
+                    path,
+                ));
+            }
+            Ok(Some(i))
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::Integer,
+            },
+            path,
+        )),
+    }
+}
+
+fn opt_nonneg(
+    map: &serde_json::Map<String, Value>,
+    prefix: &str,
+    field: &str,
+    skip: Option<i64>,
+) -> Result<Option<i64>, Error> {
+    let path = format!("{prefix}.{field}");
+    match map.get(field) {
+        None => Ok(None),
+        Some(Value::Number(n)) => {
+            let Some(i) = n.as_i64() else {
+                return Err(Error::with_path(
+                    ErrorKind::WrongType {
+                        field: field.into(),
+                        expected: TypeName::Integer,
+                    },
+                    path,
+                ));
+            };
+            if Some(i) == skip {
+                return Ok(None);
+            }
+            if i < 0 {
+                return Err(Error::with_path(
+                    ErrorKind::MinValue {
+                        field: field.into(),
+                        min: 0,
+                    },
+                    path,
+                ));
+            }
+            Ok(Some(i))
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::Integer,
+            },
+            path,
+        )),
+    }
+}
+
+pub(super) fn parse_set_pic_scene3d(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureScene3dOp, Error> {
+    deny_keys(obj, i, &["op", "id", "scene3d"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let scene3d = parse_picture_scene3d_at(obj, &format!("ops[{i}]"))?;
+    if matches!(scene3d, FieldIn::Absent) {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureScene3d".into(),
+                field: "scene3d".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureScene3dOp {
+        id,
+        target,
+        scene3d,
+    })
 }
 
 pub(super) fn parse_set_pic_anchor(
