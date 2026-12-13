@@ -108,6 +108,10 @@ pub struct PicInfo {
     pub flip_h: bool,
     pub flip_v: bool,
     pub rot: i64,
+    pub src_l: i64,
+    pub src_t: i64,
+    pub src_r: i64,
+    pub src_b: i64,
     pub stable: bool,
     pub content_type: Option<String>,
 }
@@ -586,6 +590,10 @@ fn pic_to_json(p: &PicInfo) -> Value {
     m.insert("flipH".into(), json!(p.flip_h));
     m.insert("flipV".into(), json!(p.flip_v));
     m.insert("rot".into(), json!(p.rot));
+    m.insert("srcL".into(), json!(p.src_l));
+    m.insert("srcT".into(), json!(p.src_t));
+    m.insert("srcR".into(), json!(p.src_r));
+    m.insert("srcB".into(), json!(p.src_b));
     m.insert("stable".into(), json!(p.stable));
     if let Some(ct) = &p.content_type {
         m.insert("contentType".into(), json!(ct));
@@ -614,6 +622,7 @@ fn pic_info(pic: &Element, host: &str, index: usize, rels: Option<&Relationships
         None => (None, None),
     };
     let (flip_h, flip_v, rot) = read_xfrm_flags(xfrm);
+    let (src_l, src_t, src_r, src_b) = read_crop(pic);
     PicInfo {
         id,
         cnv_pr_id,
@@ -625,6 +634,10 @@ fn pic_info(pic: &Element, host: &str, index: usize, rels: Option<&Relationships
         flip_h,
         flip_v,
         rot,
+        src_l,
+        src_t,
+        src_r,
+        src_b,
         stable,
         content_type: crate::image::inspect_content_type(
             crate::svg::content_type(pic).is_some(),
@@ -1047,6 +1060,7 @@ pub fn insert_picture(
     {
         write_xfrm_flags(xfrm, op.flip_h, op.flip_v, op.rot, false);
     }
+    write_crop(&mut pic, op.src_l, op.src_t, op.src_r, op.src_b, false);
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut pic, &svg);
     }
@@ -1151,6 +1165,18 @@ pub fn set_picture_xfrm(
     Ok(())
 }
 
+pub fn set_picture_crop(
+    slide_doc: &mut Document,
+    op: &super::request::SetPictureCropOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let pic = find_pic_mut(&mut slide_doc.root, &op.target.key)
+        .ok_or_else(|| Error::with_path(ErrorKind::PictureNotFound { id: op.id.clone() }, path))?;
+    write_crop(pic, op.src_l, op.src_t, op.src_r, op.src_b, true);
+    Ok(())
+}
+
 fn read_xfrm_flags(xfrm: Option<&Element>) -> (bool, bool, i64) {
     let Some(xfrm) = xfrm else {
         return (false, false, 0);
@@ -1198,6 +1224,105 @@ fn write_xfrm_flags(
             xfrm.remove_attr("rot");
         }
     }
+}
+
+fn read_crop(host: &Element) -> (i64, i64, i64, i64) {
+    let Some(rect) = host
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("srcRect"))
+    else {
+        return (0, 0, 0, 0);
+    };
+    (
+        crop_edge(rect, "l"),
+        crop_edge(rect, "t"),
+        crop_edge(rect, "r"),
+        crop_edge(rect, "b"),
+    )
+}
+
+fn crop_edge(el: &Element, name: &str) -> i64 {
+    el.attr(name).and_then(|raw| raw.parse().ok()).unwrap_or(0)
+}
+
+fn write_crop(
+    host: &mut Element,
+    src_l: Option<i64>,
+    src_t: Option<i64>,
+    src_r: Option<i64>,
+    src_b: Option<i64>,
+    clear: bool,
+) {
+    let edges = [src_l, src_t, src_r, src_b];
+    let write_on = edges.iter().any(|n| n.is_some_and(|v| v != 0));
+    let clear_on = clear && edges.contains(&Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    if src_rect_mut(host, write_on).is_none() {
+        return;
+    }
+    write_crop_edge(host, "l", src_l, clear);
+    write_crop_edge(host, "t", src_t, clear);
+    write_crop_edge(host, "r", src_r, clear);
+    write_crop_edge(host, "b", src_b, clear);
+    drop_empty_src_rect(host);
+}
+
+fn write_crop_edge(host: &mut Element, name: &str, value: Option<i64>, clear: bool) {
+    let Some(n) = value else {
+        return;
+    };
+    let Some(el) = host
+        .child_by_local_mut("blipFill")
+        .and_then(|fill| fill.child_by_local_mut("srcRect"))
+    else {
+        return;
+    };
+    if n != 0 {
+        el.set_attr(name, n.to_string());
+    } else if clear {
+        el.remove_attr(name);
+    }
+}
+
+fn src_rect_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
+    if host
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("srcRect"))
+        .is_some()
+    {
+        return host
+            .child_by_local_mut("blipFill")
+            .and_then(|fill| fill.child_by_local_mut("srcRect"));
+    }
+    if !create {
+        return None;
+    }
+    let fill = host.child_by_local_mut("blipFill")?;
+    let at = fill
+        .children
+        .iter()
+        .position(|n| matches!(n, Node::Element(el) if el.local_name() == "blip"))
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    fill.children
+        .insert(at, Node::Element(Element::new("a:srcRect")));
+    fill.child_by_local_mut("srcRect")
+}
+
+fn drop_empty_src_rect(host: &mut Element) {
+    let Some(fill) = host.child_by_local_mut("blipFill") else {
+        return;
+    };
+    let empty = fill
+        .child_by_local("srcRect")
+        .is_some_and(|el| el.attrs.is_empty());
+    if !empty {
+        return;
+    }
+    fill.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "srcRect"));
 }
 
 pub fn set_picture_pos(
@@ -1816,6 +1941,31 @@ pub(crate) fn op_set_picture_xfrm(
     )?;
     let mut doc = super::list_pin::parse_part(pkg, &part)?;
     set_picture_xfrm(&mut doc, op, i)?;
+    super::list_pin::write_part(pkg, &part, &doc)?;
+    Ok(())
+}
+
+pub(crate) fn op_set_picture_crop(
+    pkg: &mut crate::opc::Package,
+    pres_part: &str,
+    pres: &crate::xml::Document,
+    slides: &[super::shape::SlideMeta],
+    op: &super::request::SetPictureCropOp,
+    i: usize,
+) -> Result<(), crate::error::Error> {
+    let part = super::apply::host_xml_part(
+        pkg,
+        pres_part,
+        &pres.root,
+        slides,
+        op.target.slide,
+        op.target.on_notes,
+        op.target.master,
+        ErrorKind::PictureNotFound { id: op.id.clone() },
+        format!("ops[{i}].id"),
+    )?;
+    let mut doc = super::list_pin::parse_part(pkg, &part)?;
+    set_picture_crop(&mut doc, op, i)?;
     super::list_pin::write_part(pkg, &part, &doc)?;
     Ok(())
 }

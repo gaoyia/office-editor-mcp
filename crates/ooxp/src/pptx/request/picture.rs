@@ -51,6 +51,10 @@ pub(super) fn parse_insert_pic(
             flip_h: None,
             flip_v: None,
             rot: None,
+            src_l: None,
+            src_t: None,
+            src_r: None,
+            src_b: None,
             place: SpTreePlace::End,
         });
     }
@@ -58,8 +62,8 @@ pub(super) fn parse_insert_pic(
         obj,
         i,
         &[
-            "op", "id", "file", "x", "y", "cx", "cy", "flipH", "flipV", "rot", "index", "before",
-            "after",
+            "op", "id", "file", "x", "y", "cx", "cy", "flipH", "flipV", "rot", "srcL", "srcT",
+            "srcR", "srcB", "index", "before", "after",
         ],
     )?;
     let host = picture::parse_insert_host(&id, i, crate::error::IdReason::InsertNeedsSlide)?;
@@ -100,6 +104,10 @@ pub(super) fn parse_insert_pic(
         flip_h: parse_opt_bool(obj, i, "flipH")?,
         flip_v: parse_opt_bool(obj, i, "flipV")?,
         rot: parse_signed_off_field(obj.get("rot"), i, "rot")?,
+        src_l: parse_signed_off_field(obj.get("srcL"), i, "srcL")?,
+        src_t: parse_signed_off_field(obj.get("srcT"), i, "srcT")?,
+        src_r: parse_signed_off_field(obj.get("srcR"), i, "srcR")?,
+        src_b: parse_signed_off_field(obj.get("srcB"), i, "srcB")?,
         place: super::parse_sp_tree_place(obj, &format!("ops[{i}]"))?,
     })
 }
@@ -196,6 +204,38 @@ pub(super) fn parse_set_pic_xfrm(
     })
 }
 
+pub(super) fn parse_set_pic_crop(
+    obj: &Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureCropOp, Error> {
+    deny_keys(obj, i, &["op", "id", "srcL", "srcT", "srcR", "srcB"])?;
+    let id = require_id(obj, i)?;
+    let path = format!("ops[{i}].id");
+    let target = picture::parse_pic_id(&id, &path)?;
+    picture::reject_comment_pic(&target, &path)?;
+    let src_l = parse_signed_off_field(obj.get("srcL"), i, "srcL")?;
+    let src_t = parse_signed_off_field(obj.get("srcT"), i, "srcT")?;
+    let src_r = parse_signed_off_field(obj.get("srcR"), i, "srcR")?;
+    let src_b = parse_signed_off_field(obj.get("srcB"), i, "srcB")?;
+    if src_l.is_none() && src_t.is_none() && src_r.is_none() && src_b.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureCrop".into(),
+                field: "srcL".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureCropOp {
+        id,
+        target,
+        src_l,
+        src_t,
+        src_r,
+        src_b,
+    })
+}
+
 pub(crate) fn parse_create_picture(
     v: &Value,
     prefix: &str,
@@ -213,7 +253,20 @@ pub(crate) fn parse_create_picture(
     for k in obj.keys() {
         if !matches!(
             k.as_str(),
-            "file" | "x" | "y" | "cx" | "cy" | "flipH" | "flipV" | "rot" | "hyperlink" | "index"
+            "file"
+                | "x"
+                | "y"
+                | "cx"
+                | "cy"
+                | "flipH"
+                | "flipV"
+                | "rot"
+                | "srcL"
+                | "srcT"
+                | "srcR"
+                | "srcB"
+                | "hyperlink"
+                | "index"
         ) {
             return Err(Error::with_path(
                 ErrorKind::UnknownField { field: k.clone() },
@@ -276,6 +329,10 @@ pub(crate) fn parse_create_picture(
         flip_h: super::extras::parse_create_opt_bool(obj, prefix, "flipH")?,
         flip_v: super::extras::parse_create_opt_bool(obj, prefix, "flipV")?,
         rot: parse_signed_off_at(obj.get("rot"), &format!("{prefix}.rot"), "rot")?,
+        src_l: parse_signed_off_at(obj.get("srcL"), &format!("{prefix}.srcL"), "srcL")?,
+        src_t: parse_signed_off_at(obj.get("srcT"), &format!("{prefix}.srcT"), "srcT")?,
+        src_r: parse_signed_off_at(obj.get("srcR"), &format!("{prefix}.srcR"), "srcR")?,
+        src_b: parse_signed_off_at(obj.get("srcB"), &format!("{prefix}.srcB"), "srcB")?,
         place: match obj.get("index") {
             None => SpTreePlace::End,
             Some(v) => SpTreePlace::Index(super::parse_layer_index(v, &format!("{prefix}.index"))?),

@@ -191,10 +191,17 @@ fn insert_inspect_replace_size_pos_delete_export() {
     assert_eq!(pics[0]["flipH"], false);
     assert_eq!(pics[0]["flipV"], false);
     assert_eq!(pics[0]["rot"], 0);
+    assert_eq!(pics[0]["srcL"], 0);
+    assert_eq!(pics[0]["srcT"], 0);
+    assert_eq!(pics[0]["srcR"], 0);
+    assert_eq!(pics[0]["srcB"], 0);
     assert_eq!(pics[0]["stable"], true);
     assert_eq!(
         object_keys(&pics[0]),
-        ["id", "cNvPrId", "name", "x", "y", "cx", "cy", "flipH", "flipV", "rot", "stable"]
+        [
+            "id", "cNvPrId", "name", "x", "y", "cx", "cy", "flipH", "flipV", "rot", "srcL", "srcT",
+            "srcR", "srcB", "stable"
+        ]
     );
     assert_eq!(part_bytes(&inserted, "ppt/media/image1.png"), PNG_1X1);
 
@@ -725,6 +732,95 @@ fn picture_xfrm_round_trips_flip_and_rotation() {
             "op": "setPictureXfrm",
             "id": "slide:1/comment:abc/pic:1",
             "flipH": true
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn picture_crop_round_trips_one_edge() {
+    let png = write_png("crop", PNG_1X1);
+    let src = create_deck("crop");
+    let plain = tmp("crop-plain").with_extension("pptx");
+    insert_one(&src, &plain, &png);
+    let plain_xml = String::from_utf8(part_bytes(&plain, "ppt/slides/slide1.xml")).unwrap();
+    assert!(!plain_xml.contains("srcRect"), "{plain_xml}");
+    let tree = inspect_pics(&plain);
+    let pic = &tree["slides"][0]["pictures"][0];
+    assert_eq!(pic["srcL"], 0);
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+    let cx = pic["cx"].clone();
+
+    let created = tmp("crop-create").with_extension("pptx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": created.to_string_lossy(),
+        "presentation": { "slides": [{ "pictures": [{
+            "file": png.to_string_lossy(),
+            "x": 0,
+            "y": 0,
+            "srcL": 25000
+        }] }] }
+    })
+    .to_string())
+    .unwrap();
+    let created_pic = &inspect_pics(&created)["slides"][0]["pictures"][0];
+    assert_eq!(created_pic["srcL"], 25000);
+    assert_eq!(created_pic["srcT"], 0);
+    let created_xml = String::from_utf8(part_bytes(&created, "ppt/slides/slide1.xml")).unwrap();
+    assert!(created_xml.contains("l=\"25000\""), "{created_xml}");
+
+    let turned = tmp("crop-set").with_extension("pptx");
+    apply(
+        &plain,
+        &turned,
+        json!([{ "op": "setPictureCrop", "id": &pic_id, "srcL": 25000 }]),
+    )
+    .unwrap();
+    let turned_pic = &inspect_pics(&turned)["slides"][0]["pictures"][0];
+    assert_eq!(turned_pic["srcL"], 25000);
+    assert_eq!(turned_pic["cx"], cx);
+
+    let cleared = tmp("crop-clear").with_extension("pptx");
+    apply(
+        &turned,
+        &cleared,
+        json!([{ "op": "setPictureCrop", "id": &pic_id, "srcL": 0 }]),
+    )
+    .unwrap();
+    let cleared_xml = String::from_utf8(part_bytes(&cleared, "ppt/slides/slide1.xml")).unwrap();
+    assert!(!cleared_xml.contains("srcRect"), "{cleared_xml}");
+
+    let err = apply(
+        &plain,
+        &tmp("crop-empty").with_extension("pptx"),
+        json!([{ "op": "setPictureCrop", "id": &pic_id }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply(
+        &plain,
+        &tmp("crop-shape").with_extension("pptx"),
+        json!([{ "op": "setPictureCrop", "id": "slide:1/shape:1", "srcL": 1000 }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+    let err = apply(
+        &plain,
+        &tmp("crop-video").with_extension("pptx"),
+        json!([{ "op": "setPictureCrop", "id": "slide:1/video:1", "srcL": 1000 }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+    let err = apply(
+        &plain,
+        &tmp("crop-comment").with_extension("pptx"),
+        json!([{
+            "op": "setPictureCrop",
+            "id": "slide:1/comment:abc/pic:1",
+            "srcL": 1000
         }]),
     )
     .unwrap_err();

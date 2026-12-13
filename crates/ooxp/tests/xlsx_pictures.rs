@@ -1272,7 +1272,7 @@ fn picture_crop_writes_one_edge_and_drops_src_rect_at_zero() {
         }]),
     )
     .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::InvalidField);
+    assert_eq!(err.code(), ErrorCode::InvalidId);
 }
 
 #[test]

@@ -181,6 +181,18 @@
         "rot": {
           "type": "integer"
         },
+        "srcL": {
+          "type": "integer"
+        },
+        "srcT": {
+          "type": "integer"
+        },
+        "srcR": {
+          "type": "integer"
+        },
+        "srcB": {
+          "type": "integer"
+        },
         "kind": {
           "enum": [
             "inline",

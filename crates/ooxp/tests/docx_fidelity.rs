@@ -1117,6 +1117,10 @@ fn inspect_lists_header_pictures() {
             "flipH",
             "flipV",
             "rot",
+            "srcL",
+            "srcT",
+            "srcR",
+            "srcB",
             "wrap",
             "stable",
             "hyperlink"

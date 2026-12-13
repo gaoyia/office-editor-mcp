@@ -203,6 +203,10 @@ pub struct PicInfo {
     pub flip_h: bool,
     pub flip_v: bool,
     pub rot: i64,
+    pub src_l: i64,
+    pub src_t: i64,
+    pub src_r: i64,
+    pub src_b: i64,
     pub wrap: Option<WrapKind>,
     pub stable: bool,
     pub content_type: Option<String>,
@@ -283,6 +287,10 @@ pub fn pictures_json(pics: &[PicInfo]) -> Vec<Value> {
             m.insert("flipH".into(), json!(p.flip_h));
             m.insert("flipV".into(), json!(p.flip_v));
             m.insert("rot".into(), json!(p.rot));
+            m.insert("srcL".into(), json!(p.src_l));
+            m.insert("srcT".into(), json!(p.src_t));
+            m.insert("srcR".into(), json!(p.src_r));
+            m.insert("srcB".into(), json!(p.src_b));
             m.insert("wrap".into(), json!(p.wrap.map(WrapKind::as_str)));
             m.insert("stable".into(), json!(p.stable));
             if let Some(ct) = &p.content_type {
@@ -911,6 +919,10 @@ pub fn insert_prepared_drawing(
     flip_h: Option<bool>,
     flip_v: Option<bool>,
     rot: Option<i64>,
+    src_l: Option<i64>,
+    src_t: Option<i64>,
+    src_r: Option<i64>,
+    src_b: Option<i64>,
 ) -> Result<(), Error> {
     let name = format!("图片 {doc_pr}");
     let mut drawing = build_inline_drawing(doc_pr, &name, rid, svg_rid, cx, cy);
@@ -918,6 +930,7 @@ pub fn insert_prepared_drawing(
     if let Some(xfrm) = crate::xml::find_by_local_mut(&mut drawing, "xfrm") {
         write_xfrm_flags(xfrm, flip_h, flip_v, rot, false);
     }
+    write_crop(&mut drawing, src_l, src_t, src_r, src_b, false);
     insert_drawing_into_para(p, drawing);
     Ok(())
 }
@@ -973,6 +986,120 @@ fn write_xfrm_flags(
             xfrm.remove_attr("rot");
         }
     }
+}
+
+fn read_crop(host: &Element) -> (i64, i64, i64, i64) {
+    let Some(rect) = host
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("srcRect"))
+        .or_else(|| crate::xml::find_by_local(host, "srcRect"))
+    else {
+        return (0, 0, 0, 0);
+    };
+    (
+        crop_edge(rect, "l"),
+        crop_edge(rect, "t"),
+        crop_edge(rect, "r"),
+        crop_edge(rect, "b"),
+    )
+}
+
+fn crop_edge(el: &Element, name: &str) -> i64 {
+    el.attr(name).and_then(|raw| raw.parse().ok()).unwrap_or(0)
+}
+
+fn write_crop(
+    host: &mut Element,
+    src_l: Option<i64>,
+    src_t: Option<i64>,
+    src_r: Option<i64>,
+    src_b: Option<i64>,
+    clear: bool,
+) {
+    let edges = [src_l, src_t, src_r, src_b];
+    let write_on = edges.iter().any(|n| n.is_some_and(|v| v != 0));
+    let clear_on = clear && edges.contains(&Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    if src_rect_mut(host, write_on).is_none() {
+        return;
+    }
+    write_crop_edge(host, "l", src_l, clear);
+    write_crop_edge(host, "t", src_t, clear);
+    write_crop_edge(host, "r", src_r, clear);
+    write_crop_edge(host, "b", src_b, clear);
+    drop_empty_src_rect(host);
+}
+
+fn write_crop_edge(host: &mut Element, name: &str, value: Option<i64>, clear: bool) {
+    let Some(n) = value else {
+        return;
+    };
+    let Some(el) = crate::xml::find_by_local_mut(host, "srcRect") else {
+        return;
+    };
+    if n != 0 {
+        el.set_attr(name, n.to_string());
+    } else if clear {
+        el.remove_attr(name);
+    }
+}
+
+fn src_rect_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
+    if crate::xml::find_by_local_mut(host, "srcRect").is_some() {
+        return crate::xml::find_by_local_mut(host, "srcRect");
+    }
+    if !create {
+        return None;
+    }
+    let fill = crate::xml::find_by_local_mut(host, "blipFill")?;
+    let at = fill
+        .children
+        .iter()
+        .position(|n| matches!(n, Node::Element(el) if el.local_name() == "blip"))
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    fill.children
+        .insert(at, Node::Element(Element::new("a:srcRect")));
+    fill.child_by_local_mut("srcRect")
+}
+
+fn drop_empty_src_rect(host: &mut Element) {
+    let Some(fill) = crate::xml::find_by_local_mut(host, "blipFill") else {
+        return;
+    };
+    let empty = fill
+        .child_by_local("srcRect")
+        .is_some_and(|el| el.attrs.is_empty());
+    if !empty {
+        return;
+    }
+    fill.children
+        .retain(|n| !matches!(n, Node::Element(el) if el.local_name() == "srcRect"));
+}
+
+fn target_pic_mut<'a>(drawing: &'a mut Element, key: &PicKey) -> Option<&'a mut Element> {
+    let grouped = is_group_drawing(drawing);
+    let mut idx = 0usize;
+    crate::xml::search_mut(drawing, |el| {
+        if el.local_name() == "txbxContent" || el.local_name() == "object" {
+            return crate::xml::SearchMut::Skip;
+        }
+        if el.local_name() == "pic" && pic_has_blip(el) {
+            let hit = if grouped {
+                idx += 1;
+                matches_grouped(el, key, idx)
+            } else {
+                true
+            };
+            if hit {
+                return crate::xml::SearchMut::Hit;
+            }
+            return crate::xml::SearchMut::Skip;
+        }
+        crate::xml::SearchMut::down(el)
+    })
 }
 
 fn target_xfrm_mut<'a>(drawing: &'a mut Element, key: &PicKey) -> Option<&'a mut Element> {
@@ -1105,6 +1232,7 @@ fn pic_info(
     let cx = parse_emu_attr(extent, "cx")?;
     let cy = parse_emu_attr(extent, "cy")?;
     let (flip_h, flip_v, rot) = read_xfrm_flags(drawing);
+    let (src_l, src_t, src_r, src_b) = read_crop(drawing);
     let wrap = if kind == PicKind::Anchor {
         frame.and_then(|f| {
             f.element_children()
@@ -1123,6 +1251,10 @@ fn pic_info(
         flip_h,
         flip_v,
         rot,
+        src_l,
+        src_t,
+        src_r,
+        src_b,
         wrap,
         stable,
         content_type: crate::image::inspect_content_type(
@@ -1277,6 +1409,7 @@ fn pic_info_grouped(
     };
     let (cx, cy) = xfrm_ext(pic).unwrap_or((None, None));
     let (flip_h, flip_v, rot) = read_xfrm_flags(pic);
+    let (src_l, src_t, src_r, src_b) = read_crop(pic);
     let wrap = if kind == PicKind::Anchor {
         frame.and_then(|f| {
             f.element_children()
@@ -1295,6 +1428,10 @@ fn pic_info_grouped(
         flip_h,
         flip_v,
         rot,
+        src_l,
+        src_t,
+        src_r,
+        src_b,
         wrap,
         stable,
         content_type: crate::image::inspect_content_type(
@@ -2081,6 +2218,7 @@ use super::comments;
 use super::request::DeletePictureOp;
 use super::request::InsertPictureOp;
 use super::request::ReplacePictureOp;
+use super::request::SetPictureCropOp;
 use super::request::SetPictureSizeOp;
 use super::request::SetPictureWrapOp;
 use super::request::SetPictureXfrmOp;
@@ -2297,6 +2435,10 @@ pub(crate) fn apply_insert_pic(
         op.flip_h,
         op.flip_v,
         op.rot,
+        op.src_l,
+        op.src_t,
+        op.src_r,
+        op.src_b,
     )?;
     dirty.insert(part_name, ());
     Ok(())
@@ -2401,6 +2543,34 @@ pub(crate) fn apply_pic_xfrm(
         )
     })?;
     write_xfrm_flags(xfrm, op.flip_h, op.flip_v, op.rot, true);
+    dirty.insert(part_name, ());
+    Ok(())
+}
+pub(crate) fn apply_pic_crop(
+    pkg: &mut Package,
+    docs: &mut HashMap<String, Document>,
+    dirty: &mut HashMap<String, ()>,
+    doc_part: &str,
+    catalog: &[hf::HfPart],
+    op: &SetPictureCropOp,
+    i: usize,
+) -> Result<(), Error> {
+    reject_ink_pic(pkg, docs, doc_part, &op.target, &op.id, i)?;
+    let part_name = super::apply::part_for_pic(pkg, catalog, doc_part, &op.target, &op.id, i)?;
+    let doc = super::apply::load_part(pkg, docs, &part_name)?;
+    let drawing = find_target_drawing_mut(&mut doc.root, &op.target).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    let pic = target_pic_mut(drawing, op.target.key()).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    write_crop(pic, op.src_l, op.src_t, op.src_r, op.src_b, true);
     dirty.insert(part_name, ());
     Ok(())
 }

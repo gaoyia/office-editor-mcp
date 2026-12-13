@@ -40,6 +40,10 @@ pub(crate) fn parse_pictures(v: Option<&Value>, prefix: &str) -> Result<Vec<NewP
                     | "flipH"
                     | "flipV"
                     | "rot"
+                    | "srcL"
+                    | "srcT"
+                    | "srcR"
+                    | "srcB"
                     | "kind"
                     | "wrap"
                     | "alignH"
@@ -165,6 +169,10 @@ pub(crate) fn parse_pictures(v: Option<&Value>, prefix: &str) -> Result<Vec<NewP
         let flip_v =
             super::create_util::parse_optional_bool(obj.get("flipV"), &item_path, "flipV")?;
         let rot = super::create_util::parse_i64(obj.get("rot"), &item_path, "rot")?;
+        let src_l = super::create_util::parse_i64(obj.get("srcL"), &item_path, "srcL")?;
+        let src_t = super::create_util::parse_i64(obj.get("srcT"), &item_path, "srcT")?;
+        let src_r = super::create_util::parse_i64(obj.get("srcR"), &item_path, "srcR")?;
+        let src_b = super::create_util::parse_i64(obj.get("srcB"), &item_path, "srcB")?;
         let hyperlink = super::doc_extra::parse_drawing_hlink(
             obj.get("hyperlink"),
             &format!("{item_path}.hyperlink"),
@@ -176,6 +184,10 @@ pub(crate) fn parse_pictures(v: Option<&Value>, prefix: &str) -> Result<Vec<NewP
             flip_h,
             flip_v,
             rot,
+            src_l,
+            src_t,
+            src_r,
+            src_b,
             kind,
             wrap,
             pos: WrapPos {

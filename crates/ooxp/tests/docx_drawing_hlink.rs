@@ -143,6 +143,10 @@ fn picture_drawing_hyperlink_insert_set_delete() {
             "flipH",
             "flipV",
             "rot",
+            "srcL",
+            "srcT",
+            "srcR",
+            "srcB",
             "wrap",
             "stable",
             "hyperlink"
@@ -507,6 +511,70 @@ fn picture_xfrm_round_trips_flip_and_rotation() {
     let err = apply_err(
         &plain,
         json!([{ "op": "setPictureXfrm", "id": "para:1/shape:1", "flipH": true }]),
+    );
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+}
+
+#[test]
+fn picture_crop_round_trips_one_edge() {
+    let png = write_png("crop");
+    let plain = create_doc(
+        "crop-plain",
+        json!({
+            "paragraphs": [{
+                "text": "图",
+                "pictures": [{ "file": png.to_string_lossy() }]
+            }]
+        }),
+    );
+    let plain_xml = part_text(&plain, "word/document.xml");
+    assert!(!plain_xml.contains("srcRect"), "{plain_xml}");
+    let tree = listed(&plain);
+    let pic = &tree["paragraphs"][0]["pictures"][0];
+    assert_eq!(pic["srcL"], 0);
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+
+    let created = create_doc(
+        "crop-create",
+        json!({
+            "paragraphs": [{
+                "pictures": [{ "file": png.to_string_lossy(), "srcL": 25000 }]
+            }]
+        }),
+    );
+    let created_tree = listed(&created);
+    assert_eq!(created_tree["paragraphs"][0]["pictures"][0]["srcL"], 25000);
+    assert_eq!(created_tree["paragraphs"][0]["pictures"][0]["srcT"], 0);
+    let created_xml = part_text(&created, "word/document.xml");
+    assert!(created_xml.contains("l=\"25000\""), "{created_xml}");
+    assert!(created_xml.contains("srcRect"), "{created_xml}");
+
+    let turned = tmp("crop-set");
+    apply(
+        &plain,
+        &turned,
+        json!([{ "op": "setPictureCrop", "id": &pic_id, "srcL": 25000 }]),
+    );
+    let turned_tree = listed(&turned);
+    assert_eq!(turned_tree["paragraphs"][0]["pictures"][0]["srcL"], 25000);
+    assert_eq!(turned_tree["paragraphs"][0]["pictures"][0]["cx"], pic["cx"]);
+    let turned_xml = part_text(&turned, "word/document.xml");
+    assert!(turned_xml.contains("l=\"25000\""), "{turned_xml}");
+
+    let cleared = tmp("crop-clear");
+    apply(
+        &turned,
+        &cleared,
+        json!([{ "op": "setPictureCrop", "id": &pic_id, "srcL": 0 }]),
+    );
+    let cleared_xml = part_text(&cleared, "word/document.xml");
+    assert!(!cleared_xml.contains("srcRect"), "{cleared_xml}");
+
+    let err = apply_err(&plain, json!([{ "op": "setPictureCrop", "id": &pic_id }]));
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply_err(
+        &plain,
+        json!([{ "op": "setPictureCrop", "id": "para:1/shape:1", "srcL": 1000 }]),
     );
     assert_eq!(err.code(), ErrorCode::InvalidId);
 }

@@ -227,6 +227,18 @@
         "rot": {
           "type": "integer"
         },
+        "srcL": {
+          "type": "integer"
+        },
+        "srcT": {
+          "type": "integer"
+        },
+        "srcR": {
+          "type": "integer"
+        },
+        "srcB": {
+          "type": "integer"
+        },
         "hyperlink": {
           "$ref": "#/$defs/pptxObjectHyperlinkCreate"
         },

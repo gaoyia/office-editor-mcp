@@ -36,7 +36,9 @@
       "xlsx"
     ],
     "setPictureCropOp": [
-      "xlsx"
+      "xlsx",
+      "docx",
+      "pptx"
     ],
     "setPictureFillRectOp": [
       "xlsx"
@@ -257,23 +259,23 @@
         },
         "srcL": {
           "type": "integer",
-          "description": "仅 xlsx。a:srcRect/@l。100000 为 100%。0 或省略不写。",
-          "descriptionEn": "xlsx only. a:srcRect/@l. 100000 is 100%. 0 or omitted does not write the attribute."
+          "description": "三家图片。a:srcRect/@l。100000 为 100%。0 或省略不写。pptx 批注图不认。",
+          "descriptionEn": "Pictures in all three formats. a:srcRect/@l. 100000 is 100%. 0 or omitted does not write the attribute. A pptx comment picture rejects it."
         },
         "srcT": {
           "type": "integer",
-          "description": "仅 xlsx。a:srcRect/@t。100000 为 100%。0 或省略不写。",
-          "descriptionEn": "xlsx only. a:srcRect/@t. 100000 is 100%. 0 or omitted does not write the attribute."
+          "description": "三家图片。a:srcRect/@t。100000 为 100%。0 或省略不写。pptx 批注图不认。",
+          "descriptionEn": "Pictures in all three formats. a:srcRect/@t. 100000 is 100%. 0 or omitted does not write the attribute. A pptx comment picture rejects it."
         },
         "srcR": {
           "type": "integer",
-          "description": "仅 xlsx。a:srcRect/@r。100000 为 100%。0 或省略不写。",
-          "descriptionEn": "xlsx only. a:srcRect/@r. 100000 is 100%. 0 or omitted does not write the attribute."
+          "description": "三家图片。a:srcRect/@r。100000 为 100%。0 或省略不写。pptx 批注图不认。",
+          "descriptionEn": "Pictures in all three formats. a:srcRect/@r. 100000 is 100%. 0 or omitted does not write the attribute. A pptx comment picture rejects it."
         },
         "srcB": {
           "type": "integer",
-          "description": "仅 xlsx。a:srcRect/@b。100000 为 100%。0 或省略不写。",
-          "descriptionEn": "xlsx only. a:srcRect/@b. 100000 is 100%. 0 or omitted does not write the attribute."
+          "description": "三家图片。a:srcRect/@b。100000 为 100%。0 或省略不写。pptx 批注图不认。",
+          "descriptionEn": "Pictures in all three formats. a:srcRect/@b. 100000 is 100%. 0 or omitted does not write the attribute. A pptx comment picture rejects it."
         },
         "fillL": {
           "type": "integer",
@@ -514,8 +516,8 @@
     "setPictureCropOp": {
       "description": "改图片的裁剪。",
       "descriptionEn": "Change a picture's crop.",
-      "limits": "仅 xlsx。srcL、srcT、srcR、srcB 至少给一个，否则报 InvalidField。非 0 写入 a:srcRect 的对应属性，0 删掉该属性。四边属性都没了就删掉 a:srcRect。没点名的边保持原值。负数照写。docx / pptx 上发此 op 报 InvalidField。",
-      "limitsEn": "xlsx only. Give at least one of srcL, srcT, srcR, and srcB, or InvalidField is returned. A non-zero integer is written on a:srcRect; 0 removes that attribute. The element is removed when no edge remains. Unnamed edges stay. Negative values are written as given. This op on docx / pptx returns InvalidField.",
+      "limits": "三家图片。srcL、srcT、srcR、srcB 至少给一个，否则报 InvalidField。非 0 写入 a:srcRect 的对应属性，0 删掉该属性。四边属性都没了就删掉 a:srcRect。没点名的边保持原值。负数照写。pptx 批注内图、视频 id、音频 id 报 InvalidId。对非图 id 报 InvalidId。",
+      "limitsEn": "Pictures in all three formats. Give at least one of srcL, srcT, srcR, and srcB, or InvalidField is returned. A non-zero integer is written on a:srcRect; 0 removes that attribute. The element is removed when no edge remains. Unnamed edges stay. Negative values are written as given. A pptx comment picture, video id, or audio id returns InvalidId. A non-picture id returns InvalidId.",
       "type": "object",
       "required": [
         "op",

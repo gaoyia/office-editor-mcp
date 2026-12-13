@@ -27,7 +27,9 @@ pub(super) fn parse_insert_pic(
     deny_keys(
         obj,
         i,
-        &["op", "id", "file", "cx", "cy", "flipH", "flipV", "rot"],
+        &[
+            "op", "id", "file", "cx", "cy", "flipH", "flipV", "rot", "srcL", "srcT", "srcR", "srcB",
+        ],
     )?;
     let id = require_id(obj, i)?;
     let para = picture::parse_insert_para_id(&id, i)?;
@@ -52,6 +54,10 @@ pub(super) fn parse_insert_pic(
         flip_h: parse_opt_bool(obj, i, "flipH")?,
         flip_v: parse_opt_bool(obj, i, "flipV")?,
         rot: parse_i64_field(obj.get("rot"), i, "rot")?,
+        src_l: parse_i64_field(obj.get("srcL"), i, "srcL")?,
+        src_t: parse_i64_field(obj.get("srcT"), i, "srcT")?,
+        src_r: parse_i64_field(obj.get("srcR"), i, "srcR")?,
+        src_b: parse_i64_field(obj.get("srcB"), i, "srcB")?,
     })
 }
 
@@ -111,6 +117,36 @@ pub(super) fn parse_set_pic_xfrm(
         flip_h,
         flip_v,
         rot,
+    })
+}
+
+pub(super) fn parse_set_pic_crop(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureCropOp, Error> {
+    deny_keys(obj, i, &["op", "id", "srcL", "srcT", "srcR", "srcB"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let src_l = parse_i64_field(obj.get("srcL"), i, "srcL")?;
+    let src_t = parse_i64_field(obj.get("srcT"), i, "srcT")?;
+    let src_r = parse_i64_field(obj.get("srcR"), i, "srcR")?;
+    let src_b = parse_i64_field(obj.get("srcB"), i, "srcB")?;
+    if src_l.is_none() && src_t.is_none() && src_r.is_none() && src_b.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureCrop".into(),
+                field: "srcL".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureCropOp {
+        id,
+        target,
+        src_l,
+        src_t,
+        src_r,
+        src_b,
     })
 }
 
