@@ -1371,6 +1371,7 @@ pub struct InsertPictureOp {
     pub crop: PictureCrop,
     pub fill: PictureFill,
     pub lum: PictureLum,
+    pub color: PictureColor,
     pub line: PictureLine,
     pub geom: PictureGeom,
 }
@@ -1404,6 +1405,40 @@ pub struct PictureCrop {
 pub struct PictureLum {
     pub bright: Option<i64>,
     pub contrast: Option<i64>,
+}
+
+/// 点名、清空，或写成新值。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum FieldIn<T> {
+    #[default]
+    Absent,
+    Clear,
+    Set(T),
+}
+
+/// `a:hsl` 上点名的属性。`None` 表示这次不改。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HslPatch {
+    pub hue: Option<i64>,
+    pub sat: Option<i64>,
+    pub lum: Option<i64>,
+}
+
+/// `a:tint` 上点名的属性。`None` 表示这次不改。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TintPatch {
+    pub hue: Option<i64>,
+    pub amt: Option<i64>,
+}
+
+/// 灰度、黑白、双色、色相饱和度与着色。
+#[derive(Debug, Clone, Default)]
+pub struct PictureColor {
+    pub grayscale: FieldIn<()>,
+    pub bi_level: FieldIn<i64>,
+    pub duotone: FieldIn<Vec<crate::drawing_line::PictureLineColor>>,
+    pub hsl: FieldIn<HslPatch>,
+    pub tint: FieldIn<TintPatch>,
 }
 
 /// `a:stretch/a:fillRect` 四边。`None` 表示这次不改。`100000` 为 100%。
@@ -1510,6 +1545,13 @@ pub struct SetPictureLumOp {
     pub id: String,
     pub target: SheetPicId,
     pub lum: PictureLum,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureColorOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub color: PictureColor,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -2040,6 +2082,7 @@ pub enum XlsxOp {
     SetPictureLine(SetPictureLineOp),
     SetPictureGeom(SetPictureGeomOp),
     SetPictureLum(SetPictureLumOp),
+    SetPictureColor(SetPictureColorOp),
     SetPictureAnchor(SetPictureAnchorOp),
     InsertChart(InsertChartOp),
     InsertChartSheet(InsertChartSheetOp),

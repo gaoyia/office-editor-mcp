@@ -11,10 +11,11 @@ use crate::xml::{Document, Element, Node, DEFAULT_DECL};
 use super::a1;
 use super::hf;
 use super::request::{
-    DeletePictureOp, HfSlot, InsertPictureOp, LineColorIn, PictureCrop, PictureFill, PictureGeom,
-    PictureLine, PictureLocks, PictureLum, PictureXfrm, ReplacePictureOp, SetPictureAnchorOp,
-    SetPictureCropOp, SetPictureFillRectOp, SetPictureGeomOp, SetPictureLineOp, SetPictureLocksOp,
-    SetPictureLumOp, SetPictureSizeOp, SetPictureXfrmOp,
+    DeletePictureOp, FieldIn, HfSlot, HslPatch, InsertPictureOp, LineColorIn, PictureColor,
+    PictureCrop, PictureFill, PictureGeom, PictureLine, PictureLocks, PictureLum, PictureXfrm,
+    ReplacePictureOp, SetPictureAnchorOp, SetPictureColorOp, SetPictureCropOp,
+    SetPictureFillRectOp, SetPictureGeomOp, SetPictureLineOp, SetPictureLocksOp, SetPictureLumOp,
+    SetPictureSizeOp, SetPictureXfrmOp, TintPatch,
 };
 use super::REL_NS;
 
@@ -453,6 +454,11 @@ pub struct PicInfo {
     pub fill_b: i64,
     pub bright: i64,
     pub contrast: i64,
+    pub grayscale: Option<bool>,
+    pub bi_level: Option<i64>,
+    pub duotone: Option<Value>,
+    pub hsl: Option<Value>,
+    pub tint: Option<Value>,
     pub line_width: Option<i64>,
     pub line_color: Option<Value>,
     pub line_dash: Option<String>,
@@ -667,6 +673,11 @@ fn pic_to_json(p: &PicInfo) -> Value {
     m.insert("fillB".into(), json!(p.fill_b));
     m.insert("bright".into(), json!(p.bright));
     m.insert("contrast".into(), json!(p.contrast));
+    m.insert("grayscale".into(), json!(p.grayscale));
+    m.insert("biLevel".into(), json!(p.bi_level));
+    m.insert("duotone".into(), json!(p.duotone));
+    m.insert("hsl".into(), json!(p.hsl));
+    m.insert("tint".into(), json!(p.tint));
     m.insert("lineWidth".into(), json!(p.line_width));
     m.insert("lineColor".into(), json!(p.line_color));
     m.insert("lineDash".into(), json!(p.line_dash));
@@ -835,6 +846,7 @@ pub fn insert_picture(
         apply_pic_crop(&mut pic, &op.crop, false);
         apply_pic_fill(&mut pic, &op.fill, false);
         apply_pic_lum(&mut pic, &op.lum, false);
+        apply_pic_color(&mut pic, &op.color, false);
         apply_pic_line(&mut pic, &op.line, file_field)?;
         apply_pic_geom(&mut pic, &op.geom);
         if let Some(svg) = svg_rid {
@@ -877,6 +889,7 @@ pub fn insert_picture(
     apply_pic_crop(&mut anchor, &op.crop, false);
     apply_pic_fill(&mut anchor, &op.fill, false);
     apply_pic_lum(&mut anchor, &op.lum, false);
+    apply_pic_color(&mut anchor, &op.color, false);
     apply_pic_line(&mut anchor, &op.line, file_field)?;
     apply_pic_geom(&mut anchor, &op.geom);
     if let Some(svg) = svg_rid {
@@ -1188,6 +1201,30 @@ pub fn set_picture_lum(
         hf_el: hf_el.as_ref(),
     };
     if !update_lum(&mut doc.root, &search, &op.lum) {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_color(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureColorOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_color(&mut doc.root, &search, &op.color) {
         return Err(Error::with_path(
             ErrorKind::PictureNotFound { id: op.id.clone() },
             path,
@@ -1771,6 +1808,7 @@ pub(crate) fn pic_info_at(
     let (src_l, src_t, src_r, src_b) = read_pic_crop(pic);
     let (fill_l, fill_t, fill_r, fill_b) = read_pic_fill(pic);
     let (bright, contrast) = read_pic_lum(pic);
+    let color = read_pic_color(pic);
     let (line_width, line_color, line_dash) = read_pic_line(pic);
     let (prst, av_lst) = read_pic_geom(pic);
     let cell = matches!(kind, AnchorKind::TwoCell | AnchorKind::OneCell);
@@ -1828,6 +1866,11 @@ pub(crate) fn pic_info_at(
         fill_b,
         bright,
         contrast,
+        grayscale: color.0,
+        bi_level: color.1,
+        duotone: color.2,
+        hsl: color.3,
+        tint: color.4,
         line_width,
         line_color,
         line_dash,
@@ -3409,6 +3452,221 @@ fn read_pic_lum(pic: &Element) -> (i64, i64) {
 
 fn lum_edge(el: &Element, name: &str) -> i64 {
     el.attr(name).and_then(|raw| raw.parse().ok()).unwrap_or(0)
+}
+
+fn update_color(root: &mut Element, search: &PicSearch<'_>, color: &PictureColor) -> bool {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_color(anchor, color, true);
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// 灰度、黑白、双色、色相饱和度与着色写在 `a:blip` 上。三种模式一次只留一种。
+pub(crate) fn apply_pic_color(host: &mut Element, color: &PictureColor, clear: bool) {
+    if matches!(color.grayscale, FieldIn::Absent)
+        && matches!(color.bi_level, FieldIn::Absent)
+        && matches!(color.duotone, FieldIn::Absent)
+        && matches!(color.hsl, FieldIn::Absent)
+        && matches!(color.tint, FieldIn::Absent)
+    {
+        return;
+    }
+    let Some(blip) = find_local_mut(host, "blip") else {
+        return;
+    };
+    if matches!(color.grayscale, FieldIn::Set(_)) {
+        drop_direct(blip, "biLevel");
+        drop_direct(blip, "duotone");
+    }
+    if matches!(color.bi_level, FieldIn::Set(_)) {
+        drop_direct(blip, "grayscl");
+        drop_direct(blip, "duotone");
+    }
+    if matches!(color.duotone, FieldIn::Set(_)) {
+        drop_direct(blip, "grayscl");
+        drop_direct(blip, "biLevel");
+    }
+    match &color.grayscale {
+        FieldIn::Set(_) => {
+            drop_direct(blip, "grayscl");
+            insert_effect(blip, Element::new("a:grayscl"));
+        }
+        FieldIn::Clear if clear => drop_direct(blip, "grayscl"),
+        _ => {}
+    }
+    match &color.bi_level {
+        FieldIn::Set(n) => {
+            drop_direct(blip, "biLevel");
+            insert_effect(
+                blip,
+                Element::new("a:biLevel").with_attr("thresh", n.to_string()),
+            );
+        }
+        FieldIn::Clear if clear => drop_direct(blip, "biLevel"),
+        _ => {}
+    }
+    match &color.duotone {
+        FieldIn::Set(colors) => {
+            let mut el = Element::new("a:duotone");
+            for item in colors {
+                el.push_element(crate::drawing_line::color_choice(item));
+            }
+            drop_direct(blip, "duotone");
+            insert_effect(blip, el);
+        }
+        FieldIn::Clear if clear => drop_direct(blip, "duotone"),
+        _ => {}
+    }
+    match &color.hsl {
+        FieldIn::Set(patch) => write_hsl(blip, patch, clear),
+        FieldIn::Clear if clear => drop_direct(blip, "hsl"),
+        _ => {}
+    }
+    match &color.tint {
+        FieldIn::Set(patch) => write_tint(blip, patch, clear),
+        FieldIn::Clear if clear => drop_direct(blip, "tint"),
+        _ => {}
+    }
+}
+
+fn write_hsl(blip: &mut Element, patch: &HslPatch, clear: bool) {
+    write_effect(
+        blip,
+        "hsl",
+        &[("hue", patch.hue), ("sat", patch.sat), ("lum", patch.lum)],
+        clear,
+    );
+}
+
+fn write_tint(blip: &mut Element, patch: &TintPatch, clear: bool) {
+    write_effect(
+        blip,
+        "tint",
+        &[("hue", patch.hue), ("amt", patch.amt)],
+        clear,
+    );
+}
+
+fn write_effect(blip: &mut Element, local: &str, pairs: &[(&str, Option<i64>)], clear: bool) {
+    let writes = pairs.iter().any(|(_, n)| n.is_some_and(|v| v != 0));
+    if blip.child_by_local(local).is_none() {
+        if !writes {
+            return;
+        }
+        insert_effect(blip, Element::new(format!("a:{local}")));
+    }
+    if let Some(el) = blip.child_by_local_mut(local) {
+        for (name, value) in pairs {
+            write_lum_attr(el, name, *value, clear);
+        }
+    }
+    let names: Vec<&str> = pairs.iter().map(|(name, _)| *name).collect();
+    let drop = blip
+        .child_by_local(local)
+        .is_some_and(|el| effect_is_default(el, &names));
+    if drop {
+        drop_direct(blip, local);
+    }
+}
+
+fn effect_is_default(el: &Element, names: &[&str]) -> bool {
+    names.iter().all(|name| lum_attr_is_zero(el, name)) && el.element_children().next().is_none()
+}
+
+fn drop_direct(el: &mut Element, local: &str) {
+    el.children
+        .retain(|n| !matches!(n, Node::Element(ch) if ch.local_name() == local));
+}
+
+fn insert_effect(blip: &mut Element, child: Element) {
+    let at = blip
+        .children
+        .iter()
+        .position(|n| matches!(n, Node::Element(el) if el.local_name() == "extLst"))
+        .unwrap_or(blip.children.len());
+    blip.children.insert(at, Node::Element(child));
+}
+
+fn read_pic_color(
+    pic: &Element,
+) -> (
+    Option<bool>,
+    Option<i64>,
+    Option<Value>,
+    Option<Value>,
+    Option<Value>,
+) {
+    let blip = pic
+        .child_by_local("blipFill")
+        .and_then(|fill| fill.child_by_local("blip"));
+    (
+        read_grayscale(blip),
+        read_bi_level(blip),
+        read_duotone(blip),
+        read_hsl(blip),
+        read_tint(blip),
+    )
+}
+
+fn read_grayscale(blip: Option<&Element>) -> Option<bool> {
+    let el = blip?.child_by_local("grayscl")?;
+    if el.element_children().next().is_some() || !el.attrs.is_empty() {
+        return None;
+    }
+    Some(true)
+}
+
+fn read_bi_level(blip: Option<&Element>) -> Option<i64> {
+    blip?
+        .child_by_local("biLevel")?
+        .attr("thresh")?
+        .parse::<i64>()
+        .ok()
+}
+
+fn read_duotone(blip: Option<&Element>) -> Option<Value> {
+    let el = blip?.child_by_local("duotone")?;
+    let kids: Vec<_> = el.element_children().collect();
+    if kids.len() != 2 {
+        return None;
+    }
+    let first = crate::drawing_line::read_color_choice(kids[0])?;
+    let second = crate::drawing_line::read_color_choice(kids[1])?;
+    Some(Value::Array(vec![first, second]))
+}
+
+fn read_hsl(blip: Option<&Element>) -> Option<Value> {
+    let el = blip?.child_by_local("hsl")?;
+    if el.element_children().next().is_some() {
+        return None;
+    }
+    Some(json!({
+        "hue": lum_edge(el, "hue"),
+        "sat": lum_edge(el, "sat"),
+        "lum": lum_edge(el, "lum"),
+    }))
+}
+
+fn read_tint(blip: Option<&Element>) -> Option<Value> {
+    let el = blip?.child_by_local("tint")?;
+    if el.element_children().next().is_some() {
+        return None;
+    }
+    Some(json!({
+        "hue": lum_edge(el, "hue"),
+        "amt": lum_edge(el, "amt"),
+    }))
 }
 
 fn read_pic_fill(pic: &Element) -> (i64, i64, i64, i64) {

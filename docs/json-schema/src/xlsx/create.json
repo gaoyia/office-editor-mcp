@@ -423,6 +423,40 @@
           "minimum": -100000,
           "maximum": 100000
         },
+        "grayscale": { "type": "boolean" },
+        "biLevel": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "duotone": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "allOf": [{ "$ref": "#/$defs/pictureLineColor" }] }
+        },
+        "hsl": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [
+            { "required": ["hue"] },
+            { "required": ["sat"] },
+            { "required": ["lum"] }
+          ],
+          "properties": {
+            "hue": { "type": "integer", "minimum": 0, "maximum": 21599999 },
+            "sat": { "type": "integer", "minimum": -100000, "maximum": 100000 },
+            "lum": { "type": "integer", "minimum": -100000, "maximum": 100000 }
+          }
+        },
+        "tint": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [
+            { "required": ["hue"] },
+            { "required": ["amt"] }
+          ],
+          "properties": {
+            "hue": { "type": "integer", "minimum": 0, "maximum": 21599999 },
+            "amt": { "type": "integer", "minimum": -100000, "maximum": 100000 }
+          }
+        },
         "lineWidth": {
           "type": "integer",
           "minimum": 1
@@ -549,6 +583,40 @@
           "type": "integer",
           "minimum": -100000,
           "maximum": 100000
+        },
+        "grayscale": { "type": "boolean" },
+        "biLevel": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "duotone": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "allOf": [{ "$ref": "#/$defs/pictureLineColor" }] }
+        },
+        "hsl": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [
+            { "required": ["hue"] },
+            { "required": ["sat"] },
+            { "required": ["lum"] }
+          ],
+          "properties": {
+            "hue": { "type": "integer", "minimum": 0, "maximum": 21599999 },
+            "sat": { "type": "integer", "minimum": -100000, "maximum": 100000 },
+            "lum": { "type": "integer", "minimum": -100000, "maximum": 100000 }
+          }
+        },
+        "tint": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [
+            { "required": ["hue"] },
+            { "required": ["amt"] }
+          ],
+          "properties": {
+            "hue": { "type": "integer", "minimum": 0, "maximum": 21599999 },
+            "amt": { "type": "integer", "minimum": -100000, "maximum": 100000 }
+          }
         },
         "lineWidth": {
           "type": "integer",

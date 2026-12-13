@@ -205,6 +205,11 @@ fn insert_inspect_replace_size_anchor_delete_export() {
             "fillB",
             "bright",
             "contrast",
+            "grayscale",
+            "biLevel",
+            "duotone",
+            "hsl",
+            "tint",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -346,6 +351,11 @@ fn insert_two_cell_and_reject_size() {
             "fillB",
             "bright",
             "contrast",
+            "grayscale",
+            "biLevel",
+            "duotone",
+            "hsl",
+            "tint",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -2059,6 +2069,228 @@ fn picture_lum_writes_bright_and_contrast_then_drops_the_element() {
             "op": "setPictureLum",
             "id": "slide:1/pic:1",
             "contrast": 1000
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_color_writes_modes_then_drops_them() {
+    let png = write_png("color", PNG_1X1);
+    let gray = tmp("color-gray").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": gray.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "grayscale": true
+            }],
+            "headerFooters": [{
+                "kind": "odd",
+                "side": "header",
+                "pictures": [{ "file": png.to_string_lossy(), "grayscale": true }]
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let tree = inspect_scope(&gray, json!({ "pictures": true, "headerFooter": true }));
+    let pic = &tree["sheets"][0]["pictures"][0];
+    assert_eq!(pic["grayscale"], true);
+    assert!(pic["biLevel"].is_null());
+    assert!(pic["duotone"].is_null());
+    assert!(pic["hsl"].is_null());
+    assert!(pic["tint"].is_null());
+    let hf = &tree["sheets"][0]["headerFooters"][0]["pictures"][0];
+    assert_eq!(hf["grayscale"], true);
+    let xmls = drawing_xml(&gray);
+    assert!(
+        xmls.iter().all(|(_, xml)| xml.contains("<a:grayscl/>")),
+        "{xmls:?}"
+    );
+
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": tmp("color-both").with_extension("xlsx").to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "grayscale": true,
+                "biLevel": 50000
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let mono = tmp("color-mono").with_extension("xlsx");
+    apply(
+        &gray,
+        &mono,
+        json!([{
+            "op": "setPictureColor",
+            "id": "sheet:Sheet1/pic:1",
+            "biLevel": 0
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&mono)
+        .into_iter()
+        .find(|(_, xml)| xml.contains("biLevel"))
+        .unwrap()
+        .1;
+    assert!(xml.contains("<a:biLevel thresh=\"0\"/>"), "{xml}");
+    assert!(!xml.contains("grayscl"), "{xml}");
+    let pic = &inspect_pics(&mono)["sheets"][0]["pictures"][0];
+    assert!(pic["grayscale"].is_null());
+    assert_eq!(pic["biLevel"], 0);
+
+    let duo = tmp("color-duo").with_extension("xlsx");
+    apply(
+        &mono,
+        &duo,
+        json!([{
+            "op": "setPictureColor",
+            "id": "sheet:Sheet1/pic:1",
+            "duotone": ["ff0000", { "scheme": "accent1", "lumMod": 60000 }]
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&duo)
+        .into_iter()
+        .find(|(_, xml)| xml.contains("duotone"))
+        .unwrap()
+        .1;
+    assert!(xml.contains("<a:srgbClr val=\"FF0000\"/>"), "{xml}");
+    assert!(xml.contains("lumMod"), "{xml}");
+    assert!(!xml.contains("biLevel"), "{xml}");
+    let pic = &inspect_pics(&duo)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["duotone"][0], "FF0000");
+    assert_eq!(pic["duotone"][1]["scheme"], "accent1");
+    assert_eq!(pic["duotone"][1]["lumMod"], 60000);
+    assert!(pic["duotone"][1]["lumOff"].is_null());
+
+    let hsl = tmp("color-hsl").with_extension("xlsx");
+    apply(
+        &duo,
+        &hsl,
+        json!([{
+            "op": "setPictureColor",
+            "id": "sheet:Sheet1/pic:1",
+            "hsl": { "sat": 20000 },
+            "tint": { "amt": -5000 }
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&hsl)
+        .into_iter()
+        .find(|(_, xml)| xml.contains("<a:hsl"))
+        .unwrap()
+        .1;
+    assert!(xml.contains("<a:hsl sat=\"20000\"/>"), "{xml}");
+    assert!(xml.contains("<a:tint amt=\"-5000\"/>"), "{xml}");
+    assert!(xml.contains("duotone"), "{xml}");
+    let pic = &inspect_pics(&hsl)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["hsl"]["hue"], 0);
+    assert_eq!(pic["hsl"]["sat"], 20000);
+    assert_eq!(pic["hsl"]["lum"], 0);
+    assert_eq!(pic["tint"]["hue"], 0);
+    assert_eq!(pic["tint"]["amt"], -5000);
+
+    let cleared = tmp("color-off").with_extension("xlsx");
+    apply(
+        &hsl,
+        &cleared,
+        json!([{
+            "op": "setPictureColor",
+            "id": "sheet:Sheet1/pic:1",
+            "duotone": null,
+            "hsl": { "sat": 0 },
+            "tint": null
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&cleared)
+        .into_iter()
+        .find(|(_, xml)| xml.contains("name=\"图片 1\""))
+        .unwrap()
+        .1;
+    assert!(!xml.contains("duotone"), "{xml}");
+    assert!(!xml.contains("<a:hsl"), "{xml}");
+    assert!(!xml.contains("<a:tint"), "{xml}");
+    let pic = &inspect_pics(&cleared)["sheets"][0]["pictures"][0];
+    assert!(pic["duotone"].is_null());
+    assert!(pic["hsl"].is_null());
+    assert!(pic["tint"].is_null());
+
+    let err = apply(
+        &cleared,
+        &tmp("color-empty").with_extension("xlsx"),
+        json!([{ "op": "setPictureColor", "id": "sheet:Sheet1/pic:1" }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply(
+        &cleared,
+        &tmp("color-hue").with_extension("xlsx"),
+        json!([{
+            "op": "setPictureColor",
+            "id": "sheet:Sheet1/pic:1",
+            "hsl": { "hue": 21600000 }
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let doc = tmp("color-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let RunOutput::Inspect(doc_tree) = run(&json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": doc.to_string_lossy(),
+        "scope": { "from": 1, "maxParas": 5 }
+    })
+    .to_string())
+    .unwrap() else {
+        panic!("inspect 应返回树");
+    };
+    let para_id = doc_tree["paragraphs"][0]["id"].as_str().unwrap();
+    let err = apply(
+        &doc,
+        &tmp("color-docx-out").with_extension("docx"),
+        json!([{
+            "op": "insertPicture",
+            "id": para_id,
+            "file": png.to_string_lossy(),
+            "grayscale": true
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply(
+        &doc,
+        &tmp("color-docx-op").with_extension("docx"),
+        json!([{
+            "op": "setPictureColor",
+            "id": "para:1",
+            "grayscale": true
         }]),
     )
     .unwrap_err();

@@ -210,6 +210,11 @@ pub(crate) fn parse_hf_picture(
                 | "fillB"
                 | "bright"
                 | "contrast"
+                | "grayscale"
+                | "biLevel"
+                | "duotone"
+                | "hsl"
+                | "tint"
                 | "lineWidth"
                 | "lineColor"
                 | "lineDash"
@@ -272,6 +277,7 @@ pub(crate) fn parse_hf_picture(
         crop: super::picture::parse_picture_crop_at(obj, prefix)?,
         fill: super::picture::parse_picture_fill_at(obj, prefix)?,
         lum: super::picture::parse_picture_lum_at(obj, prefix)?,
+        color: super::picture::parse_picture_color_at(obj, prefix, "create")?,
         line: {
             let line = super::picture::parse_picture_line_at(obj, prefix)?;
             super::picture::reject_line_without_color(&line, "create", prefix)?;

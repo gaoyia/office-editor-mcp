@@ -90,6 +90,11 @@ pub(super) fn parse_insert_pic(
             "fillB",
             "bright",
             "contrast",
+            "grayscale",
+            "biLevel",
+            "duotone",
+            "hsl",
+            "tint",
             "lineWidth",
             "lineColor",
             "lineDash",
@@ -116,6 +121,7 @@ pub(super) fn parse_insert_pic(
     let crop = parse_picture_crop_at(obj, &format!("ops[{i}]"))?;
     let fill = parse_picture_fill_at(obj, &format!("ops[{i}]"))?;
     let lum = parse_picture_lum_at(obj, &format!("ops[{i}]"))?;
+    let color = parse_picture_color_at(obj, &format!("ops[{i}]"), "insertPicture")?;
     let line = parse_picture_line_at(obj, &format!("ops[{i}]"))?;
     reject_line_without_color(&line, "insertPicture", &format!("ops[{i}]"))?;
     let geom = parse_picture_geom_at(obj, &format!("ops[{i}]"))?;
@@ -152,6 +158,7 @@ pub(super) fn parse_insert_pic(
             crop,
             fill,
             lum,
+            color: color.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -189,6 +196,7 @@ pub(super) fn parse_insert_pic(
             crop,
             fill,
             lum,
+            color: color.clone(),
             line: line.clone(),
             geom: geom.clone(),
         });
@@ -277,6 +285,7 @@ pub(super) fn parse_insert_pic(
         crop,
         fill,
         lum,
+        color,
         line,
         geom,
     })
@@ -322,6 +331,305 @@ fn opt_fixed_pct(
         ));
     }
     Ok(Some(n))
+}
+
+const HUE_MAX: i64 = 21_600_000;
+
+pub(crate) fn parse_picture_color_at(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+    op: &str,
+) -> Result<PictureColor, Error> {
+    let grayscale = match obj.get("grayscale") {
+        None => FieldIn::Absent,
+        Some(Value::Null) | Some(Value::Bool(false)) => FieldIn::Clear,
+        Some(Value::Bool(true)) => FieldIn::Set(()),
+        Some(_) => {
+            return Err(Error::with_path(
+                ErrorKind::WrongType {
+                    field: "grayscale".into(),
+                    expected: TypeName::Boolean,
+                },
+                format!("{prefix}.grayscale"),
+            ));
+        }
+    };
+    let bi_level = match obj.get("biLevel") {
+        None => FieldIn::Absent,
+        Some(Value::Null) => FieldIn::Clear,
+        Some(Value::Number(n)) => {
+            let Some(i) = n.as_i64() else {
+                return Err(Error::with_path(
+                    ErrorKind::WrongType {
+                        field: "biLevel".into(),
+                        expected: TypeName::Integer,
+                    },
+                    format!("{prefix}.biLevel"),
+                ));
+            };
+            if i < 0 {
+                return Err(Error::with_path(
+                    ErrorKind::MinValue {
+                        field: "biLevel".into(),
+                        min: 0,
+                    },
+                    format!("{prefix}.biLevel"),
+                ));
+            }
+            if i > LUM_MAX {
+                return Err(Error::with_path(
+                    ErrorKind::CreateIndexOutOfRange {
+                        field: "biLevel".into(),
+                        max: LUM_MAX,
+                    },
+                    format!("{prefix}.biLevel"),
+                ));
+            }
+            FieldIn::Set(i)
+        }
+        Some(_) => {
+            return Err(Error::with_path(
+                ErrorKind::WrongType {
+                    field: "biLevel".into(),
+                    expected: TypeName::Integer,
+                },
+                format!("{prefix}.biLevel"),
+            ));
+        }
+    };
+    let duotone = match obj.get("duotone") {
+        None => FieldIn::Absent,
+        Some(Value::Null) => FieldIn::Clear,
+        Some(Value::Array(items)) => {
+            if items.len() != 2 {
+                return Err(Error::with_path(
+                    ErrorKind::OpRequiresField {
+                        op: op.into(),
+                        field: "duotone".into(),
+                    },
+                    format!("{prefix}.duotone"),
+                ));
+            }
+            let mut colors = Vec::new();
+            for (n, item) in items.iter().enumerate() {
+                colors.push(crate::drawing_line::parse_effect_color(
+                    item,
+                    &format!("{prefix}.duotone[{n}]"),
+                )?);
+            }
+            FieldIn::Set(colors)
+        }
+        Some(_) => {
+            return Err(Error::with_path(
+                ErrorKind::WrongType {
+                    field: "duotone".into(),
+                    expected: TypeName::Array,
+                },
+                format!("{prefix}.duotone"),
+            ));
+        }
+    };
+    let hsl = parse_hsl_in(obj.get("hsl"), prefix)?;
+    let tint = parse_tint_in(obj.get("tint"), prefix)?;
+    let mut opened = Vec::new();
+    if matches!(grayscale, FieldIn::Set(_)) {
+        opened.push("grayscale");
+    }
+    if matches!(bi_level, FieldIn::Set(_)) {
+        opened.push("biLevel");
+    }
+    if matches!(duotone, FieldIn::Set(_)) {
+        opened.push("duotone");
+    }
+    if opened.len() > 1 {
+        return Err(Error::with_path(
+            ErrorKind::MutuallyExclusive {
+                a: opened[0].into(),
+                b: opened[1].into(),
+            },
+            prefix.to_string(),
+        ));
+    }
+    Ok(PictureColor {
+        grayscale,
+        bi_level,
+        duotone,
+        hsl,
+        tint,
+    })
+}
+
+fn parse_hsl_in(value: Option<&Value>, prefix: &str) -> Result<FieldIn<HslPatch>, Error> {
+    match value {
+        None => Ok(FieldIn::Absent),
+        Some(Value::Null) => Ok(FieldIn::Clear),
+        Some(Value::Object(map)) => {
+            for key in map.keys() {
+                if key != "hue" && key != "sat" && key != "lum" {
+                    return Err(Error::with_path(
+                        ErrorKind::UnknownField { field: key.clone() },
+                        format!("{prefix}.hsl.{key}"),
+                    ));
+                }
+            }
+            let hue = opt_hue(map, prefix, "hsl", "hue")?;
+            let sat = opt_named_fixed(map, prefix, "hsl", "sat")?;
+            let lum = opt_named_fixed(map, prefix, "hsl", "lum")?;
+            if hue.is_none() && sat.is_none() && lum.is_none() {
+                return Err(Error::with_path(
+                    ErrorKind::OpRequiresField {
+                        op: "hsl".into(),
+                        field: "hue".into(),
+                    },
+                    format!("{prefix}.hsl"),
+                ));
+            }
+            Ok(FieldIn::Set(HslPatch { hue, sat, lum }))
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "hsl".into(),
+                expected: TypeName::Object,
+            },
+            format!("{prefix}.hsl"),
+        )),
+    }
+}
+
+fn parse_tint_in(value: Option<&Value>, prefix: &str) -> Result<FieldIn<TintPatch>, Error> {
+    match value {
+        None => Ok(FieldIn::Absent),
+        Some(Value::Null) => Ok(FieldIn::Clear),
+        Some(Value::Object(map)) => {
+            for key in map.keys() {
+                if key != "hue" && key != "amt" {
+                    return Err(Error::with_path(
+                        ErrorKind::UnknownField { field: key.clone() },
+                        format!("{prefix}.tint.{key}"),
+                    ));
+                }
+            }
+            let hue = opt_hue(map, prefix, "tint", "hue")?;
+            let amt = opt_named_fixed(map, prefix, "tint", "amt")?;
+            if hue.is_none() && amt.is_none() {
+                return Err(Error::with_path(
+                    ErrorKind::OpRequiresField {
+                        op: "tint".into(),
+                        field: "hue".into(),
+                    },
+                    format!("{prefix}.tint"),
+                ));
+            }
+            Ok(FieldIn::Set(TintPatch { hue, amt }))
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "tint".into(),
+                expected: TypeName::Object,
+            },
+            format!("{prefix}.tint"),
+        )),
+    }
+}
+
+fn opt_named_fixed(
+    map: &serde_json::Map<String, Value>,
+    prefix: &str,
+    parent: &str,
+    field: &str,
+) -> Result<Option<i64>, Error> {
+    let path = format!("{prefix}.{parent}");
+    let nested = format!("{path}.{field}");
+    match map.get(field) {
+        None => Ok(None),
+        Some(Value::Number(n)) => {
+            let Some(i) = n.as_i64() else {
+                return Err(Error::with_path(
+                    ErrorKind::WrongType {
+                        field: field.into(),
+                        expected: TypeName::Integer,
+                    },
+                    nested,
+                ));
+            };
+            if i < LUM_MIN || i > LUM_MAX {
+                return Err(if i < LUM_MIN {
+                    Error::with_path(
+                        ErrorKind::MinValue {
+                            field: field.into(),
+                            min: LUM_MIN,
+                        },
+                        nested,
+                    )
+                } else {
+                    Error::with_path(
+                        ErrorKind::CreateIndexOutOfRange {
+                            field: field.into(),
+                            max: LUM_MAX,
+                        },
+                        nested,
+                    )
+                });
+            }
+            Ok(Some(i))
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::Integer,
+            },
+            nested,
+        )),
+    }
+}
+
+fn opt_hue(
+    map: &serde_json::Map<String, Value>,
+    prefix: &str,
+    parent: &str,
+    field: &str,
+) -> Result<Option<i64>, Error> {
+    let nested = format!("{prefix}.{parent}.{field}");
+    match map.get(field) {
+        None => Ok(None),
+        Some(Value::Number(n)) => {
+            let Some(i) = n.as_i64() else {
+                return Err(Error::with_path(
+                    ErrorKind::WrongType {
+                        field: field.into(),
+                        expected: TypeName::Integer,
+                    },
+                    nested,
+                ));
+            };
+            if i < 0 {
+                return Err(Error::with_path(
+                    ErrorKind::MinValue {
+                        field: field.into(),
+                        min: 0,
+                    },
+                    nested,
+                ));
+            }
+            if i >= HUE_MAX {
+                return Err(Error::with_path(
+                    ErrorKind::CreateIndexOutOfRange {
+                        field: field.into(),
+                        max: HUE_MAX - 1,
+                    },
+                    nested,
+                ));
+            }
+            Ok(Some(i))
+        }
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::Integer,
+            },
+            nested,
+        )),
+    }
 }
 
 pub(crate) fn parse_picture_fill_at(
@@ -834,6 +1142,35 @@ pub(super) fn parse_set_pic_lum(
         ));
     }
     Ok(SetPictureLumOp { id, target, lum })
+}
+
+pub(super) fn parse_set_pic_color(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureColorOp, Error> {
+    deny_keys(
+        obj,
+        i,
+        &["op", "id", "grayscale", "biLevel", "duotone", "hsl", "tint"],
+    )?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let color = parse_picture_color_at(obj, &format!("ops[{i}]"), "setPictureColor")?;
+    if matches!(color.grayscale, FieldIn::Absent)
+        && matches!(color.bi_level, FieldIn::Absent)
+        && matches!(color.duotone, FieldIn::Absent)
+        && matches!(color.hsl, FieldIn::Absent)
+        && matches!(color.tint, FieldIn::Absent)
+    {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureColor".into(),
+                field: "grayscale".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureColorOp { id, target, color })
 }
 
 pub(super) fn parse_set_pic_anchor(
