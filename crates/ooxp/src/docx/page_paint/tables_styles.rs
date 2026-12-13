@@ -345,7 +345,34 @@ pub(super) fn layout_text_with_floats(
         }
     }
     if !deferred_idx.is_empty() {
-        // Official page-blocking exterior polygon: new page, float at positionH/V.
+        // Official page-blocking exterior wrapPolygon (MS-OI29500 21600-space
+        // extending outside the picture, e.g. tight-rectemu): float goes on a
+        // later page. Word default widow/orphan keeps a 2-line window with the
+        // float; the float page exclusion leaves only a bottom typo slot, so
+        // the earlier peeled line takes its own intermediate page. Measured
+        // tight-rectemu ExportAsFixedFormat is 4 + 1 + (blip + remnant).
+        let mut peeled: Vec<TextLine> = Vec::new();
+        if let Some(last) = pages.last_mut() {
+            while peeled.len() < 2 {
+                match last.texts.pop() {
+                    Some(t) => peeled.push(t),
+                    None => break,
+                }
+            }
+        }
+        peeled.reverse();
+        if peeled.len() >= 2 {
+            start_new_page(pages, y, at_page_top, margin_top);
+            let mut mid = peeled.remove(0);
+            mid.top_twip = *y;
+            pages
+                .last_mut()
+                .ok_or_else(unsupported)?
+                .texts
+                .push(mid);
+            *y = y.saturating_add(adv);
+            *at_page_top = false;
+        }
         start_new_page(pages, y, at_page_top, margin_top);
         let page_index = current_page(pages);
         for &i in &deferred_idx {
@@ -367,6 +394,19 @@ pub(super) fn layout_text_with_floats(
                 dpi,
                 0,
             )?;
+        }
+        if let Some(mut last) = peeled.pop() {
+            // Remnant sits at the content bottom on the float page (official
+            // page3 y≈772 on default A4), not beside the picture.
+            let top = page_bottom.saturating_sub(adv).max(margin_top);
+            last.top_twip = top;
+            pages
+                .last_mut()
+                .ok_or_else(unsupported)?
+                .texts
+                .push(last);
+            *y = top.saturating_add(adv);
+            *at_page_top = false;
         }
     }
     *y = y.saturating_add(line.after_twip.max(0));
