@@ -1179,13 +1179,13 @@
         "pictures": [
           {
             "file": "samples/media/xlsx-cart-success.jpg",
-            "from": "H2",
+            "from": "N2",
             "cx": 1143000,
             "cy": 1143000
           },
           {
             "file": "samples/media/sticker-trophy.png",
-            "from": "J2",
+            "from": "P2",
             "cx": 914400,
             "cy": 914400
           }
@@ -1694,7 +1694,8 @@
           }
         ],
         "merges": [
-          "A1:B1"
+          "A1:B1",
+          "E21:G21"
         ],
         "print": {
           "orientation": "landscape",
@@ -1823,71 +1824,71 @@
             }
           },
           {
-            "ref": "A12",
+            "ref": "B12",
             "value": "图片变换示例（不对称贴纸）"
           },
           {
-            "ref": "A13",
+            "ref": "B13",
             "value": "原图"
           },
           {
-            "ref": "C13",
+            "ref": "D13",
             "value": "旋转90°"
           },
           {
-            "ref": "E13",
+            "ref": "F13",
             "value": "水平翻转"
           },
           {
-            "ref": "G13",
+            "ref": "H13",
             "value": "垂直翻转"
           },
           {
-            "ref": "A18",
+            "ref": "B21",
             "value": "祥云原图"
           },
           {
-            "ref": "D18",
+            "ref": "E21",
             "value": "祥云水平翻转"
           }
         ],
         "pictures": [
           {
             "file": "samples/media/sticker-rocket.png",
-            "from": "A14",
+            "from": "B14",
             "cx": 1143000,
             "cy": 1143000
           },
           {
             "file": "samples/media/sticker-rocket.png",
-            "from": "C14",
+            "from": "D14",
             "cx": 1143000,
             "cy": 1143000,
             "rot": 5400000
           },
           {
             "file": "samples/media/sticker-rocket.png",
-            "from": "E14",
+            "from": "F14",
             "cx": 1143000,
             "cy": 1143000,
             "flipH": true
           },
           {
             "file": "samples/media/sticker-rocket.png",
-            "from": "G14",
+            "from": "H14",
             "cx": 1143000,
             "cy": 1143000,
             "flipV": true
           },
           {
             "file": "samples/media/cloud-ornament.png",
-            "from": "A19",
+            "from": "B22",
             "cx": 2743200,
             "cy": 1828800
           },
           {
             "file": "samples/media/cloud-ornament.png",
-            "from": "D19",
+            "from": "E22",
             "cx": 2743200,
             "cy": 1828800,
             "flipH": true
