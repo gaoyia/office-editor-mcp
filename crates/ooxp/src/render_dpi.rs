@@ -101,12 +101,14 @@ impl RenderDpi {
         twip as f64 * self.value / TWIP_PER_INCH
     }
 
-    /// Excel 自定义行高：Excel 16 行框量化规则（非整页位图先 96 再拉伸）。
-    /// 证据：rows-ht / CopyPicture / PointsToScreenPixelsY — 14.25pt -> 19@96 / 21@106；
-    /// 15pt -> 20@96 / 22@106；20pt -> 26@96 / 29@106；23pt -> 30@96 / 33@106。
-    /// 实现为 `floor(round(pt*12700)/9525)` 再映射到请求 dpi；96 时 20 磅仍是 26。
-    /// 直接 `floor(emu*dpi/914400)` 或 `round(...)` 在 106 对不上上述官方值
-    /// （14.25 -> 20 或 23 -> 34）。不得套到 Word / PowerPoint。
+    /// Excel 自定义行高：仍按 Excel 16 实测行框映射（先 96 像素格再映射到请求 dpi）。
+    /// 96 合同：floor(round(pt*12700)/9525)，例如 14.25->19、15->20、20->26、23->30。
+    /// 非 96：scale_px 放大该 96 格。历史窗口 DPI=106 的 CopyPicture 金样多数与此一致
+    /// （14.25->21、15->22、20.05->29；dash 14.25/15/16/15 总高 89=88+1）。
+    /// 直接 floor/round(emu*dpi/914400) 对不上上述 106 集合（14.25 floor=20；23 round=34）。
+    /// 尚未锁到非 96-first 的原生通式：缺系统 106 下可复现的多样本行带；
+    /// hist-off-rows-106.png 高 235 与官方 96 disc 行带相同，不能当 106 行高证据。
+    /// 不得套到 Word / PowerPoint。
     pub fn excel_row_px(self, pt: f64) -> i32 {
         let emu = (pt * 12_700.0).round();
         let px96 = (emu / (EMU_PER_INCH / DEFAULT_DPI)).floor() as i32;
@@ -209,7 +211,7 @@ mod tests {
         assert_eq!(dpi.px96_to_px_native(2), 2);
         assert_eq!(RenderDpi::DEFAULT.px96_to_px_native(14), 14);
         assert_eq!(dpi.excel_row_px(15.0), 22);
-        // Official 106 CopyPicture 2026-11-18: 14.25->21, 20->29, 23->33.
+        // Historical window-DPI 106 CopyPicture set: 14.25->21, 20->29, 23->33.
         assert_eq!(dpi.excel_row_px(14.25), 21);
         assert_eq!(dpi.excel_row_px(20.0), 29);
         assert_eq!(dpi.excel_row_px(23.0), 33);
