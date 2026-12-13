@@ -1114,6 +1114,9 @@ fn inspect_lists_header_pictures() {
             "kind",
             "cx",
             "cy",
+            "flipH",
+            "flipV",
+            "rot",
             "wrap",
             "stable",
             "hyperlink"

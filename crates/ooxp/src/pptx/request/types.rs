@@ -665,6 +665,9 @@ pub struct InsertPictureOp {
     pub y: Option<i64>,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
     pub place: SpTreePlace,
 }
 
@@ -717,6 +720,15 @@ pub struct SetPicturePosOp {
     pub target: PicGeomTarget,
     pub x: Option<i64>,
     pub y: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureXfrmOp {
+    pub id: String,
+    pub target: picture::PicTarget,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -1475,6 +1487,7 @@ pub enum PptxOp {
     DeletePicture(DeletePictureOp),
     SetPictureSize(SetPictureSizeOp),
     SetPicturePos(SetPicturePosOp),
+    SetPictureXfrm(SetPictureXfrmOp),
     InsertVideo(InsertMediaOp),
     InsertAudio(InsertMediaOp),
     DeleteMedia(DeleteMediaOp),

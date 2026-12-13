@@ -360,7 +360,6 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<DocxOp>, Error> {
             || op_name == "setShapeRuns"
             || op_name == "setNotesText"
             || op_name == "setPictureAnchor"
-            || op_name == "setPictureXfrm"
             || op_name == "setPictureLocks"
             || op_name == "setPictureCrop"
             || op_name == "setPictureFillRect"
@@ -599,6 +598,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<DocxOp>, Error> {
             "insertPicture" => out.push(DocxOp::InsertPicture(parse_insert_pic(obj, i)?)),
             "deletePicture" => out.push(DocxOp::DeletePicture(parse_delete_pic(obj, i)?)),
             "setPictureSize" => out.push(DocxOp::SetPictureSize(parse_set_pic_size(obj, i)?)),
+            "setPictureXfrm" => out.push(DocxOp::SetPictureXfrm(parse_set_pic_xfrm(obj, i)?)),
             "setPictureWrap" => out.push(DocxOp::SetPictureWrap(parse_set_pic_wrap(obj, i)?)),
             "insertTextBox" => out.push(DocxOp::InsertTextBox(parse_insert_txbx(obj, i)?)),
             "deleteTextBox" => out.push(DocxOp::DeleteTextBox(parse_delete_txbx(obj, i)?)),

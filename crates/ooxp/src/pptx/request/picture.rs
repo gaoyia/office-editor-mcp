@@ -48,6 +48,9 @@ pub(super) fn parse_insert_pic(
             y: None,
             cx: None,
             cy: None,
+            flip_h: None,
+            flip_v: None,
+            rot: None,
             place: SpTreePlace::End,
         });
     }
@@ -55,7 +58,8 @@ pub(super) fn parse_insert_pic(
         obj,
         i,
         &[
-            "op", "id", "file", "x", "y", "cx", "cy", "index", "before", "after",
+            "op", "id", "file", "x", "y", "cx", "cy", "flipH", "flipV", "rot", "index", "before",
+            "after",
         ],
     )?;
     let host = picture::parse_insert_host(&id, i, crate::error::IdReason::InsertNeedsSlide)?;
@@ -93,6 +97,9 @@ pub(super) fn parse_insert_pic(
         y,
         cx,
         cy,
+        flip_h: parse_opt_bool(obj, i, "flipH")?,
+        flip_v: parse_opt_bool(obj, i, "flipV")?,
+        rot: parse_signed_off_field(obj.get("rot"), i, "rot")?,
         place: super::parse_sp_tree_place(obj, &format!("ops[{i}]"))?,
     })
 }
@@ -159,6 +166,36 @@ pub(super) fn parse_set_pic_pos(
     Ok(SetPicturePosOp { id, target, x, y })
 }
 
+pub(super) fn parse_set_pic_xfrm(
+    obj: &Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureXfrmOp, Error> {
+    deny_keys(obj, i, &["op", "id", "flipH", "flipV", "rot"])?;
+    let id = require_id(obj, i)?;
+    let path = format!("ops[{i}].id");
+    let target = picture::parse_pic_id(&id, &path)?;
+    picture::reject_comment_pic(&target, &path)?;
+    let flip_h = parse_opt_bool(obj, i, "flipH")?;
+    let flip_v = parse_opt_bool(obj, i, "flipV")?;
+    let rot = parse_signed_off_field(obj.get("rot"), i, "rot")?;
+    if flip_h.is_none() && flip_v.is_none() && rot.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureXfrm".into(),
+                field: "flipH".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureXfrmOp {
+        id,
+        target,
+        flip_h,
+        flip_v,
+        rot,
+    })
+}
+
 pub(crate) fn parse_create_picture(
     v: &Value,
     prefix: &str,
@@ -176,7 +213,7 @@ pub(crate) fn parse_create_picture(
     for k in obj.keys() {
         if !matches!(
             k.as_str(),
-            "file" | "x" | "y" | "cx" | "cy" | "hyperlink" | "index"
+            "file" | "x" | "y" | "cx" | "cy" | "flipH" | "flipV" | "rot" | "hyperlink" | "index"
         ) {
             return Err(Error::with_path(
                 ErrorKind::UnknownField { field: k.clone() },
@@ -236,6 +273,9 @@ pub(crate) fn parse_create_picture(
         y,
         cx,
         cy,
+        flip_h: super::extras::parse_create_opt_bool(obj, prefix, "flipH")?,
+        flip_v: super::extras::parse_create_opt_bool(obj, prefix, "flipV")?,
+        rot: parse_signed_off_at(obj.get("rot"), &format!("{prefix}.rot"), "rot")?,
         place: match obj.get("index") {
             None => SpTreePlace::End,
             Some(v) => SpTreePlace::Index(super::parse_layer_index(v, &format!("{prefix}.index"))?),

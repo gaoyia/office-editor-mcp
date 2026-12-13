@@ -24,7 +24,11 @@ pub(super) fn parse_insert_pic(
     obj: &serde_json::Map<String, Value>,
     i: usize,
 ) -> Result<InsertPictureOp, Error> {
-    deny_keys(obj, i, &["op", "id", "file", "cx", "cy"])?;
+    deny_keys(
+        obj,
+        i,
+        &["op", "id", "file", "cx", "cy", "flipH", "flipV", "rot"],
+    )?;
     let id = require_id(obj, i)?;
     let para = picture::parse_insert_para_id(&id, i)?;
     let file = require_file(obj, i, "insertPicture")?;
@@ -45,6 +49,9 @@ pub(super) fn parse_insert_pic(
         file,
         cx,
         cy,
+        flip_h: parse_opt_bool(obj, i, "flipH")?,
+        flip_v: parse_opt_bool(obj, i, "flipV")?,
+        rot: parse_i64_field(obj.get("rot"), i, "rot")?,
     })
 }
 
@@ -77,6 +84,34 @@ pub(super) fn parse_set_pic_size(
         ));
     }
     Ok(SetPictureSizeOp { id, target, cx, cy })
+}
+
+pub(super) fn parse_set_pic_xfrm(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureXfrmOp, Error> {
+    deny_keys(obj, i, &["op", "id", "flipH", "flipV", "rot"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let flip_h = parse_opt_bool(obj, i, "flipH")?;
+    let flip_v = parse_opt_bool(obj, i, "flipV")?;
+    let rot = parse_i64_field(obj.get("rot"), i, "rot")?;
+    if flip_h.is_none() && flip_v.is_none() && rot.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureXfrm".into(),
+                field: "flipH".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureXfrmOp {
+        id,
+        target,
+        flip_h,
+        flip_v,
+        rot,
+    })
 }
 
 pub(super) fn parse_set_pic_wrap(

@@ -200,6 +200,9 @@ pub struct PicInfo {
     pub kind: PicKind,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub rot: i64,
     pub wrap: Option<WrapKind>,
     pub stable: bool,
     pub content_type: Option<String>,
@@ -277,6 +280,9 @@ pub fn pictures_json(pics: &[PicInfo]) -> Vec<Value> {
             m.insert("kind".into(), json!(p.kind.as_str()));
             m.insert("cx".into(), json!(p.cx));
             m.insert("cy".into(), json!(p.cy));
+            m.insert("flipH".into(), json!(p.flip_h));
+            m.insert("flipV".into(), json!(p.flip_v));
+            m.insert("rot".into(), json!(p.rot));
             m.insert("wrap".into(), json!(p.wrap.map(WrapKind::as_str)));
             m.insert("stable".into(), json!(p.stable));
             if let Some(ct) = &p.content_type {
@@ -902,12 +908,109 @@ pub fn insert_prepared_drawing(
     kind: PicKind,
     wrap: Option<WrapKind>,
     pos: &WrapPos,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
 ) -> Result<(), Error> {
     let name = format!("图片 {doc_pr}");
     let mut drawing = build_inline_drawing(doc_pr, &name, rid, svg_rid, cx, cy);
     apply_wrap(&mut drawing, kind, wrap, pos)?;
+    if let Some(xfrm) = crate::xml::find_by_local_mut(&mut drawing, "xfrm") {
+        write_xfrm_flags(xfrm, flip_h, flip_v, rot, false);
+    }
     insert_drawing_into_para(p, drawing);
     Ok(())
+}
+
+fn read_xfrm_flags(host: &Element) -> (bool, bool, i64) {
+    let Some(xfrm) = host
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("xfrm"))
+        .or_else(|| crate::xml::find_by_local(host, "xfrm"))
+    else {
+        return (false, false, 0);
+    };
+    let rot = xfrm
+        .attr("rot")
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(0);
+    (
+        xfrm_flag(xfrm.attr("flipH")),
+        xfrm_flag(xfrm.attr("flipV")),
+        rot,
+    )
+}
+
+fn xfrm_flag(value: Option<&str>) -> bool {
+    match value {
+        Some(v) if v == "0" || v.eq_ignore_ascii_case("false") => false,
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn write_xfrm_flags(
+    xfrm: &mut Element,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+    clear: bool,
+) {
+    match flip_h {
+        Some(true) => xfrm.set_attr("flipH", "1"),
+        Some(false) if clear => xfrm.remove_attr("flipH"),
+        _ => {}
+    }
+    match flip_v {
+        Some(true) => xfrm.set_attr("flipV", "1"),
+        Some(false) if clear => xfrm.remove_attr("flipV"),
+        _ => {}
+    }
+    if let Some(n) = rot {
+        if n != 0 {
+            xfrm.set_attr("rot", n.to_string());
+        } else if clear {
+            xfrm.remove_attr("rot");
+        }
+    }
+}
+
+fn target_xfrm_mut<'a>(drawing: &'a mut Element, key: &PicKey) -> Option<&'a mut Element> {
+    if is_group_drawing(drawing) {
+        let mut idx = 0usize;
+        let pic = crate::xml::search_mut(drawing, |el| {
+            if el.local_name() == "txbxContent" || el.local_name() == "object" {
+                return crate::xml::SearchMut::Skip;
+            }
+            if el.local_name() == "pic" && pic_has_blip(el) {
+                idx += 1;
+                if matches_grouped(el, key, idx) {
+                    return crate::xml::SearchMut::Hit;
+                }
+                return crate::xml::SearchMut::Skip;
+            }
+            crate::xml::SearchMut::down(el)
+        })?;
+        return ensure_sp_xfrm(pic);
+    }
+    let pic = crate::xml::search_mut(drawing, |el| {
+        if el.local_name() == "txbxContent" || el.local_name() == "object" {
+            return crate::xml::SearchMut::Skip;
+        }
+        if el.local_name() == "pic" && pic_has_blip(el) {
+            return crate::xml::SearchMut::Hit;
+        }
+        crate::xml::SearchMut::down(el)
+    })?;
+    ensure_sp_xfrm(pic)
+}
+
+fn ensure_sp_xfrm(pic: &mut Element) -> Option<&mut Element> {
+    let sp = pic.child_by_local_mut("spPr")?;
+    if sp.child_by_local("xfrm").is_none() {
+        sp.children.insert(0, Node::Element(Element::new("a:xfrm")));
+    }
+    sp.child_by_local_mut("xfrm")
 }
 
 pub fn add_image_rel(pkg: &mut Package, part: &str, media_opc: &str) -> Result<String, Error> {
@@ -1001,6 +1104,7 @@ fn pic_info(
     let extent = frame.and_then(|f| f.child_by_local("extent"));
     let cx = parse_emu_attr(extent, "cx")?;
     let cy = parse_emu_attr(extent, "cy")?;
+    let (flip_h, flip_v, rot) = read_xfrm_flags(drawing);
     let wrap = if kind == PicKind::Anchor {
         frame.and_then(|f| {
             f.element_children()
@@ -1016,6 +1120,9 @@ fn pic_info(
         kind,
         cx,
         cy,
+        flip_h,
+        flip_v,
+        rot,
         wrap,
         stable,
         content_type: crate::image::inspect_content_type(
@@ -1169,6 +1276,7 @@ fn pic_info_grouped(
         None => (format!("{container_id}/pic:index:{index}"), false, None),
     };
     let (cx, cy) = xfrm_ext(pic).unwrap_or((None, None));
+    let (flip_h, flip_v, rot) = read_xfrm_flags(pic);
     let wrap = if kind == PicKind::Anchor {
         frame.and_then(|f| {
             f.element_children()
@@ -1184,6 +1292,9 @@ fn pic_info_grouped(
         kind,
         cx,
         cy,
+        flip_h,
+        flip_v,
+        rot,
         wrap,
         stable,
         content_type: crate::image::inspect_content_type(
@@ -1972,6 +2083,7 @@ use super::request::InsertPictureOp;
 use super::request::ReplacePictureOp;
 use super::request::SetPictureSizeOp;
 use super::request::SetPictureWrapOp;
+use super::request::SetPictureXfrmOp;
 use super::textbox;
 use crate::xml::Document;
 use std::collections::HashMap;
@@ -2182,6 +2294,9 @@ pub(crate) fn apply_insert_pic(
         super::picture::PicKind::Inline,
         None,
         &super::picture::WrapPos::default(),
+        op.flip_h,
+        op.flip_v,
+        op.rot,
     )?;
     dirty.insert(part_name, ());
     Ok(())
@@ -2258,6 +2373,34 @@ pub(crate) fn apply_pic_size(
             format!("ops[{i}].id"),
         ));
     }
+    dirty.insert(part_name, ());
+    Ok(())
+}
+pub(crate) fn apply_pic_xfrm(
+    pkg: &mut Package,
+    docs: &mut HashMap<String, Document>,
+    dirty: &mut HashMap<String, ()>,
+    doc_part: &str,
+    catalog: &[hf::HfPart],
+    op: &SetPictureXfrmOp,
+    i: usize,
+) -> Result<(), Error> {
+    reject_ink_pic(pkg, docs, doc_part, &op.target, &op.id, i)?;
+    let part_name = super::apply::part_for_pic(pkg, catalog, doc_part, &op.target, &op.id, i)?;
+    let doc = super::apply::load_part(pkg, docs, &part_name)?;
+    let drawing = find_target_drawing_mut(&mut doc.root, &op.target).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    let xfrm = target_xfrm_mut(drawing, op.target.key()).ok_or_else(|| {
+        Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            format!("ops[{i}].id"),
+        )
+    })?;
+    write_xfrm_flags(xfrm, op.flip_h, op.flip_v, op.rot, true);
     dirty.insert(part_name, ());
     Ok(())
 }

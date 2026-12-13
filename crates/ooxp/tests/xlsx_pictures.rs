@@ -1004,19 +1004,29 @@ fn picture_xfrm_round_trips_without_touching_the_box() {
         }]),
     )
     .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::InvalidField);
-    let err = apply(
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+    let RunOutput::Inspect(doc_tree) = run(&json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": doc.to_string_lossy(),
+        "scope": { "from": 1, "maxParas": 5 }
+    })
+    .to_string())
+    .unwrap() else {
+        panic!("inspect 应返回树");
+    };
+    let para_id = doc_tree["paragraphs"][0]["id"].as_str().unwrap();
+    apply(
         &doc,
         &tmp("xfrm-docx-ins").with_extension("docx"),
         json!([{
             "op": "insertPicture",
-            "id": "para:1",
+            "id": para_id,
             "file": png.to_string_lossy(),
             "flipH": true
         }]),
     )
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::InvalidField);
+    .unwrap();
 
     let ppt = tmp("xfrm-pptx").with_extension("pptx");
     run(&json!({
@@ -1038,7 +1048,7 @@ fn picture_xfrm_round_trips_without_touching_the_box() {
         }]),
     )
     .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::InvalidField);
+    assert_eq!(err.code(), ErrorCode::InvalidId);
 }
 
 #[test]

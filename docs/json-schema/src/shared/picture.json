@@ -28,7 +28,9 @@
       "pptx"
     ],
     "setPictureXfrmOp": [
-      "xlsx"
+      "xlsx",
+      "docx",
+      "pptx"
     ],
     "setPictureLocksOp": [
       "xlsx"
@@ -230,18 +232,18 @@
         },
         "flipH": {
           "type": "boolean",
-          "description": "仅 xlsx。true 在 a:xfrm 上写 flipH=\"1\"。false 或省略不写。",
-          "descriptionEn": "xlsx only. true writes flipH=\"1\" on a:xfrm. false or omitted does not write the attribute."
+          "description": "三家图片。true 在 a:xfrm 上写 flipH=\"1\"。false 或省略不写。pptx 批注图不认。",
+          "descriptionEn": "Pictures in all three formats. true writes flipH=\"1\" on a:xfrm. false or omitted does not write the attribute. A pptx comment picture rejects it."
         },
         "flipV": {
           "type": "boolean",
-          "description": "仅 xlsx。true 在 a:xfrm 上写 flipV=\"1\"。false 或省略不写。",
-          "descriptionEn": "xlsx only. true writes flipV=\"1\" on a:xfrm. false or omitted does not write the attribute."
+          "description": "三家图片。true 在 a:xfrm 上写 flipV=\"1\"。false 或省略不写。pptx 批注图不认。",
+          "descriptionEn": "Pictures in all three formats. true writes flipV=\"1\" on a:xfrm. false or omitted does not write the attribute. A pptx comment picture rejects it."
         },
         "rot": {
           "type": "integer",
-          "description": "仅 xlsx。六万分之一度，正方向顺时针。0 或省略不写。",
-          "descriptionEn": "xlsx only. 1/60000 degree, positive clockwise. 0 or omitted does not write the attribute."
+          "description": "三家图片。六万分之一度，正方向顺时针。0 或省略不写。pptx 批注图不认。",
+          "descriptionEn": "Pictures in all three formats. 1/60000 degree, positive clockwise. 0 or omitted does not write the attribute. A pptx comment picture rejects it."
         },
         "noChangeAspect": {
           "type": "boolean",
@@ -426,8 +428,8 @@
     "setPictureXfrmOp": {
       "description": "改图片的翻转和旋转。",
       "descriptionEn": "Change a picture's flip and rotation.",
-      "limits": "仅 xlsx。flipH、flipV、rot 至少给一个，否则报 InvalidField。true 写 \"1\"，false 删掉该属性。rot 为 0 删掉该属性，非 0 写入。没点名的字段保持原值。不改 off / ext。docx / pptx 上发此 op 报 InvalidField。",
-      "limitsEn": "xlsx only. Give at least one of flipH, flipV, and rot, or InvalidField is returned. true writes \"1\"; false removes that attribute. rot 0 removes the attribute; any other integer is written. Unnamed fields stay. off / ext stay. This op on docx / pptx returns InvalidField.",
+      "limits": "三家图片。flipH、flipV、rot 至少给一个，否则报 InvalidField。true 写 \"1\"，false 删掉该属性。rot 为 0 删掉该属性，非 0 写入。没点名的字段保持原值。不改 off / ext。pptx 批注内图、视频 id、音频 id 报 InvalidId。对非图 id 报 InvalidId。",
+      "limitsEn": "Pictures in all three formats. Give at least one of flipH, flipV, and rot, or InvalidField is returned. true writes \"1\"; false removes that attribute. rot 0 removes the attribute; any other integer is written. Unnamed fields stay. off / ext stay. A pptx comment picture, video id, or audio id returns InvalidId. A non-picture id returns InvalidId.",
       "type": "object",
       "required": [
         "op",

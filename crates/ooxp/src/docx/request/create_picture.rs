@@ -37,6 +37,9 @@ pub(crate) fn parse_pictures(v: Option<&Value>, prefix: &str) -> Result<Vec<NewP
                 "file"
                     | "cx"
                     | "cy"
+                    | "flipH"
+                    | "flipV"
+                    | "rot"
                     | "kind"
                     | "wrap"
                     | "alignH"
@@ -157,6 +160,11 @@ pub(crate) fn parse_pictures(v: Option<&Value>, prefix: &str) -> Result<Vec<NewP
                 item_path,
             ));
         }
+        let flip_h =
+            super::create_util::parse_optional_bool(obj.get("flipH"), &item_path, "flipH")?;
+        let flip_v =
+            super::create_util::parse_optional_bool(obj.get("flipV"), &item_path, "flipV")?;
+        let rot = super::create_util::parse_i64(obj.get("rot"), &item_path, "rot")?;
         let hyperlink = super::doc_extra::parse_drawing_hlink(
             obj.get("hyperlink"),
             &format!("{item_path}.hyperlink"),
@@ -165,6 +173,9 @@ pub(crate) fn parse_pictures(v: Option<&Value>, prefix: &str) -> Result<Vec<NewP
             file,
             cx,
             cy,
+            flip_h,
+            flip_v,
+            rot,
             kind,
             wrap,
             pos: WrapPos {

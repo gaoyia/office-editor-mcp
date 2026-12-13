@@ -375,6 +375,11 @@ fn apply_pkg(bytes: &[u8], ops: &[DocxOp]) -> Result<crate::opc::Package, Error>
                     &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
                 )?;
             }
+            DocxOp::SetPictureXfrm(op) => {
+                super::picture::apply_pic_xfrm(
+                    &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
+                )?;
+            }
             DocxOp::SetPictureWrap(op) => {
                 super::picture::apply_pic_wrap(
                     &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,

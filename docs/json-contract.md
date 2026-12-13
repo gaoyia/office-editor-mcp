@@ -390,7 +390,7 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 以及主题 op（`setThemeColors`、`setThemeFonts`、`setThemeFmt`、`setThemeExtraSchemes`、`setThemeObjectDefaults`、`setThemeOverride`）。
 docx 认 `setParaText`、`setHeaderFooterDistance`、`setPageMargin`、`setPageSize`、`setColumns`、`setVerticalAlign`、
 `setLineNumbering`、`setDocGrid`、`setRtlGutter`、`setMirrorMargins`、`setGutterAtTop`、`setHeaderFooterLink`、
-`insertHeaderFooter`、`setTitlePage`、`setEvenAndOddHeaders`、图片 op（含 `setPictureWrap`，
+`insertHeaderFooter`、`setTitlePage`、`setEvenAndOddHeaders`、图片 op（含 `setPictureWrap`、`setPictureXfrm`，
 不含 `setPictureAnchor`）、文本框 op、组合与连接线 op（`insertConnector`、`deleteConnector`、`groupShapes`、`ungroup`）、
 无框形状 op（`insertShape`、`deleteShape`、`setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`；
 不含 `setShapeGeom`、`setConnector`、`setShapeFormat`、`setShapeXfrm`）、`insertPara` / `deletePara`、
@@ -419,7 +419,7 @@ pptx 认 `setShapeText`、`setShapeFormat`、形状管理 op（`insertShape`、`
 `setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`、`setShapeGeom`；不含 `setShapeXfrm`）、`setPageBackground`、表格 op（`insertTable`、`deleteTable`、`insertRow`、`deleteRow`、
 `insertCol`、`deleteCol`、`setTableCellText`、`setTableCellFill`、`setTableCellBorders`、`setTableCellInset`、`setTableCellPr`、`setTableStyleRef`、`setTablePos`、`setTableSize`、`setTableColWidths`、`setTableTrHeight`；
 不含 `mergeCells`、`splitCells`）、`setNotesText`、批注 op（`insertComment`、`deleteComment`、`replyComment`、`setCommentText`、
-`setCommentMeta`、`setCommentDone`）、`replacePicture`、`insertPicture`、`deletePicture`、`setPictureSize`、`setPicturePos`、
+`setCommentMeta`、`setCommentDone`）、`replacePicture`、`insertPicture`、`deletePicture`、`setPictureSize`、`setPicturePos`、`setPictureXfrm`、
 以及图表 op（`insertChart`、`deleteChart`、`setChartTitle`、`setChartSeries`、`addChartSeries`、`deleteChartSeries`、
 `setChartType`、`setChartAxisTitle`、`setChartLegend`、`setChartDataLabels`、`insertTrendline`、`setTrendline`、
 `deleteTrendline`、`insertErrorBars`、`setErrorBars`、`deleteErrorBars`、`setChartSeriesAxis`、`setChartSize`、`setChartPos`；
@@ -814,16 +814,17 @@ docx 扩展名变了就写新的 `/word/media/imageN.*`；xlsx 写新的 `/xl/me
   - 往页眉槽位插图时出现报 `InvalidField`
   - docx / pptx 上出现报 `InvalidField`
 - **`flipH` / `flipV`**
-  - xlsx 可选，布尔
-  - `true` 在 `a:xfrm` 上写 `flipH="1"` 或 `flipV="1"`
+  - 可选，布尔
+  - `true` 在图片 `a:xfrm` 上写 `flipH="1"` 或 `flipV="1"`
   - `false` 或省略不写该属性
-  - 工作表图、图表工作表图、页眉图同一套
-  - docx / pptx 上出现报 `InvalidField`
+  - xlsx 的工作表图、图表工作表图、页眉图同一套
+  - docx 的行内图和浮动图同一套
+  - pptx 往批注或回复插图时出现报 `InvalidField`（那里没有 `a:xfrm`）
 - **`rot`**
-  - xlsx 可选，整数，单位是六万分之一度，正方向顺时针（ECMA-376 §20.1.10.3 `ST_Angle`）
+  - 可选，整数，单位是六万分之一度，正方向顺时针（ECMA-376 §20.1.10.3 `ST_Angle`）
   - `0` 或省略不写该属性
   - 不把翻转折进 `rot`
-  - docx / pptx 上出现报 `InvalidField`
+  - pptx 往批注或回复插图时出现报 `InvalidField`
 - **`noChangeAspect`**
   - xlsx 可选，布尔
   - 写在 `a:picLocks` 上
@@ -989,7 +990,7 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 
 ### setPictureXfrm
 
-改已有 xlsx 图片 `a:xfrm` 上的翻转和旋转。不改 `off` / `ext`，不改锚点，不写 `srcRect`。
+改已有图片 `a:xfrm` 上的翻转和旋转。不改 `off` / `ext`，不改锚点，不写 `srcRect`。
 
 ```json
 {
@@ -1008,12 +1009,12 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 ```
 
 - `op` 必须是 `"setPictureXfrm"`。
-- `id` 必须是工作表图 id、图表工作表 Chart Drawing 图 id，或页眉图 id。
+- `id` 必须是图 id。xlsx 是工作表图、图表工作表 Chart Drawing 图或页眉图。docx 是现有图 id，含正文、页眉、页脚、脚注、尾注、批注和文本框里的图。pptx 是幻灯片、备注、母版或版式上的图。
 - `flipH` / `flipV` 可选，布尔。`true` 写 `"1"`。`false` 删掉该属性。
 - `rot` 可选，整数，单位与 `insertPicture` 的 `rot` 相同。非 0 写入。`0` 删掉该属性。
 - 三项至少给一个，否则报 `InvalidField`。没点名的字段保持原值。
 - 不把翻转折进 `rot`。
-- docx / pptx 上发此 op 报 `InvalidField`。
+- pptx 批注内图、视频 id、音频 id 没有这层可写的图片 `a:xfrm`，报 `InvalidId`。
 - 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
 
 ### setShapeXfrm
@@ -1065,7 +1066,7 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 ```
 
 - `op` 必须是 `"setPictureLocks"`。
-- `id` 与 `setPictureXfrm` 相同。
+- `id` 必须是 xlsx 图 id。
 - `noChangeAspect` 可选。`true` 写 `"1"`，`false` 写 `"0"`。
 - `preferRelativeResize` 可选。`false` 在 `cNvPicPr` 上写 `"0"`。`true` 删掉该属性。
 - 两项至少给一个，否则报 `InvalidField`。没点名的字段保持原值。
@@ -1092,7 +1093,7 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 ```
 
 - `op` 必须是 `"setPictureCrop"`。
-- `id` 与 `setPictureXfrm` 相同。
+- `id` 必须是 xlsx 图 id。
 - `srcL` / `srcT` / `srcR` / `srcB` 可选，整数，单位与 `insertPicture` 相同。
 - 非 `0` 写入对应属性。`0` 删掉该属性。四边属性都没了就删掉 `a:srcRect`。
 - 四边至少给一个，否则报 `InvalidField`。没点名的边保持原值。
@@ -1120,7 +1121,7 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 ```
 
 - `op` 必须是 `"setPictureFillRect"`。
-- `id` 与 `setPictureXfrm` 相同。
+- `id` 必须是 xlsx 图 id。
 - `fillL` / `fillT` / `fillR` / `fillB` 可选，整数，单位与 `srcL` 相同。
 - 非 `0` 写入对应属性。`0` 删掉该属性。四边属性都没了仍留下空的 `a:fillRect`。
 - 四边至少给一个，否则报 `InvalidField`。没点名的边保持原值。
@@ -1151,7 +1152,7 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 ```
 
 - `op` 必须是 `"setPictureLine"`。
-- `id` 与 `setPictureXfrm` 相同。
+- `id` 必须是 xlsx 图 id。
 - `lineWidth`、`lineColor`、`lineDash` 的取值与 `insertPicture` 相同。
 - 三项至少给一个，否则报 `InvalidField`。没点名的项保持原值。
 - 只有线宽或只有虚线、图上还没有可保留的纯色时，报 `InvalidField`。
@@ -1179,7 +1180,7 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 ```
 
 - `op` 必须是 `"setPictureGeom"`。
-- `id` 与 `setPictureXfrm` 相同。
+- `id` 必须是 xlsx 图 id。
 - `prst` 与 `insertPicture` 相同。`avLst` 是 `name` / `fmla` 数组。
 - 两项至少给一个，否则报 `InvalidField`。没点名的项保持原值。
 - 空的 `avLst` 删掉全部 `a:gd`，留下空的 `a:avLst`。

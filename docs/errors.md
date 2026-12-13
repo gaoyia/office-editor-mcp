@@ -334,10 +334,11 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
   - `setPictureGeom`
   - `setPicturePos`
 - 对段落 id、工作表 id、页眉槽位 id、单元格 id、容器 id、`section:{n}` 或 `slide:{n}`（没有 `/pic:`）发这些 op 报 `InvalidId`
-- pptx 批注内图对 `setPictureSize` / `setPicturePos` 报 `InvalidId`
+- pptx 批注内图对 `setPictureSize` / `setPicturePos` / `setPictureXfrm` 报 `InvalidId`
 - pptx 的 `setPictureSize` / `setPicturePos` 也认视频 id 与音频 id；找不到报 `IdNotFound`
 - 对图 id 发 `setMedia` 仍报 `InvalidId`
-- xlsx 上发 `setPictureWrap`、docx / pptx 上发 `setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine` 或 `setPictureGeom`、docx / xlsx 上发 `setPicturePos` 报 `InvalidField`
+- xlsx 上发 `setPictureWrap`、docx / pptx 上发 `setPictureAnchor`、`setPictureLocks`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine` 或 `setPictureGeom`、docx / xlsx 上发 `setPicturePos` 报 `InvalidField`
+- 对视频 id 或音频 id 发 `setPictureXfrm` 报 `InvalidId`
 - `setPictureLocks` 的 `noChangeAspect` / `preferRelativeResize` 一个都不给报 `InvalidField`
 - `setPictureCrop` 的 `srcL` / `srcT` / `srcR` / `srcB` 一个都不给报 `InvalidField`
 - `setPictureFillRect` 的 `fillL` / `fillT` / `fillR` / `fillB` 一个都不给报 `InvalidField`

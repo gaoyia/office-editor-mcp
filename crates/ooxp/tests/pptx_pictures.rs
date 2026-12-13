@@ -188,10 +188,13 @@ fn insert_inspect_replace_size_pos_delete_export() {
     assert_eq!(pics[0]["y"], 685800);
     assert_eq!(pics[0]["cx"], 1828800);
     assert_eq!(pics[0]["cy"], 914400);
+    assert_eq!(pics[0]["flipH"], false);
+    assert_eq!(pics[0]["flipV"], false);
+    assert_eq!(pics[0]["rot"], 0);
     assert_eq!(pics[0]["stable"], true);
     assert_eq!(
         object_keys(&pics[0]),
-        ["id", "cNvPrId", "name", "x", "y", "cx", "cy", "stable"]
+        ["id", "cNvPrId", "name", "x", "y", "cx", "cy", "flipH", "flipV", "rot", "stable"]
     );
     assert_eq!(part_bytes(&inserted, "ppt/media/image1.png"), PNG_1X1);
 
@@ -610,4 +613,120 @@ fn picture_descr_newline_survives_shape_text_edit() {
     let written = String::from_utf8(part_bytes(&out, slide)).unwrap();
     assert!(written.contains(r#"descr="line1&#10;line2""#), "{written}");
     assert!(!written.contains("descr=\"line1\n"), "{written}");
+}
+
+#[test]
+fn picture_xfrm_round_trips_flip_and_rotation() {
+    let png = write_png("xfrm", PNG_1X1);
+    let src = create_deck("xfrm");
+    let plain = tmp("xfrm-plain").with_extension("pptx");
+    insert_one(&src, &plain, &png);
+    let plain_xml = String::from_utf8(part_bytes(&plain, "ppt/slides/slide1.xml")).unwrap();
+    assert!(
+        !plain_xml.contains("flipH") && !plain_xml.contains("flipV") && !plain_xml.contains("rot="),
+        "{plain_xml}"
+    );
+    let tree = inspect_pics(&plain);
+    let pic = &tree["slides"][0]["pictures"][0];
+    assert_eq!(pic["flipH"], false);
+    assert_eq!(pic["flipV"], false);
+    assert_eq!(pic["rot"], 0);
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+    let cx = pic["cx"].clone();
+
+    let created = tmp("xfrm-create").with_extension("pptx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": created.to_string_lossy(),
+        "presentation": { "slides": [{ "pictures": [{
+            "file": png.to_string_lossy(),
+            "x": 0,
+            "y": 0,
+            "flipH": true,
+            "rot": 10800000
+        }] }] }
+    })
+    .to_string())
+    .unwrap();
+    let created_tree = inspect_pics(&created);
+    let created_pic = &created_tree["slides"][0]["pictures"][0];
+    assert_eq!(created_pic["flipH"], true);
+    assert_eq!(created_pic["flipV"], false);
+    assert_eq!(created_pic["rot"], 10800000);
+    let created_xml = String::from_utf8(part_bytes(&created, "ppt/slides/slide1.xml")).unwrap();
+    assert!(created_xml.contains("flipH=\"1\""), "{created_xml}");
+    assert!(created_xml.contains("rot=\"10800000\""), "{created_xml}");
+    assert!(!created_xml.contains("flipV"), "{created_xml}");
+
+    let turned = tmp("xfrm-set").with_extension("pptx");
+    apply(
+        &plain,
+        &turned,
+        json!([{
+            "op": "setPictureXfrm",
+            "id": &pic_id,
+            "flipH": true,
+            "rot": 10800000
+        }]),
+    )
+    .unwrap();
+    let turned_tree = inspect_pics(&turned);
+    let turned_pic = &turned_tree["slides"][0]["pictures"][0];
+    assert_eq!(turned_pic["flipH"], true);
+    assert_eq!(turned_pic["flipV"], false);
+    assert_eq!(turned_pic["rot"], 10800000);
+    assert_eq!(turned_pic["cx"], cx);
+    let turned_xml = String::from_utf8(part_bytes(&turned, "ppt/slides/slide1.xml")).unwrap();
+    assert!(turned_xml.contains("flipH=\"1\""), "{turned_xml}");
+    assert!(turned_xml.contains("rot=\"10800000\""), "{turned_xml}");
+
+    let cleared = tmp("xfrm-clear").with_extension("pptx");
+    apply(
+        &turned,
+        &cleared,
+        json!([{
+            "op": "setPictureXfrm",
+            "id": &pic_id,
+            "flipH": false,
+            "rot": 0
+        }]),
+    )
+    .unwrap();
+    let cleared_xml = String::from_utf8(part_bytes(&cleared, "ppt/slides/slide1.xml")).unwrap();
+    assert!(!cleared_xml.contains("flipH"), "{cleared_xml}");
+    assert!(!cleared_xml.contains("rot="), "{cleared_xml}");
+
+    let err = apply(
+        &plain,
+        &tmp("xfrm-empty").with_extension("pptx"),
+        json!([{ "op": "setPictureXfrm", "id": &pic_id }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply(
+        &plain,
+        &tmp("xfrm-shape").with_extension("pptx"),
+        json!([{ "op": "setPictureXfrm", "id": "slide:1/shape:1", "flipH": true }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+    let err = apply(
+        &plain,
+        &tmp("xfrm-video").with_extension("pptx"),
+        json!([{ "op": "setPictureXfrm", "id": "slide:1/video:1", "rot": 60000 }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+    let err = apply(
+        &plain,
+        &tmp("xfrm-comment").with_extension("pptx"),
+        json!([{
+            "op": "setPictureXfrm",
+            "id": "slide:1/comment:abc/pic:1",
+            "flipH": true
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
 }

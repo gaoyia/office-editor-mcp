@@ -105,6 +105,9 @@ pub struct PicInfo {
     pub y: Option<i64>,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub rot: i64,
     pub stable: bool,
     pub content_type: Option<String>,
 }
@@ -580,6 +583,9 @@ fn pic_to_json(p: &PicInfo) -> Value {
     m.insert("y".into(), json!(p.y));
     m.insert("cx".into(), json!(p.cx));
     m.insert("cy".into(), json!(p.cy));
+    m.insert("flipH".into(), json!(p.flip_h));
+    m.insert("flipV".into(), json!(p.flip_v));
+    m.insert("rot".into(), json!(p.rot));
     m.insert("stable".into(), json!(p.stable));
     if let Some(ct) = &p.content_type {
         m.insert("contentType".into(), json!(ct));
@@ -607,6 +613,7 @@ fn pic_info(pic: &Element, host: &str, index: usize, rels: Option<&Relationships
         Some(ext) => (parse_i64_attr(ext, "cx"), parse_i64_attr(ext, "cy")),
         None => (None, None),
     };
+    let (flip_h, flip_v, rot) = read_xfrm_flags(xfrm);
     PicInfo {
         id,
         cnv_pr_id,
@@ -615,6 +622,9 @@ fn pic_info(pic: &Element, host: &str, index: usize, rels: Option<&Relationships
         y,
         cx,
         cy,
+        flip_h,
+        flip_v,
+        rot,
         stable,
         content_type: crate::image::inspect_content_type(
             crate::svg::content_type(pic).is_some(),
@@ -1031,6 +1041,12 @@ pub fn insert_picture(
     let (rid, svg_rid) = write_picture_media(pkg, slide_part, &image)?;
     let name = format!("图片 {cnv}");
     let mut pic = build_pic(cnv, &name, &rid, x, y, cx, cy);
+    if let Some(xfrm) = pic
+        .child_by_local_mut("spPr")
+        .and_then(|sp| sp.child_by_local_mut("xfrm"))
+    {
+        write_xfrm_flags(xfrm, op.flip_h, op.flip_v, op.rot, false);
+    }
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut pic, &svg);
     }
@@ -1120,6 +1136,68 @@ pub fn set_picture_size(
         set_attr_local(ext, "cy", &cy.to_string());
     }
     Ok(())
+}
+
+pub fn set_picture_xfrm(
+    slide_doc: &mut Document,
+    op: &super::request::SetPictureXfrmOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let pic = find_pic_mut(&mut slide_doc.root, &op.target.key)
+        .ok_or_else(|| Error::with_path(ErrorKind::PictureNotFound { id: op.id.clone() }, path))?;
+    let xfrm = ensure_xfrm(pic);
+    write_xfrm_flags(xfrm, op.flip_h, op.flip_v, op.rot, true);
+    Ok(())
+}
+
+fn read_xfrm_flags(xfrm: Option<&Element>) -> (bool, bool, i64) {
+    let Some(xfrm) = xfrm else {
+        return (false, false, 0);
+    };
+    let rot = xfrm
+        .attr("rot")
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(0);
+    (
+        xfrm_flag(xfrm.attr("flipH")),
+        xfrm_flag(xfrm.attr("flipV")),
+        rot,
+    )
+}
+
+fn xfrm_flag(value: Option<&str>) -> bool {
+    match value {
+        Some(v) if v == "0" || v.eq_ignore_ascii_case("false") => false,
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn write_xfrm_flags(
+    xfrm: &mut Element,
+    flip_h: Option<bool>,
+    flip_v: Option<bool>,
+    rot: Option<i64>,
+    clear: bool,
+) {
+    match flip_h {
+        Some(true) => xfrm.set_attr("flipH", "1"),
+        Some(false) if clear => xfrm.remove_attr("flipH"),
+        _ => {}
+    }
+    match flip_v {
+        Some(true) => xfrm.set_attr("flipV", "1"),
+        Some(false) if clear => xfrm.remove_attr("flipV"),
+        _ => {}
+    }
+    if let Some(n) = rot {
+        if n != 0 {
+            xfrm.set_attr("rot", n.to_string());
+        } else if clear {
+            xfrm.remove_attr("rot");
+        }
+    }
 }
 
 pub fn set_picture_pos(
@@ -1713,6 +1791,31 @@ pub(crate) fn op_set_picture_size(
     )?;
     let mut doc = super::list_pin::parse_part(pkg, &part)?;
     set_picture_size(&mut doc, op, i)?;
+    super::list_pin::write_part(pkg, &part, &doc)?;
+    Ok(())
+}
+
+pub(crate) fn op_set_picture_xfrm(
+    pkg: &mut crate::opc::Package,
+    pres_part: &str,
+    pres: &crate::xml::Document,
+    slides: &[super::shape::SlideMeta],
+    op: &super::request::SetPictureXfrmOp,
+    i: usize,
+) -> Result<(), crate::error::Error> {
+    let part = super::apply::host_xml_part(
+        pkg,
+        pres_part,
+        &pres.root,
+        slides,
+        op.target.slide,
+        op.target.on_notes,
+        op.target.master,
+        ErrorKind::PictureNotFound { id: op.id.clone() },
+        format!("ops[{i}].id"),
+    )?;
+    let mut doc = super::list_pin::parse_part(pkg, &part)?;
+    set_picture_xfrm(&mut doc, op, i)?;
     super::list_pin::write_part(pkg, &part, &doc)?;
     Ok(())
 }

@@ -140,6 +140,9 @@ fn picture_drawing_hyperlink_insert_set_delete() {
             "kind",
             "cx",
             "cy",
+            "flipH",
+            "flipV",
+            "rot",
             "wrap",
             "stable",
             "hyperlink"
@@ -391,4 +394,119 @@ fn drawing_hyperlink_rejects() {
         }]),
     );
     assert_eq!(err_dup.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_xfrm_round_trips_flip_and_rotation() {
+    let png = write_png("xfrm");
+    let plain = create_doc(
+        "xfrm-plain",
+        json!({
+            "paragraphs": [{
+                "text": "图",
+                "pictures": [{ "file": png.to_string_lossy() }]
+            }]
+        }),
+    );
+    let plain_xml = part_text(&plain, "word/document.xml");
+    assert!(
+        !plain_xml.contains("flipH") && !plain_xml.contains("flipV") && !plain_xml.contains("rot="),
+        "{plain_xml}"
+    );
+    let tree = listed(&plain);
+    let pic = &tree["paragraphs"][0]["pictures"][0];
+    assert_eq!(pic["flipH"], false);
+    assert_eq!(pic["flipV"], false);
+    assert_eq!(pic["rot"], 0);
+    let pic_id = pic["id"].as_str().unwrap().to_string();
+    let cx = pic["cx"].clone();
+
+    let created = create_doc(
+        "xfrm-create",
+        json!({
+            "paragraphs": [{
+                "pictures": [{
+                    "file": png.to_string_lossy(),
+                    "flipH": true,
+                    "rot": 10800000
+                }]
+            }]
+        }),
+    );
+    let created_tree = listed(&created);
+    let created_pic = &created_tree["paragraphs"][0]["pictures"][0];
+    assert_eq!(created_pic["flipH"], true);
+    assert_eq!(created_pic["flipV"], false);
+    assert_eq!(created_pic["rot"], 10800000);
+    let created_xml = part_text(&created, "word/document.xml");
+    assert!(created_xml.contains("flipH=\"1\""), "{created_xml}");
+    assert!(created_xml.contains("rot=\"10800000\""), "{created_xml}");
+    assert!(!created_xml.contains("flipV"), "{created_xml}");
+
+    let host = create_doc("xfrm-host", json!({ "paragraphs": [{ "text": "甲" }] }));
+    let host_tree = listed(&host);
+    let para_id = host_tree["paragraphs"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let inserted = tmp("xfrm-ins");
+    apply(
+        &host,
+        &inserted,
+        json!([{
+            "op": "insertPicture",
+            "id": para_id,
+            "file": png.to_string_lossy(),
+            "flipH": true,
+            "rot": 10800000
+        }]),
+    );
+    let inserted_tree = listed(&inserted);
+    let inserted_pic = &inserted_tree["paragraphs"][0]["pictures"][0];
+    assert_eq!(inserted_pic["flipH"], true);
+    assert_eq!(inserted_pic["rot"], 10800000);
+
+    let turned = tmp("xfrm-set");
+    apply(
+        &plain,
+        &turned,
+        json!([{
+            "op": "setPictureXfrm",
+            "id": &pic_id,
+            "flipH": true,
+            "rot": 10800000
+        }]),
+    );
+    let turned_tree = listed(&turned);
+    let turned_pic = &turned_tree["paragraphs"][0]["pictures"][0];
+    assert_eq!(turned_pic["flipH"], true);
+    assert_eq!(turned_pic["flipV"], false);
+    assert_eq!(turned_pic["rot"], 10800000);
+    assert_eq!(turned_pic["cx"], cx);
+    let turned_xml = part_text(&turned, "word/document.xml");
+    assert!(turned_xml.contains("flipH=\"1\""), "{turned_xml}");
+    assert!(turned_xml.contains("rot=\"10800000\""), "{turned_xml}");
+
+    let cleared = tmp("xfrm-clear");
+    apply(
+        &turned,
+        &cleared,
+        json!([{
+            "op": "setPictureXfrm",
+            "id": &pic_id,
+            "flipH": false,
+            "rot": 0
+        }]),
+    );
+    let cleared_xml = part_text(&cleared, "word/document.xml");
+    assert!(!cleared_xml.contains("flipH"), "{cleared_xml}");
+    assert!(!cleared_xml.contains("rot="), "{cleared_xml}");
+
+    let err = apply_err(&plain, json!([{ "op": "setPictureXfrm", "id": &pic_id }]));
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply_err(
+        &plain,
+        json!([{ "op": "setPictureXfrm", "id": "para:1/shape:1", "flipH": true }]),
+    );
+    assert_eq!(err.code(), ErrorCode::InvalidId);
 }
