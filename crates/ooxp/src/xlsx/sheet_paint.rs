@@ -835,17 +835,15 @@ fn plain_rects(
                 let png = super::chart::render_anchored_chart_png(
                     pkg, &part, frame, w, h, dpi, sheet_name,
                 )?;
-                let (image_w, image_h, rgb) = decode_opaque_png(&png)?;
-                if image_w != w || image_h != h {
+                // 圆角框外是透明像素。按图片同一套 SourceOver 贴上，不要求整张不透明。
+                let Some((image_w, image_h, rgba)) = crate::raster::decode_portable_rgba(&png)
+                else {
+                    return Err(unsupported());
+                };
+                if image_w != w || image_h != h || rgba.len() != (w as usize) * (h as usize) * 4 {
                     return Err(unsupported());
                 }
-                out.push(Overlay::Png(SheetPng {
-                    x0,
-                    y0,
-                    w,
-                    h,
-                    rgba: expand_rgb(&rgb),
-                }));
+                out.push(Overlay::Png(SheetPng { x0, y0, w, h, rgba }));
             } else {
                 return Err(unsupported());
             }
@@ -2961,6 +2959,8 @@ fn accept_sheet_pic(pic: &Element) -> Result<(), Error> {
         for child in sp_pr.element_children() {
             match child.local_name() {
                 "xfrm" | "prstGeom" | "ln" => {}
+                // 几何不再另铺颜色。图本身在 blipFill，不能因此改画占位。
+                "noFill" if child.element_children().next().is_none() => {}
                 _ => return Err(unsupported()),
             }
         }
@@ -3058,21 +3058,6 @@ fn u32_le(bytes: &[u8], at: usize) -> Option<u32> {
         .try_into()
         .ok()
         .map(u32::from_le_bytes)
-}
-
-fn decode_opaque_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Error> {
-    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Err(unsupported());
-    }
-    let (w, h, rgba) = crate::raster::decode_portable_rgba(bytes).ok_or_else(unsupported)?;
-    if !crate::raster::is_straight_opaque(&rgba) {
-        return Err(unsupported());
-    }
-    let rgb = strip_rgb(&rgba);
-    if rgb.len() != (w as usize) * (h as usize) * 3 {
-        return Err(unsupported());
-    }
-    Ok((w, h, rgb))
 }
 
 fn crosses_hidden(x0: i32, y0: i32, x1: i32, y1: i32, cols: &[i32], rows: &[i32]) -> bool {
