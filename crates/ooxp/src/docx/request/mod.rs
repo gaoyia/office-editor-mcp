@@ -368,6 +368,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<DocxOp>, Error> {
             || op_name == "setPictureGlow"
             || op_name == "setPictureSoftEdge"
             || op_name == "setPictureBevel"
+            || op_name == "setPictureScene3d"
             || op_name == "setChartAnchor"
             || op_name == "setModel3dAnchor"
             || op_name == "setHeaderFooterText"

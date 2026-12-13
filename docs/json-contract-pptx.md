@@ -1017,7 +1017,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   不把预览图放进树。xlsx / docx 的 `scope` 里出现 `zooms` 报 `InvalidField`。
 - `scope.connectors` 为 `true` 时，每页带 `connectors`。没有连接线时为空数组。不依赖 `scope.slide`。
   每条字段顺序：`id`、`cNvPrId`、`name`、`prst`，有 `a:stCxn` 时再跟 `start`，有 `a:endCxn` 时再跟 `end`，
-  然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`stable`。`cNvPrId` / `name` / `stable` 规则与图相同。
+  然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`stable`。`cNvPrId` / `name` / `stable` 规则与图相同。
   `prst` 取 `a:prstGeom/@prst`，没有则为 `null`。`x` / `y` / `cx` / `cy` 取 `p:spPr/a:xfrm`。
   `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。只读该连接符自己的 `p:spPr/a:xfrm`。`"0"` 与 `false` 读成 `false`。不把翻转折进 `rot`。组合里的 `p:cxnSp` 要展开。
   `start` / `end` 字段顺序：`id`、`site`。`id` 是同宿主上 `cNvPr/@id` 对得上的形状或连接线 inspect id。
@@ -1144,7 +1144,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   没有 `cNvPr/@id` 则为 `…/shape:index:{i}`，`stable` 为 `false`，`{i}` 只在该母版或该版式被收入的占位符内从 1 计。
   `type` 取 `p:ph/@type`，缺则为 `null`。`idx` 取 `p:ph/@idx` 原文，缺则为 `null`。几何与 `text` 规则与幻灯片形状相同；没有 `txBody` 则 `text` 为 `""`。
   装饰形字段顺序与幻灯片形状相同：`id`、`shapeId`、`name`、`prst`，有 `a:custGeom` 时再跟 `geom`，
-  然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`text`，
+  然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`。
   装饰形 `id` 同一套 `…/shape:{cNvPrId}`。没有 `cNvPr/@id` 则为 `…/shape:index:{i}`，`{i}` 只在该宿主被收入的装饰形内从 1 计，不和占位符的 `index` 混编。
   没有 `txBody` 则 `text` 为 `""`。不把这些 `p:sp` 抄进各页。
@@ -1164,7 +1164,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   根上 `animCount` 与各页 `animCount` 仍只计该页幻灯片 XML，不含备注与母版。
   备注形状判定与幻灯片形状相同（带 `p:txBody` 的 `p:sp`），id 为 `slide:{n}/notes/shape:…`。
   字段顺序与幻灯片形状相同：`id`、`shapeId`、`name`、`prst`，有 `a:custGeom` 时再跟 `geom`，
-  然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`text`，
+  然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`。
   备注形状一次倒出，不用 `maxShapes`。
 - `scope.comments` 为 `true` 时，每页带 `comments`。没有现代批注时为空数组。不依赖 `scope.slide`。按该页 `p188:cmLst` 里 `p188:cm` 的文档顺序。
@@ -1211,7 +1211,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   没有该关系或部件不在包内则为 `null`。有则字段与 [docx themeOverride](json-contract-docx.md#响应) 相同。
   版式不带 `themeOverride`。根上不要带 `themeOverride`。不把映射或覆盖色算成最终 RGB。
 - `shapeId` 是 `cNvPr/@id` 的原文。走 `shape:index:{k}` 时为 `null`。
-  每条字段顺序：`id`、`shapeId`、`name`、`prst`，有 `a:custGeom` 时再跟 `geom`，然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`text`，
+  每条字段顺序：`id`、`shapeId`、`name`、`prst`，有 `a:custGeom` 时再跟 `geom`，然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`。
 - 形状上的 `name` 取 `cNvPr/@name` 的原文。没有则为 `null`。
 - `prst` 取该 `p:sp` 的 `p:spPr/a:prstGeom/@prst`。没有 `prstGeom`（例如 `custGeom`）则为 `null`。
@@ -1227,6 +1227,13 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   `x` / `y` / `pts[].x` / `pts[].y` 解析失败则为 `null`。create 给了 `shapes[].geom` 时按下文 create 写入。
 - `x` / `y` 取 `p:spPr/a:xfrm/a:off` 的 EMU；`cx` / `cy` 取 `a:ext`。缺对应属性则为 `null`。备注形状同样。
 - `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。只读该形状自己的 `p:spPr/a:xfrm`。`"0"` 与 `false` 读成 `false`。不把翻转折进 `rot`。不把 `a:bodyPr/@vert` 写成 `rot`。占位符与备注形状同样。
+- `lineWidth`、`lineColor`、`lineDash` 读该形状 `p:spPr/a:ln`。没有 `a:ln`，或这条线是 `a:noFill`，三项为 `null`。
+  `lineWidth` 只保留正整数。RGB 读成大写。没有子元素的主题色槽位原样读出。带了变换时 `lineColor` 为 `null`。
+  `lineDash` 是 `a:prstDash/@val`，缺或不是预设虚线名则为 `null`。连接线同样。
+- `fill` 读该形状 `p:spPr/a:blipFill`。没有图片填充时为 `null`。
+  有 `a:tile` 时为对象，只含 `tile`。`tile` 字段顺序是 `tx`、`ty`、`sx`、`sy`、`flip`、`algn`，缺的属性为 `null`。
+  只有 `a:stretch` 时为对象，只含空的 `stretch`。`tile` 与 `stretch` 不同时出现。
+  连接线和占位符不报 `fill`。备注形状、母版和版式装饰形同样。
 - `text` 是可见纯文本：该形状 `p:txBody` 内、位于 `a:r` 里的 `a:t` 按文档顺序拼接；`a:br` 变成 `\n`。不含 run 级样式。
   `a:fld` 是应用程序更新的生成文本（§21.1.2.2.4），域里的 `a:t` 是缓存，不进入。`mc:AlternateContent` 只取一支，判定见上文 pptx 那节。
 - `sz` / `color` / `textFill` / `textOutline` / `bold` / `italic` / `underline` / `font` / `eastAsiaFont` / `align` / `textAnchor` / `spcBef` / `spcAft` / `lnSpc` / `runs`
@@ -1763,7 +1770,7 @@ create 写出 Transitional 最小包，见 [opc.md](opc.md)。
 给了 `shapes[].geom` 时按 `setShapeGeom` 同一套规则把该文本框改成 `a:custGeom`。不要另写一套 XML。
 `shapes[].prst`、坐标、尺寸、`fill`、`line`、`index` 都省略时，缺省文本框 XML 与原来逐字节相同。
 给了其中任一项时，该页形状按 `insertShape` 的几何与填充写出。`cNvPr/@id` 仍按数组顺序从 2 起，方便随后的 `geom` 按这个 id 找到形状。
-`fill.type` 为 `blip` 时再写 `/ppt/media` 与图片关系，`a:blipFill` 为 `a:blip` 加 `a:stretch/a:fillRect`。
+`fill.type` 为 `blip` 时再写 `/ppt/media` 与图片关系。不给 `tile` 时 `a:blipFill` 为 `a:blip` 加 `a:stretch/a:fillRect`。给了 `tile` 则写 `a:tile`，不写 `a:stretch`。
 给了 `shapes[].fields` 时按 `insertField` 同一套规则往该文本框写 `a:fld`。
 给了 `slides[].oleObjects` 时按 `insertOle` 同一套规则写 embedding 与 `p:oleObj`。
 给了 `slides[].connectors` 时按 `insertConnector` 同一套规则写 `p:cxnSp`。
@@ -2905,15 +2912,26 @@ docx 见 [docx 分册](json-contract-docx.md#ungroup)。xlsx 见 [xlsx 分册](j
 
 - `solid` 必须有 `color`，可选对象内 `alpha`
 - `grad` 必须有至少两项 `stops`（`pos` 与 `color`，`pos` 为 0 到 100000 且不重复），可选 `ang`（省略为 `5400000`，最大 `21600000`）
-- `blip` 必须有 `file`。写出 `a:blipFill/a:blip/@r:embed` 与 `a:stretch/a:fillRect`，并新增 `/ppt/media` 与图片关系
+- `blip` 必须有 `file`。可选 `tile`
+- 不给 `tile` 时写出 `a:blipFill/a:blip/@r:embed` 与 `a:stretch/a:fillRect`，并新增 `/ppt/media` 与图片关系
+- 给了 `tile` 则写 `a:tile`，不写 `a:stretch`
 - 不写 `pattFill`，不写 theme 色
+
+`tile` 的属性都可以省略，省略的不写，查看为 `null`。
+
+- `tx`、`ty`：EMU，-27273042329600 到 27273042316900。`0` 也写
+- `sx`、`sy`：整数，`100000` 为 100%。可以是负数，不设上界。`100000` 也写
+- `flip`：`none`、`x`、`y`、`xy`。给出就写，含 `none`
+- `algn`：`tl`、`t`、`tr`、`l`、`ctr`、`r`、`bl`、`b`、`br`。给出就写
 
 `alpha` 写在纯色上，或渐变的每一个停点上。`color` 为 `null`、或 `blip` 时不能带 `alpha`。
 只给原来的 `{ "color": "…" }` 仍然是纯色，且不写 `a:alpha`。
 去掉原有 `noFill` / `solidFill` / `gradFill` / `blipFill` / `pattFill` / `grpFill`。
 缺 `color` 和 `fill`、两者都给、或非法十六进制，报 `InvalidField`。找不到报 `IdNotFound`。id 不是形状 id 报 `InvalidId`。对母版或版式占位符 id 发本 op 报 `InvalidId`。对 `sldImg` 占位符报 `InvalidField`。
 母版 / 版式装饰形只改对应 slideMaster / slideLayout 部件，不改各页 XML。
-docx / xlsx 上发此 op 报 `InvalidField`。pptx 上发 `setTextBoxFill` 仍报 `InvalidField`。
+`insertShape` 的 `fill.type` 为 `blip` 时同样可以带 `tile`。不给 `tile` 时拉伸写法与原来相同。
+xlsx 只认图片填充，见 [xlsx 分册](json-contract-xlsx.md)。docx 见 [docx 分册](json-contract-docx.md#setshapefill)。
+pptx 上发 `setTextBoxFill` 仍报 `InvalidField`。
 
 ### setPageBackground
 
@@ -2962,10 +2980,12 @@ docx / xlsx 上发此 op 报 `InvalidField`。pptx 上发 `setTextBoxFill` 仍�
 | --- | --- |
 | `op` | 必须是 `"setShapeLine"` |
 | `id` | 形状 id 或连接线 id |
-| `color` | 必填。六位 RGB 十六进制，或 `null` 表示无边框 |
+| `color` | 必填。六位 RGB、主题色槽位，或 `null` 表示无边框 |
 | `width` | 可选。线宽，EMU，正整数。无边框时必须省略 |
+| `dash` | 可选。预设虚线名，与图片 `lineDash` 相同。不给则不写 `a:prstDash` |
 
-写入 `p:spPr/a:ln`。`color` 为 `null` 时写成 `a:ln/a:noFill`；此时出现 `width` 报 `InvalidField`。缺 `color` 或非法十六进制报 `InvalidField`。
+写入 `p:spPr/a:ln`。`color` 为 `null` 时写成 `a:ln/a:noFill`；此时出现 `width` 或 `dash` 报 `InvalidField`。
+缺 `color`、不是六位 RGB 也不是主题色槽位，报 `InvalidField`。主题色不带 `lumMod` 等变换。
 找不到报 `IdNotFound`。id 不是形状 id 也不是连接线 id 报 `InvalidId`。对母版或版式占位符 id 发本 op 报 `InvalidId`。对 `sldImg` 占位符报 `InvalidField`。
 母版 / 版式装饰形只改对应 slideMaster / slideLayout 部件，不改各页 XML。
 docx / xlsx 上发此 op 报 `InvalidField`。pptx 上发 `setTextBoxLine` 仍报 `InvalidField`。

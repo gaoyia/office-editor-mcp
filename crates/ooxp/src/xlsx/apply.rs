@@ -245,6 +245,11 @@ fn apply_pkg(
                 reject_hf_pic_sheet(kind, op.target.hf, i)?;
                 picture::set_picture_bevel(&mut pkg, &part, op, i)?;
             }
+            XlsxOp::SetPictureScene3d(op) => {
+                let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
+                reject_hf_pic_sheet(kind, op.target.hf, i)?;
+                picture::set_picture_scene3d(&mut pkg, &part, op, i)?;
+            }
             XlsxOp::SetPictureAnchor(op) => {
                 let (part, kind) = require_named_sheet(&sheet_index, &op.target.sheet, i)?;
                 reject_hf_pic_sheet(kind, op.target.hf, i)?;
@@ -1279,6 +1284,28 @@ fn apply_pkg(
                 load_dirty(&pkg, &mut dirty_sheets, &part, false)?;
                 let doc = dirty_of(&mut dirty_sheets, &part);
                 shape::set_shape_format(&mut pkg, &doc.root, &part, op, i)?;
+            }
+            XlsxOp::SetShapeFill(op) => {
+                let (part, _) = require_ws_or_chartsheet(
+                    &sheet_index,
+                    &op.target.sheet,
+                    i,
+                    ErrorKind::InsertTextBoxWorksheetOnly,
+                )?;
+                load_dirty(&pkg, &mut dirty_sheets, &part, false)?;
+                let doc = dirty_of(&mut dirty_sheets, &part);
+                shape::set_shape_fill(&mut pkg, &doc.root, &part, op, i)?;
+            }
+            XlsxOp::SetShapeLine(op) => {
+                let (part, _) = require_ws_or_chartsheet(
+                    &sheet_index,
+                    &op.target.sheet,
+                    i,
+                    ErrorKind::InsertTextBoxWorksheetOnly,
+                )?;
+                load_dirty(&pkg, &mut dirty_sheets, &part, false)?;
+                let doc = dirty_of(&mut dirty_sheets, &part);
+                shape::set_shape_line(&mut pkg, &doc.root, &part, op, i)?;
             }
             XlsxOp::SetShapeXfrm(op) => {
                 let (part, _) = require_ws_or_chartsheet(

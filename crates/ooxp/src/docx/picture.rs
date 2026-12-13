@@ -931,6 +931,17 @@ pub fn add_media(
     })
 }
 
+/// 把光栅字节挂到宿主部件。形状填充不另写 SVG 原件。
+pub fn embed_raster(pkg: &mut Package, part: &str, image: &ImageFile) -> Result<String, Error> {
+    let media = next_media_part(pkg, &image.ext);
+    pkg.set(&media, image.bytes.clone())?;
+    let rid = add_image_rel(pkg, part, &media)?;
+    let mut cts = ContentTypes::from_package(pkg)?;
+    cts.ensure_default(&image.ext, &image.content_type);
+    cts.write_to(pkg)?;
+    Ok(rid)
+}
+
 /// 在段末写入一张图。行内只接受 `wrap` 为空；浮动必须带绕排。
 pub fn insert_prepared_drawing(
     p: &mut Element,

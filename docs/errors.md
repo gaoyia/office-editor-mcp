@@ -339,12 +339,13 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
   - `setPictureGlow`
   - `setPictureSoftEdge`
   - `setPictureBevel`
+  - `setPictureScene3d`
   - `setPicturePos`
 - 对段落 id、工作表 id、页眉槽位 id、单元格 id、容器 id、`section:{n}` 或 `slide:{n}`（没有 `/pic:`）发这些 op 报 `InvalidId`
 - pptx 批注内图对 `setPictureSize` / `setPicturePos` / `setPictureXfrm` / `setPictureCrop` / `setPictureFillRect` / `setPictureLine` / `setPictureGeom` 报 `InvalidId`
 - pptx 的 `setPictureSize` / `setPicturePos` 也认视频 id 与音频 id；找不到报 `IdNotFound`
 - 对图 id 发 `setMedia` 仍报 `InvalidId`
-- xlsx 上发 `setPictureWrap`、docx / pptx 上发 `setPictureAnchor`、`setPictureLocks`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge` 或 `setPictureBevel`、docx / xlsx 上发 `setPicturePos` 报 `InvalidField`
+- xlsx 上发 `setPictureWrap`、docx / pptx 上发 `setPictureAnchor`、`setPictureLocks`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge`、`setPictureBevel` 或 `setPictureScene3d`、docx / xlsx 上发 `setPicturePos` 报 `InvalidField`
 - 对视频 id 或音频 id 发 `setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine` 或 `setPictureGeom` 报 `InvalidId`
 - `setPictureLocks` 的 `noChangeAspect` / `preferRelativeResize` 一个都不给报 `InvalidField`
 - `setPictureCrop` 的 `srcL` / `srcT` / `srcR` / `srcB` 一个都不给报 `InvalidField`
@@ -382,6 +383,12 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - `setPictureBevel` 不给 `bevel` 报 `InvalidField`
 - `bevel` 的宽高超出 `0` 到 `27273042316900`，或 `prst` 不是棱台预设名，报 `InvalidField`
 - docx / pptx 的 `insertPicture` 或 create 出现 `bevel` 报 `InvalidField`
+- `setPictureScene3d` 不给 `scene3d` 报 `InvalidField`
+- `scene3d` 缺 `camera` 或 `lightRig`，或缺 `camera.prst`、`lightRig.rig`、`lightRig.dir`，报 `InvalidField`
+- 相机 `prst` 不是预设相机名，或灯光 `rig`、`dir` 不是对应枚举，报 `InvalidField`
+- `camera.fov` 超出 `0` 到 `10800000`，或 `zoom` 为负，报 `InvalidField`
+- `rot` 缺 `lat`、`lon` 或 `rev`，或角度不小于 `21600000`，报 `InvalidField`
+- docx / pptx 的 `insertPicture` 或 create 出现 `scene3d` 报 `InvalidField`
 - `shadow.kind` 不是 `outer` / `inner` / `preset`，或缺 `color`，报 `InvalidField`
 - `shadow` 的长度、角度、缩放或对齐超出该属性范围，报 `InvalidField`
 - 图上已有 `a:effectDag` 时再写 `shadow` 报 `InvalidField`
@@ -500,7 +507,10 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - `insertShape` 同时给 `prst` 与 `geom`、`geom.paths` 为空、或路径命令不是 `moveTo` / `lnTo` / `close` 报 `InvalidField`
 - `setShapeGeom` 缺 `paths`、空数组、或缺 `w` / `h` 报 `InvalidField`
 - 对连接线 id 发 `setShapeGeom` 报 `InvalidId`
-- `setShapePos` 的 `x` 与 `y` 一个都不给、`setShapeSize` 的 `cx` 与 `cy` 一个都不给、`setShapeFill` / `setShapeLine` 缺 `color`，或无边框时仍给 `width`，报 `InvalidField`
+- `setShapePos` 的 `x` 与 `y` 一个都不给、`setShapeSize` 的 `cx` 与 `cy` 一个都不给、`setShapeLine` 缺 `color`，或无边框时仍给 `width` 或 `dash`，报 `InvalidField`
+- `setShapeFill` 的 `color` 与 `fill` 都缺，或两个都给，报 `InvalidField`
+- `fill.type` 在 docx / xlsx 上不是 `blip`，或缺 `file`，或 `tile` 的 `flip` / `algn` 不在枚举里，或 `tx` / `ty` 超出坐标范围，报 `InvalidField`
+- `setShapeLine` 的 `color` 不是六位 RGB 也不是主题色槽位，或 `dash` 不是预设虚线名，报 `InvalidField`
 - `setShapeFormat` 除 `op` 与 `id` 外一个字段都不给、`sz` 小于 100、`align` 不是 `l` / `ctr` / `r` / `just`、`textAnchor` 不是 `t` / `ctr` / `b` / `just` / `dist`、`underline` 不是 `sng` / `none` / `dbl`、或 `font` / `eastAsiaFont` 为空串，报 `InvalidField`
 - `setShapeFormat` 的 `spcBef` / `spcAft` / `lnSpc` 的 `type` 不是 `pts` / `pct`、或缺 `type` / `val`，报 `InvalidField`
 - `spcBef` / `spcAft` / `lnSpc` 写成数字而不是对象时，也报 `InvalidField`。英文是 `lnSpc must be an object with type pts or pct and an integer val`，中文是 `lnSpc 必须是对象，含 type（pts 或 pct）和整数 val`
@@ -511,7 +521,9 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - 非法六位十六进制 `color` 报 `InvalidField`
 - docx 认 `insertConnector` / `deleteConnector` / `insertShape` / `deleteShape` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` / `setShapeXfrm` / `groupShapes` / `ungroup`
 - docx 上发 `setShapeGeom` / `setConnector` / `setShapeFormat` 报 `InvalidField`
-- xlsx 上发 `groupShapes` / `ungroup` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` / `setShapeGeom` / `setConnector` 报 `InvalidField`
+- xlsx 上发 `groupShapes` / `ungroup` / `setShapePos` / `setShapeSize` / `setShapeGeom` / `setConnector` 报 `InvalidField`
+- xlsx 认 `setShapeFill`。`id` 必须是形状或文本框。对连接线或图 id 报 `InvalidId`。只认 `fill.type` 为 `blip`。`color`、`alpha`、纯色和渐变报 `InvalidField`
+- xlsx 认 `setShapeLine`。`id` 必须是文本框、形状或连接线 id。对图 id 报 `InvalidId`
 - xlsx 认 `insertShape` / `deleteShape` / `insertConnector` / `deleteConnector` / `setShapeFormat`
 - 找不到连接线时，`deleteConnector` / `setConnector` / 对连接线发的 `setShapePos` / `setShapeSize` / `setShapeLine` 报 `IdNotFound`
 - 对连接线发 `setShapeText` / `setShapeFormat` / `setShapeFill` / `deleteShape` 报 `InvalidId`

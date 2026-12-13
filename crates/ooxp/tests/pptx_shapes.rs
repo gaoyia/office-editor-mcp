@@ -161,6 +161,10 @@ fn insert_shape_after_create() {
             "flipH",
             "flipV",
             "rot",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
+            "fill",
             "text",
             "sz",
             "color",
@@ -808,4 +812,103 @@ fn create_shape_writes_flip_and_rotation() {
     assert!(xml.contains("rot=\"5400000\""));
     assert_eq!(xml.matches("flipH").count(), 1);
     assert_eq!(xml.matches("rot=").count(), 1);
+}
+
+#[test]
+fn shape_line_writes_scheme_color_and_dash() {
+    let src = create_deck("line");
+    let made = tmp("line-on");
+    apply(
+        &src,
+        &made,
+        json!([{
+            "op": "setShapeLine",
+            "id": "slide:1/shape:2",
+            "color": "accent1",
+            "dash": "sysDash",
+            "width": 19050
+        }]),
+    )
+    .unwrap();
+    let tree = inspect_scope(&made, json!({ "slide": 1, "connectors": true }));
+    let sh = tree["slides"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "slide:1/shape:2")
+        .unwrap();
+    assert_eq!(sh["lineColor"], "accent1");
+    assert_eq!(sh["lineDash"], "sysDash");
+    assert_eq!(sh["lineWidth"], 19050);
+    let xml = part(&made, "ppt/slides/slide1.xml");
+    assert!(xml.contains("val=\"accent1\""), "{xml}");
+    assert!(xml.contains("prstDash val=\"sysDash\""), "{xml}");
+}
+
+#[test]
+fn shape_fill_writes_tile_or_stretch() {
+    let src = create_deck("tile");
+    let png = tmp_dir().join("tile.png");
+    std::fs::write(&png, PNG_1X1).unwrap();
+    let file = png.to_string_lossy().to_string();
+    let stretched = tmp("tile-stretch");
+    apply(
+        &src,
+        &stretched,
+        json!([{
+            "op": "setShapeFill",
+            "id": "slide:1/shape:2",
+            "fill": { "type": "blip", "file": file.clone() }
+        }]),
+    )
+    .unwrap();
+    let stretch_xml = part(&stretched, "ppt/slides/slide1.xml");
+    assert!(
+        stretch_xml.contains("<a:stretch><a:fillRect/></a:stretch>"),
+        "{stretch_xml}"
+    );
+    assert!(!stretch_xml.contains("<a:tile"), "{stretch_xml}");
+    let stretch_tree = inspect_scope(&stretched, json!({ "slide": 1 }));
+    let stretch_shape = stretch_tree["slides"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "slide:1/shape:2")
+        .unwrap();
+    assert_eq!(stretch_shape["fill"]["stretch"], json!({}));
+    assert!(stretch_shape["fill"].get("tile").is_none());
+
+    let tiled = tmp("tile-on");
+    apply(
+        &stretched,
+        &tiled,
+        json!([{
+            "op": "setShapeFill",
+            "id": "slide:1/shape:2",
+            "fill": {
+                "type": "blip",
+                "file": file,
+                "tile": { "sx": 50000, "flip": "x", "algn": "tl" }
+            }
+        }]),
+    )
+    .unwrap();
+    let xml = part(&tiled, "ppt/slides/slide1.xml");
+    assert!(
+        xml.contains("<a:tile sx=\"50000\" flip=\"x\" algn=\"tl\"/>"),
+        "{xml}"
+    );
+    assert!(!xml.contains("<a:stretch"), "{xml}");
+    let tree = inspect_scope(&tiled, json!({ "slide": 1 }));
+    let sh = tree["slides"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "slide:1/shape:2")
+        .unwrap();
+    assert_eq!(sh["fill"]["tile"]["sx"], 50000);
+    assert_eq!(sh["fill"]["tile"]["flip"], "x");
+    assert_eq!(sh["fill"]["tile"]["algn"], "tl");
+    assert!(sh["fill"]["tile"]["tx"].is_null());
+    assert!(sh["fill"].get("stretch").is_none());
 }

@@ -243,6 +243,50 @@ pub(super) fn parse_set_shape_xfrm(
     })
 }
 
+pub(super) fn parse_set_shape_fill(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetShapeFillOp, Error> {
+    deny_keys(obj, i, &["op", "id", "fill"])?;
+    let id = require_id(obj, i)?;
+    let (target, kind) = shape::parse_shape_text_id(&id, i)?;
+    let Some(value) = obj.get("fill") else {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setShapeFill".into(),
+                field: "fill".into(),
+            },
+            format!("ops[{i}].fill"),
+        ));
+    };
+    let fill = crate::shape_tile::parse_picture_fill(value, &format!("ops[{i}].fill"))?;
+    Ok(SetShapeFillOp {
+        id,
+        target,
+        kind,
+        file: fill.file,
+        tile: fill.tile,
+    })
+}
+
+pub(super) fn parse_set_shape_line(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetShapeLineOp, Error> {
+    deny_keys(obj, i, &["op", "id", "color", "width", "dash"])?;
+    let id = require_id(obj, i)?;
+    let (target, kind) = shape::parse_drawing_obj_id(&id, i)?;
+    let (color, width, dash) = crate::op_fields::parse_shape_outline(obj, i)?;
+    Ok(SetShapeLineOp {
+        id,
+        target,
+        kind,
+        color,
+        width,
+        dash,
+    })
+}
+
 pub(super) fn parse_shape_prst(
     obj: &serde_json::Map<String, Value>,
     i: usize,

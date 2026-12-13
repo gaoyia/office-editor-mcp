@@ -22,6 +22,7 @@ pub(crate) use sheet::validate_sheet_name;
 use sheet::*;
 mod picture;
 use picture::*;
+pub(crate) use picture::{CAMERA_PRST, LIGHT_DIR, LIGHT_RIG};
 mod chart;
 use chart::*;
 mod drawing;
@@ -255,6 +256,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             "setPictureGlow" => XlsxOp::SetPictureGlow(parse_set_pic_glow(obj, i)?),
             "setPictureSoftEdge" => XlsxOp::SetPictureSoftEdge(parse_set_pic_soft_edge(obj, i)?),
             "setPictureBevel" => XlsxOp::SetPictureBevel(parse_set_pic_bevel(obj, i)?),
+            "setPictureScene3d" => XlsxOp::SetPictureScene3d(parse_set_pic_scene3d(obj, i)?),
             "setPictureAnchor" => XlsxOp::SetPictureAnchor(parse_set_pic_anchor(obj, i)?),
             "insertChart" => XlsxOp::InsertChart(parse_insert_chart(obj, i)?),
             "insertChartSheet" => XlsxOp::InsertChartSheet(parse_insert_chart_sheet(obj, i)?),
@@ -411,6 +413,8 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             "setShapeRuns" => XlsxOp::SetShapeRuns(parse_set_shape_runs(obj, i)?),
             "setShapeFormat" => XlsxOp::SetShapeFormat(parse_set_shape_format(obj, i)?),
             "setShapeXfrm" => XlsxOp::SetShapeXfrm(parse_set_shape_xfrm(obj, i)?),
+            "setShapeFill" => XlsxOp::SetShapeFill(parse_set_shape_fill(obj, i)?),
+            "setShapeLine" => XlsxOp::SetShapeLine(parse_set_shape_line(obj, i)?),
             "insertSmartArt" => XlsxOp::InsertSmartArt(parse_insert_smartart(obj, i)?),
             "deleteSmartArt" => XlsxOp::DeleteSmartArt(parse_delete_smartart(obj, i)?),
             "setSmartArtText" => XlsxOp::SetSmartArtText(parse_set_smartart_text(obj, i)?),
@@ -579,8 +583,6 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             | "setHandoutText"
             | "setShapePos"
             | "setShapeSize"
-            | "setShapeFill"
-            | "setShapeLine"
             | "setShapeGeom"
             | "setConnector"
             | "setTableCellText"

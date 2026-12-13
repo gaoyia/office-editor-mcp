@@ -969,8 +969,6 @@ pub fn remove_textbox(host: &mut Element, key: &TxbxKey) -> bool {
 }
 
 pub fn set_fill(wsp: &mut Element, color: Option<&str>) -> Result<(), Error> {
-    let sp = ensure_sp_pr(wsp);
-    remove_named(sp, &["solidFill", "noFill", "gradFill", "pattFill"]);
     let fill = match color {
         Some(c) => {
             check_hex(c)?;
@@ -981,12 +979,31 @@ pub fn set_fill(wsp: &mut Element, color: Option<&str>) -> Result<(), Error> {
         None => Element::new("a:noFill"),
     };
     // DrawingML 里填充必须在 `ln` 之前，否则 Word 对无框形状会忽略填色。
-    let at = sp
+    let sp = ensure_sp_pr(wsp);
+    crate::shape_tile::replace_fill(sp, fill);
+    Ok(())
+}
+
+pub fn set_blip_fill(wsp: &mut Element, rid: &str, tile: Option<&crate::shape_tile::BlipTile>) {
+    let sp = ensure_sp_pr(wsp);
+    crate::shape_tile::replace_fill(sp, crate::shape_tile::blip_fill(rid, tile));
+}
+
+pub fn set_shape_outline(
+    wsp: &mut Element,
+    color: Option<&crate::drawing_line::PlainColor>,
+    width: Option<i64>,
+    dash: Option<&str>,
+) -> Result<(), Error> {
+    let sp = ensure_sp_pr(wsp);
+    if let Some(at) = sp
         .children
         .iter()
         .position(|n| matches!(n, Node::Element(e) if e.local_name() == "ln"))
-        .unwrap_or(sp.children.len());
-    sp.children.insert(at, Node::Element(fill));
+    {
+        sp.children.remove(at);
+    }
+    sp.push_element(crate::drawing_line::write_outline(color, width, dash));
     Ok(())
 }
 

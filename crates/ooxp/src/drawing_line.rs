@@ -257,6 +257,151 @@ fn color_from_object(map: &Map<String, Value>, path: &str) -> Result<PictureLine
     })
 }
 
+/// 形状轮廓颜色。只有六位 RGB 或没有变换的主题色槽位。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlainColor {
+    Rgb(String),
+    Scheme(String),
+}
+
+pub const LINE_DASH: &[&str] = &[
+    "solid",
+    "dot",
+    "dash",
+    "lgDash",
+    "dashDot",
+    "lgDashDot",
+    "lgDashDotDot",
+    "sysDash",
+    "sysDot",
+    "sysDashDot",
+    "sysDashDotDot",
+];
+
+pub fn parse_plain_color(value: &Value, path: &str) -> Result<Option<PlainColor>, Error> {
+    match value {
+        Value::Null => Ok(None),
+        Value::String(raw) if raw.len() == 6 && raw.chars().all(|c| c.is_ascii_hexdigit()) => {
+            Ok(Some(PlainColor::Rgb(raw.clone())))
+        }
+        Value::String(raw) if LINE_SCHEME.contains(&raw.as_str()) => {
+            Ok(Some(PlainColor::Scheme(raw.clone())))
+        }
+        Value::String(_) => Err(Error::with_path(
+            ErrorKind::InvalidHexColor,
+            path.to_string(),
+        )),
+        _ => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "color".into(),
+                expected: TypeName::String,
+            },
+            path.to_string(),
+        )),
+    }
+}
+
+pub fn parse_line_dash(value: &Value, path: &str) -> Result<String, Error> {
+    match value {
+        Value::String(raw) if LINE_DASH.contains(&raw.as_str()) => Ok(raw.clone()),
+        Value::String(_) => Err(Error::with_path(
+            ErrorKind::UnknownField {
+                field: "dash".into(),
+            },
+            path.to_string(),
+        )),
+        _ => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "dash".into(),
+                expected: TypeName::String,
+            },
+            path.to_string(),
+        )),
+    }
+}
+
+/// 从宿主上第一个 `spPr/a:ln` 读出线宽、颜色和虚线。没有轮廓时三项都是 `null`。
+pub fn read_outline(host: &Element) -> (Value, Value, Value) {
+    let Some(sp) = first_sp_pr(host) else {
+        return (Value::Null, Value::Null, Value::Null);
+    };
+    let Some(ln) = sp.child_by_local("ln") else {
+        return (Value::Null, Value::Null, Value::Null);
+    };
+    if ln.child_by_local("noFill").is_some() && ln.child_by_local("solidFill").is_none() {
+        return (Value::Null, Value::Null, Value::Null);
+    }
+    let width = ln
+        .attr("w")
+        .and_then(|raw| raw.parse::<i64>().ok())
+        .filter(|n| *n > 0)
+        .map_or(Value::Null, |n| json!(n));
+    let color = read_plain_fill(ln).unwrap_or(Value::Null);
+    let dash = ln
+        .child_by_local("prstDash")
+        .and_then(|el| el.attr("val"))
+        .filter(|raw| LINE_DASH.contains(raw))
+        .map_or(Value::Null, |raw| json!(raw));
+    (width, color, dash)
+}
+
+fn read_plain_fill(ln: &Element) -> Option<Value> {
+    let fill = ln.child_by_local("solidFill")?;
+    if let Some(srgb) = fill.child_by_local("srgbClr") {
+        if srgb.element_children().next().is_some() {
+            return None;
+        }
+        let val = srgb.attr("val")?;
+        if val.len() == 6 && val.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(Value::String(val.to_ascii_uppercase()));
+        }
+        return None;
+    }
+    let scheme = fill.child_by_local("schemeClr")?;
+    if scheme.element_children().next().is_some() {
+        return None;
+    }
+    let slot = scheme.attr("val")?;
+    LINE_SCHEME
+        .contains(&slot)
+        .then(|| Value::String(slot.to_string()))
+}
+
+fn first_sp_pr(el: &Element) -> Option<&Element> {
+    if el.local_name() == "spPr" {
+        return Some(el);
+    }
+    el.element_children().find_map(first_sp_pr)
+}
+
+pub fn write_outline(
+    color: Option<&PlainColor>,
+    width: Option<i64>,
+    dash: Option<&str>,
+) -> Element {
+    let mut ln = Element::new("a:ln");
+    if let Some(w) = width {
+        ln.set_attr("w", w.to_string());
+    }
+    match color {
+        Some(PlainColor::Rgb(raw)) => {
+            let mut fill = Element::new("a:solidFill");
+            fill.push_element(Element::new("a:srgbClr").with_attr("val", raw.to_ascii_uppercase()));
+            ln.push_element(fill);
+        }
+        Some(PlainColor::Scheme(slot)) => {
+            let mut fill = Element::new("a:solidFill");
+            fill.push_element(Element::new("a:schemeClr").with_attr("val", slot));
+            ln.push_element(fill);
+        }
+        None => ln.push_element(Element::new("a:noFill")),
+    }
+    if let Some(val) = dash {
+        ln.push_element(Element::new("a:prstDash").with_attr("val", val));
+    }
+    ln
+}
+
 fn opt_percent(
     map: &Map<String, Value>,
     path: &str,

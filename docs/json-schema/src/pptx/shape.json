@@ -46,7 +46,8 @@
     ],
     "setShapeFillOp": [
       "docx",
-      "pptx"
+      "pptx",
+      "xlsx"
     ],
     "setShapeFormatOp": [
       "xlsx",
@@ -54,7 +55,8 @@
     ],
     "setShapeLineOp": [
       "docx",
-      "pptx"
+      "pptx",
+      "xlsx"
     ],
     "setShapeGeomOp": [
       "pptx"
@@ -774,10 +776,56 @@
             "file": {
               "type": "string",
               "minLength": 1
+            },
+            "tile": {
+              "$ref": "#/$defs/shapeTile"
             }
           }
         }
       ]
+    },
+    "shapeTile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tx": {
+          "type": "integer",
+          "minimum": -27273042329600,
+          "maximum": 27273042316900
+        },
+        "ty": {
+          "type": "integer",
+          "minimum": -27273042329600,
+          "maximum": 27273042316900
+        },
+        "sx": {
+          "type": "integer"
+        },
+        "sy": {
+          "type": "integer"
+        },
+        "flip": {
+          "enum": [
+            "none",
+            "x",
+            "y",
+            "xy"
+          ]
+        },
+        "algn": {
+          "enum": [
+            "tl",
+            "t",
+            "tr",
+            "l",
+            "ctr",
+            "r",
+            "bl",
+            "b",
+            "br"
+          ]
+        }
+      }
     },
     "shapeLine": {
       "type": "object",
@@ -801,8 +849,8 @@
     "setShapeFillOp": {
       "description": "写入形状填充：纯色、无填充、渐变或图片。",
       "descriptionEn": "Writes a shape fill: solid, none, gradient, or picture.",
-      "limits": "color 与 fill 恰好一个。alpha 为 0 到 100000。blip 不能带 alpha。找不到报 IdNotFound。docx / xlsx 上发此 op 报 InvalidField。",
-      "limitsEn": "color and fill are mutually exclusive and one is required. alpha is 0 to 100000. blip cannot take alpha. A missing id returns IdNotFound. This op on docx / xlsx returns InvalidField.",
+      "limits": "color 与 fill 恰好一个。alpha 为 0 到 100000。blip 不能带 alpha。给出 tile 则写 a:tile，不写 a:stretch。不给 tile 仍写 a:stretch/a:fillRect。xlsx 只认形状和文本框的 blip。docx 的 fill 只认 blip。找不到报 IdNotFound。",
+      "limitsEn": "color and fill are mutually exclusive and one is required. alpha is 0 to 100000. blip cannot take alpha. A tile writes a:tile and omits a:stretch. Omitting tile still writes a:stretch/a:fillRect. xlsx accepts only a blip on a shape or text box. docx fill accepts only blip. A missing id returns IdNotFound.",
       "type": "object",
       "required": [
         "op",
@@ -1007,7 +1055,7 @@
     "setShapeLineOp": {
       "description": "写入 p:spPr/a:ln。",
       "descriptionEn": "Writes p:spPr/a:ln.",
-      "limits": "color 为 null 时写成 a:ln/a:noFill；此时出现 width 报 InvalidField。缺 color 或非法十六进制报 InvalidField。找不到报 IdNotFound。id 不是形状 id 也不是连接线 id 报 InvalidId。对母版或版式占位符 id 发本 op 报 InvalidId。对 sldImg 占位符报 InvalidField。母版 / 版式装饰形只改对应 slideMaster / slideLayout 部件，不改各页 XML。",
+      "limits": "color 可以是六位 RGB、主题色槽位或 null。null 写成 a:ln/a:noFill；此时出现 width 或 dash 报 InvalidField。dash 不给则不写 a:prstDash。xlsx 的 id 可以是形状、文本框或连接线。docx 仍是形状 id。pptx 仍是形状或连接线 id。",
       "limitsEn": "A null color is written as a:ln/a:noFill. width then returns InvalidField. A missing color, or an illegal hexadecimal value, returns InvalidField. A missing id returns IdNotFound. An id that is neither a shape id nor a connector id returns InvalidId. A master or layout placeholder id returns InvalidId for this op. An sldImg placeholder returns InvalidField. Decorative shapes on a master or layout are changed only in the matching slideMaster or slideLayout part, not in each slide's XML.",
       "type": "object",
       "required": [
@@ -1025,14 +1073,28 @@
           "minLength": 1
         },
         "color": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            { "type": "null" },
+            { "type": "string", "pattern": "^[0-9A-Fa-f]{6}$" },
+            {
+              "enum": [
+                "bg1", "tx1", "bg2", "tx2",
+                "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+                "hlink", "folHlink", "phClr",
+                "dk1", "lt1", "dk2", "lt2"
+              ]
+            }
           ]
         },
         "width": {
           "type": "integer",
           "minimum": 1
+        },
+        "dash": {
+          "enum": [
+            "solid", "dot", "dash", "lgDash", "dashDot", "lgDashDot", "lgDashDotDot",
+            "sysDash", "sysDot", "sysDashDot", "sysDashDotDot"
+          ]
         }
       }
     },

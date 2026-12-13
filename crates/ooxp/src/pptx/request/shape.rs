@@ -600,7 +600,7 @@ pub(super) fn parse_set_shape_line(
     obj: &Map<String, Value>,
     i: usize,
 ) -> Result<SetShapeLineOp, Error> {
-    deny_keys(obj, i, &["op", "id", "color", "width"])?;
+    deny_keys(obj, i, &["op", "id", "color", "width", "dash"])?;
     let id = require_id(obj, i)?;
     let (target, placeholder, cxn) = if id.starts_with("master:")
         || id.starts_with("notesMaster/")
@@ -620,25 +620,7 @@ pub(super) fn parse_set_shape_line(
             None,
         )
     };
-    if !obj.contains_key("color") {
-        return Err(Error::with_path(
-            ErrorKind::OpRequiresField {
-                op: "setShapeLine".into(),
-                field: "color".into(),
-            },
-            format!("ops[{i}].color"),
-        ));
-    }
-    let color = parse_color_field(obj, i, true, "setShapeLine")?;
-    let width = parse_emu_field(obj.get("width"), i, "width")?;
-    if color.is_none() && width.is_some() {
-        return Err(Error::with_path(
-            ErrorKind::UnknownField {
-                field: "width".into(),
-            },
-            format!("ops[{i}].width"),
-        ));
-    }
+    let (color, width, dash) = crate::op_fields::parse_shape_outline(obj, i)?;
     Ok(SetShapeLineOp {
         id,
         target,
@@ -646,6 +628,7 @@ pub(super) fn parse_set_shape_line(
         cxn,
         color,
         width,
+        dash,
     })
 }
 
@@ -1371,7 +1354,7 @@ fn parse_paint_object(
     deny_keys_at(
         obj,
         path,
-        &["type", "color", "alpha", "stops", "ang", "file"],
+        &["type", "color", "alpha", "stops", "ang", "file", "tile"],
     )?;
     let kind = match obj.get("type") {
         Some(Value::String(s)) => s.as_str(),
@@ -1426,28 +1409,11 @@ fn parse_paint_object(
                     format!("{path}.alpha"),
                 ));
             }
-            deny_unused(obj, path, &["type", "file"])?;
-            let file = match obj.get("file") {
-                Some(Value::String(s)) if !s.is_empty() => s.clone(),
-                Some(Value::String(_)) | None => {
-                    return Err(Error::with_path(
-                        ErrorKind::MissingField {
-                            field: "file".into(),
-                        },
-                        format!("{path}.file"),
-                    ));
-                }
-                Some(_) => {
-                    return Err(Error::with_path(
-                        ErrorKind::WrongType {
-                            field: "file".into(),
-                            expected: TypeName::NonEmptyString,
-                        },
-                        format!("{path}.file"),
-                    ));
-                }
-            };
-            Ok(ShapePaint::Blip { file })
+            let fill = crate::shape_tile::parse_picture_fill_map(obj, path)?;
+            Ok(ShapePaint::Blip {
+                file: fill.file,
+                tile: fill.tile,
+            })
         }
         _ => Err(Error::with_path(
             ErrorKind::InvalidShapeFillType,

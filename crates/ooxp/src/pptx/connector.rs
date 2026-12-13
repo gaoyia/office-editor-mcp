@@ -179,6 +179,10 @@ fn node_json(el: &Element, root: &Element, host: &str, index: usize) -> Value {
     obj.insert("flipH".into(), json!(flip_h));
     obj.insert("flipV".into(), json!(flip_v));
     obj.insert("rot".into(), json!(rot));
+    let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(el);
+    obj.insert("lineWidth".into(), line_width);
+    obj.insert("lineColor".into(), line_color);
+    obj.insert("lineDash".into(), line_dash);
     obj.insert("stable".into(), json!(stable));
     Value::Object(obj)
 }
@@ -648,7 +652,7 @@ pub fn set_line(doc: &mut Document, op: &SetShapeLineOp, op_index: usize) -> Res
             format!("ops[{op_index}].id"),
         )
     })?;
-    shape::apply_line(el, op.color.as_deref(), op.width);
+    shape::apply_line(el, op.color.as_ref(), op.width, op.dash.as_deref());
     Ok(())
 }
 

@@ -126,6 +126,10 @@ fn insert_ellipse_has_prst_and_fill() {
             "flipH",
             "flipV",
             "rot",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
+            "fill",
             "text",
             "sz",
             "color",
@@ -190,7 +194,20 @@ fn insert_connector_lists_and_mutates() {
     assert_eq!(
         object_keys(cxn),
         [
-            "id", "cNvPrId", "name", "prst", "x", "y", "cx", "cy", "flipH", "flipV", "rot",
+            "id",
+            "cNvPrId",
+            "name",
+            "prst",
+            "x",
+            "y",
+            "cx",
+            "cy",
+            "flipH",
+            "flipV",
+            "rot",
+            "lineWidth",
+            "lineColor",
+            "lineDash",
             "stable"
         ]
     );
