@@ -2070,6 +2070,32 @@ pub(super) fn tc_solid_shadow_box(
     Some(outer)
 }
 
+
+/// Official ExportAsFixedFormat (hmerge-tcborders noborder-* / conflict):
+/// tblBorders off; one or more cells carry partial solid|dashed tcBorders
+/// with no shadow (single left/bottom/shared edge, or right=nil vs left=single
+/// on the shared grid). Generic resolved_*_edge paints them; full four-side
+/// plain boxes remain tc_plain_box.
+fn tc_partial_plain_noshadow(sides: &CellBorderSides) -> bool {
+    let ortho = [sides.top, sides.left, sides.bottom, sides.right];
+    let mut any = false;
+    for edge in ortho {
+        let Some(e) = edge else {
+            continue;
+        };
+        any = true;
+        if e.shadow {
+            return false;
+        }
+        if e.on && !matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Dashed) {
+            return false;
+        }
+    }
+    let diag_on = sides.tl2br.map(|e| e.on).unwrap_or(false)
+        || sides.tr2bl.map(|e| e.on).unwrap_or(false);
+    any && !diag_on
+}
+
 /// Four-side solid|dashed tcBorders with no shadow on any side.
 /// Official (t580 c12-leftcell/rightcell PDF@96): such an explicit plain
 /// sibling beside a full tc shadow box paints like the plain cell of
@@ -2219,6 +2245,10 @@ pub(super) fn paint_table(
                                 // diagonal without tblBorders) is not a shadow box.
                                 // Leave it to the generic grid paint; diagonals are
                                 // drawn by paint_table_cell_diagonals afterwards.
+                            } else if tc_partial_plain_noshadow(sides) {
+                                // Official noborder-left/bottom/shared + conflict
+                                // (tblBorders off, partial solid|dashed tcBorders):
+                                // fall through to resolved_*_edge grid paint.
                             } else {
                                 other = true;
                             }
