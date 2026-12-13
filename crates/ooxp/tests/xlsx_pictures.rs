@@ -206,6 +206,8 @@ fn insert_inspect_replace_size_anchor_delete_export() {
             "lineWidth",
             "lineColor",
             "lineDash",
+            "prst",
+            "avLst",
             "stable",
             "hyperlink"
         ]
@@ -343,6 +345,8 @@ fn insert_two_cell_and_reject_size() {
             "lineWidth",
             "lineColor",
             "lineDash",
+            "prst",
+            "avLst",
             "stable",
             "hyperlink"
         ]
@@ -1650,6 +1654,171 @@ fn picture_line_writes_width_color_and_dash_then_drops_the_line() {
             "op": "setPictureLine",
             "id": "para:1",
             "lineColor": "FF0000"
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+#[test]
+fn picture_geom_writes_preset_and_keeps_unnamed_guides() {
+    let png = write_png("geom", PNG_1X1);
+    let plain = tmp("geom-plain").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{ "file": png.to_string_lossy(), "from": "B2" }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&plain).pop().unwrap().1;
+    assert!(xml.contains("prst=\"rect\""), "{xml}");
+    assert!(
+        xml.contains("<a:avLst/>") || xml.contains("<a:avLst></a:avLst>"),
+        "{xml}"
+    );
+    let pic = &inspect_pics(&plain)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["prst"], "rect");
+    assert_eq!(pic["avLst"], json!([]));
+
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": tmp("geom-bad").with_extension("xlsx").to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "prst": "straightConnector1"
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let oval = tmp("geom-ellipse").with_extension("xlsx");
+    apply(
+        &plain,
+        &oval,
+        json!([{
+            "op": "setPictureGeom",
+            "id": "sheet:Sheet1/pic:1",
+            "prst": "ellipse"
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&oval).pop().unwrap().1;
+    assert!(xml.contains("prst=\"ellipse\""), "{xml}");
+    assert!(!xml.contains("<a:gd"), "{xml}");
+    let pic = &inspect_pics(&oval)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["prst"], "ellipse");
+    assert_eq!(pic["avLst"], json!([]));
+
+    let shaped = tmp("geom-on").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": shaped.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "prst": "roundRect",
+                "avLst": [{ "name": "adj", "fmla": "val 25000" }]
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&shaped).pop().unwrap().1;
+    assert!(xml.contains("prst=\"roundRect\""), "{xml}");
+    assert!(xml.contains("name=\"adj\""), "{xml}");
+    assert!(xml.contains("fmla=\"val 25000\""), "{xml}");
+    assert!(!xml.contains("srcRect"), "{xml}");
+    let pic = &inspect_pics(&shaped)["sheets"][0]["pictures"][0];
+    let cx = pic["cx"].clone();
+    assert_eq!(pic["prst"], "roundRect");
+    assert_eq!(
+        pic["avLst"],
+        json!([{ "name": "adj", "fmla": "val 25000" }])
+    );
+
+    let renamed = tmp("geom-prst").with_extension("xlsx");
+    apply(
+        &shaped,
+        &renamed,
+        json!([{
+            "op": "setPictureGeom",
+            "id": "sheet:Sheet1/pic:1",
+            "prst": "diamond"
+        }]),
+    )
+    .unwrap();
+    let pic = &inspect_pics(&renamed)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["prst"], "diamond");
+    assert_eq!(
+        pic["avLst"],
+        json!([{ "name": "adj", "fmla": "val 25000" }])
+    );
+    assert_eq!(pic["cx"], cx);
+
+    let cleared = tmp("geom-clear").with_extension("xlsx");
+    apply(
+        &renamed,
+        &cleared,
+        json!([{
+            "op": "setPictureGeom",
+            "id": "sheet:Sheet1/pic:1",
+            "avLst": []
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&cleared).pop().unwrap().1;
+    assert!(xml.contains("prst=\"diamond\""), "{xml}");
+    assert!(!xml.contains("<a:gd"), "{xml}");
+    assert!(
+        xml.contains("<a:avLst/>") || xml.contains("<a:avLst></a:avLst>"),
+        "{xml}"
+    );
+    let pic = &inspect_pics(&cleared)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["prst"], "diamond");
+    assert_eq!(pic["avLst"], json!([]));
+
+    let err = apply(
+        &plain,
+        &tmp("geom-empty").with_extension("xlsx"),
+        json!([{
+            "op": "setPictureGeom",
+            "id": "sheet:Sheet1/pic:1"
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let doc = tmp("geom-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &doc,
+        &tmp("geom-docx-out").with_extension("docx"),
+        json!([{
+            "op": "setPictureGeom",
+            "id": "para:1",
+            "prst": "ellipse"
         }]),
     )
     .unwrap_err();

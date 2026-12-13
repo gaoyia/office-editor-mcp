@@ -466,6 +466,7 @@ pub(crate) fn insert_picture(
     picture::apply_pic_crop(&mut anchor, &op.crop, false);
     picture::apply_pic_fill(&mut anchor, &op.fill, false);
     picture::apply_pic_line(&mut anchor, &op.line, file_field)?;
+    picture::apply_pic_geom(&mut anchor, &op.geom);
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut anchor, &svg);
     }

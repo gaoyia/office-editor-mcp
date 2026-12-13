@@ -211,6 +211,8 @@ pub(crate) fn parse_hf_picture(
                 | "lineWidth"
                 | "lineColor"
                 | "lineDash"
+                | "prst"
+                | "avLst"
         ) {
             return Err(Error::with_path(
                 ErrorKind::UnknownField { field: k.clone() },
@@ -272,5 +274,6 @@ pub(crate) fn parse_hf_picture(
             super::picture::reject_line_without_color(&line, "create", prefix)?;
             line
         },
+        geom: super::picture::parse_picture_geom_at(obj, prefix)?,
     })
 }

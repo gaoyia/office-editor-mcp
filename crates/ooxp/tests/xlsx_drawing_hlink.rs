@@ -380,6 +380,8 @@ fn chartsheet_insert_picture_relsize() {
             "lineWidth",
             "lineColor",
             "lineDash",
+            "prst",
+            "avLst",
             "stable",
             "hyperlink"
         ]

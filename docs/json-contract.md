@@ -366,7 +366,7 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 跨格式 op（图、图表、SmartArt、批注、超链接、文本框、表格插删行列、`setProps`、`setProtection`、`setShapeText` 等）仍写在本文。
 
 不认识的 `op` 报 `UnsupportedOp`，不要忽略。xlsx 认 `setCell`、`setCellStyle`、`setHeaderFooterText`、`replacePicture`、`replaceLegacyPicture`、`deleteLegacyPicture`、`insertPicture`、
-`deletePicture`、`setPictureSize`、`setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
+`deletePicture`、`setPictureSize`、`setPictureAnchor`、`setPictureXfrm`、`setPictureLocks`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
 `deleteChart`、`setChartTitle`、`setChartSeries`、`addChartSeries`、`deleteChartSeries`、`setChartType`、`setChartAxisTitle`、
 `setChartLegend`、`setChartDataLabels`、`insertTrendline`、`setTrendline`、`deleteTrendline`、`insertErrorBars`、
 `setErrorBars`、`deleteErrorBars`、`setChartSeriesAxis`、`setChartSize`、`setChartAnchor`；
@@ -866,8 +866,18 @@ docx 扩展名变了就写新的 `/word/media/imageN.*`；xlsx 写新的 `/xl/me
   - 写在 `a:prstDash/@val`。省略不写该元素
   - 没有 `lineColor` 时出现报 `InvalidField`
   - 枚举以外报 `InvalidField`
+- **`prst`**
+  - xlsx 可选
+  - 与 `insertShape` 同一份可写预设名，不含连接线
+  - 写在 `a:prstGeom/@prst`。省略仍写 `rect`
+  - 名单以外报 `InvalidField`
+- **`avLst`**
+  - xlsx 可选，数组
+  - 每一项是 `name` 与 `fmla`，原样写进 `a:gd`
+  - 省略或空数组写空的 `a:avLst`
+  - docx / pptx 上出现报 `InvalidField`
 
-三项旋转翻转都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`。不改 `cx` / `cy`。四边裁剪都省略或为 `0` 时不写 `a:srcRect`。四边拉伸都省略或为 `0` 时，`a:fillRect` 仍在，但没有 `l`、`t`、`r`、`b`。三项边框都省略时不写 `a:ln`。
+三项旋转翻转都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`。不改 `cx` / `cy`。四边裁剪都省略或为 `0` 时不写 `a:srcRect`。四边拉伸都省略或为 `0` 时，`a:fillRect` 仍在，但没有 `l`、`t`、`r`、`b`。三项边框都省略时不写 `a:ln`。不给 `prst` 时仍写 `rect` 和空的 `a:avLst`。
 
 docx：找不到该段落报 `IdNotFound`。`id` 不是段落 id 报 `InvalidId`。
 `cx` / `cy` 都省略时，位图按像素尺寸、96 dpi 换算成 EMU（`px × 914400 / 96`）；读不出尺寸则用 1 英寸见方（`914400`）。
@@ -1117,6 +1127,33 @@ docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写
 - 三项至少给一个，否则报 `InvalidField`。没点名的项保持原值。
 - 只有线宽或只有虚线、图上还没有可保留的纯色时，报 `InvalidField`。
 - `lineColor` 为 `null` 时删除这张图的 `a:ln`。此时再给线宽或虚线报 `InvalidField`。
+- docx / pptx 上发此 op 报 `InvalidField`。
+- 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
+
+### setPictureGeom
+
+改已有 xlsx 图片的 `a:prstGeom`。不写 `a:custGeom`，不改 `a:srcRect`。
+
+```json
+{
+  "schemaVersion": 1,
+  "action": "apply",
+  "path": "C:\\data\\book.xlsx",
+  "ops": [
+    {
+      "op": "setPictureGeom",
+      "id": "sheet:Sheet1/pic:1",
+      "prst": "ellipse"
+    }
+  ]
+}
+```
+
+- `op` 必须是 `"setPictureGeom"`。
+- `id` 与 `setPictureXfrm` 相同。
+- `prst` 与 `insertPicture` 相同。`avLst` 是 `name` / `fmla` 数组。
+- 两项至少给一个，否则报 `InvalidField`。没点名的项保持原值。
+- 空的 `avLst` 删掉全部 `a:gd`，留下空的 `a:avLst`。
 - docx / pptx 上发此 op 报 `InvalidField`。
 - 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
 

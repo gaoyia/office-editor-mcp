@@ -1371,6 +1371,7 @@ pub struct InsertPictureOp {
     pub crop: PictureCrop,
     pub fill: PictureFill,
     pub line: PictureLine,
+    pub geom: PictureGeom,
 }
 
 /// `a:xfrm` 上的翻转和旋转。`None` 表示这次不改。
@@ -1423,6 +1424,20 @@ pub struct PictureLine {
     pub dash: Option<String>,
 }
 
+/// `a:gd` 的名字和公式，按原文写入。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeomGuide {
+    pub name: String,
+    pub fmla: String,
+}
+
+/// `a:prstGeom`。`None` 表示这次不改。
+#[derive(Debug, Clone, Default)]
+pub struct PictureGeom {
+    pub prst: Option<String>,
+    pub av_lst: Option<Vec<GeomGuide>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct DeletePictureOp {
     pub id: String,
@@ -1473,6 +1488,13 @@ pub struct SetPictureLineOp {
     pub id: String,
     pub target: SheetPicId,
     pub line: PictureLine,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureGeomOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub geom: PictureGeom,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -1990,6 +2012,7 @@ pub enum XlsxOp {
     SetPictureCrop(SetPictureCropOp),
     SetPictureFillRect(SetPictureFillRectOp),
     SetPictureLine(SetPictureLineOp),
+    SetPictureGeom(SetPictureGeomOp),
     SetPictureAnchor(SetPictureAnchorOp),
     InsertChart(InsertChartOp),
     InsertChartSheet(InsertChartSheetOp),

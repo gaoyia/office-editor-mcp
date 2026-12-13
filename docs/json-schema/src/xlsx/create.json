@@ -436,6 +436,19 @@
             "solid", "dot", "dash", "lgDash", "dashDot", "lgDashDot", "lgDashDotDot",
             "sysDash", "sysDot", "sysDashDot", "sysDashDotDot"
           ]
+        },
+        "prst": { "$ref": "#/$defs/shapePrst" },
+        "avLst": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "fmla"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "fmla": { "type": "string", "minLength": 1 }
+            }
+          }
         }
       }
     },
@@ -551,6 +564,19 @@
             "solid", "dot", "dash", "lgDash", "dashDot", "lgDashDot", "lgDashDotDot",
             "sysDash", "sysDot", "sysDashDot", "sysDashDotDot"
           ]
+        },
+        "prst": { "$ref": "#/$defs/shapePrst" },
+        "avLst": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "fmla"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "fmla": { "type": "string", "minLength": 1 }
+            }
+          }
         }
       }
     },

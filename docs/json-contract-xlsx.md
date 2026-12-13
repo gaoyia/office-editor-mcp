@@ -409,14 +409,14 @@ pptx 的 `setProtection` 用 `pptx:presentation` 改 `p:modifyVerifier`，放映
 `insertPicture` 的 `id` 必须是 `sheet:{name}`（往该表 drawing 插图）或页眉槽位 id `sheet:{name}/hf:{kind}:{side}`（往该侧 `drawingHF` 插图），且该表 `kind` 为 `worksheet` 或 `chartsheet`。
 对图 id、图表 id、系列 id、单元格 id 或 `xlsx:workbook` 发 `insertPicture` 报 `InvalidId`。
 对 `dialogsheet` 发 `insertPicture`（含往其页眉槽位插图）报 `InvalidField`。对工作表 id 发 `insertPicture` 仍只插工作表图，不进页眉。
-往页眉槽位插图时禁止出现 `from` / `to` / `anchor` / `fromOffX` / `fromOffY` / `toOffX` / `toOffY` / `fromX` / `fromY` / `toX` / `toY`，出现报 `InvalidField`；只要 `file`，可选 `cx` / `cy` / `flipH` / `flipV` / `rot` / `noChangeAspect` / `preferRelativeResize` / `srcL` / `srcT` / `srcR` / `srcB` / `fillL` / `fillT` / `fillR` / `fillB` / `lineWidth` / `lineColor` / `lineDash`。
+往页眉槽位插图时禁止出现 `from` / `to` / `anchor` / `fromOffX` / `fromOffY` / `toOffX` / `toOffY` / `fromX` / `fromY` / `toX` / `toY`，出现报 `InvalidField`；只要 `file`，可选 `cx` / `cy` / `flipH` / `flipV` / `rot` / `noChangeAspect` / `preferRelativeResize` / `srcL` / `srcT` / `srcR` / `srcB` / `fillL` / `fillT` / `fillR` / `fillB` / `lineWidth` / `lineColor` / `lineDash` / `prst` / `avLst`。
 对 `chartsheet` 表 id（不是槽位）发 `insertPicture` 时禁止单元格 `from` / `to` / 偏移；必须给 `fromX` / `fromY` / `toX` / `toY`，写入该表图表的 Chart Drawing `cdr:relSizeAnchor`。
 对 `worksheet` 表 id 发 `insertPicture` 时禁止 `fromX` / `fromY` / `toX` / `toY`。
 往页眉槽位插图时写入 `oneCell`、从 A1、偏移 0，并把 `drawingHF` 上该侧中区属性写成新图的 `cNvPr` id（奇数页页眉 `cho`，偶数页页眉 `che`，首页页眉 `chf`，奇数页页脚 `cfo`，偶数页页脚 `cfe`，首页页脚 `cff`）。
 该中区已被占用则改写左区（`lh*`），再右区（`rh*`）；三区都占用仍插入 drawing，不再写属性，inspect 把它归到 `odd:header`。
 表上只有 `legacyDrawingHF`、没有 `drawingHF` 时，新建 DrawingML 的 `drawingHF`，不动 VML。
-`replacePicture` / `deletePicture` / `setPictureSize` / `setPictureAnchor` / `setPictureXfrm` / `setPictureLocks` / `setPictureCrop` / `setPictureFillRect` / `setPictureLine` 的 `id` 必须是工作表图 id、图表工作表 Chart Drawing 图 id 或页眉图 id。旧式页眉图 id 报 `InvalidId`。
-对工作表 id、页眉槽位 id、单元格 id 或图表 id 发这九个 op 报 `InvalidId`。对 `dialogsheet` 上的页眉图发这九个 op 报 `InvalidField`。
+`replacePicture` / `deletePicture` / `setPictureSize` / `setPictureAnchor` / `setPictureXfrm` / `setPictureLocks` / `setPictureCrop` / `setPictureFillRect` / `setPictureLine` / `setPictureGeom` 的 `id` 必须是工作表图 id、图表工作表 Chart Drawing 图 id 或页眉图 id。旧式页眉图 id 报 `InvalidId`。
+对工作表 id、页眉槽位 id、单元格 id 或图表 id 发这十个 op 报 `InvalidId`。对 `dialogsheet` 上的页眉图发这十个 op 报 `InvalidField`。
 `setPictureXfrm` 只改 `a:xfrm` 的 `flipH` / `flipV` / `rot`，字段见 [json-contract.md](json-contract.md) 的 `setPictureXfrm`。
 `chartsheet` 上 `relSize` 图的 `setPictureAnchor` 可改 `fromX` / `fromY` / `toX` / `toY`；禁止改成单元格锚点。
 `setPictureSize` 对 `relSize` 报 `InvalidField`（改 `toX` / `toY` 请用 `setPictureAnchor`）。
@@ -1250,7 +1250,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
   页眉图字段顺序与工作表图相同，末尾 `contentType` 规则与工作表图相同。
   `dialogsheet` / `macrosheet` 的槽位没有这些计数与名单。
 - `scope.pictures` 为 `true` 时，每张 `worksheet` 与 `chartsheet` 带工作表 `pictures`。没有图时为空数组。按该表 `<drawing>` 部件顺序、再按 Chart Drawing、同一部件内按锚点文档顺序。
-  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段，再跟 `flipH`、`flipV`、`rot`、`noChangeAspect`、`preferRelativeResize`、`srcL`、`srcT`、`srcR`、`srcB`、`fillL`、`fillT`、`fillR`、`fillB`、`lineWidth`、`lineColor`、`lineDash`、`stable`，
+  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段，再跟 `flipH`、`flipV`、`rot`、`noChangeAspect`、`preferRelativeResize`、`srcL`、`srcT`、`srcR`、`srcB`、`fillL`、`fillT`、`fillR`、`fillB`、`lineWidth`、`lineColor`、`lineDash`、`prst`、`avLst`、`stable`，
   有 `contentType` 时跟 `contentType`，最后 `hyperlink`。
   `flipH` / `flipV` 读 `a:xfrm` 上的同名属性：缺省，或值为 `0` / `false`，则为 `false`；其余为 `true`。
   `rot` 读 `a:xfrm/@rot` 的整数；缺省或无法解析则为 `0`。单位是六万分之一度，正方向顺时针。
@@ -1262,6 +1262,8 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
   `lineWidth` 是 `@w` 的正整数，缺或无法解析为 `null`。
   `lineColor` 是没有子元素的 `a:srgbClr`（六位，读成大写）或 `a:schemeClr` 槽位。颜色带了子元素时为 `null`。
   `lineDash` 是 `a:prstDash/@val`，缺则为 `null`。
+  `prst` 是 `a:prstGeom/@prst`。缺则为 `null`。
+  `avLst` 是 `a:gd` 的 `name` 与 `fmla`，按原顺序。没有 `gd` 时为空数组。
   有 `asvg:svgBlip` 时 `contentType` 为 `image/svg+xml`。
   没有 `svgBlip` 时，按 image 关系 Target 扩展名：
   `.emf` 为 `image/x-emf`，`.wmf` 为 `image/x-wmf`，`.tif` / `.tiff` 为 `image/tiff`。
@@ -1560,6 +1562,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
 | `pictures[].srcL` / `srcT` / `srcR` / `srcB` | 可选。与 `insertPicture` 相同。`0` 不写属性 |
 | `pictures[].fillL` / `fillT` / `fillR` / `fillB` | 可选。与 `insertPicture` 相同。`0` 不写属性 |
 | `pictures[].lineWidth` / `lineColor` / `lineDash` | 可选。与 `insertPicture` 相同。没有颜色不能单写线宽或虚线 |
+| `pictures[].prst` / `avLst` | 可选。与 `insertPicture` 相同。省略 `prst` 仍写 `rect` |
 | `charts[].type` | 必须。与 `insertChart` 相同 |
 | `charts[].series` | 必须。非空。字段与 `insertChart` 相同 |
 | `charts[].from` | 必须。图的左上角单元格，A1 |
@@ -1577,6 +1580,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
 | `headerFooters[].pictures[].srcL` / `srcT` / `srcR` / `srcB` | 可选。与 `insertPicture` 相同。`0` 不写属性 |
 | `headerFooters[].pictures[].fillL` / `fillT` / `fillR` / `fillB` | 可选。与 `insertPicture` 相同。`0` 不写属性 |
 | `headerFooters[].pictures[].lineWidth` / `lineColor` / `lineDash` | 可选。与 `insertPicture` 相同。没有颜色不能单写线宽或虚线 |
+| `headerFooters[].pictures[].prst` / `avLst` | 可选。与 `insertPicture` 相同。省略 `prst` 仍写 `rect` |
 | `comments[].cell` | 必须。宿主单元格，单格 A1。缺此字段报 `MissingField`。不是合法单格报 `InvalidRange` |
 | `comments[].text` | 可选。可见纯文本，省略当作 `""` |
 | `comments[].author` | 可选。省略当作 `"ooxp"` |

@@ -11,9 +11,10 @@ use crate::xml::{Document, Element, Node, DEFAULT_DECL};
 use super::a1;
 use super::hf;
 use super::request::{
-    DeletePictureOp, HfSlot, InsertPictureOp, LineColorIn, PictureCrop, PictureFill, PictureLine,
-    PictureLocks, PictureXfrm, ReplacePictureOp, SetPictureAnchorOp, SetPictureCropOp,
-    SetPictureFillRectOp, SetPictureLineOp, SetPictureLocksOp, SetPictureSizeOp, SetPictureXfrmOp,
+    DeletePictureOp, HfSlot, InsertPictureOp, LineColorIn, PictureCrop, PictureFill, PictureGeom,
+    PictureLine, PictureLocks, PictureXfrm, ReplacePictureOp, SetPictureAnchorOp, SetPictureCropOp,
+    SetPictureFillRectOp, SetPictureGeomOp, SetPictureLineOp, SetPictureLocksOp, SetPictureSizeOp,
+    SetPictureXfrmOp,
 };
 use super::REL_NS;
 
@@ -453,6 +454,8 @@ pub struct PicInfo {
     pub line_width: Option<i64>,
     pub line_color: Option<String>,
     pub line_dash: Option<String>,
+    pub prst: Option<String>,
+    pub av_lst: Vec<(String, String)>,
     pub edit_as: Option<EditAs>,
     pub stable: bool,
     pub content_type: Option<String>,
@@ -663,6 +666,16 @@ fn pic_to_json(p: &PicInfo) -> Value {
     m.insert("lineWidth".into(), json!(p.line_width));
     m.insert("lineColor".into(), json!(p.line_color));
     m.insert("lineDash".into(), json!(p.line_dash));
+    m.insert("prst".into(), json!(p.prst));
+    m.insert(
+        "avLst".into(),
+        Value::Array(
+            p.av_lst
+                .iter()
+                .map(|(name, fmla)| json!({ "name": name, "fmla": fmla }))
+                .collect(),
+        ),
+    );
     m.insert("stable".into(), json!(p.stable));
     if let Some(ct) = &p.content_type {
         m.insert("contentType".into(), json!(ct));
@@ -818,6 +831,7 @@ pub fn insert_picture(
         apply_pic_crop(&mut pic, &op.crop, false);
         apply_pic_fill(&mut pic, &op.fill, false);
         apply_pic_line(&mut pic, &op.line, file_field)?;
+        apply_pic_geom(&mut pic, &op.geom);
         if let Some(svg) = svg_rid {
             crate::svg::set_svg_blip(&mut pic, &svg);
         }
@@ -858,6 +872,7 @@ pub fn insert_picture(
     apply_pic_crop(&mut anchor, &op.crop, false);
     apply_pic_fill(&mut anchor, &op.fill, false);
     apply_pic_line(&mut anchor, &op.line, file_field)?;
+    apply_pic_geom(&mut anchor, &op.geom);
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut anchor, &svg);
     }
@@ -1119,6 +1134,30 @@ pub fn set_picture_line(
         hf_el: hf_el.as_ref(),
     };
     if !update_line(&mut doc.root, &search, &op.line, &path)? {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_geom(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureGeomOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_geom(&mut doc.root, &search, &op.geom) {
         return Err(Error::with_path(
             ErrorKind::PictureNotFound { id: op.id.clone() },
             path,
@@ -1702,6 +1741,7 @@ pub(crate) fn pic_info_at(
     let (src_l, src_t, src_r, src_b) = read_pic_crop(pic);
     let (fill_l, fill_t, fill_r, fill_b) = read_pic_fill(pic);
     let (line_width, line_color, line_dash) = read_pic_line(pic);
+    let (prst, av_lst) = read_pic_geom(pic);
     let cell = matches!(kind, AnchorKind::TwoCell | AnchorKind::OneCell);
     Ok(PicInfo {
         id,
@@ -1758,6 +1798,8 @@ pub(crate) fn pic_info_at(
         line_width,
         line_color,
         line_dash,
+        prst,
+        av_lst,
         edit_as: if kind == AnchorKind::TwoCell {
             Some(parse_edit_as(anchor.attr("editAs")))
         } else {
@@ -3140,6 +3182,82 @@ fn write_line_dash(host: &mut Element, dash: &str) {
         return;
     }
     ln.push_element(Element::new("a:prstDash").with_attr("val", dash));
+}
+
+fn update_geom(root: &mut Element, search: &PicSearch<'_>, geom: &PictureGeom) -> bool {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_geom(anchor, geom);
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// 预设几何写在 `a:prstGeom`。没点名的项不动。空的 `avLst` 清掉 `a:gd`。
+pub(crate) fn apply_pic_geom(host: &mut Element, geom: &PictureGeom) {
+    if geom.prst.is_none() && geom.av_lst.is_none() {
+        return;
+    }
+    let Some(el) = prst_geom_mut(host) else {
+        return;
+    };
+    if let Some(prst) = &geom.prst {
+        el.set_attr("prst", prst);
+    }
+    let Some(guides) = &geom.av_lst else {
+        return;
+    };
+    el.children
+        .retain(|n| !matches!(n, Node::Element(child) if child.local_name() == "avLst"));
+    let mut av = Element::new("a:avLst");
+    for guide in guides {
+        av.push_element(
+            Element::new("a:gd")
+                .with_attr("name", &guide.name)
+                .with_attr("fmla", &guide.fmla),
+        );
+    }
+    el.push_element(av);
+}
+
+fn prst_geom_mut(host: &mut Element) -> Option<&mut Element> {
+    find_local_mut(host, "spPr")?.child_by_local_mut("prstGeom")
+}
+
+fn read_pic_geom(pic: &Element) -> (Option<String>, Vec<(String, String)>) {
+    let Some(geom) = pic
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("prstGeom"))
+    else {
+        return (None, Vec::new());
+    };
+    let prst = geom
+        .attr_local("prst")
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let guides = geom
+        .child_by_local("avLst")
+        .map(|av| {
+            av.element_children()
+                .filter(|gd| gd.local_name() == "gd")
+                .filter_map(|gd| {
+                    let name = gd.attr_local("name")?.to_string();
+                    let fmla = gd.attr_local("fmla")?.to_string();
+                    Some((name, fmla))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (prst, guides)
 }
 
 fn read_pic_line(pic: &Element) -> (Option<i64>, Option<String>, Option<String>) {
