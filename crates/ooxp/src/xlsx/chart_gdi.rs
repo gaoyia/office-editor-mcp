@@ -526,10 +526,24 @@ mod win {
             if text.is_empty() {
                 return;
             }
+            // Official Super/Sub em=comma embeds MS Mincho U+3001 with ink below the
+            // PDF Tm baseline. GDI+ DrawString drops that descender (and may raise the
+            // ink) for MS Mincho/MS Gothic; GetGlyphOutline gray8 keeps it. Yu Gothic
+            // baseline comma stays on the GDI+ path.
+            if text == "\u{3001}" && Self::script_comma_mark_face(self.name.as_str()) {
+                self.draw_gray8(text, x, top, color, &mut blend);
+                return;
+            }
             if self.draw_gdiplus(text, x, top, color, &mut blend) {
                 return;
             }
             self.draw_gray8(text, x, top, color, &mut blend);
+        }
+
+        fn script_comma_mark_face(name: &str) -> bool {
+            name.eq_ignore_ascii_case("MS Mincho")
+                || name.eq_ignore_ascii_case("MS Gothic")
+                || name.contains("明朝")
         }
 
         /// Official `w:outline` is an unfilled glyph stroke of 0.14 pt in the
