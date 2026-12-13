@@ -1625,11 +1625,12 @@ pub(super) fn parse_wrap_polygon_pt(el: &Element) -> Result<(i64, i64), Error> {
     Ok((x, y))
 }
 
-/// Official Word 16 maps wrapPolygon into a 0..=21600 space scaled to the
-/// picture box. Coordinates outside that range (including raw-EMU rectangles
-/// equal to extent, e.g. tight-rectemu) stay unsupported: ExportAsFixedFormat
-/// is a 3-page PDF (page1 text-only full-width; page3 has the blip) — not a
-/// 21600 rescale and not plain omit-float (1-page full text). Do not invent.
+/// Official Word (MS-OI29500 2.1.1349): wrapPolygon x/y are in a fixed
+/// 21600×21600 space scaled to the picture box — not EMUs. Values may exceed
+/// 21600 and then extend outside the picture (do not rescale raw-EMU-looking
+/// vertices into 0..=21600). Extent-sized vertices (e.g. tight-rectemu
+/// 0..cx×0..cy) therefore map to a wrap region many picture-widths/heights
+/// across; ExportAsFixedFormat is multi-page with the blip on a later page.
 pub(super) fn parse_wrap_polygon(wrap_el: &Element) -> Result<Option<Vec<(i64, i64)>>, Error> {
     let Some(poly) = wrap_el.child_by_local("wrapPolygon") else {
         return Ok(None);
@@ -1657,8 +1658,9 @@ pub(super) fn parse_wrap_polygon(wrap_el: &Element) -> Result<Option<Vec<(i64, i
     if pts.len() < 3 {
         return Err(unsupported());
     }
+    // Negative coordinates were not official-exported; keep NI.
     for &(x, y) in &pts {
-        if !(0..=WRAP_POLYGON_SPACE).contains(&x) || !(0..=WRAP_POLYGON_SPACE).contains(&y) {
+        if x < 0 || y < 0 {
             return Err(unsupported());
         }
     }
@@ -2281,8 +2283,7 @@ pub(super) fn top_and_bottom_bump(
         .iter()
         .filter(|b| b.page == page && b.mode == FloatWrap::TopAndBottom)
     {
-        let top = b.top.saturating_sub(b.dist_t);
-        let bot = b.bottom.saturating_add(b.dist_b);
+        let (top, bot) = wrap_vertical_extent(b);
         if line_y < bot && line_y.saturating_add(line_h) > top {
             bump = Some(bump.map_or(bot, |n: i64| n.max(bot)));
         }
@@ -2301,8 +2302,7 @@ pub(super) fn square_bottom_bump(
         .iter()
         .filter(|b| b.page == page && b.mode == FloatWrap::Square)
     {
-        let top = b.top.saturating_sub(b.dist_t);
-        let bot = b.bottom.saturating_add(b.dist_b);
+        let (top, bot) = wrap_vertical_extent(b);
         if line_y < bot && line_y.saturating_add(line_h) > top {
             bump = Some(bump.map_or(bot, |n: i64| n.max(bot)));
         }
@@ -2375,15 +2375,59 @@ pub(super) fn polygon_blocked(b: &WrapBox, line_y: i64, line_h: i64) -> (i64, i6
     }
     let y0 = ((line_y - img_t) as f64 / h) * (WRAP_POLYGON_SPACE as f64);
     let y1 = ((line_y.saturating_add(line_h) - img_t) as f64 / h) * (WRAP_POLYGON_SPACE as f64);
-    let y0c = y0.max(0.0);
-    let y1c = y1.min(WRAP_POLYGON_SPACE as f64);
-    let Some((px0, px1)) = poly_x_range(pts, y0c, y1c) else {
+    // Exterior vertices (>21600) stay in range for poly_x_range — do not clip to
+    // the picture-local 0..=21600 window (MS-OI29500 outside-picture extent).
+    let Some((px0, px1)) = poly_x_range(pts, y0.min(y1), y0.max(y1)) else {
         return (img_l, img_r);
     };
     let to_twip = |px: f64| img_l + ((px / (WRAP_POLYGON_SPACE as f64)) * w).round() as i64;
     let l = to_twip(px0).saturating_sub(b.dist_l).min(img_l);
     let r = to_twip(px1).saturating_add(b.dist_r).max(img_r);
     (l, r)
+}
+
+
+/// Vertical wrap extent in twip: picture box union polygon silhouette mapped
+/// through the fixed 21600 space (MS-OI29500). Vertices beyond 21600 extend
+/// outside the picture and can push the exclusion past the page.
+
+/// True when a 21600-space polygon maps to an exclusion at least as wide as
+/// content_w and at least as tall as body_remain from the picture origin —
+/// i.e. it leaves no typo band on the float's page (tight-rectemu EMU vertices).
+pub(super) fn polygon_page_blocks(
+    pts: &[(i64, i64)],
+    img_w_twip: i64,
+    img_h_twip: i64,
+    content_w: i64,
+    body_remain: i64,
+) -> bool {
+    if pts.is_empty() || img_w_twip <= 0 || img_h_twip <= 0 {
+        return false;
+    }
+    let max_x = pts.iter().map(|p| p.0).max().unwrap_or(0) as f64;
+    let max_y = pts.iter().map(|p| p.1).max().unwrap_or(0) as f64;
+    let excl_w = (max_x / (WRAP_POLYGON_SPACE as f64)) * (img_w_twip as f64);
+    let excl_h = (max_y / (WRAP_POLYGON_SPACE as f64)) * (img_h_twip as f64);
+    excl_w >= content_w as f64 && excl_h >= body_remain as f64
+}
+
+pub(super) fn wrap_vertical_extent(b: &WrapBox) -> (i64, i64) {
+    let mut top = b.top.saturating_sub(b.dist_t);
+    let mut bot = b.bottom.saturating_add(b.dist_b);
+    let Some(pts) = b.polygon.as_deref() else {
+        return (top, bot);
+    };
+    let h = (b.bottom - b.top) as f64;
+    if h <= 0.0 || pts.is_empty() {
+        return (top, bot);
+    }
+    let min_py = pts.iter().map(|p| p.1).min().unwrap_or(0) as f64;
+    let max_py = pts.iter().map(|p| p.1).max().unwrap_or(WRAP_POLYGON_SPACE) as f64;
+    let ext_top = b.top + ((min_py / (WRAP_POLYGON_SPACE as f64)) * h).round() as i64;
+    let ext_bot = b.top + ((max_py / (WRAP_POLYGON_SPACE as f64)) * h).round() as i64;
+    top = top.min(ext_top.saturating_sub(b.dist_t));
+    bot = bot.max(ext_bot.saturating_add(b.dist_b));
+    (top, bot)
 }
 
 pub(super) fn square_gaps(
@@ -2400,13 +2444,12 @@ pub(super) fn square_gaps(
         .iter()
         .filter(|b| b.page == page && b.mode == FloatWrap::Square)
     {
-        let top = b.top.saturating_sub(b.dist_t);
-        let bot = b.bottom.saturating_add(b.dist_b);
+        let (top, bot) = wrap_vertical_extent(b);
         if line_y >= bot || line_y.saturating_add(line_h) <= top {
             continue;
         }
         let (l, r) =
-            if b.polygon.is_some() && line_y < b.bottom && line_y.saturating_add(line_h) > b.top {
+            if b.polygon.is_some() && line_y < bot && line_y.saturating_add(line_h) > top {
                 polygon_blocked(b, line_y, line_h)
             } else {
                 (

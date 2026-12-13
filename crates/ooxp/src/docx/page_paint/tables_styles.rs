@@ -215,24 +215,44 @@ pub(super) fn layout_text_with_floats(
     )?;
     *y = y.saturating_add(first_lead);
     let mut first_typo = true;
+    // MS-OI29500: wrapPolygon is 21600-space; vertices beyond 21600 extend outside
+    // the picture. When that exclusion covers the content box (page-blocking),
+    // official Export keeps full-width text on earlier pages and places the blip
+    // on a later page — defer those floats until after the text segments.
+    let body_remain = page_bottom.saturating_sub(*y);
+    let mut deferred_idx: Vec<usize> = Vec::new();
     let page_index = current_page(pages);
-    place_floats(
-        floats,
-        *y,
-        pages.last_mut().ok_or_else(unsupported)?,
-        page_index,
-        wrap_boxes,
-        page_w,
-        page_h,
-        margin_left,
-        margin_top,
-        body_w,
-        body_h,
-        first_left,
-        first_w,
-        dpi,
-        0,
-    )?;
+    for (i, f) in floats.iter().enumerate() {
+        let block = match f.polygon.as_deref() {
+            Some(pts) if !pts.is_empty() => {
+                let w = emu_twip(f.cx_emu)?;
+                let h = emu_twip(f.cy_emu)?;
+                polygon_page_blocks(pts, w, h, first_w, body_remain)
+            }
+            _ => false,
+        };
+        if block {
+            deferred_idx.push(i);
+        } else {
+            place_floats(
+                std::slice::from_ref(f),
+                *y,
+                pages.last_mut().ok_or_else(unsupported)?,
+                page_index,
+                wrap_boxes,
+                page_w,
+                page_h,
+                margin_left,
+                margin_top,
+                body_w,
+                body_h,
+                first_left,
+                first_w,
+                dpi,
+                0,
+            )?;
+        }
+    }
     let mapped = if n_cols <= 1 {
         line.text.replace('\u{0e}', "\u{0c}")
     } else {
@@ -324,6 +344,31 @@ pub(super) fn layout_text_with_floats(
             first_typo = false;
         }
     }
+    if !deferred_idx.is_empty() {
+        // Official page-blocking exterior polygon: new page, float at positionH/V.
+        start_new_page(pages, y, at_page_top, margin_top);
+        let page_index = current_page(pages);
+        for &i in &deferred_idx {
+            let f = &floats[i];
+            place_floats(
+                std::slice::from_ref(f),
+                *y,
+                pages.last_mut().ok_or_else(unsupported)?,
+                page_index,
+                wrap_boxes,
+                page_w,
+                page_h,
+                margin_left,
+                margin_top,
+                body_w,
+                body_h,
+                first_left,
+                first_w,
+                dpi,
+                0,
+            )?;
+        }
+    }
     *y = y.saturating_add(line.after_twip.max(0));
     Ok(())
 }
@@ -368,6 +413,14 @@ pub(super) fn prepare_float_typo_line(
                     stalled = 0;
                     continue;
                 }
+            }
+            // Page-blocking wrap (polygon extending past the page in 21600 space):
+            // advance to the next page rather than NI. WrapBox.page stays on the
+            // float's page so later pages are clear for full-width text.
+            if !*at_page_top {
+                start_new_page(pages, y, at_page_top, margin_top);
+                stalled = 0;
+                continue;
             }
             stalled += 1;
             if stalled > 2 {
