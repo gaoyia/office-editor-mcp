@@ -467,6 +467,7 @@ pptx 的 `setProtection` 用 `pptx:presentation` 改 `p:modifyVerifier`，放映
 只读 Connections 部件（至多一份）。queryTable、Power Query、ODBC / OLE DB / OLAP 本期不另编 id；inspect 见到其它 `type` 仍列入，`kind` 为 `"other"`。
 `insertConnection` 的 `id` 必须是 `xlsx:workbook`。`deleteConnection` 的 `id` 必须是连接 id。对不上的 id 形态报 `InvalidId`。不提供改连接或刷新的 op。
 create 可写连接。不向数据源发请求，不把查询结果写进 `sheetData`。
+工作簿关系指向连接部件，但包里没有这份部件时，按没有连接处理。`connectionCount` 为 0，不报 `OpcPartMissing`。只读不补写部件。
 
 外部工作簿引用挂在工作簿上，不是某张表。id 为 `extlink:{n}`，`{n}` 从 1 起，
 按 `/xl/workbook.xml` 里 `<externalReferences>/<externalReference>` 的文档顺序（ECMA-376 §18.2.8 / §18.14）。

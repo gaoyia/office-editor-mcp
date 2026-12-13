@@ -1,10 +1,10 @@
-//! 工作表上不透明 PNG：1:1 拷贝、整像素裁剪拷贝、整像素裁剪后再放大（两边都不缩小）。
+//! 工作表上不透明 PNG：1:1 拷贝、整像素裁剪拷贝、整像素裁剪后再放大，以及无裁剪时缩进锚点框。
 
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use ooxp::{run, ErrorCode, RunOutput};
+use ooxp::{run, RunOutput};
 use serde_json::json;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -220,6 +220,76 @@ fn a_straight_alpha_png_blends_over_white() {
 }
 
 #[test]
+fn a_flip_and_a_half_turn_move_the_corner_pixel() {
+    let png = tmp("dots").with_extension("png");
+    write_png(&png, 4, 4, &DOTS);
+    let book = book_with_raster(&png, 4, 4);
+    let flipped = with_xfrm(&book, r#"flipH="1""#);
+    let (w, _, rgb) = decode_png(&export(&flipped).unwrap());
+    assert_eq!(pixel(&rgb, w, 1, 1), [0xFF, 0xFF, 0x00]);
+    let flipped = with_xfrm(&book, r#"flipV="1""#);
+    let (w, _, rgb) = decode_png(&export(&flipped).unwrap());
+    assert_eq!(pixel(&rgb, w, 1, 1), [0x04, 0x05, 0x06]);
+    let turned = with_xfrm(&book, r#"rot="10800000""#);
+    let (w, _, rgb) = decode_png(&export(&turned).unwrap());
+    assert_eq!(pixel(&rgb, w, 1, 1), [0x0D, 0x0E, 0x0F]);
+}
+
+#[test]
+fn a_translucent_downscale_keeps_the_red() {
+    let png = tmp("fade").with_extension("png");
+    let file = std::fs::File::create(&png).unwrap();
+    let mut encoder = png::Encoder::new(file, 4, 4);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&vec![255u8, 0, 0, 128].repeat(16))
+        .unwrap();
+    let book = book_with_raster(&png, 2, 2);
+    let (w, _, rgb) = decode_png(&export(&book).unwrap());
+    let px = pixel(&rgb, w, 1, 1);
+    assert!(px[0] > 200 && px[1] < 180 && px[2] < 180, "{px:?}");
+    assert_ne!(px, [0x44, 0x72, 0xC4]);
+}
+
+#[test]
+fn a_translucent_crop_that_shrinks_is_not_a_placeholder() {
+    let png = tmp("fade-crop").with_extension("png");
+    let file = std::fs::File::create(&png).unwrap();
+    let mut encoder = png::Encoder::new(file, 4, 4);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&vec![255u8, 0, 0, 128].repeat(16))
+        .unwrap();
+    let book = book_with_raster(&png, 2, 4);
+    let cropped = tmp("fade-cropped");
+    rewrite(&book, &cropped, |name, xml| {
+        if name.starts_with("xl/drawings/drawing") {
+            inject_src_rects(xml, &[r#"<a:srcRect l="25000"/>"#]);
+        }
+    });
+    let (w, _, rgb) = decode_png(&export(&cropped).unwrap());
+    let px = pixel(&rgb, w, 1, 1);
+    assert!(px[0] > 200 && px[1] < 180 && px[2] < 180, "{px:?}");
+    assert_ne!(px, [0x44, 0x72, 0xC4]);
+}
+
+fn with_xfrm(book: &Path, raw: &str) -> PathBuf {
+    let out = tmp("xfrm");
+    rewrite(book, &out, |name, xml| {
+        if name.starts_with("xl/drawings/drawing") {
+            *xml = xml.replace("<a:xfrm>", &format!("<a:xfrm {raw}>"));
+        }
+    });
+    out
+}
+
+#[test]
 fn a_grayscale_png_expands_to_black() {
     let png = tmp("gray").with_extension("png");
     let file = std::fs::File::create(&png).unwrap();
@@ -295,7 +365,7 @@ fn an_emf_picture_paints_on_windows() {
     }
     #[cfg(not(windows))]
     {
-        assert_eq!(export(&book).unwrap_err().code(), ErrorCode::NotImplemented);
+        assert_placeholder(&export(&book).unwrap());
     }
 }
 
@@ -312,9 +382,17 @@ fn an_unscaled_png_is_copied_pixel_for_pixel() {
 }
 
 #[test]
-fn a_scaled_png_fails_the_sheet() {
+fn a_scaled_png_stretches_into_the_anchor() {
+    // 4×4 棋盘横拉到 8 像素。左上仍偏黑，右上仍偏白，不再画成占位方块。
     let book = book_with_picture(8 * 9525);
-    assert_eq!(export(&book).unwrap_err().code(), ErrorCode::NotImplemented);
+    let (w, _, rgb) = decode_png(&export(&book).unwrap());
+    let left = pixel(&rgb, w, 1, 1);
+    let right = pixel(&rgb, w, 8, 1);
+    assert!(left[0] < 40 && left[1] < 40 && left[2] < 40, "{left:?}");
+    assert!(
+        right[0] > 200 && right[1] > 200 && right[2] > 200,
+        "{right:?}"
+    );
 }
 
 #[test]
@@ -339,7 +417,7 @@ fn an_integer_crop_copies_that_window() {
 }
 
 #[test]
-fn a_fractional_crop_fails_the_sheet() {
+fn a_fractional_crop_draws_a_placeholder() {
     let book = book_with_picture(4 * 9525);
     let cropped = tmp("frac");
     rewrite(&book, &cropped, |name, xml| {
@@ -347,10 +425,7 @@ fn a_fractional_crop_fails_the_sheet() {
             inject_src_rects(xml, &[r#"<a:srcRect l="12500"/>"#]);
         }
     });
-    assert_eq!(
-        export(&cropped).unwrap_err().code(),
-        ErrorCode::NotImplemented
-    );
+    assert_placeholder(&export(&cropped).unwrap());
 }
 
 #[test]
@@ -373,16 +448,13 @@ fn a_crop_that_upscales_paints_on_windows() {
     }
     #[cfg(not(windows))]
     {
-        assert_eq!(
-            export(&cropped).unwrap_err().code(),
-            ErrorCode::NotImplemented
-        );
+        assert_placeholder(&export(&cropped).unwrap());
     }
 }
 
 #[test]
-fn a_crop_that_downscales_fails_the_sheet() {
-    // 目标比裁完窗口更小：缩小 NI。
+fn a_crop_that_downscales_draws_a_placeholder() {
+    // 目标比裁完窗口更小：缩小改画占位，不让整表失败。
     let book = book_with_picture(2 * 9525);
     let cropped = tmp("down-crop");
     rewrite(&book, &cropped, |name, xml| {
@@ -391,10 +463,13 @@ fn a_crop_that_downscales_fails_the_sheet() {
             inject_src_rects(xml, &[r#"<a:srcRect l="25000"/>"#]);
         }
     });
-    assert_eq!(
-        export(&cropped).unwrap_err().code(),
-        ErrorCode::NotImplemented
-    );
+    assert_placeholder(&export(&cropped).unwrap());
+}
+
+fn assert_placeholder(png: &[u8]) {
+    let (w, _, rgb) = decode_png(png);
+    // 图从 A1 偏移 1 像素起笔，左上角是 1 像素蓝边。
+    assert_eq!(pixel(&rgb, w, 1, 1), [0x44, 0x72, 0xC4]);
 }
 
 fn cropped_book() -> PathBuf {

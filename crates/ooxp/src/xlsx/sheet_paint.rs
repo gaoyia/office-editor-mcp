@@ -11,10 +11,11 @@
 //! `customHeight` 为真时，空行和常规字体的行用写下的磅值。
 //! 没有描边、没有字的纯色矩形画在边框上面。锚点 EMU 除以 9525 后四舍五入。
 //! 上边和左边的外框盖住矩形。
+//! 画不了的图片和形状在锚点框里画报错占位，不让整表失败。
 
 use std::collections::{HashMap, HashSet};
 
-use crate::error::{Error, ErrorKind, IdReason};
+use crate::error::{Error, ErrorCode, ErrorKind, IdReason};
 use crate::opc::{Package, Relationships};
 use crate::xml::{Element, Node};
 
@@ -67,9 +68,9 @@ pub(crate) fn export_sheet_image_at(
     let sst = inspect::load_shared_strings(&pkg, &wb_part, &rels)?;
     let mut styles = load_styles(&pkg, &wb_part, &rels)?;
     styles.geometry = styles.geometry.with_dpi(dpi)?;
-    let (c0, r0, c1, r1) = used_range(root)?;
     let mut session = eval::FormulaSession::open(&pkg, &name)?;
     let cells = read_cells(root, &sst, &mut session)?;
+    let (c0, r0, c1, r1) = paint_bounds(&pkg, &sheet_part, root, &styles, &cells)?;
     let cols = column_sizes(root, &styles.geometry, c0, c1)?;
     reject_bitmap(&cols)?;
     let rows = row_sizes(root, &styles, &cells, r0, r1)?;
@@ -164,9 +165,9 @@ pub(crate) fn export_sheet_image_tiles_at(
     let sst = inspect::load_shared_strings(&pkg, &wb_part, &rels)?;
     let mut styles = load_styles(&pkg, &wb_part, &rels)?;
     styles.geometry = styles.geometry.with_dpi(dpi)?;
-    let (c0, r0, c1, r1) = used_range(root)?;
     let mut session = eval::FormulaSession::open(&pkg, &name)?;
     let cells = read_cells(root, &sst, &mut session)?;
+    let (c0, r0, c1, r1) = paint_bounds(&pkg, &sheet_part, root, &styles, &cells)?;
     let cols = column_sizes(root, &styles.geometry, c0, c1)?;
     let rows = row_sizes(root, &styles, &cells, r0, r1)?;
     let theme = loaded_theme(&pkg, &wb_part, &rels);
@@ -473,6 +474,103 @@ fn used_range(sheet: &Element) -> Result<(u32, u32, u32, u32), Error> {
     bounds.ok_or_else(unsupported)
 }
 
+/// 已用区域并上压到表上的绘图锚点。`used_range` 仍只看格子，供单测和语义不变。
+fn paint_bounds(
+    pkg: &Package,
+    sheet_part: &str,
+    sheet: &Element,
+    styles: &Styles,
+    cells: &HashMap<(u32, u32), CellRec>,
+) -> Result<(u32, u32, u32, u32), Error> {
+    let mut bounds = used_range(sheet).ok();
+    let dpi = styles.geometry.dpi();
+    for part in picture::drawing_parts(pkg, sheet_part)? {
+        let doc = super::list_pin::parse_part(pkg, &part)?;
+        walk_anchors_forward(&doc.root, &mut |anchor, kind| {
+            let extra = match kind {
+                picture::AnchorKind::TwoCell => two_cell_box(anchor)?,
+                picture::AnchorKind::OneCell => one_cell_box(anchor, sheet, styles, cells, dpi)?,
+                picture::AnchorKind::Absolute
+                | picture::AnchorKind::RelSize
+                | picture::AnchorKind::AbsSize => None,
+            };
+            if let Some(extra) = extra {
+                bounds = Some(bounds.map_or(extra, |previous| union_box(previous, extra)));
+            }
+            Ok(())
+        })?;
+    }
+    bounds.ok_or_else(unsupported)
+}
+
+fn two_cell_box(anchor: &Element) -> Result<Option<(u32, u32, u32, u32)>, Error> {
+    let Some(from_el) = anchor.child_by_local("from") else {
+        return Ok(None);
+    };
+    let Some(to_el) = anchor.child_by_local("to") else {
+        return Ok(None);
+    };
+    let (from, _, _) = picture::read_marker(Some(from_el))?;
+    let (to, _, _) = picture::read_marker(Some(to_el))?;
+    Ok(match (from, to) {
+        (Some(from), Some(to)) => Some(box_of(from, to)),
+        _ => None,
+    })
+}
+
+fn one_cell_box(
+    anchor: &Element,
+    sheet: &Element,
+    styles: &Styles,
+    cells: &HashMap<(u32, u32), CellRec>,
+    dpi: RenderDpi,
+) -> Result<Option<(u32, u32, u32, u32)>, Error> {
+    let Some(from_el) = anchor.child_by_local("from") else {
+        return Ok(None);
+    };
+    let (from, col_off, row_off) = picture::read_marker(Some(from_el))?;
+    let Some(from) = from else {
+        return Ok(None);
+    };
+    let Some(ext) = anchor.child_by_local("ext") else {
+        return Ok(None);
+    };
+    let cx = emu_attr(ext, "cx")?;
+    let cy = emu_attr(ext, "cy")?;
+    let c1 = span_end(from.col, col_off, cx, dpi, |col| {
+        column_px_of(sheet, styles, col)
+    })?;
+    let r1 = span_end(from.row, row_off, cy, dpi, |row| {
+        row_px_one(sheet, styles, cells, row)
+    })?;
+    Ok(Some((from.col, from.row, c1, r1)))
+}
+
+fn span_end(
+    start: u32,
+    off: i64,
+    ext: i64,
+    dpi: RenderDpi,
+    mut px_of: impl FnMut(u32) -> Result<i32, Error>,
+) -> Result<u32, Error> {
+    let need = round_px_at(off.saturating_add(ext), dpi)
+        .unwrap_or(1)
+        .max(1);
+    let mut acc = 0i32;
+    let mut index = start;
+    for _ in 0..512 {
+        let width = px_of(index)?;
+        if width > 0 {
+            acc += width;
+            if acc >= need {
+                return Ok(index);
+            }
+        }
+        index = index.saturating_add(1);
+    }
+    Ok(index)
+}
+
 fn dimension_box(sheet: &Element) -> Result<Option<(u32, u32, u32, u32)>, Error> {
     let Some(dim) = sheet
         .child_by_local("dimension")
@@ -570,6 +668,7 @@ enum Overlay {
     RotatedFill(RotatedFill),
     Png(SheetPng),
     Spark(SheetSpark),
+    Hold(Placeholder),
 }
 
 struct RotatedFill {
@@ -585,6 +684,15 @@ struct SheetSpark {
     x0: i32,
     y0: i32,
     raster: super::sparkline_paint::Raster,
+}
+
+/// 画不了的图片或形状。浅蓝底、蓝边、居中短字，不冒充官方像素。
+struct Placeholder {
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    label: String,
 }
 #[allow(clippy::too_many_arguments)]
 fn embedded_sparks(
@@ -658,7 +766,7 @@ fn paint_sparks(canvas: &mut Canvas, shapes: &[Overlay]) {
     }
 }
 
-/// 压到区域上的图形：纯色矩形留下，其余仍让整表失败。
+/// 压到区域上的图形。图片和形状这一刀画不了时改画报错占位。图表仍让整表失败。
 fn plain_rects(
     pkg: &Package,
     sheet_part: &str,
@@ -702,13 +810,21 @@ fn plain_rects(
                 }
                 let (natural_w, natural_h) =
                     anchor_unclamped_size(anchor, kind, sheet, styles, cells, c0, r0, cols, rows)?;
-                out.push(Overlay::Png(sheet_png(
-                    pkg, &part, pic, x0, y0, x1, y1, natural_w, natural_h,
-                )?));
+                match sheet_png(pkg, &part, pic, x0, y0, x1, y1, natural_w, natural_h) {
+                    Ok(png) => out.push(Overlay::Png(png)),
+                    Err(err) if err.code() == ErrorCode::NotImplemented => {
+                        out.push(Overlay::Hold(hold_box(x0, y0, x1, y1, picture_label(pic))));
+                    }
+                    Err(err) => return Err(err),
+                }
             } else if let Some(sp) = anchor.child_by_local("sp") {
-                out.push(Overlay::Fill(plain_rect_at(
-                    sp, theme, true, x0, y0, x1, y1,
-                )?));
+                match plain_rect_at(sp, theme, true, x0, y0, x1, y1) {
+                    Ok(fill) => out.push(Overlay::Fill(fill)),
+                    Err(err) if err.code() == ErrorCode::NotImplemented => {
+                        out.push(Overlay::Hold(hold_box(x0, y0, x1, y1, shape_label(sp))));
+                    }
+                    Err(err) => return Err(err),
+                }
             } else if let Some(frame) = super::chart::direct_chart_frame(anchor) {
                 let Some(w) = (x1 - x0).try_into().ok().filter(|w: &u32| *w > 0) else {
                     return Err(unsupported());
@@ -2132,6 +2248,110 @@ fn visible_text(el: &Element) -> bool {
     el.element_children().any(visible_text)
 }
 
+const HOLD_FILL: [u8; 3] = [0xC6, 0xD9, 0xF1];
+const HOLD_EDGE: [u8; 3] = [0x44, 0x72, 0xC4];
+const HOLD_INK: [u8; 3] = [0x1F, 0x38, 0x64];
+
+fn hold_box(x0: i32, y0: i32, x1: i32, y1: i32, label: String) -> Placeholder {
+    Placeholder {
+        x0,
+        y0,
+        x1: x1.max(x0.saturating_add(1)),
+        y1: y1.max(y0.saturating_add(1)),
+        label,
+    }
+}
+
+fn picture_label(pic: &Element) -> String {
+    let props = pic
+        .child_by_local("nvPicPr")
+        .and_then(|el| el.child_by_local("cNvPr"));
+    let text = props
+        .and_then(|el| el.attr("descr").filter(|s| !s.is_empty()))
+        .or_else(|| props.and_then(|el| el.attr("name").filter(|s| !s.is_empty())));
+    text.unwrap_or("未画出").to_string()
+}
+
+fn shape_label(sp: &Element) -> String {
+    let Some(body) = sp.child_by_local("txBody") else {
+        return "未画出".to_string();
+    };
+    let mut lines = Vec::new();
+    for para in body.children_by_local("p") {
+        let mut line = String::new();
+        collect_text(para, &mut line);
+        let line = line.trim();
+        if !line.is_empty() {
+            lines.push(line.to_string());
+        }
+    }
+    if lines.is_empty() {
+        "未画出".to_string()
+    } else {
+        lines.join("\n")
+    }
+}
+
+fn collect_text(el: &Element, out: &mut String) {
+    if el.local_name() == "t" {
+        out.push_str(&el.text_content());
+    }
+    for child in el.element_children() {
+        collect_text(child, out);
+    }
+}
+
+fn paint_placeholder(canvas: &mut Canvas, shape: &Placeholder) {
+    fill_plain_rgb(canvas, shape.x0, shape.y0, shape.x1, shape.y1, HOLD_FILL);
+    if shape.x1 - shape.x0 >= 2 && shape.y1 - shape.y0 >= 2 {
+        for x in shape.x0..shape.x1 {
+            canvas.put(x, shape.y0, HOLD_EDGE);
+            canvas.put(x, shape.y1 - 1, HOLD_EDGE);
+        }
+        for y in shape.y0..shape.y1 {
+            canvas.put(shape.x0, y, HOLD_EDGE);
+            canvas.put(shape.x1 - 1, y, HOLD_EDGE);
+        }
+    }
+    let Some(face) = Face::open_cell(14.6667, false, false, "Calibri") else {
+        return;
+    };
+    let lines: Vec<&str> = shape
+        .label
+        .lines()
+        .filter(|line| !line.is_empty())
+        .take(4)
+        .collect();
+    if lines.is_empty() {
+        return;
+    }
+    let line_h = 16i32;
+    let block = line_h * lines.len() as i32;
+    let mut top = shape.y0 + (shape.y1 - shape.y0 - block) / 2;
+    if top < shape.y0 {
+        top = shape.y0;
+    }
+    for line in lines {
+        let width = face.width(line).round() as i32;
+        let mut left = shape.x0 + (shape.x1 - shape.x0 - width) / 2;
+        if left < shape.x0 {
+            left = shape.x0;
+        }
+        face.draw(
+            line,
+            f64::from(left),
+            f64::from(top),
+            HOLD_INK,
+            |px, py, rgb, cov| {
+                if px > shape.x0 && px < shape.x1 - 1 && py > shape.y0 && py < shape.y1 - 1 {
+                    canvas.blend(px, py, rgb, cov);
+                }
+            },
+        );
+        top += line_h;
+    }
+}
+
 fn fill_plain_rgb(canvas: &mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, color: [u8; 3]) {
     for y in y0..y1 {
         // 外框盖住第一行和第一列，边框留在外框上。
@@ -2216,6 +2436,7 @@ fn paint_plain_rects(canvas: &mut Canvas, shapes: &[Overlay]) -> Result<(), Erro
                     fill_plain_rgb(canvas, shape.x0, shape.y0, shape.x1, shape.y1, fill);
                 }
             }
+            Overlay::Hold(shape) => paint_placeholder(canvas, shape),
             Overlay::Png(shape) => {
                 for row in 0..shape.h {
                     let y = shape.y0 + row as i32;
@@ -2257,6 +2478,7 @@ fn paint_plain_rects(canvas: &mut Canvas, shapes: &[Overlay]) -> Result<(), Erro
 }
 
 /// 目标框正好等于要贴的像素时，按原图贴上。整像素裁剪且不缩放时贴这一块。
+/// 没有裁剪时，把整张图缩进锚点框。Windows 用 GDI+，其它平台用双线性。
 /// PNG、JPEG、GIF、BMP、TIFF、WebP 在各平台用库内解码。半透明按 SourceOver 叠上。
 fn sheet_png(
     pkg: &Package,
@@ -2284,12 +2506,21 @@ fn sheet_png(
         .ok_or_else(unsupported)?;
     let media = crate::opc::resolve_id(pkg, drawing_part, rid).map_err(|_| unsupported())?;
     let bytes = pkg.get(&media).map_err(|_| unsupported())?;
+    if is_emf(bytes) || is_wmf(bytes) {
+        // 直接画进锚点框。bounds 不从原点起时，先按名义宽高采样会得到空白。
+        let Some(rgba) = super::chart_gdi::render_metafile_rgba(bytes, w, h) else {
+            return Err(unsupported());
+        };
+        if rgba.len() != (w as usize) * (h as usize) * 4 {
+            return Err(unsupported());
+        }
+        return orient_sheet_png(pic, x0, y0, w, h, rgba);
+    }
     let (image_w, image_h, rgba) = decode_sheet_image(bytes)?;
     let rgba = match source_window(pic, image_w, image_h)? {
         None => {
-            // 无裁剪：仍只认 1:1 原像素拷贝。纯放大另案。
             // twoCell 钳成格边残余、未钳位框仍与原图 1:1 时，官方把原图缩小进残余框
-            //（滤波，不是裁掉多出来的行/列）。带透明像素的缩小，以及一般缩小，仍 NI。
+            //（滤波，不是裁掉多出来的行/列）。带透明像素的缩小走下面的通用缩放。
             if image_w == w && image_h == h {
                 rgba
             } else if image_w == natural_w
@@ -2310,20 +2541,24 @@ fn sheet_png(
                 };
                 expand_rgb(&scaled)
             } else {
-                return Err(unsupported());
+                fit_sheet_rgba(&rgba, image_w, image_h, x0, y0, w, h)?
             }
         }
         Some((left, top, src_w, src_h)) => {
             if src_w == w && src_h == h {
                 crop_rgba(&rgba, image_w, left, top, w, h)
             } else if src_w <= w && src_h <= h {
-                // 整像素裁剪后再放大（两边都不缩小）。缩小/一边放一边缩 → NI。
+                // 整像素裁剪后再放大（两边都不缩小）。
                 // 公开 GDI+：源矩形画在原图上，相位用真实 dest（与 PPT 同源路径）。
                 // 放大结果保留 alpha。没有 GDI+ 时这一档仍未实现。
                 scale_device_rgba_window(
                     &rgba, image_w, image_h, left, top, src_w, src_h, x0, y0, w, h,
                 )
                 .ok_or_else(unsupported)?
+            } else if !crate::raster::is_straight_opaque(&rgba) {
+                // 带透明像素时，裁完再缩小或一边放大一边缩小，仍缩进目标并保留 alpha。
+                let cropped = crop_rgba(&rgba, image_w, left, top, src_w, src_h);
+                fit_sheet_rgba(&cropped, src_w, src_h, x0, y0, w, h)?
             } else {
                 return Err(unsupported());
             }
@@ -2332,7 +2567,148 @@ fn sheet_png(
     if rgba.len() != (w as usize) * (h as usize) * 4 {
         return Err(unsupported());
     }
-    Ok(SheetPng { x0, y0, w, h, rgba })
+    orient_sheet_png(pic, x0, y0, w, h, rgba)
+}
+
+/// 先按 `flipH` / `flipV` 翻转，再绕锚点中心顺时针旋转。旋转后的外接框可以大于原框。
+fn orient_sheet_png(
+    pic: &Element,
+    x0: i32,
+    y0: i32,
+    w: u32,
+    h: u32,
+    mut rgba: Vec<u8>,
+) -> Result<SheetPng, Error> {
+    let (flip_h, flip_v, rot) = pic_orient(pic)?;
+    if flip_h || flip_v {
+        flip_rgba(&mut rgba, w, h, flip_h, flip_v);
+    }
+    if !rot_is_on(rot) {
+        return Ok(SheetPng { x0, y0, w, h, rgba });
+    }
+    let (rw, rh, px) = rotate_rgba(&rgba, w, h, rot)?;
+    let cx = f64::from(x0) + f64::from(w) / 2.0;
+    let cy = f64::from(y0) + f64::from(h) / 2.0;
+    let ox = (cx - f64::from(rw) / 2.0).round() as i32;
+    let oy = (cy - f64::from(rh) / 2.0).round() as i32;
+    Ok(SheetPng {
+        x0: ox,
+        y0: oy,
+        w: rw,
+        h: rh,
+        rgba: px,
+    })
+}
+
+fn pic_orient(pic: &Element) -> Result<(bool, bool, f64), Error> {
+    let Some(xfrm) = pic
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("xfrm"))
+    else {
+        return Ok((false, false, 0.0));
+    };
+    let rot = match xfrm.attr("rot") {
+        None => 0.0,
+        Some(raw) => {
+            let n: i64 = raw.parse().map_err(|_| unsupported())?;
+            n as f64 / 60_000.0
+        }
+    };
+    Ok((truthy(xfrm.attr("flipH")), truthy(xfrm.attr("flipV")), rot))
+}
+
+fn rot_is_on(deg: f64) -> bool {
+    let mut deg = deg % 360.0;
+    if deg < 0.0 {
+        deg += 360.0;
+    }
+    deg >= 1e-9 && (deg - 360.0).abs() >= 1e-9
+}
+
+fn flip_rgba(rgba: &mut Vec<u8>, width: u32, height: u32, flip_h: bool, flip_v: bool) {
+    if !flip_h && !flip_v {
+        return;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let mut out = vec![0u8; rgba.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let sx = if flip_h { w - 1 - x } else { x };
+            let sy = if flip_v { h - 1 - y } else { y };
+            let si = (sy * w + sx) * 4;
+            let di = (y * w + x) * 4;
+            out[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
+        }
+    }
+    *rgba = out;
+}
+
+/// 绕位图中心顺时针旋转。`rot` 为度。屏幕 y 向下，与 DrawingML 同向。
+fn rotate_rgba(
+    src: &[u8],
+    width: u32,
+    height: u32,
+    deg: f64,
+) -> Result<(u32, u32, Vec<u8>), Error> {
+    let expect = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(unsupported)?;
+    if src.len() != expect {
+        return Err(unsupported());
+    }
+    let mut deg = deg % 360.0;
+    if deg < 0.0 {
+        deg += 360.0;
+    }
+    let rad = deg.to_radians();
+    let (cos, sin) = (rad.cos(), rad.sin());
+    let cx = f64::from(width) / 2.0;
+    let cy = f64::from(height) / 2.0;
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (x, y) in [
+        (0.0, 0.0),
+        (f64::from(width), 0.0),
+        (0.0, f64::from(height)),
+        (f64::from(width), f64::from(height)),
+    ] {
+        let dx = x - cx;
+        let dy = y - cy;
+        let rx = cx + dx * cos - dy * sin;
+        let ry = cy + dx * sin + dy * cos;
+        min_x = min_x.min(rx);
+        min_y = min_y.min(ry);
+        max_x = max_x.max(rx);
+        max_y = max_y.max(ry);
+    }
+    let out_w = (max_x.ceil() - min_x.floor()).max(1.0) as u32;
+    let out_h = (max_y.ceil() - min_y.floor()).max(1.0) as u32;
+    if out_w > MAX_PX as u32 || out_h > MAX_PX as u32 {
+        return Err(unsupported());
+    }
+    let mut out = vec![0u8; out_w as usize * out_h as usize * 4];
+    let (icos, isin) = (cos, -sin);
+    let ocx = f64::from(out_w) / 2.0;
+    let ocy = f64::from(out_h) / 2.0;
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let dx = f64::from(x) + 0.5 - ocx;
+            let dy = f64::from(y) + 0.5 - ocy;
+            let sx = cx + dx * icos - dy * isin - 0.5;
+            let sy = cy + dx * isin + dy * icos - 0.5;
+            let pix = sample_rgba_at(src, width, height, sx, sy);
+            if pix[3] == 0 {
+                continue;
+            }
+            let i = (y as usize * out_w as usize + x as usize) * 4;
+            out[i..i + 4].copy_from_slice(&pix);
+        }
+    }
+    Ok((out_w, out_h, out))
 }
 
 /// 裁剪四边落到整像素时返回原图窗口。没有裁剪或全 0 时返回 `None`。
@@ -2371,6 +2747,80 @@ fn source_window(
         return Err(unsupported());
     }
     Ok(Some((left, top, src_w, src_h)))
+}
+
+/// 没有裁剪时，把整张图缩进目标框。Windows 优先 GDI+，其它平台用双线性。
+fn fit_sheet_rgba(
+    rgba: &[u8],
+    image_w: u32,
+    image_h: u32,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+) -> Result<Vec<u8>, Error> {
+    if image_w == 0
+        || image_h == 0
+        || dest_w == 0
+        || dest_h == 0
+        || dest_w > MAX_PX as u32
+        || dest_h > MAX_PX as u32
+        || rgba.len() != (image_w as usize) * (image_h as usize) * 4
+    {
+        return Err(unsupported());
+    }
+    if let Some(scaled) = scale_device_rgba_window(
+        rgba, image_w, image_h, 0, 0, image_w, image_h, dest_x, dest_y, dest_w, dest_h,
+    ) {
+        if scaled.len() == (dest_w as usize) * (dest_h as usize) * 4 {
+            return Ok(scaled);
+        }
+    }
+    Ok(bilinear_rgba(rgba, image_w, image_h, dest_w, dest_h))
+}
+
+fn bilinear_rgba(src: &[u8], width: u32, height: u32, dest_w: u32, dest_h: u32) -> Vec<u8> {
+    let mut out = vec![0u8; (dest_w as usize) * (dest_h as usize) * 4];
+    for row in 0..dest_h {
+        let sy = (f64::from(row) + 0.5) * f64::from(height) / f64::from(dest_h) - 0.5;
+        for col in 0..dest_w {
+            let sx = (f64::from(col) + 0.5) * f64::from(width) / f64::from(dest_w) - 0.5;
+            let pix = sample_rgba_at(src, width, height, sx, sy);
+            let i = (row as usize * dest_w as usize + col as usize) * 4;
+            out[i..i + 4].copy_from_slice(&pix);
+        }
+    }
+    out
+}
+
+fn sample_rgba_at(src: &[u8], width: u32, height: u32, x: f64, y: f64) -> [u8; 4] {
+    if width == 0 || height == 0 {
+        return [0, 0, 0, 0];
+    }
+    let x0 = x.floor() as i64;
+    let y0 = y.floor() as i64;
+    let p00 = sample_rgba_clamp(src, width, height, x0, y0);
+    let p10 = sample_rgba_clamp(src, width, height, x0 + 1, y0);
+    let p01 = sample_rgba_clamp(src, width, height, x0, y0 + 1);
+    let p11 = sample_rgba_clamp(src, width, height, x0 + 1, y0 + 1);
+    let fx = x - x0 as f64;
+    let fy = y - y0 as f64;
+    let mut out = [0u8; 4];
+    for channel in 0..4 {
+        let value = (1.0 - fx) * (1.0 - fy) * f64::from(p00[channel])
+            + fx * (1.0 - fy) * f64::from(p10[channel])
+            + (1.0 - fx) * fy * f64::from(p01[channel])
+            + fx * fy * f64::from(p11[channel]);
+        out[channel] = value.round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
+fn sample_rgba_clamp(src: &[u8], width: u32, height: u32, x: i64, y: i64) -> [u8; 4] {
+    let x = x.clamp(0, i64::from(width) - 1) as u32;
+    let y = y.clamp(0, i64::from(height) - 1) as u32;
+    let i = (y as usize * width as usize + x as usize) * 4;
+    [src[i], src[i + 1], src[i + 2], src[i + 3]]
 }
 
 /// 把整张不透明图按面积平均缩进更小的目标框。每个目标像素覆盖一组源像素。
@@ -2512,14 +2962,6 @@ fn accept_sheet_pic(pic: &Element) -> Result<(), Error> {
             match child.local_name() {
                 "xfrm" | "prstGeom" | "ln" => {}
                 _ => return Err(unsupported()),
-            }
-        }
-        if let Some(xfrm) = sp_pr.child_by_local("xfrm") {
-            if xfrm.attr("rot").is_some_and(|rot| rot != "0")
-                || truthy(xfrm.attr("flipH"))
-                || truthy(xfrm.attr("flipV"))
-            {
-                return Err(unsupported());
             }
         }
         if let Some(geom) = sp_pr.child_by_local("prstGeom") {

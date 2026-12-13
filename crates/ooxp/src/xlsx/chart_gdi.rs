@@ -1791,6 +1791,14 @@ mod win {
             clamp: i32,
         ) -> i32;
         fn GdipDisposeImageAttributes(attr: *mut c_void) -> i32;
+        fn GdipDrawImageRectI(
+            graphics: *mut c_void,
+            image: *mut c_void,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+        ) -> i32;
         fn GdipDrawImageRectRect(
             graphics: *mut c_void,
             image: *mut c_void,
@@ -3204,6 +3212,81 @@ mod win {
         Some((width, height, out))
     }
 
+    /// 把 EMF / WMF 整幅画进目标框。图元 bounds 可以不从原点起，不按名义宽高先采样。
+    pub fn render_metafile_rgba(bytes: &[u8], dest_w: u32, dest_h: u32) -> Option<Vec<u8>> {
+        if bytes.is_empty() || dest_w == 0 || dest_h == 0 || dest_w > 4096 || dest_h > 4096 {
+            return None;
+        }
+        gdiplus_token()?;
+        let mut dest_pixels = vec![0u32; (dest_w as usize) * (dest_h as usize)];
+        let ok = unsafe {
+            const GMEM_MOVEABLE: u32 = 0x0002;
+            let handle = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1));
+            if handle.is_null() {
+                return None;
+            }
+            let locked = GlobalLock(handle);
+            if locked.is_null() {
+                GlobalFree(handle);
+                return None;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), locked.cast(), bytes.len());
+            GlobalUnlock(handle);
+            let mut stream = std::ptr::null_mut();
+            if CreateStreamOnHGlobal(handle, 1, &mut stream) != 0 || stream.is_null() {
+                GlobalFree(handle);
+                return None;
+            }
+            let mut image = std::ptr::null_mut();
+            let loaded = GdipLoadImageFromStream(stream, &mut image);
+            release_com(stream);
+            if loaded != 0 || image.is_null() {
+                return None;
+            }
+            let mut dest_bmp = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                dest_w as i32,
+                dest_h as i32,
+                (dest_w as i32) * 4,
+                PIXEL_FORMAT_32BPP_ARGB,
+                dest_pixels.as_mut_ptr().cast(),
+                &mut dest_bmp,
+            ) != 0
+                || dest_bmp.is_null()
+            {
+                GdipDisposeImage(image);
+                return None;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipGetImageGraphicsContext(dest_bmp, &mut graphics) != 0 || graphics.is_null() {
+                GdipDisposeImage(dest_bmp);
+                GdipDisposeImage(image);
+                return None;
+            }
+            GdipSetPageUnit(graphics, UNIT_PIXEL);
+            GdipSetSmoothingMode(graphics, SMOOTHING_NONE);
+            GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_NONE);
+            GdipSetInterpolationMode(graphics, INTERPOLATION_NEAREST_NEIGHBOR);
+            GdipSetCompositingMode(graphics, COMPOSITING_MODE_SOURCE_COPY);
+            let status = GdipDrawImageRectI(graphics, image, 0, 0, dest_w as i32, dest_h as i32);
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(dest_bmp);
+            GdipDisposeImage(image);
+            status == 0
+        };
+        if !ok {
+            return None;
+        }
+        let mut out = Vec::with_capacity(dest_pixels.len() * 4);
+        for px in dest_pixels {
+            out.push(((px >> 16) & 0xff) as u8);
+            out.push(((px >> 8) & 0xff) as u8);
+            out.push((px & 0xff) as u8);
+            out.push(((px >> 24) & 0xff) as u8);
+        }
+        Some(out)
+    }
+
     #[repr(C)]
     struct IUnknownVtbl {
         query_interface: usize,
@@ -3527,8 +3610,8 @@ mod win {
 pub use win::{
     decode_device_raster, fill_device_beziers, fill_device_ellipse, fill_device_line,
     fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
-    fill_device_round_rect, fill_device_stroked_rect, scale_device_rgba, scale_device_rgba_window,
-    scale_device_rgba_window_f,
+    fill_device_round_rect, fill_device_stroked_rect, render_metafile_rgba, scale_device_rgba,
+    scale_device_rgba_window, scale_device_rgba_window_f,
 };
 
 #[cfg(all(windows, not(test)))]
@@ -3952,6 +4035,11 @@ pub fn fill_device_rotated_rect(
 
 #[cfg(not(windows))]
 pub fn decode_device_raster(_: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn render_metafile_rgba(_: &[u8], _: u32, _: u32) -> Option<Vec<u8>> {
     None
 }
 

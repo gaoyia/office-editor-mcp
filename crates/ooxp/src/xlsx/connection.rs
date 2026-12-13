@@ -229,16 +229,23 @@ fn load_included(pkg: &Package, wb_part: &str) -> Result<Vec<(usize, Element)>, 
         .collect())
 }
 
-fn find_part(pkg: &Package, wb_part: &str) -> Result<Option<String>, Error> {
+fn connections_target(pkg: &Package, wb_part: &str) -> Result<Option<String>, Error> {
     let rels = Relationships::from_package(pkg, wb_part)?;
     for rel in &rels.rels {
         if rel.rel_type == REL_CONNECTIONS || rel.rel_type.ends_with("/connections") {
-            let part = resolve_rel_target(wb_part, &rel.target)?;
-            if !pkg.contains(&part) {
-                return Err(Error::new(ErrorKind::PartMissing { name: part }));
-            }
+            return Ok(Some(resolve_rel_target(wb_part, &rel.target)?));
+        }
+    }
+    Ok(None)
+}
+
+fn find_part(pkg: &Package, wb_part: &str) -> Result<Option<String>, Error> {
+    if let Some(part) = connections_target(pkg, wb_part)? {
+        if pkg.contains(&part) {
             return Ok(Some(part));
         }
+        // 关系还在、部件已被拿掉。Excel 仍打开这种工作簿。只读按没有连接。
+        return Ok(None);
     }
     if pkg.contains(DEFAULT_PART) {
         return Ok(Some(DEFAULT_PART.to_string()));
@@ -246,17 +253,24 @@ fn find_part(pkg: &Package, wb_part: &str) -> Result<Option<String>, Error> {
     Ok(None)
 }
 
-fn ensure_part(pkg: &mut Package, wb_part: &str) -> Result<String, Error> {
-    if let Some(part) = find_part(pkg, wb_part)? {
-        ensure_rel_and_ct(pkg, wb_part, &part)?;
-        return Ok(part);
-    }
+fn write_empty_connections(pkg: &mut Package, part: &str) -> Result<(), Error> {
     let root = Element::new("connections").with_attr("xmlns", SML_NS);
     super::list_pin::write_part(
         pkg,
-        DEFAULT_PART,
+        part,
         &Document::new(Some(DEFAULT_DECL.to_string()), root),
-    )?;
+    )
+}
+
+fn ensure_part(pkg: &mut Package, wb_part: &str) -> Result<String, Error> {
+    if let Some(part) = connections_target(pkg, wb_part)? {
+        if !pkg.contains(&part) {
+            write_empty_connections(pkg, &part)?;
+        }
+        ensure_rel_and_ct(pkg, wb_part, &part)?;
+        return Ok(part);
+    }
+    write_empty_connections(pkg, DEFAULT_PART)?;
     ensure_rel_and_ct(pkg, wb_part, DEFAULT_PART)?;
     Ok(DEFAULT_PART.to_string())
 }

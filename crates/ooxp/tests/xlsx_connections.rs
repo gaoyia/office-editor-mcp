@@ -284,3 +284,47 @@ fn create_empty_connections_is_ok() {
     assert_eq!(tree["connectionCount"], 0);
     assert_eq!(tree["connections"], json!([]));
 }
+
+#[test]
+fn dangling_connections_rel_counts_as_none() {
+    let src = create_book("dangling-src");
+    let with = tmp("dangling-with");
+    apply(
+        &src,
+        &with,
+        json!([{
+            "op": "insertConnection",
+            "id": "xlsx:workbook",
+            "name": "WebDemo",
+            "type": "web",
+            "url": "http://example.com"
+        }]),
+    )
+    .unwrap();
+    let path = tmp("dangling");
+    drop_zip_entry(&with, &path, "xl/connections.xml");
+    let tree = inspect(&path, json!({ "connections": true }));
+    assert_eq!(tree["connectionCount"], 0);
+    assert_eq!(tree["connections"], json!([]));
+}
+
+fn drop_zip_entry(src: &Path, dest: &Path, skip: &str) {
+    use std::io::{Read, Write};
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut zout = zip::ZipWriter::new(std::fs::File::create(dest).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for i in 0..zin.len() {
+        let mut file = zin.by_index(i).unwrap();
+        let name = file.name().to_string();
+        if name == skip {
+            continue;
+        }
+        let mut data = Vec::new();
+        file.read_to_end(&mut data).unwrap();
+        zout.start_file(name, opts).unwrap();
+        zout.write_all(&data).unwrap();
+    }
+    zout.finish().unwrap();
+}

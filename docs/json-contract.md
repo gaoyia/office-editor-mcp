@@ -13,7 +13,7 @@ xlsx / docx / pptx 的稳定 id、inspect、create 与专用 apply 分别见 [js
 xlsx、docx、pptx 的 inspect、create、apply 已经按本文实现。docx 另有 `exportMedia` 与 `exportChartData`。
 xlsx 另有 `exportChartImage`：按图表 id 把簇状柱形图、簇状条形图、普通折线图、带标记的散点图、普通面积图或普通饼图画成 PNG。像素不进 inspect。
 xlsx 另有 `exportSparklineImage`：按迷你图组 id 把一条折线、非负柱形或盈亏画成 PNG；合法日期轴按日期比例定位。像素不进 inspect。
-xlsx 另有 `exportSheetImage`：按工作表 id 把已用区域画成 PNG。像素不进 inspect。画不了的对象让整表失败。
+xlsx 另有 `exportSheetImage`：按工作表 id 把已用区域画成 PNG。像素不进 inspect。画不了的图片和形状改画报错占位。其余画不了的对象让整表失败。
 `exportChartImage`、`exportSparklineImage`、`exportSheetImage`、`exportSlideImage` 与 `exportPageImage` 可写可选整数字段 `dpi`（24 到 600）。省略或 `96` 时与现有 96 dpi 出图像素一致。`exportPageImage` 可写可选布尔字段 `includeSupported`：省略或 `false` 时，画不了的页只返回短句「这一页还不能画出 PNG。」；为 `true` 时错误文案附上已支持与还不画的清单。不改出图结果。按该 DPI 原生计算坐标、字体、描边和间距，不是先画 96 再拉伸位图。只影响本次 PNG，不改源包，也不改系统 DPI。非默认 DPI 会写入 pHYs（像素/米）；省略或 96 不写该块，以免改既有字节。宽或高超出 1 到 4096 像素仍报 NotImplemented。Word 与 PowerPoint 按请求 DPI 一次换算（twip×dpi/1440 四舍五入、EMU×dpi/914400、磅×dpi/72）；Word 嵌入图 extent 仍按 EMU 截断，与历史 96 dpi 截断一致。不要把 Excel 先按 96 量化再放大的行高等特例套到 Word / PowerPoint。这是每次出图请求上的参数，不是包级或进程全局开关。
 
 示例（库默认仍是 96；对照官方 106 dpi 窗口时显式传入）：
@@ -2475,7 +2475,7 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 
 ## exportSheetImage
 
-按工作表 id 把已用区域画成 PNG，写到本地。只读。不改源包，不把像素放进 inspect。图里是格子。没有描边或仅有 1/2 像素实线描边、没有字的纯色矩形可以画。PNG（含索引色、灰度、tRNS 和直通 alpha），以及各平台的 JPEG、GIF（只取第一帧）、BMP、TIFF、WebP，在目标框正好等于要贴的像素时可以画，整像素裁剪（含裁后再放大到目标）也画。半透明像素按与幻灯片相同的 SourceOver 叠到已画格子上。Windows 上的 EMF、WMF 在像素尺寸对得上目标框时也画；其它平台解不开图元文件。同一单元格里、变换是恒等的组合，里面只有这种矩形时也画。其它压到已用区域上的图形让整表失败。
+按工作表 id 把已用区域画成 PNG，写到本地。只读。不改源包，不把像素放进 inspect。图里是格子。没有描边或仅有 1/2 像素实线描边、没有字的纯色矩形可以画。PNG（含索引色、灰度、tRNS 和直通 alpha），以及各平台的 JPEG、GIF（只取第一帧）、BMP、TIFF、WebP，在目标框正好等于要贴的像素时可以画，整像素裁剪（含裁后再放大到目标）也画。没有裁剪时，把整张图缩进锚点框：Windows 用已有的 GDI+ 窗口缩放，其它平台用与幻灯片相同的双线性。带透明像素的缩小也走这一套，并保留 alpha。图片可按 `a:xfrm` 先水平或垂直翻转，再绕锚点中心顺时针旋转。这几档不宣称与 Office 差 0。半透明像素按与幻灯片相同的 SourceOver 叠到已画格子上。Windows 上的 EMF、WMF 直接画进锚点框，不先按图元名义像素采样；其它平台解不开图元文件。同一单元格里、变换是恒等的组合，里面只有这种矩形时也画。图片或形状这一刀画不了时，在锚点框里画报错占位，整表继续。占位是浅蓝底、1 像素蓝边、框内居中短字，不是官方像素。只有绘图、格子已用区域只有左上角时，出图范围扩到这些锚点所在的格。
 
 ``json
 {
@@ -2567,7 +2567,7 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - 没有 GDI+ 时，上一条的 1:1 残余框改用面积平均缩小后再贴，不声称与 Office 逐点相同。其它缩小仍失败整表
 - `absoluteAnchor` 不受格尺寸钳位：原点按 `pos` 四舍五入，远边按 `pos+ext` 四舍五入。15 磅行上 `rowOff=381000` EMU 在 106 dpi 落在 y=22，而不是 44
 - 上边和左边的外框盖住图形。图形盖住格子、网格和边框。后画的盖住先画的
-- PNG、JPEG、GIF、BMP、TIFF、WebP 可以画。PNG 用 `png` 箱，展开索引色、灰度和 tRNS，16 位降到 8 位。JPEG、GIF、BMP、TIFF、WebP 在 Windows、Linux、macOS 上用同一套库内解码，不走 GDI+；GIF 只取第一帧。直通 alpha 按幻灯片同一公式叠上：源和目标各自四舍五入后再相加。alpha 为 0 的像素不盖住格子。没有 `a:srcRect` 时，目标框宽高必须等于源图像素。`a:srcRect` 四边落到整像素时：裁完宽高等于目标则原样贴；裁完宽高均不超过目标（可再放大）时，Windows 上用公开 GDI+（与幻灯片同源的 `scale_device_rgba_window`：源矩形画在原图上，相位用真实目标原点）放大后再贴，放大结果保留 alpha。半像素百分比、缩小、一边放大一边缩小、无裁纯放大、带透明像素时的缩小、`fillRect` 有偏移、旋转、翻转、描边，报 `NotImplemented`。EMF、WMF 只在 Windows 上用 GDI+ 解码，像素尺寸对不上目标框或其它平台，报 `NotImplemented`。解不开的字节也报 `NotImplemented`。本机屏 DPI≠96 时 CopyPicture 可能 sizeDiffer，不以缩金样宣称差 0
+- PNG、JPEG、GIF、BMP、TIFF、WebP 可以画。PNG 用 `png` 箱，展开索引色、灰度和 tRNS，16 位降到 8 位。JPEG、GIF、BMP、TIFF、WebP 在 Windows、Linux、macOS 上用同一套库内解码，不走 GDI+；GIF 只取第一帧。直通 alpha 按幻灯片同一公式叠上：源和目标各自四舍五入后再相加。alpha 为 0 的像素不盖住格子。没有 `a:srcRect` 时，目标框与源图不同就把整张图缩进框内。Windows 用公开 GDI+（`scale_device_rgba_window`，相位用真实目标原点），其它平台用双线性。`a:srcRect` 四边落到整像素时：裁完宽高等于目标则原样贴；裁完宽高均不超过目标（可再放大）时，Windows 上用同一套 GDI+ 放大后再贴，放大结果保留 alpha。图片可按 `a:xfrm` 的 `flipH` / `flipV` 翻转，再按 `rot`（1/60000 度，顺时针）绕锚点中心旋转。先翻转再旋转。带透明像素时，目标比源更小（含整像素裁完后再缩小，或一边放大一边缩小）仍把图缩进框内并保留 alpha：Windows 用 GDI+，其它平台用双线性。半像素百分比、不透明图裁完后再缩小、不透明图一边放大一边缩小、`fillRect` 有偏移、描边，以及解不开的字节，不把整表判失败：在该图锚点框里画报错占位。填充 `C6D9F1`，边 `4472C4`，字 `1F3864`。图片用 `cNvPr` 的 `descr`，没有则用 `name`；形状用正文，按段换行。都没有时写「未画出」。Windows 上的 EMF、WMF 直接画进锚点框。EMF、WMF 在非 Windows 上同样占位。占位不宣称与 Office 差 0。本机屏 DPI≠96 时 CopyPicture 可能 sizeDiffer，不以缩金样宣称差 0
 - 组合可以绕中心转 90 度的倍数，也可以水平或垂直翻转。子矩形先绕自己的中心转 90 度的倍数，再按组的外框和子坐标框做整数比例，除法去掉余数，再翻转，再旋转。转完的子矩形要落在组的子坐标里。坐标从工作表左上角量起。组外框与子矩形的 EMU 按请求 `dpi` 换算（省略或 96 时与除以 9525 四舍五入相同）。锚点外接矩形要和转完、翻完之后的组外框按像素重合。里面的这种矩形可以跨格。子矩形的水平或垂直翻转不改变这块纯色，也可以和直角叠在一起。组合可以再套一层，换算从内到外。里层也可以绕中心转 90 度。里层和外层可以同时绕中心转 90 度。锚点组合还可以绕中心转非直角：先按同一套整数比例缩放并翻转，把未旋转外框对到 twoCell 外接框（官方把该外接框当作未旋转目的框，因此比旋转原始 xfrm 外框更肥），再绕中心顺时针旋转；在 Windows 上用公开 GDI+ `TranslateTransform` / `RotateTransform` / `FillRectangle`（抗锯齿和半像素偏移）画真实旋转矩形，不拿转完后的外接框铺色。直角倍数仍走已差 0 的整数路径。子矩形自己的非直角、里层组合的非直角、组合内描边或其它对象，以及 GDI+ 不可用，报 `NotImplemented`。工作表上未编组纯色矩形的其它角度仍报 `NotImplemented`。墨迹可以超出已写入的 twoCell。官方尺寸与库默认列宽行高仍不合，不可 raw 零差，不把本片自测当成用户验收
 - 没有描边的纯色矩形可以绕中心转 90 度的倍数，也可以水平或垂直翻转。锚点上的外接矩形就是要铺的那一块。线写成 `noFill` 时，旁边的虚线、斜接和隐藏线不画。其它角度、有字、不是矩形和其它图形，报 `NotImplemented`。隐藏行或隐藏列碰到这种图形也报 `NotImplemented`
 - 线宽恰好是 1 或 2 像素（9525 / 19050 EMU）的不透明实线描边也会画：`prst` 为 `rect`，轴对齐、无旋转无翻转；用与幻灯片相同的 GDI+ `DrawRectangle`（1 像素无像素偏移，2 像素半像素偏移，圆角接缝，平头线帽）叠在已画格子上。填充可以是不透明 `srgbClr` / 没有颜色变换的 `schemeClr`，或 `noFill`。`absoluteAnchor` 的原点按 `pos` 在请求 dpi 下四舍五入，远边按 `pos+ext` 四舍五入（尺寸是两者之差），与 `oneCell` 的未钳位 EMU 差相同，不是把 `ext` 单独四舍五入后再加到原点。组合内描边、其它线宽（含缺省非 9525/19050）、虚线、箭头、显式 `miter`/`bevel`/`round`、`algn` 不是 `ctr`、半透明填或线，整块形状仍 `NotImplemented`。本机屏 DPI≠96 时 CopyPicture 可能 sizeDiffer，不以缩金样宣称差 0
