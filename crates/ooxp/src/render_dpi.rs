@@ -101,12 +101,12 @@ impl RenderDpi {
         twip as f64 * self.value / TWIP_PER_INCH
     }
 
-    /// Excel 自定义行高（Excel 16 CopyPicture / PointsToScreenPixelsY 实测）。
-    /// 先得到 96 dpi 像素格 `floor(round(pt*12700)/9525)`，再映射到请求 dpi。
-    /// 96 dpi 时 20 磅仍是 26，不是 27。
-    /// 这不是库图先画 96 再拉伸；直接 `floor(emu*dpi/914400)` 或 round
-    /// 在 106 dpi 对不上官方：14.25 磅官方 21 不是 20，23 磅官方 33 不是 34。
-    /// 不得套到 Word / PowerPoint。
+    /// Excel 自定义行高：Excel 16 行框量化规则（非整页位图先 96 再拉伸）。
+    /// 证据：rows-ht / CopyPicture / PointsToScreenPixelsY — 14.25pt -> 19@96 / 21@106；
+    /// 15pt -> 20@96 / 22@106；20pt -> 26@96 / 29@106；23pt -> 30@96 / 33@106。
+    /// 实现为 `floor(round(pt*12700)/9525)` 再映射到请求 dpi；96 时 20 磅仍是 26。
+    /// 直接 `floor(emu*dpi/914400)` 或 `round(...)` 在 106 对不上上述官方值
+    /// （14.25 -> 20 或 23 -> 34）。不得套到 Word / PowerPoint。
     pub fn excel_row_px(self, pt: f64) -> i32 {
         let emu = (pt * 12_700.0).round();
         let px96 = (emu / (EMU_PER_INCH / DEFAULT_DPI)).floor() as i32;

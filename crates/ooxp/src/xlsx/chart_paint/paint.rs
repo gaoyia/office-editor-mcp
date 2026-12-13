@@ -5006,24 +5006,22 @@ pub(super) fn legend_key_width(kind: PlotKind, square: i32, dpi: RenderDpi) -> i
 }
 
 /// Drawn swatch-to-series-name gap for filled square keys (column, bar, area,
-/// pie). 96 dpi keeps the locked `LEGEND_GAP` (6). At other export DPIs,
-/// `scale_px(LEGEND_GAP)` places official-export year labels too far from the
-/// key. t200u authorized a close-enough move: draw with `LEGEND_GAP_SCALED_DPI`
-/// (2 device px) so first ink sits near the measured official columns, while
-/// plot reservation still uses `scale_px(LEGEND_GAP)` so the swatch does not
-/// shift. Not a unique Office lock. Line/scatter keys keep 1.5pt.
+/// pie). 96 dpi keeps the locked `LEGEND_GAP` (6). Non-96 uses one EMU
+/// round (`px96_to_px_native(LEGEND_GAP)`), same spirit as Word/PPT. Not the
+/// old fixed `LEGEND_GAP_SCALED_DPI=2` close-enough hack. Plot reservation
+/// still uses `legend_filled_key_reserve_gap`. Line/scatter keys keep 1.5pt.
 pub(super) fn legend_filled_key_gap(dpi: RenderDpi) -> i32 {
     if dpi.is_default() {
         LEGEND_GAP
     } else {
-        LEGEND_GAP_SCALED_DPI
+        dpi.px96_to_px_native(LEGEND_GAP)
     }
 }
 
-/// Plot-area reservation for a filled-key gap. Always the 96-dpi-scaled
-/// LEGEND_GAP so 106 dpi swatches stay at the already-aligned left edge.
+/// Plot-area reservation for a filled-key gap. One EMU round of LEGEND_GAP
+/// so 96 dpi stays 6 and non-96 matches `px96_to_px_native`.
 pub(super) fn legend_filled_key_reserve_gap(dpi: RenderDpi) -> i32 {
-    dpi.scale_px(LEGEND_GAP)
+    dpi.px96_to_px_native(LEGEND_GAP)
 }
 
 pub(super) fn legend_key_gap(kind: PlotKind, dpi: RenderDpi) -> i32 {

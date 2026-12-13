@@ -7134,9 +7134,9 @@ fn legend_filled_label_sits_on_swatch_bottom() {
 }
 
 #[test]
-fn legend_filled_key_gap_keeps_96_dpi_and_tightens_at_106() {
-    // t200u approximation: 96 dpi oracles stay on LEGEND_GAP=6; 106 dpi
-    // official-export years move closer with a 2px device gap.
+fn legend_filled_key_gap_keeps_96_and_natives_at_106() {
+    // 96 dpi oracles stay on LEGEND_GAP=6. Non-96 uses one EMU round (7 at 106),
+    // not the old fixed LEGEND_GAP_SCALED_DPI=2 hack.
     assert_eq!(legend_filled_key_gap(RenderDpi::DEFAULT), LEGEND_GAP);
     assert_eq!(
         legend_key_gap(PlotKind::ClusteredColumn, RenderDpi::DEFAULT),
@@ -7144,10 +7144,11 @@ fn legend_filled_key_gap_keeps_96_dpi_and_tightens_at_106() {
     );
     let dpi106 =
         RenderDpi::from_request(serde_json::json!({"dpi": 106}).as_object().unwrap()).unwrap();
-    assert_eq!(legend_filled_key_gap(dpi106), LEGEND_GAP_SCALED_DPI);
+    assert_eq!(legend_filled_key_gap(dpi106), dpi106.px96_to_px_native(LEGEND_GAP));
+    assert_eq!(legend_filled_key_gap(dpi106), 7);
     assert_eq!(
         legend_key_gap(PlotKind::ClusteredColumn, dpi106),
-        LEGEND_GAP_SCALED_DPI
+        7
     );
     // Line keys stay on the existing 1.5pt rule at both DPIs.
     assert_eq!(
@@ -7158,18 +7159,16 @@ fn legend_filled_key_gap_keeps_96_dpi_and_tightens_at_106() {
         legend_key_gap(PlotKind::StandardLine, dpi106),
         dpi106.pt_to_px_font(1.5).round() as i32
     );
-    // Plot reservation stays on the scaled 96-dpi gap so the swatch does
-    // not shift (identity at 96; 7 px at 106).
     assert_eq!(
         legend_filled_key_reserve_gap(RenderDpi::DEFAULT),
         LEGEND_GAP
     );
     assert_eq!(
         legend_filled_key_reserve_gap(dpi106),
-        dpi106.scale_px(LEGEND_GAP)
+        dpi106.px96_to_px_native(LEGEND_GAP)
     );
-    assert_eq!(dpi106.scale_px(LEGEND_GAP), 7);
-    assert_ne!(
+    assert_eq!(dpi106.px96_to_px_native(LEGEND_GAP), 7);
+    assert_eq!(
         legend_filled_key_gap(dpi106),
         legend_filled_key_reserve_gap(dpi106)
     );
@@ -7613,7 +7612,7 @@ fn slide_and_excel_plot_insets_use_native_round() {
     assert!(excel.excel_layout);
     assert_eq!(excel.plot_leading(INSET_TOP), 15);
     assert_eq!(excel.plot_trailing(INSET_BOTTOM), 38);
-    assert_eq!(excel.filled_key_gap(), LEGEND_GAP_SCALED_DPI);
+    assert_eq!(excel.filled_key_gap(), 7);
     let mut s96 = Canvas::new(424, 265);
     s96.excel_layout = false;
     assert_eq!(s96.plot_leading(INSET_TOP), 14);

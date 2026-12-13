@@ -447,7 +447,7 @@ pub(super) fn interval_budget(height: u32, label_em: f64) -> i32 {
 
 pub(super) fn interval_budget_dpi(height: u32, label_em: f64, dpi: RenderDpi) -> i32 {
     interval_budget_span(
-        f64::from(height) - f64::from(dpi.scale_px(INSET_TOP) + dpi.scale_px(INSET_BOTTOM)),
+        f64::from(height) - f64::from(dpi.px96_to_px_native(INSET_TOP) + dpi.px96_to_px_native(INSET_BOTTOM)),
         label_em,
         1.0,
     )
