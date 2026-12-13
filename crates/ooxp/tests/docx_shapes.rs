@@ -159,6 +159,7 @@ fn insert_rect_and_ellipse_then_delete() {
             "lineWidth",
             "lineColor",
             "lineDash",
+            "fill",
             "wrap",
             "prst",
             "stable",
@@ -628,4 +629,87 @@ fn shape_line_writes_scheme_color_and_dash() {
     let xml = part_text(&solid, "word/document.xml");
     assert!(xml.contains("srgbClr val=\"0000FF\""), "{xml}");
     assert!(!xml.contains("prstDash"), "{xml}");
+}
+
+const PNG_1X1: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+    0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00,
+    0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+    0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+#[test]
+fn shape_fill_writes_tile_or_stretch() {
+    let src = create_docx("tile");
+    let sliced = inspect(&src, json!({ "from": 1, "maxParas": 10 }));
+    let para = body_para(&sliced, 1).to_string();
+    let png = tmp_dir().join("tile.png");
+    std::fs::write(&png, PNG_1X1).unwrap();
+    let file = png.to_string_lossy().to_string();
+    let inserted = seq_path("tile-ins", "docx");
+    apply(
+        &src,
+        &inserted,
+        json!([{ "op": "insertShape", "id": para }]),
+    );
+    let tree = inspect(
+        &inserted,
+        json!({ "from": 1, "maxParas": 10, "shapes": true }),
+    );
+    assert!(tree["paragraphs"][1]["shapes"][0]["fill"].is_null());
+    let id = tree["paragraphs"][1]["shapes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let stretched = seq_path("tile-stretch", "docx");
+    apply(
+        &inserted,
+        &stretched,
+        json!([{
+            "op": "setShapeFill",
+            "id": id,
+            "fill": { "type": "blip", "file": file.clone() }
+        }]),
+    );
+    let stretch_xml = part_text(&stretched, "word/document.xml");
+    assert!(
+        stretch_xml.contains("<a:stretch><a:fillRect/></a:stretch>"),
+        "{stretch_xml}"
+    );
+    assert!(!stretch_xml.contains("<a:tile"), "{stretch_xml}");
+    let tiled = seq_path("tile-on", "docx");
+    apply(
+        &stretched,
+        &tiled,
+        json!([{
+            "op": "setShapeFill",
+            "id": id,
+            "fill": {
+                "type": "blip",
+                "file": file,
+                "tile": { "sx": 50000, "sy": 100000 }
+            }
+        }]),
+    );
+    let sh = &inspect(&tiled, json!({ "from": 1, "maxParas": 10, "shapes": true }))["paragraphs"]
+        [1]["shapes"][0];
+    assert_eq!(sh["fill"]["tile"]["sx"], 50000);
+    assert_eq!(sh["fill"]["tile"]["sy"], 100000);
+    assert!(sh["fill"].get("stretch").is_none());
+    let xml = part_text(&tiled, "word/document.xml");
+    assert!(
+        xml.contains("<a:tile sx=\"50000\" sy=\"100000\"/>"),
+        "{xml}"
+    );
+    assert!(!xml.contains("<a:stretch"), "{xml}");
+    let err = apply_err(
+        &tiled,
+        json!([{
+            "op": "setShapeFill",
+            "id": id,
+            "fill": { "type": "solid", "color": "FF0000" }
+        }]),
+    );
+    assert_eq!(err.code(), ErrorCode::InvalidField);
 }

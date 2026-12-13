@@ -262,7 +262,16 @@ docx 见 [docx 分册](json-contract-docx.md#insertmath)。pptx 见 [pptx 分册
 `deleteConnector` 的 `id` 必须是 xlsx 连接线 id。`groupShapes` 的 `id` 必须是 `sheet:{name}`，且该表为 `worksheet`。
 `ungroup` 的 `id` 必须是该组合内一个文本框 id、形状 id 或连接线 id。
 对 `chartsheet` 发 `groupShapes` / `ungroup` 报 `InvalidField`。
-`setShapePos` / `setShapeSize` / `setShapeFill` 在 xlsx 上报 `InvalidField`。
+`setShapePos` / `setShapeSize` 在 xlsx 上报 `InvalidField`。
+`setShapeFill` 的 `id` 必须是形状 id 或文本框 id。对连接线 id 或图 id 报 `InvalidId`。
+必须给 `fill`，且 `type` 为 `blip`，并带 `file`。可选 `tile`。
+不给 `tile` 时写 `a:blip` 与 `a:stretch/a:fillRect`。给了 `tile` 则写 `a:tile`，不写 `a:stretch`。
+`tile` 的属性都可以省略，省略的不写。
+`tx`、`ty` 是 EMU，范围是 -27273042329600 到 27273042316900，`0` 也写。
+`sx`、`sy` 是整数，`100000` 为 100%，可以是负数，不设上界，`100000` 也写。
+`flip` 只能是 `none`、`x`、`y`、`xy`。`algn` 只能是 `tl`、`t`、`tr`、`l`、`ctr`、`r`、`bl`、`b`、`br`。给出就写。
+`color`、`alpha`，或 `fill.type` 为 `solid` / `grad`，报 `InvalidField`。纯色和渐变不在本期。
+docx 见 [docx 分册](json-contract-docx.md#setshapefill)。pptx 见 [pptx 分册](json-contract-pptx.md#setshapefill)。
 `setShapeLine` 的 `id` 必须是文本框 id、形状 id 或连接线 id。`color` 必填，可以是六位 RGB、主题色槽位，或 `null` 表示无边框。
 `dash` 可选，取值与图片 `lineDash` 相同。不给则不写 `a:prstDash`。`null` 时仍给 `width` 或 `dash` 报 `InvalidField`。
 写入该对象 `spPr/a:ln`。主题色不带 `lumMod` 等变换。docx 见 [docx 分册](json-contract-docx.md#setshapeline)。pptx 见 [pptx 分册](json-contract-pptx.md#setshapeline)。
@@ -1331,7 +1340,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
   `nameRef` / `catRef` / `valRef` / `sizeRef` 取对应 `c:f` 原文；没有公式则为 `null`。单元格值与 chart cache 不一致时该系列 `cacheStale: true`。
 - `scope.textBoxes` 为 `true` 时，每张 `worksheet` 与 `chartsheet` 带 `textBoxes`。没有文本框时为空数组。
   按该表 worksheet drawing 部件顺序、同一部件内按锚点文档顺序，组合里符合条件的框展开后仍按遇到的顺序。
-  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`text`，
+  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`、`hyperlink`。
   `cNvPrId` / `name` / `anchor` / 位置字段 / `stable` 规则与图相同。`text` 取 `xdr:txBody` 可见 `a:t`，规则对齐 pptx 形状 `text`。不把框内字做成段落树。
   Chart Drawing 上的框 `anchor` 为 `relSize` / `absSize`。框内垂直对齐是 `textAnchor`。格式键规则与 pptx 形状相同，见 [json-contract.md](json-contract.md#setshapeformat)。
@@ -1342,7 +1351,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
   `text` 为该 `oMath` 内 `m:t` 拼接；忽略 `a:fld` 外壳。不把 OMML 原文、不把 `expr` 放进树。
   Fallback 文本框不进 `textBoxes`。docx / pptx 见各自分册。
 - `scope.shapes` 为 `true` 时，每张 `worksheet` 与 `chartsheet` 带 `shapes`。没有形状时为空数组。顺序与文本框相同。
-  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`prst`，有 `xdr:txBody` 再跟 `text`，
+  每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`prst`，有 `xdr:txBody` 再跟 `text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`，最后 `stable`、`hyperlink`。
   `prst` 取 `a:prstGeom/@prst`，没有则为 `null`。`text` 规则与文本框相同。没有 `txBody` 则没有 `text` 与格式键。
   `hyperlink` 规则与图相同。连接线没有该字段。
@@ -1353,6 +1362,9 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
   `lineWidth`、`lineColor`、`lineDash` 读该对象 `spPr/a:ln`。没有 `a:ln`，或这条线是 `a:noFill`，三项为 `null`。
   `lineWidth` 只保留正整数。RGB 读成大写。没有子元素的主题色槽位原样读出。带了变换、或不是这两种颜色时，`lineColor` 为 `null`。
   `lineDash` 是 `a:prstDash/@val`，缺或不是预设虚线名则为 `null`。
+  形状和文本框的 `fill` 读该对象 `spPr/a:blipFill`。没有图片填充时为 `null`。
+  有 `a:tile` 时为对象，只含 `tile`。`tile` 字段顺序是 `tx`、`ty`、`sx`、`sy`、`flip`、`algn`，缺的属性为 `null`。
+  只有 `a:stretch` 时为对象，只含空的 `stretch`。`tile` 与 `stretch` 不同时出现。连接线不报 `fill`。
 - `scope.smartArt` 为 `true` 时，每张 `worksheet` 带 `smartArts`。没有图示时为空数组。顺序与文本框相同。
   每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `layout`、`colors`、`style`、`points`、`stable`、`hyperlink`。
   `layout` / `colors` / `style` / `points` 规则与 docx / pptx SmartArt 相同。四条关系从 **drawing** `.rels` 解。

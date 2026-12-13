@@ -1280,6 +1280,7 @@ pub(super) fn render(kind: &ErrorKind) -> String {
             "table cell fill.type must be solid, grad, patt or blip".into()
         }
         ErrorKind::InvalidShapeFillType => "fill.type must be solid, grad, or blip".into(),
+        ErrorKind::ShapeFillPictureOnly => "fill.type must be blip".into(),
         ErrorKind::AnchorNotFound { id } => format!("layer object not found: {id}"),
         ErrorKind::CommentPicNoTree => {
             "a picture inside a comment cannot take index, before, or after".into()

@@ -1035,6 +1035,7 @@ define_error_kinds! {
     InvalidTextFillType => vec![Self::InvalidTextFillType],
     InvalidTableCellFillType => vec![Self::InvalidTableCellFillType],
     InvalidShapeFillType => vec![Self::InvalidShapeFillType],
+    ShapeFillPictureOnly => vec![Self::ShapeFillPictureOnly],
     AnchorNotFound { id: String } => vec![Self::AnchorNotFound { id: "slide:1/shape:2".into() }],
     CommentPicNoTree => vec![Self::CommentPicNoTree],
     InvalidPresetPatternVal => vec![Self::InvalidPresetPatternVal],
@@ -2189,6 +2190,7 @@ impl ErrorKind {
             | Self::InvalidTextFillType
             | Self::InvalidTableCellFillType
             | Self::InvalidShapeFillType
+            | Self::ShapeFillPictureOnly
             | Self::CommentPicNoTree
             | Self::InvalidPresetPatternVal
             | Self::NeedSetTableCellPrField

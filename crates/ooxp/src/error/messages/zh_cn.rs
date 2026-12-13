@@ -1157,6 +1157,7 @@ pub(super) fn render(kind: &ErrorKind) -> String {
             "表单元格 fill.type 必须是 solid、grad、patt 或 blip".into()
         }
         ErrorKind::InvalidShapeFillType => "fill.type 必须是 solid、grad 或 blip".into(),
+        ErrorKind::ShapeFillPictureOnly => "fill.type 必须是 blip".into(),
         ErrorKind::AnchorNotFound { id } => format!("找不到图层对象：{id}"),
         ErrorKind::CommentPicNoTree => "批注内图不能指定 index、before 或 after".into(),
         ErrorKind::InvalidPresetPatternVal => "prst 必须是 ST_PresetPatternVal".into(),

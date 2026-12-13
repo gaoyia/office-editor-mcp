@@ -467,10 +467,19 @@ pub struct SetShapePosOp {
 }
 
 #[derive(Debug, Clone)]
+pub enum DocxShapePaint {
+    Color(Option<String>),
+    Blip {
+        file: String,
+        tile: Option<crate::shape_tile::BlipTile>,
+    },
+}
+
+#[derive(Debug, Clone)]
 pub struct SetShapeFillOp {
     pub id: String,
     pub target: TxbxTarget,
-    pub color: Option<String>,
+    pub paint: DocxShapePaint,
 }
 
 #[derive(Debug, Clone)]

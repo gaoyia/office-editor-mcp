@@ -46,7 +46,8 @@
     ],
     "setShapeFillOp": [
       "docx",
-      "pptx"
+      "pptx",
+      "xlsx"
     ],
     "setShapeFormatOp": [
       "xlsx",
@@ -775,10 +776,56 @@
             "file": {
               "type": "string",
               "minLength": 1
+            },
+            "tile": {
+              "$ref": "#/$defs/shapeTile"
             }
           }
         }
       ]
+    },
+    "shapeTile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tx": {
+          "type": "integer",
+          "minimum": -27273042329600,
+          "maximum": 27273042316900
+        },
+        "ty": {
+          "type": "integer",
+          "minimum": -27273042329600,
+          "maximum": 27273042316900
+        },
+        "sx": {
+          "type": "integer"
+        },
+        "sy": {
+          "type": "integer"
+        },
+        "flip": {
+          "enum": [
+            "none",
+            "x",
+            "y",
+            "xy"
+          ]
+        },
+        "algn": {
+          "enum": [
+            "tl",
+            "t",
+            "tr",
+            "l",
+            "ctr",
+            "r",
+            "bl",
+            "b",
+            "br"
+          ]
+        }
+      }
     },
     "shapeLine": {
       "type": "object",
@@ -802,8 +849,8 @@
     "setShapeFillOp": {
       "description": "写入形状填充：纯色、无填充、渐变或图片。",
       "descriptionEn": "Writes a shape fill: solid, none, gradient, or picture.",
-      "limits": "color 与 fill 恰好一个。alpha 为 0 到 100000。blip 不能带 alpha。找不到报 IdNotFound。docx / xlsx 上发此 op 报 InvalidField。",
-      "limitsEn": "color and fill are mutually exclusive and one is required. alpha is 0 to 100000. blip cannot take alpha. A missing id returns IdNotFound. This op on docx / xlsx returns InvalidField.",
+      "limits": "color 与 fill 恰好一个。alpha 为 0 到 100000。blip 不能带 alpha。给出 tile 则写 a:tile，不写 a:stretch。不给 tile 仍写 a:stretch/a:fillRect。xlsx 只认形状和文本框的 blip。docx 的 fill 只认 blip。找不到报 IdNotFound。",
+      "limitsEn": "color and fill are mutually exclusive and one is required. alpha is 0 to 100000. blip cannot take alpha. A tile writes a:tile and omits a:stretch. Omitting tile still writes a:stretch/a:fillRect. xlsx accepts only a blip on a shape or text box. docx fill accepts only blip. A missing id returns IdNotFound.",
       "type": "object",
       "required": [
         "op",

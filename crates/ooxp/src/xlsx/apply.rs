@@ -1285,6 +1285,17 @@ fn apply_pkg(
                 let doc = dirty_of(&mut dirty_sheets, &part);
                 shape::set_shape_format(&mut pkg, &doc.root, &part, op, i)?;
             }
+            XlsxOp::SetShapeFill(op) => {
+                let (part, _) = require_ws_or_chartsheet(
+                    &sheet_index,
+                    &op.target.sheet,
+                    i,
+                    ErrorKind::InsertTextBoxWorksheetOnly,
+                )?;
+                load_dirty(&pkg, &mut dirty_sheets, &part, false)?;
+                let doc = dirty_of(&mut dirty_sheets, &part);
+                shape::set_shape_fill(&mut pkg, &doc.root, &part, op, i)?;
+            }
             XlsxOp::SetShapeLine(op) => {
                 let (part, _) = require_ws_or_chartsheet(
                     &sheet_index,

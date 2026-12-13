@@ -27,6 +27,7 @@ mod props;
 mod raster;
 pub(crate) mod render_dpi;
 mod shape_runs;
+mod shape_tile;
 mod smartart;
 mod svg;
 mod text_span;

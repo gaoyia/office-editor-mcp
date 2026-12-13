@@ -1320,11 +1320,14 @@ xlsx / pptx 的 `scope.tables` 不是同一件事：xlsx 仍拒绝；pptx 展开
   `hyperlink` 为 `null` 或对象，见上文 DrawingML 链。
 - `scope.shapes` 为 `true` 时，每个页眉、页脚节点带 `shapes`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `shapes`。否则这些节点上都没有该字段。
   只给 `shapes`、不给 `from` / `maxParas`：只展开页眉页脚容器上的无框形状。
-  每条字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`wrap`、`prst`、`stable`、`hyperlink`。
+  每条字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`wrap`、`prst`、`stable`、`hyperlink`。
   `kind` / `cx` / `cy` / `wrap` / `docPrId` / `name` / `stable` 规则与图相同。`flipH` / `flipV` / `rot` 规则与文本框相同，只读该形状自己的 `a:xfrm`。`prst` 取 `a:prstGeom/@prst`，没有则为 `null`。不报 `text`。不报填充。
   `lineWidth`、`lineColor`、`lineDash` 读该形状 `wps:spPr/a:ln`。没有 `a:ln`，或这条线是 `a:noFill`，三项为 `null`。
   `lineWidth` 只保留正整数。RGB 读成大写。没有子元素的主题色槽位原样读出。带了变换时 `lineColor` 为 `null`。
   `lineDash` 是 `a:prstDash/@val`，缺或不是预设虚线名则为 `null`。
+  `fill` 读该形状 `wps:spPr/a:blipFill`。没有图片填充时为 `null`。
+  有 `a:tile` 时为对象，只含 `tile`。`tile` 字段顺序是 `tx`、`ty`、`sx`、`sy`、`flip`、`algn`，缺的属性为 `null`。
+  只有 `a:stretch` 时为对象，只含空的 `stretch`。`tile` 与 `stretch` 不同时出现。文本框不报 `fill`。
   组合里符合条件的子形状要展开。注内、批注内、框内不列出。
   `hyperlink` 为 `null` 或对象，见上文 DrawingML 链。
 - `scope.inkCanvases` 为 `true` 时，每个页眉、页脚节点带 `inkCanvases`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `inkCanvases`。否则这些节点上都没有该字段。
@@ -4708,10 +4711,15 @@ xlsx 上发此 op 报 `InvalidField`。pptx 见 [pptx 分册](json-contract-pptx
 | --- | --- |
 | `op` | 必须是 `"setShapeFill"` |
 | `id` | 形状 id |
-| `color` | 必填。六位 RGB，或 `null` 表示无填充 |
+| `color` | 与 `fill` 恰好一个。六位 RGB，或 `null` 表示无填充 |
+| `fill` | 与 `color` 恰好一个。对象，`type` 必须是 `blip` |
 
-缺 `color` 或不是六位十六进制报 `InvalidField`。找不到该形状报 `IdNotFound`。id 不是形状 id 报 `InvalidId`。
-写入该 `wps:wsp` 的 `wps:spPr`。不解析、不删除 `wps:style`；本地 `spPr` 覆盖主题。xlsx 上发此 op 报 `InvalidField`。pptx 见 [pptx 分册](json-contract-pptx.md#setshapefill)。
+`color` 与 `fill` 都缺，或两个都给，报 `InvalidField`。`color` 不是六位十六进制报 `InvalidField`。
+`fill` 必须有 `file`。可选 `tile`。不给 `tile` 时写 `a:blip` 与 `a:stretch/a:fillRect`。给了 `tile` 则写 `a:tile`，不写 `a:stretch`。
+`tile` 的属性与 [pptx 分册](json-contract-pptx.md#setshapefill) 相同。`type` 为 `solid` 或 `grad` 报 `InvalidField`。不认 `alpha`。
+找不到该形状报 `IdNotFound`。id 不是形状 id 报 `InvalidId`。
+写入该 `wps:wsp` 的 `wps:spPr`。不解析、不删除 `wps:style`；本地 `spPr` 覆盖主题。
+xlsx 见 [xlsx 分册](json-contract-xlsx.md)。pptx 见 [pptx 分册](json-contract-pptx.md#setshapefill)。
 
 ### setShapeLine
 

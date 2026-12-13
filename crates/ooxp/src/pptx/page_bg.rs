@@ -87,7 +87,10 @@ fn build_bg(pkg: &mut Package, part: &str, op: &SetPageBackgroundOp) -> Result<E
             ],
             alpha: op.alpha,
         },
-        Some(PageFill::Picture { file }) => ShapePaint::Blip { file: file.clone() },
+        Some(PageFill::Picture { file }) => ShapePaint::Blip {
+            file: file.clone(),
+            tile: None,
+        },
     };
     let mut bg = Element::new("p:bg");
     let mut pr = Element::new("p:bgPr");

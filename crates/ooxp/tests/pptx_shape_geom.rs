@@ -129,6 +129,7 @@ fn insert_ellipse_has_prst_and_fill() {
             "lineWidth",
             "lineColor",
             "lineDash",
+            "fill",
             "text",
             "sz",
             "color",

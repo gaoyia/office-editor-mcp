@@ -30,6 +30,7 @@ pub struct ShapeInfo {
     pub line_width: Value,
     pub line_color: Value,
     pub line_dash: Value,
+    pub fill: Value,
     pub wrap: Option<WrapKind>,
     pub prst: Option<String>,
     pub stable: bool,
@@ -89,6 +90,7 @@ pub fn shapes_json(cxns: &[ShapeInfo]) -> Vec<Value> {
                 "lineWidth": c.line_width,
                 "lineColor": c.line_color,
                 "lineDash": c.line_dash,
+                "fill": c.fill,
                 "wrap": c.wrap.map(WrapKind::as_str),
                 "prst": c.prst,
                 "stable": c.stable,
@@ -214,6 +216,7 @@ fn shape_from_drawing(
         line_width,
         line_color,
         line_dash,
+        fill: crate::shape_tile::read_fill_mode(drawing),
         wrap,
         prst,
         stable,
@@ -252,6 +255,7 @@ fn shape_from_wsp(
             line_width,
             line_color,
             line_dash,
+            fill: crate::shape_tile::read_fill_mode(wsp),
             wrap,
             prst: prst_of(wsp),
             stable,
@@ -275,6 +279,7 @@ fn shape_from_wsp(
         line_width,
         line_color,
         line_dash,
+        fill: crate::shape_tile::read_fill_mode(wsp),
         wrap,
         prst: prst_of(wsp),
         stable,
@@ -1230,10 +1235,24 @@ pub(crate) fn apply_shape_fill(
     textbox::ensure_textbox_ns(&mut doc.root);
     let host = para::find_paragraph_mut(&mut doc.root, op.target.host.body())
         .ok_or_else(|| shape_missing(&op.id, i))?;
-    super::shape::with_wsp_mut(host, &op.target.key, |wsp| {
-        textbox::set_fill(wsp, op.color.as_deref())
-    })
-    .ok_or_else(|| shape_missing(&op.id, i))??;
+    match &op.paint {
+        super::request::DocxShapePaint::Color(color) => {
+            super::shape::with_wsp_mut(host, &op.target.key, |wsp| {
+                textbox::set_fill(wsp, color.as_deref())
+            })
+            .ok_or_else(|| shape_missing(&op.id, i))??;
+        }
+        super::request::DocxShapePaint::Blip { file, tile } => {
+            let image =
+                picture::read_image(file).map_err(|err| err.at(format!("ops[{i}].fill.file")))?;
+            let rid = picture::embed_raster(pkg, &part_name, &image)?;
+            super::shape::with_wsp_mut(host, &op.target.key, |wsp| {
+                textbox::set_blip_fill(wsp, &rid, tile.as_ref());
+                Result::<(), Error>::Ok(())
+            })
+            .ok_or_else(|| shape_missing(&op.id, i))??;
+        }
+    }
     dirty.insert(part_name, ());
     Ok(())
 }

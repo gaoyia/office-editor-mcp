@@ -2109,6 +2109,15 @@ pub struct SetShapeFormatOp {
 }
 
 #[derive(Debug, Clone)]
+pub struct SetShapeFillOp {
+    pub id: String,
+    pub target: SheetDrawId,
+    pub kind: DrawObjKind,
+    pub file: String,
+    pub tile: Option<crate::shape_tile::BlipTile>,
+}
+
+#[derive(Debug, Clone)]
 pub struct SetShapeLineOp {
     pub id: String,
     pub target: SheetDrawId,
@@ -2376,6 +2385,7 @@ pub enum XlsxOp {
     SetShapeRuns(SetShapeRunsOp),
     SetShapeFormat(SetShapeFormatOp),
     SetShapeXfrm(SetShapeXfrmOp),
+    SetShapeFill(SetShapeFillOp),
     SetShapeLine(SetShapeLineOp),
     InsertSmartArt(InsertSmartArtOp),
     DeleteSmartArt(DeleteSmartArtOp),

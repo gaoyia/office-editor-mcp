@@ -1354,7 +1354,7 @@ fn parse_paint_object(
     deny_keys_at(
         obj,
         path,
-        &["type", "color", "alpha", "stops", "ang", "file"],
+        &["type", "color", "alpha", "stops", "ang", "file", "tile"],
     )?;
     let kind = match obj.get("type") {
         Some(Value::String(s)) => s.as_str(),
@@ -1409,28 +1409,11 @@ fn parse_paint_object(
                     format!("{path}.alpha"),
                 ));
             }
-            deny_unused(obj, path, &["type", "file"])?;
-            let file = match obj.get("file") {
-                Some(Value::String(s)) if !s.is_empty() => s.clone(),
-                Some(Value::String(_)) | None => {
-                    return Err(Error::with_path(
-                        ErrorKind::MissingField {
-                            field: "file".into(),
-                        },
-                        format!("{path}.file"),
-                    ));
-                }
-                Some(_) => {
-                    return Err(Error::with_path(
-                        ErrorKind::WrongType {
-                            field: "file".into(),
-                            expected: TypeName::NonEmptyString,
-                        },
-                        format!("{path}.file"),
-                    ));
-                }
-            };
-            Ok(ShapePaint::Blip { file })
+            let fill = crate::shape_tile::parse_picture_fill_map(obj, path)?;
+            Ok(ShapePaint::Blip {
+                file: fill.file,
+                tile: fill.tile,
+            })
         }
         _ => Err(Error::with_path(
             ErrorKind::InvalidShapeFillType,

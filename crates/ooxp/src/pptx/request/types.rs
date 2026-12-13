@@ -120,6 +120,7 @@ pub enum ShapePaint {
     },
     Blip {
         file: String,
+        tile: Option<crate::shape_tile::BlipTile>,
     },
 }
 

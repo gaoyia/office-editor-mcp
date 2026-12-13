@@ -720,7 +720,7 @@ fn shape_xfrm_round_trips_flip_and_rotation() {
     let plain_tree = inspect_scope(&plain, json!({ "shapes": true }));
     let plain_shape = &plain_tree["sheets"][0]["shapes"][0];
     assert_eq!(
-        keys_after(plain_shape, "cy", 7),
+        keys_after(plain_shape, "cy", 8),
         [
             "flipH",
             "flipV",
@@ -728,6 +728,7 @@ fn shape_xfrm_round_trips_flip_and_rotation() {
             "lineWidth",
             "lineColor",
             "lineDash",
+            "fill",
             "prst"
         ]
     );
@@ -776,7 +777,7 @@ fn shape_xfrm_round_trips_flip_and_rotation() {
     assert_eq!(shape["rot"], 5400000);
     assert_eq!(box_["flipV"], true);
     assert_eq!(
-        keys_after(box_, "cy", 7),
+        keys_after(box_, "cy", 8),
         [
             "flipH",
             "flipV",
@@ -784,6 +785,7 @@ fn shape_xfrm_round_trips_flip_and_rotation() {
             "lineWidth",
             "lineColor",
             "lineDash",
+            "fill",
             "text"
         ]
     );
@@ -1039,4 +1041,114 @@ fn shape_line_writes_scheme_color_and_dash() {
     )
     .unwrap_err();
     assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+const PNG_1X1: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+    0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00,
+    0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+    0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+#[test]
+fn shape_fill_writes_tile_or_stretch() {
+    let src = create_book("tile");
+    let png = tmp_dir().join("tile.png");
+    std::fs::write(&png, PNG_1X1).unwrap();
+    let file = png.to_string_lossy().to_string();
+    let made = tmp("tile-made");
+    apply(
+        &src,
+        &made,
+        json!([
+            { "op": "insertShape", "id": "sheet:Sheet1", "from": "B2", "prst": "rect" },
+            { "op": "insertTextBox", "id": "sheet:Sheet1", "from": "D2", "text": "甲" },
+            {
+                "op": "insertConnector",
+                "id": "sheet:Sheet1",
+                "from": "F2",
+                "prst": "straightConnector1"
+            }
+        ]),
+    )
+    .unwrap();
+    let tree = inspect_scope(
+        &made,
+        json!({ "shapes": true, "textBoxes": true, "connectors": true }),
+    );
+    assert!(tree["sheets"][0]["shapes"][0]["fill"].is_null());
+    assert!(tree["sheets"][0]["connectors"][0].get("fill").is_none());
+    let shape_id = tree["sheets"][0]["shapes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let box_id = tree["sheets"][0]["textBoxes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let cxn_id = tree["sheets"][0]["connectors"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let stretched = tmp("tile-stretch");
+    apply(
+        &made,
+        &stretched,
+        json!([{
+            "op": "setShapeFill",
+            "id": shape_id,
+            "fill": { "type": "blip", "file": file.clone() }
+        }]),
+    )
+    .unwrap();
+    let stretch_xml = drawing_xml(&stretched);
+    assert!(
+        stretch_xml.contains("<a:stretch><a:fillRect/></a:stretch>"),
+        "{stretch_xml}"
+    );
+    assert!(!stretch_xml.contains("<a:tile"), "{stretch_xml}");
+    let tiled = tmp("tile-on");
+    apply(
+        &stretched,
+        &tiled,
+        json!([{
+            "op": "setShapeFill",
+            "id": box_id,
+            "fill": {
+                "type": "blip",
+                "file": file.clone(),
+                "tile": { "sx": 50000, "tx": 0 }
+            }
+        }]),
+    )
+    .unwrap();
+    let xml = drawing_xml(&tiled);
+    assert!(xml.contains("<a:tile tx=\"0\" sx=\"50000\"/>"), "{xml}");
+    let tree = inspect_scope(&tiled, json!({ "textBoxes": true }));
+    let tile = &tree["sheets"][0]["textBoxes"][0]["fill"]["tile"];
+    assert_eq!(tile["sx"], 50000);
+    assert_eq!(tile["tx"], 0);
+    assert!(tile["ty"].is_null());
+    assert!(tree["sheets"][0]["textBoxes"][0]["fill"]
+        .get("stretch")
+        .is_none());
+    let err = apply(
+        &tiled,
+        &tmp("tile-color"),
+        json!([{ "op": "setShapeFill", "id": shape_id, "color": "FF0000" }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply(
+        &tiled,
+        &tmp("tile-cxn"),
+        json!([{
+            "op": "setShapeFill",
+            "id": cxn_id,
+            "fill": { "type": "blip", "file": file }
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
 }

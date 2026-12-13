@@ -413,6 +413,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             "setShapeRuns" => XlsxOp::SetShapeRuns(parse_set_shape_runs(obj, i)?),
             "setShapeFormat" => XlsxOp::SetShapeFormat(parse_set_shape_format(obj, i)?),
             "setShapeXfrm" => XlsxOp::SetShapeXfrm(parse_set_shape_xfrm(obj, i)?),
+            "setShapeFill" => XlsxOp::SetShapeFill(parse_set_shape_fill(obj, i)?),
             "setShapeLine" => XlsxOp::SetShapeLine(parse_set_shape_line(obj, i)?),
             "insertSmartArt" => XlsxOp::InsertSmartArt(parse_insert_smartart(obj, i)?),
             "deleteSmartArt" => XlsxOp::DeleteSmartArt(parse_delete_smartart(obj, i)?),
@@ -582,7 +583,6 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             | "setHandoutText"
             | "setShapePos"
             | "setShapeSize"
-            | "setShapeFill"
             | "setShapeGeom"
             | "setConnector"
             | "setTableCellText"

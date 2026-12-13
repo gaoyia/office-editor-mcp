@@ -555,11 +555,55 @@ pub(super) fn parse_set_shape_fill(
     obj: &serde_json::Map<String, Value>,
     i: usize,
 ) -> Result<SetShapeFillOp, Error> {
-    deny_keys(obj, i, &["op", "id", "color"])?;
+    deny_keys(obj, i, &["op", "id", "color", "fill"])?;
     let id = require_id(obj, i)?;
     let target = super::super::shape::parse_shape_id(&id, i)?;
-    let color = parse_color_field(obj, i, true, "setShapeFill")?;
-    Ok(SetShapeFillOp { id, target, color })
+    let has_color = obj.contains_key("color");
+    let has_fill = obj.contains_key("fill");
+    if has_color && has_fill {
+        return Err(Error::with_path(
+            ErrorKind::MutuallyExclusive {
+                a: "color".into(),
+                b: "fill".into(),
+            },
+            format!("ops[{i}].fill"),
+        ));
+    }
+    if !has_color && !has_fill {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setShapeFill".into(),
+                field: "color".into(),
+            },
+            format!("ops[{i}].color"),
+        ));
+    }
+    if has_color {
+        let color = parse_color_field(obj, i, true, "setShapeFill")?;
+        return Ok(SetShapeFillOp {
+            id,
+            target,
+            paint: DocxShapePaint::Color(color),
+        });
+    }
+    let Some(value) = obj.get("fill") else {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setShapeFill".into(),
+                field: "fill".into(),
+            },
+            format!("ops[{i}].fill"),
+        ));
+    };
+    let fill = crate::shape_tile::parse_picture_fill(value, &format!("ops[{i}].fill"))?;
+    Ok(SetShapeFillOp {
+        id,
+        target,
+        paint: DocxShapePaint::Blip {
+            file: fill.file,
+            tile: fill.tile,
+        },
+    })
 }
 
 pub(super) fn parse_set_shape_line(
