@@ -240,6 +240,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             "insertPicture" => XlsxOp::InsertPicture(parse_insert_pic(obj, i)?),
             "deletePicture" => XlsxOp::DeletePicture(parse_delete_pic(obj, i)?),
             "setPictureSize" => XlsxOp::SetPictureSize(parse_set_pic_size(obj, i)?),
+            "setPictureXfrm" => XlsxOp::SetPictureXfrm(parse_set_pic_xfrm(obj, i)?),
             "setPictureAnchor" => XlsxOp::SetPictureAnchor(parse_set_pic_anchor(obj, i)?),
             "insertChart" => XlsxOp::InsertChart(parse_insert_chart(obj, i)?),
             "insertChartSheet" => XlsxOp::InsertChartSheet(parse_insert_chart_sheet(obj, i)?),

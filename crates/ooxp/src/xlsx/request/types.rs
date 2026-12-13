@@ -1366,6 +1366,15 @@ pub struct InsertPictureOp {
     pub to_off_x: i64,
     pub to_off_y: i64,
     pub rel: Option<RelBox>,
+    pub xfrm: PictureXfrm,
+}
+
+/// `a:xfrm` 上的翻转和旋转。`None` 表示这次不改。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PictureXfrm {
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub rot: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -1383,6 +1392,13 @@ pub struct SetPictureSizeOp {
     pub to: Option<a1::CellRef>,
     pub to_off_x: Option<i64>,
     pub to_off_y: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetPictureXfrmOp {
+    pub id: String,
+    pub target: SheetPicId,
+    pub xfrm: PictureXfrm,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -1895,6 +1911,7 @@ pub enum XlsxOp {
     InsertPicture(InsertPictureOp),
     DeletePicture(DeletePictureOp),
     SetPictureSize(SetPictureSizeOp),
+    SetPictureXfrm(SetPictureXfrmOp),
     SetPictureAnchor(SetPictureAnchorOp),
     InsertChart(InsertChartOp),
     InsertChartSheet(InsertChartSheetOp),

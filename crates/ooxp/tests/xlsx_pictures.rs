@@ -190,6 +190,9 @@ fn insert_inspect_replace_size_anchor_delete_export() {
             "fromOffY",
             "cx",
             "cy",
+            "flipH",
+            "flipV",
+            "rot",
             "stable",
             "hyperlink"
         ]
@@ -311,6 +314,9 @@ fn insert_two_cell_and_reject_size() {
             "toOffX",
             "toOffY",
             "editAs",
+            "flipH",
+            "flipV",
+            "rot",
             "stable",
             "hyperlink"
         ]
@@ -791,4 +797,230 @@ fn create_picture_then_chart_shares_drawing() {
             .count(),
         1
     );
+}
+
+fn drawing_xml(path: &Path) -> Vec<(String, String)> {
+    part_names(path)
+        .into_iter()
+        .filter(|name| name.contains("drawing") && name.ends_with(".xml"))
+        .map(|name| {
+            let text = String::from_utf8(part_bytes(path, &name)).unwrap();
+            (name, text)
+        })
+        .collect()
+}
+
+#[test]
+fn picture_xfrm_round_trips_without_touching_the_box() {
+    let png = write_png("xfrm", PNG_1X1);
+    let path = tmp("xfrm").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": path.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "B2",
+                "cx": 914400,
+                "cy": 914400,
+                "flipH": true,
+                "flipV": false,
+                "rot": 10800000
+            }],
+            "headerFooters": [{
+                "kind": "odd",
+                "side": "header",
+                "pictures": [{ "file": png.to_string_lossy(), "flipV": true }]
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+
+    let tree = inspect_scope(&path, json!({ "pictures": true, "headerFooter": true }));
+    let pic = &tree["sheets"][0]["pictures"][0];
+    assert_eq!(pic["flipH"], true);
+    assert_eq!(pic["flipV"], false);
+    assert_eq!(pic["rot"], 10800000);
+    assert_eq!(pic["cx"], 914400);
+    let hf = &tree["sheets"][0]["headerFooters"][0]["pictures"][0];
+    assert_eq!(hf["flipH"], false);
+    assert_eq!(hf["flipV"], true);
+    assert_eq!(hf["rot"], 0);
+
+    let parts = drawing_xml(&path);
+    let sheet = parts
+        .iter()
+        .find(|(_, xml)| xml.contains("rot=\"10800000\""))
+        .unwrap();
+    assert!(sheet.1.contains("flipH=\"1\""), "{}", sheet.1);
+    assert!(!sheet.1.contains("flipV"), "{}", sheet.1);
+    let hf_xml = parts
+        .iter()
+        .find(|(_, xml)| xml.contains("flipV=\"1\""))
+        .unwrap();
+    assert!(!hf_xml.1.contains("flipH"), "{}", hf_xml.1);
+    assert!(!hf_xml.1.contains("rot="), "{}", hf_xml.1);
+
+    let cleared = tmp("xfrm-clear").with_extension("xlsx");
+    apply(
+        &path,
+        &cleared,
+        json!([{
+            "op": "setPictureXfrm",
+            "id": "sheet:Sheet1/pic:1",
+            "flipH": false
+        }]),
+    )
+    .unwrap();
+    let after = inspect_pics(&cleared);
+    let pic = &after["sheets"][0]["pictures"][0];
+    assert_eq!(pic["flipH"], false);
+    assert_eq!(pic["flipV"], false);
+    assert_eq!(pic["rot"], 10800000);
+    assert_eq!(pic["cx"], 914400);
+    let sheet = drawing_xml(&cleared)
+        .into_iter()
+        .find(|(_, xml)| xml.contains("rot=\"10800000\""))
+        .unwrap();
+    assert!(!sheet.1.contains("flipH"), "{}", sheet.1);
+
+    let zero = tmp("xfrm-zero").with_extension("xlsx");
+    apply(
+        &cleared,
+        &zero,
+        json!([{
+            "op": "setPictureXfrm",
+            "id": "sheet:Sheet1/pic:1",
+            "rot": 0
+        }]),
+    )
+    .unwrap();
+    let gone = drawing_xml(&zero)
+        .into_iter()
+        .find(|(_, xml)| !xml.contains("flipV"))
+        .unwrap();
+    assert!(!gone.1.contains("rot="), "{}", gone.1);
+    assert!(!gone.1.contains("flipH"), "{}", gone.1);
+
+    let plain = tmp("xfrm-plain").with_extension("xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "workbook": { "sheets": [{
+            "name": "Sheet1",
+            "pictures": [{
+                "file": png.to_string_lossy(),
+                "from": "A1",
+                "flipH": false,
+                "flipV": false,
+                "rot": 0
+            }]
+        }] }
+    })
+    .to_string())
+    .unwrap();
+    let xml = drawing_xml(&plain).pop().unwrap().1;
+    assert!(
+        !xml.contains("flipH") && !xml.contains("flipV") && !xml.contains("rot="),
+        "{xml}"
+    );
+    let pic = &inspect_pics(&plain)["sheets"][0]["pictures"][0];
+    assert_eq!(pic["flipH"], false);
+    assert_eq!(pic["rot"], 0);
+
+    let err = apply(
+        &plain,
+        &tmp("xfrm-empty").with_extension("xlsx"),
+        json!([{
+            "op": "setPictureXfrm",
+            "id": "sheet:Sheet1/pic:1"
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply(
+        &plain,
+        &tmp("xfrm-sheet").with_extension("xlsx"),
+        json!([{
+            "op": "setPictureXfrm",
+            "id": "sheet:Sheet1",
+            "flipH": true
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidId);
+
+    let doc = tmp("xfrm-docx").with_extension("docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": doc.to_string_lossy(),
+        "format": "docx",
+        "document": { "paragraphs": [{ "text": "甲" }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &doc,
+        &tmp("xfrm-docx-out").with_extension("docx"),
+        json!([{
+            "op": "setPictureXfrm",
+            "id": "para:1",
+            "flipH": true
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let err = apply(
+        &doc,
+        &tmp("xfrm-docx-ins").with_extension("docx"),
+        json!([{
+            "op": "insertPicture",
+            "id": "para:1",
+            "file": png.to_string_lossy(),
+            "flipH": true
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+
+    let ppt = tmp("xfrm-pptx").with_extension("pptx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": ppt.to_string_lossy(),
+        "format": "pptx",
+        "presentation": { "slides": [{ "shapes": [{ "text": "甲" }] }] }
+    })
+    .to_string())
+    .unwrap();
+    let err = apply(
+        &ppt,
+        &tmp("xfrm-pptx-out").with_extension("pptx"),
+        json!([{
+            "op": "setPictureXfrm",
+            "id": "slide:1",
+            "rot": 60000
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
+}
+
+fn inspect_scope(path: &Path, scope: serde_json::Value) -> serde_json::Value {
+    let RunOutput::Inspect(tree) = run(&json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": path.to_string_lossy(),
+        "scope": scope
+    })
+    .to_string())
+    .unwrap() else {
+        panic!("inspect 应返回树");
+    };
+    tree
 }

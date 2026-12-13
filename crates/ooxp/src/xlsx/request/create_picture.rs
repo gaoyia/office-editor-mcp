@@ -58,6 +58,9 @@ pub(crate) fn parse_picture(
                 | "fromOffY"
                 | "toOffX"
                 | "toOffY"
+                | "flipH"
+                | "flipV"
+                | "rot"
         ) {
             return Err(Error::with_path(
                 ErrorKind::UnknownField { field: k.clone() },
@@ -174,5 +177,6 @@ pub(crate) fn parse_picture(
         to_off_x: super::create_util::parse_off(obj.get("toOffX"), prefix, "toOffX")?.unwrap_or(0),
         to_off_y: super::create_util::parse_off(obj.get("toOffY"), prefix, "toOffY")?.unwrap_or(0),
         rel: None,
+        xfrm: super::picture::parse_picture_xfrm_at(obj, prefix)?,
     })
 }

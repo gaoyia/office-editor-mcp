@@ -16766,6 +16766,21 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "flipH": {
+          "type": "boolean",
+          "description": "仅 xlsx。true 在 a:xfrm 上写 flipH=\"1\"。false 或省略不写。",
+          "descriptionEn": "xlsx only. true writes flipH=\"1\" on a:xfrm. false or omitted does not write the attribute."
+        },
+        "flipV": {
+          "type": "boolean",
+          "description": "仅 xlsx。true 在 a:xfrm 上写 flipV=\"1\"。false 或省略不写。",
+          "descriptionEn": "xlsx only. true writes flipV=\"1\" on a:xfrm. false or omitted does not write the attribute."
+        },
+        "rot": {
+          "type": "integer",
+          "description": "仅 xlsx。六万分之一度，正方向顺时针。0 或省略不写。",
+          "descriptionEn": "xlsx only. 1/60000 degree, positive clockwise. 0 or omitted does not write the attribute."
         }
       }
     },
@@ -16844,6 +16859,53 @@
         {
           "required": [
             "to"
+          ]
+        }
+      ]
+    },
+    "setPictureXfrmOp": {
+      "description": "改图片的翻转和旋转。",
+      "descriptionEn": "Change a picture's flip and rotation.",
+      "limits": "仅 xlsx。flipH、flipV、rot 至少给一个，否则报 InvalidField。true 写 \"1\"，false 删掉该属性。rot 为 0 删掉该属性，非 0 写入。没点名的字段保持原值。不改 off / ext。docx / pptx 上发此 op 报 InvalidField。",
+      "limitsEn": "xlsx only. Give at least one of flipH, flipV, and rot, or InvalidField is returned. true writes \"1\"; false removes that attribute. rot 0 removes the attribute; any other integer is written. Unnamed fields stay. off / ext stay. This op on docx / pptx returns InvalidField.",
+      "type": "object",
+      "required": [
+        "op",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "setPictureXfrm"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "flipH"
+          ]
+        },
+        {
+          "required": [
+            "flipV"
+          ]
+        },
+        {
+          "required": [
+            "rot"
           ]
         }
       ]
@@ -20339,6 +20401,15 @@
         "cy": {
           "type": "integer",
           "minimum": 1
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
         }
       }
     },
@@ -20391,6 +20462,15 @@
         "toOffY": {
           "type": "integer",
           "minimum": 0
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
         }
       }
     },
@@ -26825,6 +26905,9 @@
           "$ref": "#/$defs/setPictureWrapOp"
         },
         {
+          "$ref": "#/$defs/setPictureXfrmOp"
+        },
+        {
           "$ref": "#/$defs/setPivotTableOp"
         },
         {
@@ -27439,6 +27522,9 @@
         },
         {
           "$ref": "#/$defs/setPictureSizeOp"
+        },
+        {
+          "$ref": "#/$defs/setPictureXfrmOp"
         },
         {
           "$ref": "#/$defs/setPivotTableOp"

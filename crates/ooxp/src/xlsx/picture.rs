@@ -11,8 +11,8 @@ use crate::xml::{Document, Element, Node, DEFAULT_DECL};
 use super::a1;
 use super::hf;
 use super::request::{
-    DeletePictureOp, HfSlot, InsertPictureOp, ReplacePictureOp, SetPictureAnchorOp,
-    SetPictureSizeOp,
+    DeletePictureOp, HfSlot, InsertPictureOp, PictureXfrm, ReplacePictureOp, SetPictureAnchorOp,
+    SetPictureSizeOp, SetPictureXfrmOp,
 };
 use super::REL_NS;
 
@@ -436,6 +436,9 @@ pub struct PicInfo {
     pub pos_y: Option<i64>,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub rot: i64,
     pub edit_as: Option<EditAs>,
     pub stable: bool,
     pub content_type: Option<String>,
@@ -627,6 +630,9 @@ fn pic_to_json(p: &PicInfo) -> Value {
             m.insert("cy".into(), json!(p.cy));
         }
     }
+    m.insert("flipH".into(), json!(p.flip_h));
+    m.insert("flipV".into(), json!(p.flip_v));
+    m.insert("rot".into(), json!(p.rot));
     m.insert("stable".into(), json!(p.stable));
     if let Some(ct) = &p.content_type {
         m.insert("contentType".into(), json!(ct));
@@ -777,6 +783,7 @@ pub fn insert_picture(
         let (rid, svg_rid) = write_picture_media(pkg, &drawing_part, &image)?;
         let name = format!("图片 {cnv}");
         let mut pic = build_pic(cnv, &name, &rid, cx, cy);
+        apply_pic_xfrm(&mut pic, &op.xfrm, false);
         if let Some(svg) = svg_rid {
             crate::svg::set_svg_blip(&mut pic, &svg);
         }
@@ -812,6 +819,7 @@ pub fn insert_picture(
         &rid,
         None,
     );
+    apply_pic_xfrm(&mut anchor, &op.xfrm, false);
     if let Some(svg) = svg_rid {
         crate::svg::set_svg_blip(&mut anchor, &svg);
     }
@@ -953,6 +961,30 @@ pub fn set_picture_size(
         } => update_two_cell_to(&mut doc.root, &search, to, to_off_x, to_off_y)?,
     };
     if !ok {
+        return Err(Error::with_path(
+            ErrorKind::PictureNotFound { id: op.id.clone() },
+            path,
+        ));
+    }
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+pub fn set_picture_xfrm(
+    pkg: &mut Package,
+    sheet_part: &str,
+    op: &SetPictureXfrmOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, &op.target, &op.id, &path)?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let hf_el = load_hf_el(pkg, sheet_part)?;
+    let search = PicSearch {
+        target: &op.target,
+        hf_el: hf_el.as_ref(),
+    };
+    if !update_xfrm(&mut doc.root, &search, &op.xfrm) {
         return Err(Error::with_path(
             ErrorKind::PictureNotFound { id: op.id.clone() },
             path,
@@ -1531,6 +1563,7 @@ pub(crate) fn pic_info_at(
     let (cx, cy) = read_ext(anchor);
     let (pos_x, pos_y) = read_pos(anchor);
     let (from_x, from_y, to_x, to_y) = super::chart_drawing::read_rel_box(anchor);
+    let (flip_h, flip_v, rot) = read_pic_xfrm(pic);
     let cell = matches!(kind, AnchorKind::TwoCell | AnchorKind::OneCell);
     Ok(PicInfo {
         id,
@@ -1571,6 +1604,9 @@ pub(crate) fn pic_info_at(
         } else {
             cy
         },
+        flip_h,
+        flip_v,
+        rot,
         edit_as: if kind == AnchorKind::TwoCell {
             Some(parse_edit_as(anchor.attr("editAs")))
         } else {
@@ -1957,6 +1993,25 @@ fn replace_anchor_in(
         }
     }
     false
+}
+
+/// 先按点名字段改 `a:xfrm`。`clear_defaults` 为真时，`false` 与 `0` 删掉已有属性。
+fn update_xfrm(root: &mut Element, search: &PicSearch<'_>, xfrm: &PictureXfrm) -> bool {
+    let mut index = 0usize;
+    walk_anchors_mut(root, &mut |anchor, _| {
+        let Some(pic) = direct_pic(anchor) else {
+            return Ok(false);
+        };
+        if !has_blip(pic) {
+            return Ok(false);
+        }
+        if !search.hit(pic, &mut index) {
+            return Ok(false);
+        }
+        apply_pic_xfrm(anchor, xfrm, true);
+        Ok(true)
+    })
+    .unwrap_or(false)
 }
 
 fn update_extent(
@@ -2478,6 +2533,75 @@ pub(crate) fn marker_el(name: &str, cell: a1::CellRef, off_x: i64, off_y: i64) -
     el.push_element(Element::new("xdr:row").with_text((cell.row.saturating_sub(1)).to_string()));
     el.push_element(Element::new("xdr:rowOff").with_text(off_y.to_string()));
     el
+}
+
+/// 把翻转和旋转写到图片的 `a:xfrm` 上。省略、`false` 和 `0` 在插入时不写属性。
+pub(crate) fn apply_pic_xfrm(host: &mut Element, xfrm: &PictureXfrm, clear_defaults: bool) {
+    let write_on =
+        xfrm.flip_h == Some(true) || xfrm.flip_v == Some(true) || xfrm.rot.is_some_and(|n| n != 0);
+    let clear_on = clear_defaults
+        && (xfrm.flip_h == Some(false) || xfrm.flip_v == Some(false) || xfrm.rot == Some(0));
+    if !write_on && !clear_on {
+        return;
+    }
+    let Some(el) = xfrm_mut(host, write_on) else {
+        return;
+    };
+    match xfrm.flip_h {
+        Some(true) => el.set_attr("flipH", "1"),
+        Some(false) if clear_defaults => el.remove_attr("flipH"),
+        _ => {}
+    }
+    match xfrm.flip_v {
+        Some(true) => el.set_attr("flipV", "1"),
+        Some(false) if clear_defaults => el.remove_attr("flipV"),
+        _ => {}
+    }
+    if let Some(n) = xfrm.rot {
+        if n != 0 {
+            el.set_attr("rot", n.to_string());
+        } else if clear_defaults {
+            el.remove_attr("rot");
+        }
+    }
+}
+
+fn xfrm_mut(host: &mut Element, create: bool) -> Option<&mut Element> {
+    if find_local_mut(host, "xfrm").is_some() {
+        return find_local_mut(host, "xfrm");
+    }
+    if !create {
+        return None;
+    }
+    let sp = find_local_mut(host, "spPr")?;
+    sp.children.insert(0, Node::Element(Element::new("a:xfrm")));
+    sp.child_by_local_mut("xfrm")
+}
+
+fn read_pic_xfrm(pic: &Element) -> (bool, bool, i64) {
+    let Some(xfrm) = pic
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("xfrm"))
+    else {
+        return (false, false, 0);
+    };
+    let rot = xfrm
+        .attr("rot")
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(0);
+    (
+        xfrm_flag(xfrm.attr("flipH")),
+        xfrm_flag(xfrm.attr("flipV")),
+        rot,
+    )
+}
+
+fn xfrm_flag(value: Option<&str>) -> bool {
+    match value {
+        Some(v) if v == "0" || v.eq_ignore_ascii_case("false") => false,
+        Some(_) => true,
+        None => false,
+    }
 }
 
 fn build_pic(cnv: u32, name: &str, rid: &str, cx: i64, cy: i64) -> Element {

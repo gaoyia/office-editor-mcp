@@ -60,7 +60,7 @@ pub(super) fn parse_insert_pic(
         i,
         &[
             "op", "id", "file", "cx", "cy", "from", "to", "anchor", "fromOffX", "fromOffY",
-            "toOffX", "toOffY", "fromX", "fromY", "toX", "toY",
+            "toOffX", "toOffY", "fromX", "fromY", "toX", "toY", "flipH", "flipV", "rot",
         ],
     )?;
     let id = require_id(obj, i)?;
@@ -77,6 +77,7 @@ pub(super) fn parse_insert_pic(
             format!("ops[{i}]"),
         ));
     }
+    let xfrm = parse_picture_xfrm_at(obj, &format!("ops[{i}]"))?;
     if hf.is_some() {
         for field in [
             "from", "to", "anchor", "fromOffX", "fromOffY", "toOffX", "toOffY", "fromX", "fromY",
@@ -105,6 +106,7 @@ pub(super) fn parse_insert_pic(
             to_off_x: 0,
             to_off_y: 0,
             rel: None,
+            xfrm,
         });
     }
     let rel = parse_rel_box(obj, i)?;
@@ -135,6 +137,7 @@ pub(super) fn parse_insert_pic(
             to_off_x: 0,
             to_off_y: 0,
             rel,
+            xfrm,
         });
     }
     let from = match obj.get("from") {
@@ -216,7 +219,63 @@ pub(super) fn parse_insert_pic(
         to_off_x: parse_off_field(obj.get("toOffX"), i, "toOffX")?.unwrap_or(0),
         to_off_y: parse_off_field(obj.get("toOffY"), i, "toOffY")?.unwrap_or(0),
         rel: None,
+        xfrm,
     })
+}
+
+pub(crate) fn parse_picture_xfrm_at(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+) -> Result<PictureXfrm, Error> {
+    Ok(PictureXfrm {
+        flip_h: opt_bool(obj, prefix, "flipH")?,
+        flip_v: opt_bool(obj, prefix, "flipV")?,
+        rot: opt_i64(obj, prefix, "rot")?,
+    })
+}
+
+fn opt_bool(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+    field: &str,
+) -> Result<Option<bool>, Error> {
+    match obj.get(field) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::Boolean,
+            },
+            format!("{prefix}.{field}"),
+        )),
+    }
+}
+
+fn opt_i64(
+    obj: &serde_json::Map<String, Value>,
+    prefix: &str,
+    field: &str,
+) -> Result<Option<i64>, Error> {
+    match obj.get(field) {
+        None => Ok(None),
+        Some(Value::Number(n)) => n.as_i64().map(Some).ok_or_else(|| {
+            Error::with_path(
+                ErrorKind::WrongType {
+                    field: field.into(),
+                    expected: TypeName::Integer,
+                },
+                format!("{prefix}.{field}"),
+            )
+        }),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: TypeName::Integer,
+            },
+            format!("{prefix}.{field}"),
+        )),
+    }
 }
 
 pub(super) fn parse_replace_legacy_pic(
@@ -276,6 +335,26 @@ pub(super) fn parse_set_pic_size(
         to_off_x: s.to_off_x,
         to_off_y: s.to_off_y,
     })
+}
+
+pub(super) fn parse_set_pic_xfrm(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetPictureXfrmOp, Error> {
+    deny_keys(obj, i, &["op", "id", "flipH", "flipV", "rot"])?;
+    let id = require_id(obj, i)?;
+    let target = picture::parse_pic_id(&id, i)?;
+    let xfrm = parse_picture_xfrm_at(obj, &format!("ops[{i}]"))?;
+    if xfrm.flip_h.is_none() && xfrm.flip_v.is_none() && xfrm.rot.is_none() {
+        return Err(Error::with_path(
+            ErrorKind::OpRequiresField {
+                op: "setPictureXfrm".into(),
+                field: "flipH".into(),
+            },
+            format!("ops[{i}]"),
+        ));
+    }
+    Ok(SetPictureXfrmOp { id, target, xfrm })
 }
 
 pub(super) fn parse_set_pic_anchor(

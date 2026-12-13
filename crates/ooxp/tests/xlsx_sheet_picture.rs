@@ -220,6 +220,66 @@ fn a_straight_alpha_png_blends_over_white() {
 }
 
 #[test]
+fn written_flip_and_half_turn_move_the_corner_pixel() {
+    let png = tmp("dots-written").with_extension("png");
+    write_png(&png, 4, 4, &DOTS);
+    let cases = [
+        ("flipH", json!(true), [0xFF, 0xFF, 0x00]),
+        ("flipV", json!(true), [0x04, 0x05, 0x06]),
+        ("rot", json!(10_800_000), [0x0D, 0x0E, 0x0F]),
+    ];
+    for (field, value, expect) in cases {
+        let src = tmp("xfrm-src");
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "create",
+            "path": src.to_string_lossy(),
+            "workbook": { "sheets": [{ "name": "Sheet1", "cells": [{ "ref": "A1", "value": "" }] }] }
+        }));
+        let shaped = tmp("xfrm-out");
+        let px = 9525;
+        let mut op = json!({
+            "op": "insertPicture",
+            "id": "sheet:Sheet1",
+            "file": png.to_string_lossy(),
+            "from": "A1",
+            "fromOffX": px,
+            "fromOffY": px,
+            "cx": 4 * px,
+            "cy": 4 * px
+        });
+        op[field] = value;
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "apply",
+            "path": src.to_string_lossy(),
+            "output": shaped.to_string_lossy(),
+            "ops": [
+                { "op": "setRowHeight", "id": "sheet:Sheet1", "row": 1, "height": 30 },
+                op
+            ]
+        }));
+        let (w, _, rgb) = decode_png(&export(&shaped).unwrap());
+        assert_eq!(pixel(&rgb, w, 1, 1), expect, "{field}");
+    }
+    let book = book_with_raster(&png, 4, 4);
+    let turned = tmp("set-rot");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": book.to_string_lossy(),
+        "output": turned.to_string_lossy(),
+        "ops": [{
+            "op": "setPictureXfrm",
+            "id": "sheet:Sheet1/pic:1",
+            "rot": 10800000
+        }]
+    }));
+    let (w, _, rgb) = decode_png(&export(&turned).unwrap());
+    assert_eq!(pixel(&rgb, w, 1, 1), [0x0D, 0x0E, 0x0F]);
+}
+
+#[test]
 fn a_flip_and_a_half_turn_move_the_corner_pixel() {
     let png = tmp("dots").with_extension("png");
     write_png(&png, 4, 4, &DOTS);
@@ -245,7 +305,7 @@ fn a_translucent_downscale_keeps_the_red() {
     encoder
         .write_header()
         .unwrap()
-        .write_image_data(&vec![255u8, 0, 0, 128].repeat(16))
+        .write_image_data(&[255u8, 0, 0, 128].repeat(16))
         .unwrap();
     let book = book_with_raster(&png, 2, 2);
     let (w, _, rgb) = decode_png(&export(&book).unwrap());
@@ -264,7 +324,7 @@ fn a_translucent_crop_that_shrinks_is_not_a_placeholder() {
     encoder
         .write_header()
         .unwrap()
-        .write_image_data(&vec![255u8, 0, 0, 128].repeat(16))
+        .write_image_data(&[255u8, 0, 0, 128].repeat(16))
         .unwrap();
     let book = book_with_raster(&png, 2, 4);
     let cropped = tmp("fade-cropped");
@@ -340,7 +400,7 @@ fn an_unscaled_webp_is_green() {
     encoder
         .write_header()
         .unwrap()
-        .write_image_data(&vec![0u8, 255, 0].repeat(64))
+        .write_image_data(&[0u8, 255, 0].repeat(64))
         .unwrap();
     let host = book_with_raster(&png, 8, 8);
     let shaped = tmp("webp");

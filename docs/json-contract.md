@@ -366,7 +366,7 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 跨格式 op（图、图表、SmartArt、批注、超链接、文本框、表格插删行列、`setProps`、`setProtection`、`setShapeText` 等）仍写在本文。
 
 不认识的 `op` 报 `UnsupportedOp`，不要忽略。xlsx 认 `setCell`、`setCellStyle`、`setHeaderFooterText`、`replacePicture`、`replaceLegacyPicture`、`deleteLegacyPicture`、`insertPicture`、
-`deletePicture`、`setPictureSize`、`setPictureAnchor`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
+`deletePicture`、`setPictureSize`、`setPictureAnchor`、`setPictureXfrm`、以及图表 op（`insertChart`、`insertChartSheet`、`deleteChartSheet`、
 `deleteChart`、`setChartTitle`、`setChartSeries`、`addChartSeries`、`deleteChartSeries`、`setChartType`、`setChartAxisTitle`、
 `setChartLegend`、`setChartDataLabels`、`insertTrendline`、`setTrendline`、`deleteTrendline`、`insertErrorBars`、
 `setErrorBars`、`deleteErrorBars`、`setChartSeriesAxis`、`setChartSize`、`setChartAnchor`；
@@ -813,6 +813,19 @@ docx 扩展名变了就写新的 `/word/media/imageN.*`；xlsx 写新的 `/xl/me
   - 相对 `to` 的 EMU 偏移，缺省 `0`，不得为负
   - 往页眉槽位插图时出现报 `InvalidField`
   - docx / pptx 上出现报 `InvalidField`
+- **`flipH` / `flipV`**
+  - xlsx 可选，布尔
+  - `true` 在 `a:xfrm` 上写 `flipH="1"` 或 `flipV="1"`
+  - `false` 或省略不写该属性
+  - 工作表图、图表工作表图、页眉图同一套
+  - docx / pptx 上出现报 `InvalidField`
+- **`rot`**
+  - xlsx 可选，整数，单位是六万分之一度，正方向顺时针（ECMA-376 §20.1.10.3 `ST_Angle`）
+  - `0` 或省略不写该属性
+  - 不把翻转折进 `rot`
+  - docx / pptx 上出现报 `InvalidField`
+
+三项都省略时，`a:xfrm` 仍只有 `a:off` 和 `a:ext`。不改 `cx` / `cy`，也不写 `srcRect`。
 
 docx：找不到该段落报 `IdNotFound`。`id` 不是段落 id 报 `InvalidId`。
 `cx` / `cy` 都省略时，位图按像素尺寸、96 dpi 换算成 EMU（`px × 914400 / 96`）；读不出尺寸则用 1 英寸见方（`914400`）。
@@ -921,6 +934,35 @@ xlsx：`oneCell` 或 `absolute` 时写入 `xdr:ext`；若 `xdr:spPr/a:xfrm/a:ext
 `twoCell` 不认 `cx` / `cy`（出现报 `InvalidField`），必须给 `to`（右下角 A1）；可选 `toOffX` / `toOffY`（EMU，非负，省略则留下当前偏移）。不按列宽行高去换算 EMU。
 docx / pptx 上出现 `to` / `toOffX` / `toOffY` 报 `InvalidField`。pptx：写入 `p:spPr/a:xfrm/a:ext`。`id` 可以是图 id、视频 id 或音频 id。找不到该对象报 `IdNotFound`。
 批注内图没有画布 `xfrm`，对本 op 报 `InvalidId`。`setMedia` 仍不改几何。
+
+### setPictureXfrm
+
+改已有 xlsx 图片 `a:xfrm` 上的翻转和旋转。不改 `off` / `ext`，不改锚点，不写 `srcRect`。
+
+```json
+{
+  "schemaVersion": 1,
+  "action": "apply",
+  "path": "C:\\data\\book.xlsx",
+  "ops": [
+    {
+      "op": "setPictureXfrm",
+      "id": "sheet:Sheet1/pic:1",
+      "flipH": true,
+      "rot": 10800000
+    }
+  ]
+}
+```
+
+- `op` 必须是 `"setPictureXfrm"`。
+- `id` 必须是工作表图 id、图表工作表 Chart Drawing 图 id，或页眉图 id。
+- `flipH` / `flipV` 可选，布尔。`true` 写 `"1"`。`false` 删掉该属性。
+- `rot` 可选，整数，单位与 `insertPicture` 的 `rot` 相同。非 0 写入。`0` 删掉该属性。
+- 三项至少给一个，否则报 `InvalidField`。没点名的字段保持原值。
+- 不把翻转折进 `rot`。
+- docx / pptx 上发此 op 报 `InvalidField`。
+- 对非图片 id 发此 op 报 `InvalidId`。找不到该图报 `IdNotFound`。
 
 ### setOleSize
 

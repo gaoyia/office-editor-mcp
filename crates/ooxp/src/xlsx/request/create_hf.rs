@@ -190,7 +190,7 @@ pub(crate) fn parse_hf_picture(
                 format!("{prefix}.{k}"),
             ));
         }
-        if !matches!(k.as_str(), "file" | "cx" | "cy") {
+        if !matches!(k.as_str(), "file" | "cx" | "cy" | "flipH" | "flipV" | "rot") {
             return Err(Error::with_path(
                 ErrorKind::UnknownField { field: k.clone() },
                 format!("{prefix}.{k}"),
@@ -242,5 +242,6 @@ pub(crate) fn parse_hf_picture(
         to_off_x: 0,
         to_off_y: 0,
         rel: None,
+        xfrm: super::picture::parse_picture_xfrm_at(obj, prefix)?,
     })
 }

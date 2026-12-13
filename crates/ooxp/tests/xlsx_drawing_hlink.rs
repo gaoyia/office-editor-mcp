@@ -364,6 +364,9 @@ fn chartsheet_insert_picture_relsize() {
             "fromY",
             "toX",
             "toY",
+            "flipH",
+            "flipV",
+            "rot",
             "stable",
             "hyperlink"
         ]

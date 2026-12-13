@@ -162,6 +162,9 @@ fn create_svg_writes_svgblip_and_inspect_content_type() {
             "fromOffY",
             "cx",
             "cy",
+            "flipH",
+            "flipV",
+            "rot",
             "stable",
             "contentType",
             "hyperlink"
