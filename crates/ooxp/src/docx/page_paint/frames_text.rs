@@ -3838,17 +3838,21 @@ pub(super) fn fit_text_chunk(
             i += 1;
             continue;
         }
+        // Official mixed CJK/Latin (web-sample tip / §7): when the overflow sits
+        // on an East-Asian boundary, break there (e.g. after 「图示、」). Preferring
+        // a much earlier ASCII last_space (e.g. after 「JSON 」) pulls the wrap
+        // point back across the whole CJK run and mismatches Word.
+        if i > 0 && (is_east_asia_char(chars[i]) || is_east_asia_char(chars[i - 1])) {
+            let line: String = chars[..i].iter().collect();
+            let tail: String = chars[i..].iter().collect();
+            return Ok(Some((line, tail)));
+        }
         if let Some(sp) = last_space {
             let line: String = chars[..=sp].iter().collect();
             if line.trim().is_empty() {
                 return Ok(None);
             }
             let tail: String = chars[sp + 1..].iter().collect();
-            return Ok(Some((line, tail)));
-        }
-        if i > 0 && (is_east_asia_char(chars[i]) || is_east_asia_char(chars[i - 1])) {
-            let line: String = chars[..i].iter().collect();
-            let tail: String = chars[i..].iter().collect();
             return Ok(Some((line, tail)));
         }
         // Official square wrap skips a gap that cannot hold the next typo word
