@@ -172,6 +172,11 @@ impl Face {
         self.em_box
     }
 
+    /// Software fonts keep the existing Calibri single-line formula.
+    pub fn word_line_em_ratio(&self) -> Option<f64> {
+        None
+    }
+
     fn advance(&self, ch: char) -> f64 {
         f64::from(self.font.metrics(ch, self.px).advance_width)
     }

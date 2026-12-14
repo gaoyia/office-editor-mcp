@@ -680,7 +680,10 @@ pub(super) fn line_advance_twip(sz: u32) -> Result<i64, Error> {
 }
 
 pub(super) fn line_advance_spaced(sz: u32, line: LineSpacing) -> Result<i64, Error> {
-    let single = line_advance_twip(sz)?;
+    line_advance_spaced_single(line_advance_twip(sz)?, line)
+}
+
+fn line_advance_spaced_single(single: i64, line: LineSpacing) -> Result<i64, Error> {
     match line {
         LineSpacing::Auto {
             two_hundred_fortieths,
@@ -725,6 +728,85 @@ pub(super) fn cell_line_box_spaced(sz: u32, line: LineSpacing) -> Result<i64, Er
     } else {
         Ok(adv)
     }
+}
+
+
+fn face_word_line_ratio(sz: u32, name: &str, bold: bool, italic: bool) -> Option<f64> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static CACHE: RefCell<HashMap<(String, bool, bool), Option<f64>>> = RefCell::new(HashMap::new());
+    }
+    let key = (name.to_string(), bold, italic);
+    if let Some(hit) = CACHE.with(|c| c.borrow().get(&key).copied()) {
+        return hit;
+    }
+    let ratio = open_run_face(sz.max(2), RenderDpi::default(), name, bold, italic)
+        .ok()
+        .and_then(|face| face.word_line_em_ratio());
+    CACHE.with(|c| c.borrow_mut().insert(key, ratio));
+    ratio
+}
+
+/// Single-line advance from the fonts of the characters actually on the line.
+/// East Asian faces use Word's 1.3 cell metric; Latin faces use design line spacing.
+pub(super) fn line_advance_twip_for_text(
+    sz: u32,
+    text: &str,
+    fonts: &RunFonts,
+    bold: bool,
+    italic: bool,
+) -> Result<i64, Error> {
+    let fallback = line_advance_twip(sz)?;
+    if text.is_empty() {
+        return Ok(fallback);
+    }
+    let mut best: Option<f64> = None;
+    let mut saw_ascii = false;
+    let mut saw_ea = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if is_east_asia_char(ch) {
+            saw_ea = true;
+        } else {
+            saw_ascii = true;
+        }
+    }
+    if !saw_ascii && !saw_ea {
+        saw_ascii = true;
+    }
+    if saw_ascii {
+        if let Some(ratio) = face_word_line_ratio(sz, &fonts.ascii, bold, italic) {
+            best = Some(ratio);
+        }
+    }
+    if saw_ea {
+        if let Some(ratio) = face_word_line_ratio(sz, &fonts.east_asia, bold, italic) {
+            best = Some(best.map_or(ratio, |prev| prev.max(ratio)));
+        }
+    }
+    let Some(ratio) = best else {
+        return Ok(fallback);
+    };
+    let twips = (f64::from(sz) * 10.0 * ratio).round();
+    if !twips.is_finite() || twips <= 0.0 {
+        return Ok(fallback);
+    }
+    Ok(twips as i64)
+}
+
+pub(super) fn line_advance_spaced_for_text(
+    sz: u32,
+    line: LineSpacing,
+    text: &str,
+    fonts: &RunFonts,
+    bold: bool,
+    italic: bool,
+) -> Result<i64, Error> {
+    let single = line_advance_twip_for_text(sz, text, fonts, bold, italic)?;
+    line_advance_spaced_single(single, line)
 }
 
 /// Calibri 单倍：`sz` 半磅 × 25000 / 2048 twip（见文件头 Calibri TTF 2500/2048）。
@@ -1700,7 +1782,7 @@ fn paint_run_bdr_v(
 
 pub(super) fn text_line_advance_twip(line: &PendingText) -> Result<i64, Error> {
     Ok(
-        line_advance_spaced(line.sz, line.line)?
+        line_advance_spaced_for_text(line.sz, line.line, &line.text, &line.fonts, line.bold, line.italic)?
             .saturating_add(em_dot_extra_twip(line.sz, line.em)),
     )
 }
@@ -4206,7 +4288,6 @@ pub(super) fn wrap_mixed_lines(
                 em,
                 ..
             } => {
-                let adv = line_advance_spaced(*line_sz, mixed.line)?;
                 let mut rest = text.clone();
                 while !rest.is_empty() {
                     let avail = content_w.saturating_sub(x);
@@ -4262,6 +4343,14 @@ pub(super) fn wrap_mixed_lines(
                             } else {
                                 tw as f64 * dpi.get() / 1440.0
                             };
+                            let adv = line_advance_spaced_for_text(
+                                *line_sz,
+                                mixed.line,
+                                &chunk,
+                                fonts,
+                                *bold,
+                                *italic,
+                            )?;
                             segs.push(MixedSeg::Text {
                                 text: chunk,
                                 sz: *sz,
@@ -4458,7 +4547,7 @@ pub(super) fn place_mixed_line(
                         *fill,
                     );
                 }
-                let adv = line_advance_twip(*sz)?;
+                let adv = line_advance_twip_for_text(*sz, text, fonts, *bold, *italic)?;
                 // 与行盒底对齐，使文字靠近同行图的底（接近 Word 基线对齐）。
                 // 注引用上标贴行顶，避免与正文同一基线。
                 // 正文 vertAlign 按官方 11 磅基线位移，不用注引的行顶路径。
@@ -4467,7 +4556,7 @@ pub(super) fn place_mixed_line(
                 let top = if *super_script {
                     top_twip
                 } else if *vert_align != VertAlign::Baseline {
-                    let body_adv = line_advance_twip(*line_sz)?;
+                    let body_adv = line_advance_twip_for_text(*line_sz, text, fonts, *bold, *italic)?;
                     let body_top = if stacking {
                         let a = (body_adv * 4) / 5;
                         top_twip.saturating_add(mixed_line_ascent(line).saturating_sub(a).max(0))

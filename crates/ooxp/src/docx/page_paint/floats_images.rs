@@ -906,7 +906,15 @@ pub(super) fn render_text_watermark(
     let typo_w = typo_width_mixed(&text, &ascii, east.as_ref());
     let line_h = f64::from(twip_px_unclamped(line_advance_twip(sz)?, dpi)?);
     let mut x = ((f64::from(width_px) - typo_w) / 2.0).max(0.0);
-    let y = ((f64::from(height_px) - line_h) / 2.0).max(0.0);
+    // bodyPr/@anchor defaults to top. The sample watermark omits anchor.
+    let anchor = find_local_desc(wsp, "bodyPr")
+        .and_then(|body| body.attr_local("anchor"))
+        .unwrap_or("t");
+    let y = match anchor {
+        "ctr" => ((f64::from(height_px) - line_h) / 2.0).max(0.0),
+        "b" => (f64::from(height_px) - line_h).max(0.0),
+        _ => 0.0,
+    };
     let mut buf = String::new();
     let mut current_is_ea: Option<bool> = None;
     let mut flush = |buf: &mut String, is_ea: bool, x: &mut f64| {

@@ -84,6 +84,13 @@ mod win {
         fn GetTextFaceW(hdc: *mut c_void, count: i32, face: *mut u16) -> i32;
         fn GetTextMetricsW(hdc: *mut c_void, metric: *mut TextMetric) -> i32;
         fn GetOutlineTextMetricsW(hdc: *mut c_void, size: u32, metrics: *mut u8) -> u32;
+        fn GetGlyphIndicesW(
+            hdc: *mut c_void,
+            lpstr: *const u16,
+            c: i32,
+            pgi: *mut u16,
+            fl: u32,
+        ) -> u32;
         fn CreateFontW(
             height: i32,
             width: i32,
@@ -1643,6 +1650,61 @@ mod win {
             }
         }
 
+        /// Word 单倍行距相对 em 的比例。
+        /// 拉丁字体用设计行距（hhea ascent - descent + lineGap）。
+        /// 含 U+4E00 的东亚字体用 1.3 × (cell ascent + cell descent) / em。
+        pub fn word_line_em_ratio(&self) -> Option<f64> {
+            gdiplus_token()?;
+            let mut name: Vec<u16> = self.name.encode_utf16().collect();
+            name.push(0);
+            unsafe {
+                let mut family = std::ptr::null_mut();
+                if GdipCreateFontFamilyFromName(name.as_ptr(), std::ptr::null_mut(), &mut family)
+                    != 0
+                    || family.is_null()
+                {
+                    return None;
+                }
+                let (mut em, mut ascent, mut descent, mut spacing) = (0u16, 0u16, 0u16, 0u16);
+                let style = self.gdip_style();
+                let valid = GdipGetEmHeight(family, style, &mut em) == 0
+                    && GdipGetCellAscent(family, style, &mut ascent) == 0
+                    && GdipGetCellDescent(family, style, &mut descent) == 0
+                    && GdipGetLineSpacing(family, style, &mut spacing) == 0;
+                GdipDeleteFontFamily(family);
+                if !valid || em == 0 {
+                    return None;
+                }
+                let east_asian = self.has_glyph('\u{4e00}');
+                let ratio = if east_asian {
+                    1.3 * (f64::from(ascent) + f64::from(descent)) / f64::from(em)
+                } else {
+                    f64::from(spacing) / f64::from(em)
+                };
+                if ratio.is_finite() && ratio > 0.2 && ratio < 4.0 {
+                    Some(ratio)
+                } else {
+                    None
+                }
+            }
+        }
+
+        fn has_glyph(&self, ch: char) -> bool {
+            let mut units = [0u16; 2];
+            let encoded = ch.encode_utf16(&mut units);
+            let mut indices = [0u16; 2];
+            let n = unsafe {
+                GetGlyphIndicesW(
+                    self.dc,
+                    encoded.as_ptr(),
+                    encoded.len() as i32,
+                    indices.as_mut_ptr(),
+                    1,
+                )
+            };
+            n != GDI_ERROR && indices[0] != 0xFFFF
+        }
+
         /// 一整行的高度，含内部行距。标题下面的绘图区从这里往下排。
         pub fn em_box(&self) -> f64 {
             self.text_metric()
@@ -1699,6 +1761,7 @@ mod win {
         fn GdipGetEmHeight(family: *mut c_void, style: i32, value: *mut u16) -> i32;
         fn GdipGetCellAscent(family: *mut c_void, style: i32, value: *mut u16) -> i32;
         fn GdipGetCellDescent(family: *mut c_void, style: i32, value: *mut u16) -> i32;
+        fn GdipGetLineSpacing(family: *mut c_void, style: i32, value: *mut u16) -> i32;
         fn GdipCreateFontFamilyFromName(
             name: *const u16,
             collection: *mut c_void,
@@ -3879,6 +3942,13 @@ impl Face {
         match &self.inner {
             FaceInner::Gdi(face) => face.em_box(),
             FaceInner::Soft(face) => face.em_box(),
+        }
+    }
+
+    pub fn word_line_em_ratio(&self) -> Option<f64> {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.word_line_em_ratio(),
+            FaceInner::Soft(face) => face.word_line_em_ratio(),
         }
     }
 
