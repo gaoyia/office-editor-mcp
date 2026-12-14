@@ -48,6 +48,7 @@ pub(crate) fn parse_one_chart(v: &Value, path: &str) -> Result<CreateChart, Erro
                 | "stockKind"
                 | "surfaceKind"
                 | "layoutId"
+        | "grouping"
                 | "title"
                 | "series"
                 | "kind"

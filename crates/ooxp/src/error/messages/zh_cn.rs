@@ -1066,6 +1066,7 @@ pub(super) fn render(kind: &ErrorKind) -> String {
         ErrorKind::InvalidStockKind => {
             "stockKind 必须是 hlc、ohlc、vhlc 或 vohlc，且只对 type 为 stock 有意义；setChartType 不能用 vhlc 或 vohlc".into()
         }
+        ErrorKind::InvalidChartGrouping => "grouping 不合法：柱/条只用 clustered|stacked|percentStacked，折线/面积只用 standard|stacked|percentStacked；其它类型不要带 grouping".into(),
         ErrorKind::InvalidSurfaceKind => {
             "surfaceKind 必须是 surface3d、wireframe、contour 或 contourWire，且只对 type 为 surface 有意义".into()
         }

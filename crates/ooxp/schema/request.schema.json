@@ -14312,8 +14312,8 @@
     "insertChartOp": {
       "description": "插入一个图表。",
       "descriptionEn": "Insert a chart.",
-      "limits": "docx：在该段末插入 w:drawing，默认浮动。新建 /word/charts/chartN.xml（N 从 1 起尚未占用）、chart 的 .rels、一份最小 embedding xlsx（工作表名 Sheet1， 分类从 A2 起，系列名在第 1 行，数值从 B2 起向右），以及宿主部件关系（主文档、页眉页脚、comments.xml、footnotes.xml 或 endnotes.xml）、[Content_Types].xml Override。 chart 部件仍写在 /word/charts/。",
-      "limitsEn": "docx: insert a w:drawing at the end of that paragraph, floating by default. Create /word/charts/chartN.xml (N starts at 1 and is not yet used), the chart .rels, and a minimal embedding xlsx (sheet name Sheet1, categories starting at A2, series names on row 1, values from B2 to the right), plus a relationship on the host part (main document, header or footer, comments.xml, footnotes.xml, or endnotes.xml) and a [Content_Types].xml Override. The chart part is still written under /word/charts/.",
+      "limits": "docx：在该段末插入 w:drawing，默认浮动。新建 /word/charts/chartN.xml（N 从 1 起尚未占用）、chart 的 .rels、一份最小 embedding xlsx（工作表名 Sheet1， 分类从 A2 起，系列名在第 1 行，数值从 B2 起向右），以及宿主部件关系（主文档、页眉页脚、comments.xml、footnotes.xml 或 endnotes.xml）、[Content_Types].xml Override。 chart 部件仍写在 /word/charts/。 grouping 仅对 bar/col/line/area 合法；柱/条不得 standard，折线/面积不得 clustered。",
+      "limitsEn": "docx: insert a w:drawing at the end of that paragraph, floating by default. Create /word/charts/chartN.xml (N starts at 1 and is not yet used), the chart .rels, and a minimal embedding xlsx (sheet name Sheet1, categories starting at A2, series names on row 1, values from B2 to the right), plus a relationship on the host part (main document, header or footer, comments.xml, footnotes.xml, or endnotes.xml) and a [Content_Types].xml Override. The chart part is still written under /word/charts/. grouping is only valid for bar/col/line/area; bar/col reject standard; line/area reject clustered.",
       "type": "object",
       "required": [
         "op",
@@ -14437,6 +14437,9 @@
           "description": "dataFrom 是单个单元格地址，例如 A1。不要写范围（A1:E19），不要写表名（Sheet!A1）。它不是「图表去引用哪一块已有单元格」。series 里的分类和数值会按这个格子当左上角，写进工作表，挡住的格子会被盖掉。分类写在这一列的下一行起；每个系列的名字写在这一行、向右逐列；数值写在名字下面。气泡图每个系列占两列。已经手写了表格时，把 dataFrom 指到空区域，不要指到那张表的表头。",
           "type": "string",
           "minLength": 1
+        },
+        "grouping": {
+          "$ref": "#/$defs/chartGrouping"
         }
       }
     },
@@ -14639,8 +14642,8 @@
     "setChartTypeOp": {
       "description": "改图表类型。",
       "descriptionEn": "Change the chart type.",
-      "limits": "不认识的枚举、或值为 combo、chartex，报 InvalidField。当前 type 为 other 或 chartex 时报 NotImplemented，不写文件。 转成 stock 必须恰好三条（hlc）或四条（ohlc）系列，否则 NotImplemented。从组合图转成股价报 NotImplemented。 转成 surface 必须恰好三条系列，否则 NotImplemented。 转成 ofPie / pie / doughnut 必须恰好一条系列，否则 NotImplemented。",
-      "limitsEn": "An unknown enum, or the value combo or chartex, returns InvalidField. If the current type is other or chartex, the op returns NotImplemented and the file is not written. Converting to stock requires exactly three series (hlc) or four series (ohlc); otherwise NotImplemented. Converting a combo chart to stock returns NotImplemented. Converting to surface requires exactly three series; otherwise NotImplemented. Converting to ofPie / pie / doughnut requires exactly one series; otherwise NotImplemented.",
+      "limits": "不认识的枚举、或值为 combo、chartex，报 InvalidField。当前 type 为 other 或 chartex 时报 NotImplemented，不写文件。 转成 stock 必须恰好三条（hlc）或四条（ohlc）系列，否则 NotImplemented。从组合图转成股价报 NotImplemented。 转成 surface 必须恰好三条系列，否则 NotImplemented。 转成 ofPie / pie / doughnut 必须恰好一条系列，否则 NotImplemented。 grouping 仅对 bar/col/line/area 合法；柱/条不得 standard，折线/面积不得 clustered。",
+      "limitsEn": "An unknown enum, or the value combo or chartex, returns InvalidField. If the current type is other or chartex, the op returns NotImplemented and the file is not written. Converting to stock requires exactly three series (hlc) or four series (ohlc); otherwise NotImplemented. Converting a combo chart to stock returns NotImplemented. Converting to surface requires exactly three series; otherwise NotImplemented. Converting to ofPie / pie / doughnut requires exactly one series; otherwise NotImplemented. grouping is only valid for bar/col/line/area; bar/col reject standard; line/area reject clustered.",
       "type": "object",
       "required": [
         "op",
@@ -14670,6 +14673,9 @@
         },
         "surfaceKind": {
           "$ref": "#/$defs/surfaceKind"
+        },
+        "grouping": {
+          "$ref": "#/$defs/chartGrouping"
         }
       }
     },
@@ -26691,6 +26697,9 @@
           "description": "dataFrom 是单个单元格地址，例如 A1。不要写范围（A1:E19），不要写表名（Sheet!A1）。它不是「图表去引用哪一块已有单元格」。series 里的分类和数值会按这个格子当左上角，写进工作表，挡住的格子会被盖掉。分类写在这一列的下一行起；每个系列的名字写在这一行、向右逐列；数值写在名字下面。气泡图每个系列占两列。已经手写了表格时，把 dataFrom 指到空区域，不要指到那张表的表头。",
           "type": "string",
           "minLength": 1
+        },
+        "grouping": {
+          "$ref": "#/$defs/chartGrouping"
         }
       }
     },
@@ -31140,6 +31149,16 @@
           "$ref": "#/$defs/ungroupOp"
         }
       ]
+    },
+    "chartGrouping": {
+      "enum": [
+        "clustered",
+        "standard",
+        "stacked",
+        "percentStacked"
+      ],
+      "description": "柱/条用 clustered|stacked|percentStacked；折线/面积用 standard|stacked|percentStacked。省略时柱/条为 clustered，折线/面积为 standard。",
+      "descriptionEn": "For bar/col: clustered|stacked|percentStacked. For line/area: standard|stacked|percentStacked. Omitted defaults: clustered for bar/col, standard for line/area."
     }
   }
 }

@@ -2856,7 +2856,7 @@ fn insert_ser(space: &mut Element, ser_el: Element, series_type: Option<ChartTyp
             })
             .unwrap_or_default();
         let mut w = Element::new(format!("c:{}", ty.wrapper()));
-        for p in crate::chart::wrapper_prefix_els(ty, "pie") {
+        for p in crate::chart::wrapper_prefix_els(ty, "pie", crate::chart::ChartGrouping::default_for(ty).unwrap_or(crate::chart::ChartGrouping::Clustered)) {
             w.push_element(p);
         }
         w.push_element(ser_el);

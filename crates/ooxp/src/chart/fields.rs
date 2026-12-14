@@ -135,6 +135,7 @@ pub fn bind_set_type<T>(
             "stockKind",
             "surfaceKind",
             "layoutId",
+            "grouping",
         ],
         host,
     )?;

@@ -28,6 +28,7 @@ pub(super) fn parse_insert_chart(
             "stockKind",
             "surfaceKind",
             "layoutId",
+            "grouping",
             "title",
             "series",
             "kind",

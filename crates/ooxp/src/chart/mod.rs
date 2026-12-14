@@ -268,6 +268,56 @@ impl SurfaceKind {
     }
 }
 
+/// 柱/条/折线/面积的 c:grouping。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChartGrouping {
+    Clustered,
+    Standard,
+    Stacked,
+    PercentStacked,
+}
+
+impl ChartGrouping {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "clustered" => Some(Self::Clustered),
+            "standard" => Some(Self::Standard),
+            "stacked" => Some(Self::Stacked),
+            "percentStacked" => Some(Self::PercentStacked),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Clustered => "clustered",
+            Self::Standard => "standard",
+            Self::Stacked => "stacked",
+            Self::PercentStacked => "percentStacked",
+        }
+    }
+
+    pub fn default_for(ty: ChartType) -> Option<Self> {
+        match ty {
+            ChartType::Bar | ChartType::Col => Some(Self::Clustered),
+            ChartType::Line | ChartType::Area => Some(Self::Standard),
+            _ => None,
+        }
+    }
+
+    pub fn allowed_for(self, ty: ChartType) -> bool {
+        match ty {
+            ChartType::Bar | ChartType::Col => {
+                matches!(self, Self::Clustered | Self::Stacked | Self::PercentStacked)
+            }
+            ChartType::Line | ChartType::Area => {
+                matches!(self, Self::Standard | Self::Stacked | Self::PercentStacked)
+            }
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ChartExtra {
     pub stock: StockKind,
@@ -275,6 +325,8 @@ pub struct ChartExtra {
     pub surface: SurfaceKind,
     pub surface_given: bool,
     pub layout_id: Option<String>,
+    pub grouping: ChartGrouping,
+    pub grouping_given: bool,
 }
 
 impl Default for ChartExtra {
@@ -285,6 +337,8 @@ impl Default for ChartExtra {
             surface: SurfaceKind::Surface3d,
             surface_given: false,
             layout_id: None,
+            grouping: ChartGrouping::Clustered,
+            grouping_given: false,
         }
     }
 }
@@ -437,8 +491,31 @@ pub fn inspect_surface_kind(space: &Element) -> String {
 }
 
 /// 在 `type` 之后按契约插入 `ofPieType` / `stockKind` / `surfaceKind` / `layoutId`。
+pub fn inspect_grouping(space: &Element) -> Option<String> {
+    let plot = plot_area(space)?;
+    let wrap = plot.element_children().find(|c| {
+        matches!(
+            c.local_name(),
+            "barChart" | "bar3DChart" | "lineChart" | "line3DChart" | "areaChart" | "area3DChart"
+        )
+    })?;
+    let raw = wrap
+        .child_by_local("grouping")
+        .and_then(|e| e.attr_local("val"))
+        .unwrap_or_else(|| match wrap.local_name() {
+            "lineChart" | "line3DChart" | "areaChart" | "area3DChart" => "standard",
+            _ => "clustered",
+        });
+    ChartGrouping::parse(raw).map(|g| g.as_str().to_string())
+}
+
 pub fn insert_type_keys(m: &mut Map<String, Value>, ty: &str, space: &Element) {
     m.insert("type".into(), json!(ty));
+    if matches!(ty, "bar" | "col" | "line" | "area") {
+        if let Some(g) = inspect_grouping(space) {
+            m.insert("grouping".into(), json!(g));
+        }
+    }
     if ty == "ofPie" {
         m.insert(
             "ofPieType".into(),
@@ -575,6 +652,36 @@ pub fn reject_layout_on_other(
     Ok(())
 }
 
+pub fn parse_grouping_field(v: Option<&Value>, path: &str) -> Result<Option<ChartGrouping>, Error> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => ChartGrouping::parse(s)
+            .map(Some)
+            .ok_or_else(|| Error::with_path(ErrorKind::InvalidChartGrouping, path)),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "grouping".into(),
+                expected: crate::error::TypeName::String,
+            },
+            path,
+        )),
+    }
+}
+
+pub fn reject_grouping_on_other(
+    ty: ChartType,
+    grouping: Option<ChartGrouping>,
+    path: &str,
+) -> Result<(), Error> {
+    let Some(g) = grouping else {
+        return Ok(());
+    };
+    if !g.allowed_for(ty) {
+        return Err(Error::with_path(ErrorKind::InvalidChartGrouping, path));
+    }
+    Ok(())
+}
+
 /// `insert` 为真时体积图合法，且缺 `stockKind` 可按系列条数推断。
 pub fn parse_chart_extra(
     obj: &Map<String, Value>,
@@ -586,9 +693,11 @@ pub fn parse_chart_extra(
     let stock_raw = parse_stock_kind(obj.get("stockKind"), &format!("{prefix}.stockKind"))?;
     let surface_raw = parse_surface_kind(obj.get("surfaceKind"), &format!("{prefix}.surfaceKind"))?;
     let layout = parse_layout_id_field(obj.get("layoutId"), &format!("{prefix}.layoutId"))?;
+    let grouping_raw = parse_grouping_field(obj.get("grouping"), &format!("{prefix}.grouping"))?;
     reject_stock_on_other(ty, stock_raw, &format!("{prefix}.stockKind"))?;
     reject_surface_on_other(ty, surface_raw, &format!("{prefix}.surfaceKind"))?;
     reject_layout_on_other(ty, layout.as_deref(), &format!("{prefix}.layoutId"))?;
+    reject_grouping_on_other(ty, grouping_raw, &format!("{prefix}.grouping"))?;
     if ty == ChartType::Chartex && !insert {
         return Err(Error::with_path(
             ErrorKind::InvalidChartType,
@@ -626,12 +735,20 @@ pub fn parse_chart_extra(
         (ChartType::Surface, None) => SurfaceKind::Surface3d,
         _ => SurfaceKind::Surface3d,
     };
+    let grouping = match (ty, grouping_raw) {
+        (_, Some(g)) => g,
+        (ChartType::Bar | ChartType::Col, None) => ChartGrouping::Clustered,
+        (ChartType::Line | ChartType::Area, None) => ChartGrouping::Standard,
+        _ => ChartGrouping::Clustered,
+    };
     Ok(ChartExtra {
         stock,
         stock_given: stock_raw.is_some(),
         surface,
         surface_given: surface_raw.is_some(),
         layout_id: layout,
+        grouping,
+        grouping_given: grouping_raw.is_some(),
     })
 }
 
@@ -1583,6 +1700,11 @@ pub fn convert_type(
             set_bar_dir(space, target);
             set_bar_layout(space, target);
         }
+        if matches!(target, ChartType::Bar | ChartType::Col | ChartType::Line | ChartType::Area)
+            && extra.grouping_given
+        {
+            apply_grouping(space, target, extra.grouping);
+        }
         if target == ChartType::OfPie {
             set_of_pie_type(space, &of_pie);
         }
@@ -1599,6 +1721,9 @@ pub fn convert_type(
     {
         set_bar_dir(space, target);
         set_bar_layout(space, target);
+        if extra.grouping_given {
+            apply_grouping(space, target, extra.grouping);
+        }
         return Ok(());
     }
     if target.needs_one_series() && series_count(space) != 1 {
@@ -1647,7 +1772,7 @@ pub fn convert_type(
         for ser in &mut sers {
             reshape_ser(ser, target);
         }
-        let wrap = build_type_wrapper(target, extra.surface, stock_kind, sers, &ax_ids, &of_pie);
+        let wrap = build_type_wrapper(target, extra.surface, stock_kind, extra.grouping, sers, &ax_ids, &of_pie);
         let at = insert_at.unwrap_or(plot.children.len());
         plot.children.insert(at, Node::Element(wrap));
     }
@@ -1657,6 +1782,12 @@ pub fn convert_type(
     }
     if target == ChartType::Stock {
         apply_stock_kind(space, stock_kind);
+    }
+    if matches!(
+        target,
+        ChartType::Bar | ChartType::Col | ChartType::Line | ChartType::Area
+    ) {
+        apply_grouping(space, target, extra.grouping);
     }
     Ok(())
 }
@@ -1836,7 +1967,7 @@ pub fn insert_ser(space: &mut Element, ser_el: Element, series_type: Option<Char
             })
             .unwrap_or_default();
         let mut w = Element::new(format!("c:{}", ty.wrapper()));
-        for p in wrapper_prefix_els(ty, "pie") {
+        for p in wrapper_prefix_els(ty, "pie", ChartGrouping::default_for(ty).unwrap_or(ChartGrouping::Clustered)) {
             w.push_element(p);
         }
         w.push_element(ser_el);
@@ -2025,7 +2156,7 @@ pub fn build_chart_xml(
     let wf = if extra.surface.wireframe() { "1" } else { "0" };
     let prefix = match ty {
         ChartType::Surface => format!(r#"<c:wireframe val="{wf}"/>"#),
-        _ => wrapper_prefix_xml(ty, of_pie_for_insert(of_pie_type)),
+        _ => wrapper_prefix_xml(ty, of_pie_for_insert(of_pie_type), extra.grouping),
     };
     let suffix = match ty {
         ChartType::Stock if extra.stock == StockKind::Ohlc => {
@@ -2342,7 +2473,8 @@ fn build_combo_chart_xml(
                 default_insert_smooth(*ty),
             ));
         }
-        let extra = wrapper_prefix_xml(*ty, "pie");
+        let g = ChartGrouping::default_for(*ty).unwrap_or(ChartGrouping::Clustered);
+            let extra = wrapper_prefix_xml(*ty, "pie", g);
         wrappers.push_str(&format!(
             "<c:{w}>{extra}{sers}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:{w}>",
             w = ty.wrapper()
@@ -2391,16 +2523,34 @@ fn chart_space_xml(
     )
 }
 
-fn wrapper_prefix_xml(ty: ChartType, of_pie: &str) -> String {
+fn wrapper_prefix_xml(ty: ChartType, of_pie: &str, grouping: ChartGrouping) -> String {
+    let g = grouping.as_str();
+    let stacked_overlap = matches!(
+        grouping,
+        ChartGrouping::Stacked | ChartGrouping::PercentStacked
+    );
     match ty {
         ChartType::Bar => {
-            r#"<c:barDir val="bar"/><c:grouping val="clustered"/><c:varyColors val="0"/>"#.into()
+            let mut s = format!(
+                r#"<c:barDir val="bar"/><c:grouping val="{g}"/><c:varyColors val="0"/>"#
+            );
+            if stacked_overlap {
+                s.push_str(r#"<c:overlap val="100"/>"#);
+            }
+            s
         }
         ChartType::Col => {
-            r#"<c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>"#.into()
+            let mut s = format!(
+                r#"<c:barDir val="col"/><c:grouping val="{g}"/><c:varyColors val="0"/>"#
+            );
+            if stacked_overlap {
+                s.push_str(r#"<c:overlap val="100"/>"#);
+            }
+            s
         }
-        ChartType::Line => r#"<c:grouping val="standard"/><c:varyColors val="0"/>"#.into(),
-        ChartType::Area => r#"<c:grouping val="standard"/><c:varyColors val="0"/>"#.into(),
+        ChartType::Line | ChartType::Area => {
+            format!(r#"<c:grouping val="{g}"/><c:varyColors val="0"/>"#)
+        }
         ChartType::Pie | ChartType::Doughnut => r#"<c:varyColors val="1"/>"#.into(),
         ChartType::Scatter => r#"<c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>"#.into(),
         ChartType::Radar => r#"<c:radarStyle val="marker"/><c:varyColors val="0"/>"#.into(),
@@ -2425,20 +2575,41 @@ fn wrapper_suffix_xml(ty: ChartType) -> &'static str {
     }
 }
 
-pub(crate) fn wrapper_prefix_els(ty: ChartType, of_pie: &str) -> Vec<Element> {
+pub(crate) fn wrapper_prefix_els(
+    ty: ChartType,
+    of_pie: &str,
+    grouping: ChartGrouping,
+) -> Vec<Element> {
+    let g = grouping.as_str();
+    let stacked_overlap = matches!(
+        grouping,
+        ChartGrouping::Stacked | ChartGrouping::PercentStacked
+    );
     match ty {
-        ChartType::Bar => vec![
-            Element::new("c:barDir").with_attr("val", "bar"),
-            Element::new("c:grouping").with_attr("val", "clustered"),
-            Element::new("c:varyColors").with_attr("val", "0"),
-        ],
-        ChartType::Col => vec![
-            Element::new("c:barDir").with_attr("val", "col"),
-            Element::new("c:grouping").with_attr("val", "clustered"),
-            Element::new("c:varyColors").with_attr("val", "0"),
-        ],
+        ChartType::Bar => {
+            let mut v = vec![
+                Element::new("c:barDir").with_attr("val", "bar"),
+                Element::new("c:grouping").with_attr("val", g),
+                Element::new("c:varyColors").with_attr("val", "0"),
+            ];
+            if stacked_overlap {
+                v.push(Element::new("c:overlap").with_attr("val", "100"));
+            }
+            v
+        }
+        ChartType::Col => {
+            let mut v = vec![
+                Element::new("c:barDir").with_attr("val", "col"),
+                Element::new("c:grouping").with_attr("val", g),
+                Element::new("c:varyColors").with_attr("val", "0"),
+            ];
+            if stacked_overlap {
+                v.push(Element::new("c:overlap").with_attr("val", "100"));
+            }
+            v
+        }
         ChartType::Line | ChartType::Area => vec![
-            Element::new("c:grouping").with_attr("val", "standard"),
+            Element::new("c:grouping").with_attr("val", g),
             Element::new("c:varyColors").with_attr("val", "0"),
         ],
         ChartType::Pie | ChartType::Doughnut => {
@@ -2685,6 +2856,7 @@ fn build_type_wrapper(
     ty: ChartType,
     surface: SurfaceKind,
     stock: StockKind,
+    grouping: ChartGrouping,
     sers: Vec<Element>,
     ax_ids: &[String],
     of_pie: &str,
@@ -2699,7 +2871,7 @@ fn build_type_wrapper(
         let wf = if surface.wireframe() { "1" } else { "0" };
         w.push_element(Element::new("c:wireframe").with_attr("val", wf));
     } else {
-        for p in wrapper_prefix_els(ty, of_pie) {
+        for p in wrapper_prefix_els(ty, of_pie, grouping) {
             w.push_element(p);
         }
     }
@@ -3020,6 +3192,67 @@ fn set_bar_layout(space: &mut Element, target: ChartType) {
                 set_child_val(ax, "axPos", if bar { "b" } else { "l" });
             }
             _ => {}
+        }
+    }
+}
+
+
+fn apply_grouping(space: &mut Element, target: ChartType, grouping: ChartGrouping) {
+    let Some(plot) = plot_area_mut(space) else {
+        return;
+    };
+    let names: &[&str] = match target {
+        ChartType::Bar | ChartType::Col => &["barChart", "bar3DChart"],
+        ChartType::Line => &["lineChart", "line3DChart"],
+        ChartType::Area => &["areaChart", "area3DChart"],
+        _ => return,
+    };
+    let g = grouping.as_str();
+    let stacked = matches!(
+        grouping,
+        ChartGrouping::Stacked | ChartGrouping::PercentStacked
+    );
+    for w in plot.element_children_mut() {
+        if !names.iter().any(|n| w.local_name() == *n) {
+            continue;
+        }
+        if let Some(el) = w.child_by_local_mut("grouping") {
+            el.set_attr("val", g);
+        } else {
+            // after barDir when present
+            let at = w
+                .children
+                .iter()
+                .position(|n| matches!(n, Node::Element(e) if e.local_name() == "barDir"))
+                .map(|i| i + 1)
+                .unwrap_or(0);
+            w.children.insert(
+                at,
+                Node::Element(Element::new("c:grouping").with_attr("val", g)),
+            );
+        }
+        if matches!(target, ChartType::Bar | ChartType::Col) {
+            if stacked {
+                if let Some(el) = w.child_by_local_mut("overlap") {
+                    el.set_attr("val", "100");
+                } else {
+                    let at = w
+                        .children
+                        .iter()
+                        .position(|n| matches!(n, Node::Element(e) if e.local_name() == "grouping"))
+                        .map(|i| i + 1)
+                        .unwrap_or(w.children.len());
+                    w.children.insert(
+                        at,
+                        Node::Element(Element::new("c:overlap").with_attr("val", "100")),
+                    );
+                }
+            } else if let Some(_) = w.child_by_local("overlap") {
+                w.children.retain(|n| match n {
+                    Node::Element(e) => e.local_name() != "overlap",
+                    _ => true,
+                });
+            }
         }
     }
 }
