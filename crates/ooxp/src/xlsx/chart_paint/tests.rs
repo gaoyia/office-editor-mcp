@@ -17893,8 +17893,8 @@ fn official_like_f25_other_types_export_and_paint_ink() {
 
 #[test]
 fn leftover_f25_variants_without_official_gold_stay_not_implemented() {
-    // Item 7 lifts Excel doughnut holeSize=5, ofPie bar, and explicit cust split
-    // to close-enough painters (residuals under review). Those three now export.
+    // Item 7 lifts Excel doughnut holeSize=5, ofPie bar, and explicit cust split;
+    // item 8 lifts Excel radar standard / filled and bubble3D. These now export.
     let now_ok = [
         ("doughnut hole=5", official_like_doughnut_xml().replace(r#"holeSize val="50""#, r#"holeSize val="5""#)),
         ("ofPie bar", official_like_ofpie_xml().replace(r#"ofPieType val="pie""#, r#"ofPieType val="bar""#)),
@@ -17905,6 +17905,20 @@ fn leftover_f25_variants_without_official_gold_stay_not_implemented() {
                 r#"<c:splitType val="cust"/><c:custSplit><c:secondPiePt val="3"/><c:secondPiePt val="4"/></c:custSplit><c:gapWidth val="150"/>"#,
             ),
         ),
+        // Item 8: Excel radar standard / filled and bubble3D paint (official
+        // Chart.Export comparison, residuals under review).
+        (
+            "radar filled",
+            official_like_radar_xml().replace(r#"radarStyle val="marker""#, r#"radarStyle val="filled""#),
+        ),
+        (
+            "radar standard",
+            official_like_radar_xml().replace(r#"radarStyle val="marker""#, r#"radarStyle val="standard""#),
+        ),
+        (
+            "bubble3D",
+            official_like_bubble_xml().replace(r#"bubble3D val="0""#, r#"bubble3D val="1""#),
+        ),
     ];
     for (name, xml) in now_ok {
         let png = render_line(&xml).unwrap_or_else(|err| panic!("{name} must export; got {:?} {}", err.code(), err));
@@ -17913,11 +17927,6 @@ fn leftover_f25_variants_without_official_gold_stay_not_implemented() {
         assert!(ink >= 80, "{name} must paint ink, got {ink}");
     }
     let cases = [
-        official_like_radar_xml()
-            .replace(r#"radarStyle val="marker""#, r#"radarStyle val="filled""#),
-        official_like_radar_xml()
-            .replace(r#"radarStyle val="marker""#, r#"radarStyle val="standard""#),
-        official_like_bubble_xml().replace(r#"bubble3D val="0""#, r#"bubble3D val="1""#),
         official_like_bubble_xml()
             .replace(r#"showNegBubbles val="0""#, r#"showNegBubbles val="1""#),
         official_like_stock_xml().replace(

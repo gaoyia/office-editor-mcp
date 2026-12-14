@@ -37,6 +37,8 @@ mod view3d;
 mod soft_style_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tick_mark_tests;
 
 // Private re-exports keep the pre-split flat namespace for child modules and unit tests.
 #[allow(unused_imports)]

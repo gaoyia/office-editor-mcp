@@ -122,155 +122,214 @@ pub(super) fn paint_scatter(
         canvas,
     );
     let em = text_height(font, label_px).max(gdi.as_ref().map_or(0.0, |f| f.em_box()));
-    let y_scale = axis::scale(
-        &chart.series,
-        chart.axis,
-        axis::interval_budget_dpi(canvas.h, em, canvas.dpi),
-    )?;
-    // Official PowerPoint 16 Export of scatter y valAx orientation=maxMin
-    // or delete=1 is paintable. Excel leftover still rejects those encodings.
-    if (y_scale.reversed || y_scale.deleted) && !matches!(host, ChartHost::Slide) {
-        return Err(unsupported());
-    }
-    let y_ticks = tick_values(y_scale.min, y_scale.max, y_scale.major);
-    let y_labels: Vec<String> = y_ticks
-        .iter()
-        .copied()
-        .map(|v| fmt_tick_with(v, y_scale.tick_format))
-        .collect();
-    let y_intervals = y_ticks.len().saturating_sub(1).max(1) as i32;
-    let widest_tick = if matches!(host, ChartHost::Slide) && !y_scale.value_labels_visible() {
-        0
-    } else {
-        y_labels
-            .iter()
-            .map(|label| text_width(font, gdi.as_ref(), label, label_px).ceil() as i32)
-            .max()
-            .unwrap_or(0)
-    };
-    let mut axis_x = axis_x_of(widest_tick, canvas.dpi);
-    let mut plot_x = axis_x + 1;
+    // Bubble charts share this frame. Bubbles widen the auto axes by their
+    // radius, which depends on the plot, so the layout runs again with the
+    // extended values (three passes settle the official samples).
+    let bubble = chart.other.as_ref().filter(|o| o.kind == OtherKind::Bubble);
     let title_top = canvas.dpi.scale_f(4.0);
-    let mut plot_y = if chart.title.is_some() {
-        titled_plot_y(
-            canvas.dpi,
-            host,
-            title_face.as_ref(),
-            gdi.as_ref(),
-            font,
-            label_px,
-            title_lines.len(),
-        )
-    } else {
-        canvas.plot_leading(INSET_TOP)
-    };
-    let inset_right = legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi);
-    let mut plot_r = canvas.w as i32 - inset_right;
-    let mut plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_BOTTOM);
-    if !chart.legend_spec.legacy {
-        let reserve = legend_layout.reserve();
-        axis_x += reserve[0];
-        plot_x = axis_x + 1;
-        plot_y += reserve[1];
-        plot_r = canvas.w as i32 - 1 - canvas.plot_leading(INSET_TOP) - reserve[2];
-        plot_b -= reserve[3];
-        if plot_r <= plot_x || plot_b <= plot_y {
-            return Err(legend::unsupported());
+    let mut ext: Option<(Vec<Option<f64>>, Vec<Option<f64>>)> = None;
+    let mut pass = 1;
+    let (
+        y_scale,
+        y_ticks,
+        y_labels,
+        y_intervals,
+        widest_tick,
+        axis_x,
+        plot_x,
+        plot_y,
+        inset_right,
+        plot_r,
+        plot_b,
+        y_cross_interior,
+        x_scale,
+        x_cross_interior,
+        x_ticks,
+        x_labels,
+        plot,
+    ) = loop {
+        let y_budget = axis::interval_budget_dpi(canvas.h, em, canvas.dpi);
+        let y_scale = match &ext {
+            Some((ys, _)) => axis::scale_values(ys.iter().copied(), chart.axis, y_budget)?,
+            None => axis::scale(&chart.series, chart.axis, y_budget)?,
+        };
+        // Official PowerPoint 16 Export of scatter y valAx orientation=maxMin
+        // or delete=1 is paintable. Excel leftover still rejects those encodings.
+        if (y_scale.reversed || y_scale.deleted) && !matches!(host, ChartHost::Slide) {
+            return Err(unsupported());
         }
-    }
-    // autoZero: when 0 is inside the Y scale, the horizontal axis sits at y=0
-    // inside the plot, so the bottom no longer reserves a label gutter.
-    let y_cross_interior = y_scale.min < -1e-12 && y_scale.max > 1e-12;
-    if y_cross_interior {
-        plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_TOP);
+        let y_ticks = tick_values(y_scale.min, y_scale.max, y_scale.major);
+        let y_labels: Vec<String> = y_ticks
+            .iter()
+            .copied()
+            .map(|v| fmt_tick_with(v, y_scale.tick_format))
+            .collect();
+        let y_intervals = y_ticks.len().saturating_sub(1).max(1) as i32;
+        let widest_tick = if matches!(host, ChartHost::Slide) && !y_scale.value_labels_visible() {
+            0
+        } else {
+            y_labels
+                .iter()
+                .map(|label| text_width(font, gdi.as_ref(), label, label_px).ceil() as i32)
+                .max()
+                .unwrap_or(0)
+        };
+        let mut axis_x = axis_x_of(widest_tick, canvas.dpi);
+        let mut plot_x = axis_x + 1;
+        let mut plot_y = if chart.title.is_some() {
+            titled_plot_y(
+                canvas.dpi,
+                host,
+                title_face.as_ref(),
+                gdi.as_ref(),
+                font,
+                label_px,
+                title_lines.len(),
+            )
+        } else {
+            canvas.plot_leading(INSET_TOP)
+        };
+        let inset_right = legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi);
+        let mut plot_r = canvas.w as i32 - inset_right;
+        let mut plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_BOTTOM);
         if !chart.legend_spec.legacy {
-            plot_b -= legend_layout.reserve()[3];
-        }
-        if plot_r <= plot_x || plot_b <= plot_y {
-            return Err(legend::unsupported());
-        }
-    }
-    let x_spec = chart.axis_x.ok_or_else(unsupported)?;
-    let x_budget = axis::interval_budget_span(f64::from((plot_r - plot_x).max(1)), em, 3.0);
-    let mut x_scale = axis::scale_values(
-        chart.series.iter().flat_map(|s| s.x_values.iter().copied()),
-        x_spec,
-        x_budget,
-    )?;
-    // Official PowerPoint 16 Export of scatter x valAx orientation=maxMin
-    // or delete=1 is paintable. Excel leftover still rejects those encodings.
-    if (x_scale.reversed || x_scale.deleted) && !matches!(host, ChartHost::Slide) {
-        return Err(unsupported());
-    }
-    // When 0 is inside the X scale, the vertical axis sits at x=0 inside the
-    // plot; drop the left tick-label gutter and use the same frame inset as the top.
-    let x_cross_interior = x_scale.min < -1e-12 && x_scale.max > 1e-12;
-    if x_cross_interior {
-        let mut slim = canvas.dpi.scale_px(INSET_TOP);
-        if !chart.legend_spec.legacy {
-            slim += legend_layout.reserve()[0];
-        }
-        if slim != plot_x {
-            axis_x = slim;
-            plot_x = slim;
-            let x_budget = axis::interval_budget_span(f64::from((plot_r - plot_x).max(1)), em, 3.0);
-            x_scale = axis::scale_values(
-                chart.series.iter().flat_map(|s| s.x_values.iter().copied()),
-                x_spec,
-                x_budget,
-            )?;
-        }
-    }
-    let x_ticks = tick_values(x_scale.min, x_scale.max, x_scale.major);
-    let x_labels: Vec<String> = x_ticks
-        .iter()
-        .copied()
-        .map(|v| fmt_tick_with(v, x_scale.tick_format))
-        .collect();
-    // Slide-only close-enough axis-title bands, same column-style layout:
-    // rotated val title left of the Y ticks, cat title below the X labels.
-    // Do not shrink a chart that has no titles. Excel leftover stays unpainted.
-    if matches!(host, ChartHost::Slide) {
-        let band = em.ceil() as i32;
-        if chart.val_axis_title.as_ref().is_some_and(|s| !s.is_empty()) && !x_cross_interior {
-            axis_x += band;
+            let reserve = legend_layout.reserve();
+            axis_x += reserve[0];
             plot_x = axis_x + 1;
-            if plot_r <= plot_x {
-                return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+            plot_y += reserve[1];
+            plot_r = canvas.w as i32 - 1 - canvas.plot_leading(INSET_TOP) - reserve[2];
+            plot_b -= reserve[3];
+            if plot_r <= plot_x || plot_b <= plot_y {
+                return Err(legend::unsupported());
             }
         }
-        if chart.cat_axis_title.as_ref().is_some_and(|s| !s.is_empty()) && !y_cross_interior {
-            plot_b -= band;
-            if plot_b <= plot_y {
-                return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
-            }
-        }
-    }
-    // Official scatter y maxMin with autoZero at min puts the horizontal
-    // axis and its labels in the top gutter and releases the bottom.
-    // Official x delete=1 likewise releases the X-label gutter. Slide-only;
-    // Excel leftover still rejects reverse / delete.
-    if matches!(host, ChartHost::Slide) {
-        if (!y_scale.category_labels_below() || !x_scale.value_labels_visible())
-            && !y_cross_interior
-        {
+        // autoZero: when 0 is inside the Y scale, the horizontal axis sits at y=0
+        // inside the plot, so the bottom no longer reserves a label gutter.
+        let y_cross_interior = y_scale.min < -1e-12 && y_scale.max > 1e-12;
+        if y_cross_interior {
             plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_TOP);
             if !chart.legend_spec.legacy {
                 plot_b -= legend_layout.reserve()[3];
             }
+            if plot_r <= plot_x || plot_b <= plot_y {
+                return Err(legend::unsupported());
+            }
         }
-        if y_scale.category_labels_above() && x_scale.value_labels_visible() {
-            plot_y += canvas.plot_trailing(INSET_BOTTOM) - canvas.plot_leading(INSET_TOP);
+        let x_spec = match chart.axis_x {
+            Some(spec) => spec,
+            None if bubble.is_some() => chart.axis,
+            None => return Err(unsupported()),
+        };
+        let x_vals: Vec<Option<f64>> = match &ext {
+            Some((_, xs)) => xs.clone(),
+            None => chart
+                .series
+                .iter()
+                .flat_map(|s| s.x_values.iter().copied())
+                .collect(),
+        };
+        let x_budget = axis::interval_budget_span(f64::from((plot_r - plot_x).max(1)), em, 3.0);
+        let mut x_scale = axis::scale_values(x_vals.iter().copied(), x_spec, x_budget)?;
+        // Official PowerPoint 16 Export of scatter x valAx orientation=maxMin
+        // or delete=1 is paintable. Excel leftover still rejects those encodings.
+        if (x_scale.reversed || x_scale.deleted) && !matches!(host, ChartHost::Slide) {
+            return Err(unsupported());
         }
-        if plot_r <= plot_x || plot_b <= plot_y {
-            return Err(legend::unsupported());
+        // When 0 is inside the X scale, the vertical axis sits at x=0 inside the
+        // plot; drop the left tick-label gutter and use the same frame inset as the top.
+        let x_cross_interior = x_scale.min < -1e-12 && x_scale.max > 1e-12;
+        if x_cross_interior {
+            let mut slim = canvas.dpi.scale_px(INSET_TOP);
+            if !chart.legend_spec.legacy {
+                slim += legend_layout.reserve()[0];
+            }
+            if slim != plot_x {
+                axis_x = slim;
+                plot_x = slim;
+                let x_budget =
+                    axis::interval_budget_span(f64::from((plot_r - plot_x).max(1)), em, 3.0);
+                x_scale = axis::scale_values(x_vals.iter().copied(), x_spec, x_budget)?;
+            }
         }
-    }
-    let plot = Rect {
-        x: f64::from(plot_x),
-        y: f64::from(plot_y),
-        w: f64::from(plot_r - plot_x),
-        h: f64::from(plot_b - plot_y),
+        let x_ticks = tick_values(x_scale.min, x_scale.max, x_scale.major);
+        let x_labels: Vec<String> = x_ticks
+            .iter()
+            .copied()
+            .map(|v| fmt_tick_with(v, x_scale.tick_format))
+            .collect();
+        // Slide-only close-enough axis-title bands, same column-style layout:
+        // rotated val title left of the Y ticks, cat title below the X labels.
+        // Do not shrink a chart that has no titles. Excel leftover stays unpainted.
+        if matches!(host, ChartHost::Slide) {
+            let band = em.ceil() as i32;
+            if chart.val_axis_title.as_ref().is_some_and(|s| !s.is_empty()) && !x_cross_interior {
+                axis_x += band;
+                plot_x = axis_x + 1;
+                if plot_r <= plot_x {
+                    return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+                }
+            }
+            if chart.cat_axis_title.as_ref().is_some_and(|s| !s.is_empty()) && !y_cross_interior {
+                plot_b -= band;
+                if plot_b <= plot_y {
+                    return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+                }
+            }
+        }
+        // Official scatter y maxMin with autoZero at min puts the horizontal
+        // axis and its labels in the top gutter and releases the bottom.
+        // Official x delete=1 likewise releases the X-label gutter. Slide-only;
+        // Excel leftover still rejects reverse / delete.
+        if matches!(host, ChartHost::Slide) {
+            if (!y_scale.category_labels_below() || !x_scale.value_labels_visible())
+                && !y_cross_interior
+            {
+                plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_TOP);
+                if !chart.legend_spec.legacy {
+                    plot_b -= legend_layout.reserve()[3];
+                }
+            }
+            if y_scale.category_labels_above() && x_scale.value_labels_visible() {
+                plot_y += canvas.plot_trailing(INSET_BOTTOM) - canvas.plot_leading(INSET_TOP);
+            }
+            if plot_r <= plot_x || plot_b <= plot_y {
+                return Err(legend::unsupported());
+            }
+        }
+        let plot = Rect {
+            x: f64::from(plot_x),
+            y: f64::from(plot_y),
+            w: f64::from(plot_r - plot_x),
+            h: f64::from(plot_b - plot_y),
+        };
+        if let Some(spec) = bubble {
+            if pass < 3 {
+                ext = Some(bubble_extents(
+                    canvas, chart, spec, &plot, &x_scale, &y_scale,
+                ));
+                pass += 1;
+                continue;
+            }
+        }
+        break (
+            y_scale,
+            y_ticks,
+            y_labels,
+            y_intervals,
+            widest_tick,
+            axis_x,
+            plot_x,
+            plot_y,
+            inset_right,
+            plot_r,
+            plot_b,
+            y_cross_interior,
+            x_scale,
+            x_cross_interior,
+            x_ticks,
+            x_labels,
+            plot,
+        );
     };
     if let Some(fill) = canvas.plot_fill.clone() {
         canvas.paint_plot(
@@ -285,10 +344,15 @@ pub(super) fn paint_scatter(
         - (y_scale.max - y_scale.min))
         .abs()
         <= y_scale.major * 1e-8;
+    let ticks = chart.val_ticks;
+    let (y_major_out, y_major_in) = ticks.y.major.arms(
+        canvas.dpi.scale_px(TICK_OUT),
+        canvas.dpi.scale_px(CAT_MAJOR_IN),
+    );
     let grid_left = if x_cross_interior {
         plot_x
     } else {
-        axis_x - canvas.dpi.scale_px(TICK_OUT)
+        axis_x - y_major_out
     };
     if chart.grid && y_regular {
         for i in 0..=y_intervals {
@@ -334,16 +398,19 @@ pub(super) fn paint_scatter(
     } else {
         axis_x
     };
-    if !y_scale.deleted {
+    let minor_arm = canvas.dpi.scale_px(VAL_MINOR_ARM);
+    let (y_minor_out, y_minor_in) = ticks.y.minor.arms(minor_arm, minor_arm);
+    if !y_scale.deleted && ticks.y.minor != TickMark::None {
         if y_regular && (y_parts - y_parts.round()).abs() < 1e-8 && (1.0..=100.0).contains(&y_parts)
         {
-            draw_value_minor_ticks(
+            draw_value_minor_ticks_sided(
                 canvas,
                 y_tick_x,
                 plot_y,
                 plot_b,
                 y_intervals,
                 y_parts.round() as i32,
+                (y_minor_out, y_minor_in),
             );
         } else {
             for value in tick_values(y_scale.min + y_scale.minor, y_scale.max, y_scale.minor) {
@@ -352,26 +419,35 @@ pub(super) fn paint_scatter(
                     continue;
                 }
                 let y = y_at(value).round() as i32;
-                canvas.hline_i(
-                    y_tick_x - canvas.dpi.scale_px(VAL_MINOR_ARM),
-                    y_tick_x + canvas.dpi.scale_px(VAL_MINOR_ARM),
-                    y,
-                    INK,
-                );
+                canvas.hline_i(y_tick_x - y_minor_out, y_tick_x + y_minor_in, y, INK);
             }
         }
     }
-    draw_scatter(canvas, chart, &plot, &x_scale, &y_scale);
-    draw_scatter_value_labels(
-        canvas,
-        chart,
-        &plot,
-        &x_scale,
-        &y_scale,
-        font,
-        gdi.as_ref(),
-        label_px,
-    )?;
+    if let Some(spec) = bubble {
+        draw_bubbles(
+            canvas,
+            chart,
+            spec,
+            &plot,
+            &x_scale,
+            &y_scale,
+            font,
+            gdi.as_ref(),
+            label_px,
+        );
+    } else {
+        draw_scatter(canvas, chart, &plot, &x_scale, &y_scale);
+        draw_scatter_value_labels(
+            canvas,
+            chart,
+            &plot,
+            &x_scale,
+            &y_scale,
+            font,
+            gdi.as_ref(),
+            label_px,
+        )?;
+    }
     let axis_line_x = x_at(x_scale.crossing()).round() as i32;
     let axis_line_y = y_at(y_scale.crossing()).round() as i32;
     if !y_scale.deleted {
@@ -381,41 +457,51 @@ pub(super) fn paint_scatter(
     if !x_scale.deleted {
         canvas.hline_i(axis_hline_left, plot_r, axis_line_y, INK);
     }
-    if !y_scale.deleted
-        && (x_cross_interior || (matches!(host, ChartHost::Slide) && x_scale.reversed))
-    {
+    let interior_y_ticks =
+        x_cross_interior || (matches!(host, ChartHost::Slide) && x_scale.reversed);
+    if !y_scale.deleted && ticks.y.major != TickMark::None {
+        // Interior Y axis: the longer category-style outside arm. Edge axis:
+        // the outside arm is the TICK_OUT grid lead; the inside arm is
+        // painted explicitly (Excel majorTickMark cross / in).
+        let (out, inside) = if interior_y_ticks {
+            ticks.y.major.arms(
+                canvas.dpi.scale_px(CAT_MAJOR),
+                canvas.dpi.scale_px(CAT_MAJOR_IN),
+            )
+        } else {
+            (y_major_out, y_major_in)
+        };
+        let x0 = if interior_y_ticks {
+            axis_line_x
+        } else {
+            y_tick_x
+        };
         for value in &y_ticks {
             let y = y_at(*value).round() as i32;
-            canvas.hline_i(
-                axis_line_x - canvas.dpi.scale_px(CAT_MAJOR),
-                axis_line_x + canvas.dpi.scale_px(CAT_MAJOR_IN),
-                y,
-                INK,
-            );
+            canvas.hline_i(x0 - out, x0 + inside, y, INK);
         }
     }
     if !x_scale.deleted {
-        for value in &x_ticks {
-            let x = x_at(*value).round() as i32;
-            canvas.vline_i(
-                x,
-                axis_line_y - canvas.dpi.scale_px(CAT_MAJOR_IN),
-                axis_line_y + canvas.dpi.scale_px(CAT_MAJOR),
-                INK,
-            );
-        }
-        for value in tick_values(x_scale.min + x_scale.minor, x_scale.max, x_scale.minor) {
-            let at_major = (value - x_scale.min) / x_scale.major;
-            if (at_major - at_major.round()).abs() < 1e-8 {
-                continue;
+        let (out, inside) = ticks.x.major.arms(
+            canvas.dpi.scale_px(CAT_MAJOR),
+            canvas.dpi.scale_px(CAT_MAJOR_IN),
+        );
+        if ticks.x.major != TickMark::None {
+            for value in &x_ticks {
+                let x = x_at(*value).round() as i32;
+                canvas.vline_i(x, axis_line_y - inside, axis_line_y + out, INK);
             }
-            let x = x_at(value).round() as i32;
-            canvas.vline_i(
-                x,
-                axis_line_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
-                axis_line_y + canvas.dpi.scale_px(VAL_MINOR_ARM),
-                INK,
-            );
+        }
+        let (out, inside) = ticks.x.minor.arms(minor_arm, minor_arm);
+        if ticks.x.minor != TickMark::None {
+            for value in tick_values(x_scale.min + x_scale.minor, x_scale.max, x_scale.minor) {
+                let at_major = (value - x_scale.min) / x_scale.major;
+                if (at_major - at_major.round()).abs() < 1e-8 {
+                    continue;
+                }
+                let x = x_at(value).round() as i32;
+                canvas.vline_i(x, axis_line_y - inside, axis_line_y + out, INK);
+            }
         }
     }
     let y_label_axis = if x_cross_interior
@@ -928,7 +1014,14 @@ pub(super) fn paint_bar(
         }
         probes
             .iter()
-            .map(|v| text_width(font, gdi.as_ref(), &fmt_tick_with(*v, chart.axis.tick_format), label_px))
+            .map(|v| {
+                text_width(
+                    font,
+                    gdi.as_ref(),
+                    &fmt_tick_with(*v, chart.axis.tick_format),
+                    label_px,
+                )
+            })
             .fold(0.0, f64::max)
     };
     let budget =
@@ -1956,7 +2049,7 @@ pub(super) fn paint(
         return match spec.kind {
             OtherKind::OfPie => paint_of_pie(canvas, chart, font, host),
             OtherKind::Radar => paint_radar(canvas, chart, font, host),
-            OtherKind::Bubble => paint_bubble(canvas, chart, font, host),
+            OtherKind::Bubble => paint_scatter(canvas, chart, font, host),
             OtherKind::Stock => paint_stock(canvas, chart, font, host),
             OtherKind::SurfaceTop => paint_surface_top(canvas, chart, font, host),
         };
@@ -2854,6 +2947,20 @@ pub(super) fn draw_value_minor_ticks(
     intervals: i32,
     parts: i32,
 ) {
+    let arm = canvas.dpi.scale_px(VAL_MINOR_ARM);
+    draw_value_minor_ticks_sided(canvas, axis_x, plot_y, plot_b, intervals, parts, (arm, arm));
+}
+
+/// Minor ticks with an explicit (outside, inside) arm pair; cross is both.
+pub(super) fn draw_value_minor_ticks_sided(
+    canvas: &mut Canvas,
+    axis_x: i32,
+    plot_y: i32,
+    plot_b: i32,
+    intervals: i32,
+    parts: i32,
+    (out, inside): (i32, i32),
+) {
     let span = plot_b - plot_y;
     if intervals < 1 || span <= 0 {
         return;
@@ -2867,12 +2974,7 @@ pub(super) fn draw_value_minor_ticks(
             if y <= y0 || y >= y1 {
                 continue;
             }
-            canvas.hline_i(
-                axis_x - canvas.dpi.scale_px(VAL_MINOR_ARM),
-                axis_x + canvas.dpi.scale_px(VAL_MINOR_ARM),
-                y,
-                INK,
-            );
+            canvas.hline_i(axis_x - out, axis_x + inside, y, INK);
         }
     }
 }
@@ -5040,6 +5142,45 @@ pub(super) fn paint_marker_styled(
 // Public 10/14/20pt legend-font probes at 432/600pt chart widths keep the
 // same 32px ink span at 106dpi (20pt centreline plus the 2.25pt round caps).
 // LegendKey.Width reports the marker box and is not the segment extent.
+/// Right-legend key width for a whole chart. Official Excel: a scatter whose
+/// series draw no line (marker-only scatter, bubble) keeps a marker-sized key
+/// (the plot is 13 pt wider than with the 20 pt line key), and filled radar
+/// uses the filled square key.
+pub(super) fn chart_legend_key_width(chart: &ColumnChart, square: i32, dpi: RenderDpi) -> i32 {
+    if legend_filled_radar(chart) {
+        return square;
+    }
+    if legend_marker_only(chart) {
+        return dpi.pt_to_px_font(7.0).round() as i32;
+    }
+    legend_key_width(chart.kind, square, dpi)
+}
+
+pub(super) fn legend_is_bubble(chart: &ColumnChart) -> bool {
+    chart
+        .other
+        .as_ref()
+        .is_some_and(|o| o.kind == OtherKind::Bubble)
+}
+
+pub(super) fn legend_filled_radar(chart: &ColumnChart) -> bool {
+    chart
+        .other
+        .as_ref()
+        .is_some_and(|o| o.kind == OtherKind::Radar && o.radar_style == RadarStyle::Filled)
+}
+
+fn legend_marker_only(chart: &ColumnChart) -> bool {
+    legend_is_bubble(chart)
+        || (matches!(chart.kind, PlotKind::Scatter { .. })
+            && chart.other.is_none()
+            && !chart.series.is_empty()
+            && chart
+                .series
+                .iter()
+                .all(|s| !s.line_visible || s.line_width <= 0.0))
+}
+
 pub(super) fn legend_key_width(kind: PlotKind, square: i32, dpi: RenderDpi) -> i32 {
     if matches!(kind, PlotKind::StandardLine | PlotKind::Scatter { .. }) {
         dpi.pt_to_px_font(20.0).round() as i32
@@ -6771,7 +6912,7 @@ fn stroke_axis_ink(
     }
 }
 
-fn axis_ink(line: Option<&FrameLine>) -> [u8; 3] {
+pub(super) fn axis_ink(line: Option<&FrameLine>) -> [u8; 3] {
     line.map(|l| l.color).unwrap_or(INK)
 }
 
@@ -6861,7 +7002,6 @@ pub(super) fn draw_right_tick_labels(
     }
 }
 
-
 pub(super) fn draw_legend(
     canvas: &mut Canvas,
     chart: &ColumnChart,
@@ -6873,11 +7013,15 @@ pub(super) fn draw_legend(
     if chart.legend != Some(LegendPos::Right) {
         return Ok(());
     }
-    let key_width = legend_key_width(chart.kind, canvas.dpi.scale_px(LEGEND_SWATCH), canvas.dpi);
+    let key_width = chart_legend_key_width(chart, canvas.dpi.scale_px(LEGEND_SWATCH), canvas.dpi);
+    let filled_radar = legend_filled_radar(chart);
+    let bubble = legend_is_bubble(chart);
+    let marker_only = legend_marker_only(chart);
     let key_gap = if matches!(
         chart.kind,
         PlotKind::StandardLine | PlotKind::Scatter { .. }
-    ) {
+    ) && !filled_radar
+    {
         legend_key_gap(chart.kind, canvas.dpi)
     } else {
         canvas.filled_key_gap()
@@ -6910,26 +7054,52 @@ pub(super) fn draw_legend(
     let legend_series = legend::series_paint_order(chart);
     for (index, ser) in legend_series {
         let color = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
-        draw_plot_key_styled(
-            canvas,
-            if mixed_combo {
-                ser.plot_kind
-            } else {
-                chart.kind
-            },
-            x,
-            y,
-            x + key_width,
-            y + canvas.dpi.scale_px(LEGEND_SWATCH),
-            color,
-            ser.marker,
-            if ser.line_visible {
-                stroke::Style::new(ser.line_width, ser.line_cap)
-            } else {
-                None
-            },
-            ser.line_dash.as_deref(),
-        )?;
+        if marker_only && !bubble {
+            // Marker-only scatter: the key is the series marker alone.
+            let swatch = canvas.dpi.scale_px(LEGEND_SWATCH);
+            let (marker, marker_color, hollow, line) = series_point_marker(ser, usize::MAX);
+            paint_marker_styled(
+                canvas,
+                marker,
+                f64::from(x) + f64::from(key_width) / 2.0,
+                f64::from(y) + f64::from(swatch) / 2.0,
+                marker_color.unwrap_or(color),
+                hollow,
+                line,
+            );
+        } else if bubble {
+            // Official bubble legend key: a small filled circle.
+            let swatch = canvas.dpi.scale_px(LEGEND_SWATCH);
+            canvas.fill_circle(
+                f64::from(x) + f64::from(key_width) / 2.0,
+                f64::from(y) + f64::from(swatch) / 2.0,
+                canvas.dpi.pt_to_px_font(2.6),
+                color,
+            );
+        } else {
+            draw_plot_key_styled(
+                canvas,
+                if filled_radar {
+                    PlotKind::ClusteredColumn
+                } else if mixed_combo {
+                    ser.plot_kind
+                } else {
+                    chart.kind
+                },
+                x,
+                y,
+                x + key_width,
+                y + canvas.dpi.scale_px(LEGEND_SWATCH),
+                color,
+                ser.marker,
+                if ser.line_visible {
+                    stroke::Style::new(ser.line_width, ser.line_cap)
+                } else {
+                    None
+                },
+                ser.line_dash.as_deref(),
+            )?;
+        }
         draw_text(
             canvas,
             font,
@@ -7016,14 +7186,15 @@ pub(super) fn legend_right_inset(
         widest.ceil() as i32
     };
     let square = dpi.scale_px(LEGEND_SWATCH);
-    let key_width = legend_key_width(chart.kind, square, dpi);
+    let key_width = chart_legend_key_width(chart, square, dpi);
     // Reservation keeps the 96-dpi-scaled filled-key gap so the plot edge
     // (and therefore the swatch) does not shift at 106 dpi. Drawn text uses
     // the tighter t200u `legend_key_gap` and sits closer to the swatch.
     let reserved_gap = if matches!(
         chart.kind,
         PlotKind::StandardLine | PlotKind::Scatter { .. }
-    ) {
+    ) && !legend_filled_radar(chart)
+    {
         legend_key_gap(chart.kind, dpi)
     } else {
         legend_filled_key_reserve_gap(dpi)

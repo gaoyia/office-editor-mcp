@@ -1116,8 +1116,8 @@ pub(super) fn read_chart_hosted(
             // (filled polygon) close-enough. Residuals stay under review.
             let radar_style = match style {
                 "marker" => RadarStyle::Marker,
-                "standard" if slide => RadarStyle::Standard,
-                "filled" if slide => RadarStyle::Filled,
+                "standard" => RadarStyle::Standard,
+                "filled" => RadarStyle::Filled,
                 _ => return Err(unsupported()),
             };
             if flag(wrapper, "varyColors").unwrap_or(false) {
@@ -1141,9 +1141,6 @@ pub(super) fn read_chart_hosted(
             }
             // Excel leftover stays hidden-only. A slide may paint official-like
             // visible bubble labels via read_value_label_spec.
-            if !slide {
-                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
-            }
             // Excel leftover still rejects showNegBubbles. A slide may
             // accept the flag; negative-y bubbles use the existing scale,
             // and non-positive sizes stay unpainted. Hollow or inverted
@@ -1151,16 +1148,9 @@ pub(super) fn read_chart_hosted(
             if flag(wrapper, "showNegBubbles").unwrap_or(false) && !slide {
                 return Err(unsupported());
             }
-            // Excel leftover still rejects bubble3D. A slide may paint a
-            // close-enough shaded sphere at the same 2D size and position.
-            let bubble_3d = if flag(wrapper, "bubble3D").unwrap_or(false) {
-                if !slide {
-                    return Err(unsupported());
-                }
-                true
-            } else {
-                false
-            };
+            // bubble3D paints a shaded sphere at the same 2D size and position
+            // (Excel and slides).
+            let bubble_3d = flag(wrapper, "bubble3D").unwrap_or(false);
             let scale = number_val(wrapper, "bubbleScale").unwrap_or(100.0);
             if !scale.is_finite() || scale <= 0.0 {
                 return Err(unsupported());
@@ -1747,7 +1737,9 @@ pub(super) fn read_chart_hosted(
                     | PlotKind::StandardLine
                     | PlotKind::StandardArea
                     | PlotKind::Pie
-            ) || (slide && matches!(kind, PlotKind::Scatter { .. })) {
+            ) || (slide && matches!(kind, PlotKind::Scatter { .. }))
+                || wrap.local_name() == "bubbleChart"
+            {
                 // Item 7: Excel pie/doughnut/of-pie labels via the same
                 // read_value_label_spec path slides already used.
                 read_value_label_spec(wrap, ser, kind, slide)?
@@ -1832,18 +1824,12 @@ pub(super) fn read_chart_hosted(
             }
             if matches!(other.as_ref().map(|o| o.kind), Some(OtherKind::Bubble)) {
                 if flag(ser, "bubble3D").unwrap_or(false) {
-                    if !slide {
-                        return Err(unsupported());
-                    }
                     if let Some(spec) = other.as_mut() {
                         spec.bubble_3d = true;
                     }
                 }
                 for point in ser.element_children().filter(|el| el.local_name() == "dPt") {
                     if flag(point, "bubble3D").unwrap_or(false) {
-                        if !slide {
-                            return Err(unsupported());
-                        }
                         if let Some(spec) = other.as_mut() {
                             spec.bubble_3d = true;
                         }
@@ -2164,8 +2150,7 @@ pub(super) fn read_chart_hosted(
                 // Treat an omitted flag as false for stacked / percentStacked
                 // so grouping-only stacked columns/bars can paint on Excel host.
                 invert_if_negative: is_bar
-                    && flag(ser, "invertIfNegative")
-                        .unwrap_or(stacking == Stacking::Clustered),
+                    && flag(ser, "invertIfNegative").unwrap_or(stacking == Stacking::Clustered),
                 point_inversion,
                 negative_outline,
                 value_label,
@@ -2903,6 +2888,7 @@ pub(super) fn read_chart_hosted(
         val_axis_line,
         cat_axis_line,
         val_ax_crosses,
+        val_ticks: ValTicks::of_plot(plot),
         val_grid_line,
         cat_grid,
         cat_grid_line,
@@ -6248,7 +6234,10 @@ pub(super) fn read_value_label_spec(
     // DataLabels on pie / of-pie / column variants with only showVal written
     // report ShowSeriesName, ShowCategoryName, ShowPercentage, ShowLegendKey
     // all true, and Chart.Export paints them). Applied to the pie family here.
-    let omitted = matches!(kind, PlotKind::Pie).then_some(true);
+    // Excel bubble: the same rule (official bubble with showBubbleSize
+    // omitted and the other flags 0 paints the sizes).
+    let bubble = wrapper.local_name() == "bubbleChart" && !slide;
+    let omitted = (matches!(kind, PlotKind::Pie) || bubble).then_some(true);
     let flag = |labels: &Element, name: &str| -> Option<bool> {
         let v = flag(labels, name);
         if v.is_none()
@@ -6257,6 +6246,7 @@ pub(super) fn read_value_label_spec(
                 name,
                 "showLegendKey" | "showVal" | "showCatName" | "showSerName" | "showPercent"
             )
+            || (bubble && omitted.is_some() && v.is_none() && name == "showBubbleSize")
         {
             return omitted;
         }
@@ -6314,7 +6304,12 @@ pub(super) fn read_value_label_spec(
             // make labels visible. Combined with showVal it appends size.
             show_bubble_size = v;
         }
-        visible = show_val || show_cat || show_percent || show_ser || show_legend_key;
+        visible = show_val
+            || show_cat
+            || show_percent
+            || show_ser
+            || show_legend_key
+            || (bubble && show_bubble_size);
         if let Some(p) = labels
             .child_by_local("dLblPos")
             .and_then(|e| e.attr_local("val"))
