@@ -1588,8 +1588,14 @@ pub(super) fn parse_anchor(
     if parse_bool_attr(anchor.attr_local("simplePos"), false)? {
         return Err(unsupported());
     }
+    // Chart/SmartArt anchors have graphicData but no pic. decode_pic_frame
+    // already tries try_decode_hosted_chart / smartart before requiring pic.
+    // Without this branch, Word pages that only contain a floated chart fail
+    // whole-page NI even though the shared Excel chart paint path can draw them.
     let (mut cx_emu, mut cy_emu, mut width_px, mut height_px, mut rgba, watermark) =
-        if find_local_desc(anchor, "pic").is_some() {
+        if find_local_desc(anchor, "pic").is_some()
+            || find_local_desc(anchor, "graphicData").is_some()
+        {
             let frame = decode_pic_frame(pkg, doc_part, drawing, anchor, dpi, true)?;
             (
                 frame.0,

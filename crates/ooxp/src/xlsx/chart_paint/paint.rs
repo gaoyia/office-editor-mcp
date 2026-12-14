@@ -2618,7 +2618,7 @@ pub(super) fn paint(
             category_y,
             axis_ink(chart.cat_axis_line.as_ref()),
         );
-        if chart.col_midcat {
+        if chart.col_midcat || chart.area_midcat {
             let n = chart.categories.len().max(1);
             for i in 0..n {
                 let x = round_half_even(category_x_midcat(&plot, i, n as f64));
@@ -6667,7 +6667,10 @@ fn category_slot_index(chart: &ColumnChart, index: usize) -> usize {
 fn category_center_x(plot: &Rect, chart: &ColumnChart, index: usize) -> f64 {
     let n = chart.categories.len().max(1);
     let slot_i = category_slot_index(chart, index);
-    if chart.col_midcat {
+    // Area midCat (standard/stacked/percentStacked) and slide column midCat
+    // put first/last categories on the plot edges; labels must use the same
+    // slots as the area/column geometry.
+    if chart.col_midcat || chart.area_midcat {
         category_x_midcat(plot, slot_i, n as f64)
     } else {
         let slot = (plot.w + 1.0) / n as f64;
@@ -6826,6 +6829,7 @@ pub(super) fn draw_right_tick_labels(
     }
 }
 
+
 pub(super) fn draw_legend(
     canvas: &mut Canvas,
     chart: &ColumnChart,
@@ -6863,17 +6867,15 @@ pub(super) fn draw_legend(
     // Official Excel 16.0 keeps series-index order for maxMin bars (S1 above
     // S2) but flips the default right legend when catAx is minMax, so the
     // keys follow the visual stack (S2 above S1). Package legend/series XML
-    // is otherwise identical. Other chart kinds keep series-index order.
+    // is otherwise identical.
+    // Official stacked/percentStacked column, line, and area also reverse the
+    // default right legend so keys follow the visual top-to-bottom stack
+    // (S3 above S1). Clustered of those kinds keep series-index order.
+    // Stacked bars stack left-to-right and keep series-index order.
+    // Official F26-5 keeps series-index order (S1 above S2). The visual-stack
+    // flips are same-type rules and are not applied to a mixed combo.
     let mixed_combo = chart.series.iter().any(|ser| ser.plot_kind != chart.kind);
-    // Official F26-5 keeps series-index order (S1 above S2). The bar-only
-    // minMax flip is a same-type visual-stack rule and is not applied to a
-    // mixed combo. Close-enough; not a general combo-legend lock.
-    let legend_series: Vec<(usize, &Series)> =
-        if chart.kind == PlotKind::ClusteredBar && chart.cats_from_bottom && !mixed_combo {
-            chart.series.iter().enumerate().rev().collect()
-        } else {
-            chart.series.iter().enumerate().collect()
-        };
+    let legend_series = legend::series_paint_order(chart);
     for (index, ser) in legend_series {
         let color = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
         draw_plot_key_styled(

@@ -1132,14 +1132,15 @@ fn bar_axes_kind(
 
 /// One 1-2-5 automatic-scale candidate after the already-locked 0.95 extra-major
 /// padding. t194u/t196u (user-authorized approximation, not a unique Office lock
-/// for every chart size): prefer 4..=8 intervals, or 10 only when padding fired
-/// at both ends (official signed +/-8 stays -10..10/2; signed +/-9 is -10..10/5).
-/// The preferred window was tightened from 5..=9 so official 9-interval leftovers
-/// (max 8/16/40, etc.) use a coarser 1-2-5 step. 8-interval official scales
-/// including protected max 14 (0-16/2) stay in the window. If that set is empty,
-/// drop 10-interval candidates that were not both-ends padded and again minimize
-/// padded range, then step. Last resort is the previous min-range-then-min-step
-/// search over every budget-valid candidate.
+/// for every chart size): prefer 4..=8 intervals, or 10 when padding fired at
+/// both ends (official signed +/-8 stays -10..10/2; signed +/-9 is -10..10/5)
+/// or when min/max are both explicit (percent 0..1 → major 0.1 if budget
+/// allows). The preferred window was tightened from 5..=9 so official
+/// 9-interval leftovers (max 8/16/40, etc.) use a coarser 1-2-5 step.
+/// 8-interval official scales including protected max 14 (0-16/2) stay in the
+/// window. If that set is empty, drop unpadded unlocked 10-interval candidates
+/// and again minimize padded range, then step. Last resort is the previous
+/// min-range-then-min-step search over every budget-valid candidate.
 #[derive(Clone, Copy)]
 struct AutoCand {
     min: f64,
@@ -1151,8 +1152,13 @@ struct AutoCand {
 }
 
 impl AutoCand {
-    fn preferred(self) -> bool {
-        (4..=8).contains(&self.intervals) || (self.intervals == 10 && self.pad_lo && self.pad_hi)
+    fn preferred(self, ends_locked: bool) -> bool {
+        // Prefer 4..=8. Allow 10 when both-ends padding fired (signed +/-8 →
+        // -10..10/2) or when min/max are both explicit (percent 0..1 → major
+        // 0.1 when the interval budget allows). Do not reopen unpadded
+        // 9-interval leftovers to a fine 1-2-5 step.
+        (4..=8).contains(&self.intervals)
+            || (self.intervals == 10 && (self.pad_lo && self.pad_hi || ends_locked))
     }
 }
 
@@ -1164,15 +1170,19 @@ fn min_range_then_min_step(pool: &[AutoCand]) -> Option<AutoCand> {
     })
 }
 
-fn pick_auto_major(cands: &[AutoCand]) -> Option<(f64, f64, f64)> {
+fn pick_auto_major(cands: &[AutoCand], ends_locked: bool) -> Option<(f64, f64, f64)> {
     if cands.is_empty() {
         return None;
     }
-    let preferred: Vec<AutoCand> = cands.iter().copied().filter(|c| c.preferred()).collect();
+    let preferred: Vec<AutoCand> = cands
+        .iter()
+        .copied()
+        .filter(|c| c.preferred(ends_locked))
+        .collect();
     let fallback: Vec<AutoCand> = cands
         .iter()
         .copied()
-        .filter(|c| c.intervals != 10 || (c.pad_lo && c.pad_hi))
+        .filter(|c| c.intervals != 10 || (c.pad_lo && c.pad_hi) || ends_locked)
         .collect();
     let best = if !preferred.is_empty() {
         min_range_then_min_step(&preferred)
@@ -1298,7 +1308,7 @@ pub(super) fn scale_values(
                 });
             }
         }
-        pick_auto_major(&cands).ok_or_else(unsupported)?
+        pick_auto_major(&cands, spec.min.is_some() && spec.max.is_some()).ok_or_else(unsupported)?
     };
     let (min, max, major) = result;
     let minor = spec.minor.unwrap_or(major / 5.0);

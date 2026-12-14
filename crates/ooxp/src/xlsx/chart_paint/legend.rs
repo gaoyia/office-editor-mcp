@@ -655,6 +655,27 @@ pub(super) struct Layout<'a> {
     rows: Vec<Vec<usize>>,
     dpi: RenderDpi,
 }
+/// Right-legend series order for Excel default geometry and non-legacy layouts.
+/// Clustered keeps series-index order except bar+catAx minMax (cats from
+/// bottom), which flips to follow the visual stack. Stacked/percentStacked
+/// column, line, and area flip the same way; stacked bars do not.
+pub(super) fn series_paint_order(chart: &ColumnChart) -> Vec<(usize, &Series)> {
+    let mixed_combo = chart.series.iter().any(|ser| ser.plot_kind != chart.kind);
+    let bar_minmax_flip =
+        chart.kind == PlotKind::ClusteredBar && chart.cats_from_bottom && !mixed_combo;
+    let vertical_stack_flip = !mixed_combo
+        && chart.stacking != Stacking::Clustered
+        && matches!(
+            chart.kind,
+            PlotKind::ClusteredColumn | PlotKind::StandardLine | PlotKind::StandardArea
+        );
+    if bar_minmax_flip || vertical_stack_flip {
+        chart.series.iter().enumerate().rev().collect()
+    } else {
+        chart.series.iter().enumerate().collect()
+    }
+}
+
 impl<'a> Layout<'a> {
     pub(super) fn new(
         canvas: &Canvas,
@@ -680,7 +701,9 @@ impl<'a> Layout<'a> {
             .max(f64::from(px));
         let mut items = Vec::new();
         if spec.pos.is_some() {
-            for (idx, series) in chart.series.iter().enumerate() {
+            // Reuse the Excel default-right visual-stack order so non-legacy
+            // legend layouts match official stacked column/line/area.
+            for (idx, series) in series_paint_order(chart) {
                 if spec.deleted.contains(&idx) {
                     continue;
                 }
