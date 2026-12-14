@@ -4110,20 +4110,18 @@ pub(super) fn wrap_mixed_lines(
                 bold,
                 italic,
             } => {
+                // Official ExportAsFixedFormat: content-control chrome (gray
+                // fill + border) is UI-only and absent from the fixed-format
+                // page. Pack the display text at natural typo size.
                 let adv = line_advance_twip(*sz)?;
                 let (text_w, fonts) = if text.is_empty() {
                     (0, fonts.clone())
                 } else {
                     typo_width_control(text, *sz, fonts, dpi, *bold, *italic)?
                 };
-                let inner_w = text_w.max(CONTROL_MIN_W_TWIP);
-                let w = inner_w
-                    .saturating_add(CONTROL_PAD_TWIP * 2)
-                    .saturating_add(CONTROL_BORDER_TWIP * 2);
-                let h = adv
-                    .saturating_add(CONTROL_PAD_TWIP * 2)
-                    .saturating_add(CONTROL_BORDER_TWIP * 2);
-                if w > content_w || w <= 0 || h <= 0 {
+                let w = text_w.max(1);
+                let h = adv.max(1);
+                if w > content_w {
                     return Err(unsupported());
                 }
                 if x > 0 && x.saturating_add(w) > content_w {
@@ -4710,14 +4708,11 @@ pub(super) fn place_mixed_line(
                 if top < 0 {
                     return Err(unsupported());
                 }
-                push_control_chrome(page, *left_twip, top, *width_twip, *height_twip);
+                // Official fixed-format export omits SDT UI chrome.
+                let _ = width_twip;
                 if !text.is_empty() {
-                    let text_left = left_twip
-                        .saturating_add(CONTROL_BORDER_TWIP)
-                        .saturating_add(CONTROL_PAD_TWIP);
-                    let text_top = top
-                        .saturating_add(CONTROL_BORDER_TWIP)
-                        .saturating_add(CONTROL_PAD_TWIP);
+                    let text_left = *left_twip;
+                    let text_top = top;
                     page.texts.push(TextLine {
                         text: text.clone(),
                         sz: *sz,

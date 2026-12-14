@@ -215,6 +215,20 @@ pub(super) fn wrap_text_lines(
             i += 1;
             continue;
         }
+        // Official mixed CJK/Latin (web-sample tip / §7): when the overflow sits
+        // on an East-Asian boundary, break there. Preferring a much earlier
+        // ASCII last_space (e.g. the space before 「90°」) pulls the wrap point
+        // back across the whole CJK run and mismatches Word. Same rule as
+        // fit_text_chunk (feaa76dc).
+        if i > start
+            && (is_east_asia_char(chars[i]) || is_east_asia_char(chars[i - 1]))
+        {
+            let line: String = chars[start..i].iter().collect();
+            lines.push(line);
+            start = i;
+            last_space = None;
+            continue;
+        }
         // Official typo: wordWrap=off breaks at the line extent, mid-word, and
         // does not hyphenate. A single Latin word wider than the line also
         // breaks at the last fitting character whether wordWrap is on or off

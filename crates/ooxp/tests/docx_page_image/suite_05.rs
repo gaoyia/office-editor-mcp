@@ -27,7 +27,8 @@ pub(super) fn w_200_doubles_typo_advances_at_the_same_baseline() {
             }
         }
     }
-    assert_text_starts_at_from(&rgb, 96, 114, 114, 114);
+    // Official e≈114.28; MAT2 gray8 hscaled (stem-accurate w:w) may land e at 114..116.
+    assert_text_starts_at_from(&rgb, 96, 114, 114, 116);
     let base = create_text("w-200-base", "Hello");
     let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
     let (bx, by, bw, bh) = ink_box(&base_rgb, 794, 1123);

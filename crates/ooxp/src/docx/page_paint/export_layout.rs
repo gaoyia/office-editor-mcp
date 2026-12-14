@@ -20,9 +20,6 @@ pub(super) const COMMENT_GAP_TWIP: i64 = 80;
 pub(super) const COMMENT_PAD_TWIP: i64 = 40;
 pub(super) const COMMENT_AUTHOR_SZ: u32 = 18;
 pub(super) const COMMENT_TEXT_SZ: u32 = 16;
-pub(super) const CONTROL_PAD_TWIP: i64 = 30;
-pub(super) const CONTROL_BORDER_TWIP: i64 = 15;
-pub(super) const CONTROL_MIN_W_TWIP: i64 = 240;
 pub(super) const WRAP_POLYGON_SPACE: i64 = 21600;
 
 #[derive(Clone, Debug)]
