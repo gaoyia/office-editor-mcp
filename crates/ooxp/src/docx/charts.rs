@@ -2748,7 +2748,10 @@ fn add_series(
         vals,
         xy,
         size_pair_ref,
-        smooth,
+        crate::chart::SerStyleOpts {
+            smooth,
+            ..crate::chart::SerStyleOpts::default()
+        },
     );
     let wrapped = format!(r#"<c:root xmlns:c="{CHART_NS}">{xml}</c:root>"#);
     let doc = xml::parse(wrapped.as_bytes())?;

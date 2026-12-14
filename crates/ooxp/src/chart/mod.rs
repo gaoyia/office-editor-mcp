@@ -343,6 +343,96 @@ impl ChartGrouping {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScatterStyle {
+    Marker,
+    LineMarker,
+    Line,
+    SmoothMarker,
+    Smooth,
+}
+
+impl ScatterStyle {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "marker" => Some(Self::Marker),
+            "lineMarker" => Some(Self::LineMarker),
+            "line" => Some(Self::Line),
+            "smoothMarker" => Some(Self::SmoothMarker),
+            "smooth" => Some(Self::Smooth),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Marker => "marker",
+            Self::LineMarker => "lineMarker",
+            Self::Line => "line",
+            Self::SmoothMarker => "smoothMarker",
+            Self::Smooth => "smooth",
+        }
+    }
+
+    /// 写入 c:scatterStyle 的 val（官方对仅标记也写 lineMarker）。
+    pub fn xml_scatter_style(self) -> &'static str {
+        match self {
+            Self::Marker | Self::LineMarker | Self::Line => "lineMarker",
+            Self::SmoothMarker | Self::Smooth => "smoothMarker",
+        }
+    }
+
+    pub fn smooth(self) -> bool {
+        matches!(self, Self::SmoothMarker | Self::Smooth)
+    }
+
+    pub fn show_marker(self) -> bool {
+        matches!(self, Self::Marker | Self::LineMarker | Self::SmoothMarker)
+    }
+
+    pub fn line_no_fill(self) -> bool {
+        matches!(self, Self::Marker)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RadarStyle {
+    Standard,
+    Marker,
+    Filled,
+}
+
+impl RadarStyle {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "standard" => Some(Self::Standard),
+            "marker" => Some(Self::Marker),
+            "filled" => Some(Self::Filled),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Marker => "marker",
+            Self::Filled => "filled",
+        }
+    }
+
+    /// 官方仅线雷达仍写 radarStyle=marker，再靠 series marker=none 区分。
+    pub fn xml_radar_style(self) -> &'static str {
+        match self {
+            Self::Standard | Self::Marker => "marker",
+            Self::Filled => "filled",
+        }
+    }
+
+    pub fn show_marker(self) -> bool {
+        matches!(self, Self::Marker)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ChartExtra {
     pub stock: StockKind,
@@ -354,6 +444,14 @@ pub struct ChartExtra {
     pub grouping_given: bool,
     pub is3d: bool,
     pub is3d_given: bool,
+    pub marker: bool,
+    pub marker_given: bool,
+    pub scatter_style: ScatterStyle,
+    pub scatter_style_given: bool,
+    pub radar_style: RadarStyle,
+    pub radar_style_given: bool,
+    pub bubble3d: bool,
+    pub bubble3d_given: bool,
 }
 
 impl Default for ChartExtra {
@@ -368,6 +466,14 @@ impl Default for ChartExtra {
             grouping_given: false,
             is3d: false,
             is3d_given: false,
+            marker: true,
+            marker_given: false,
+            scatter_style: ScatterStyle::Marker,
+            scatter_style_given: false,
+            radar_style: RadarStyle::Standard,
+            radar_style_given: false,
+            bubble3d: false,
+            bubble3d_given: false,
         }
     }
 }
@@ -550,6 +656,111 @@ pub fn inspect_is3d(space: &Element) -> Option<bool> {
     Some(is3d)
 }
 
+fn series_marker_none(space: &Element) -> bool {
+    let sers = collect_sers(space);
+    if sers.is_empty() {
+        return false;
+    }
+    sers.iter().all(|ser| {
+        ser.child_by_local("marker")
+            .and_then(|m| m.child_by_local("symbol"))
+            .and_then(|e| e.attr_local("val"))
+            .map(|v| v == "none")
+            .unwrap_or(false)
+    })
+}
+
+fn series_line_no_fill(space: &Element) -> bool {
+    let sers = collect_sers(space);
+    if sers.is_empty() {
+        return false;
+    }
+    sers.iter().any(|ser| {
+        ser.child_by_local("spPr")
+            .map(|sp| {
+                descendants_local(sp, "ln").any(|ln| ln.child_by_local("noFill").is_some())
+            })
+            .unwrap_or(false)
+    })
+}
+
+fn series_smooth_on(space: &Element) -> bool {
+    collect_sers(space).iter().any(|ser| {
+        ser.child_by_local("smooth")
+            .and_then(|e| e.attr_local("val"))
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    })
+}
+
+/// 折线：任一系列不是 symbol=none 则视为带标记。
+pub fn inspect_marker(space: &Element) -> Option<bool> {
+    let plot = plot_area(space)?;
+    if !plot
+        .element_children()
+        .any(|c| matches!(c.local_name(), "lineChart" | "line3DChart"))
+    {
+        return None;
+    }
+    Some(!series_marker_none(space))
+}
+
+pub fn inspect_scatter_style(space: &Element) -> Option<String> {
+    let plot = plot_area(space)?;
+    let wrap = plot
+        .element_children()
+        .find(|c| c.local_name() == "scatterChart")?;
+    let raw = wrap
+        .child_by_local("scatterStyle")
+        .and_then(|e| e.attr_local("val"))
+        .unwrap_or("lineMarker");
+    let smooth = series_smooth_on(space);
+    let no_marker = series_marker_none(space);
+    let no_fill = series_line_no_fill(space);
+    let style = match (raw, smooth, no_marker, no_fill) {
+        (_, true, true, _) => ScatterStyle::Smooth,
+        (_, true, false, _) => ScatterStyle::SmoothMarker,
+        ("lineMarker" | "marker", false, false, true) => ScatterStyle::Marker,
+        (_, false, true, _) => ScatterStyle::Line,
+        _ => ScatterStyle::LineMarker,
+    };
+    Some(style.as_str().into())
+}
+
+pub fn inspect_radar_style(space: &Element) -> Option<String> {
+    let plot = plot_area(space)?;
+    let wrap = plot
+        .element_children()
+        .find(|c| c.local_name() == "radarChart")?;
+    let raw = wrap
+        .child_by_local("radarStyle")
+        .and_then(|e| e.attr_local("val"))
+        .unwrap_or("marker");
+    let style = match raw {
+        "filled" => RadarStyle::Filled,
+        _ if series_marker_none(space) => RadarStyle::Standard,
+        _ => RadarStyle::Marker,
+    };
+    Some(style.as_str().into())
+}
+
+pub fn inspect_bubble3d(space: &Element) -> Option<bool> {
+    let plot = plot_area(space)?;
+    if !plot
+        .element_children()
+        .any(|c| c.local_name() == "bubbleChart")
+    {
+        return None;
+    }
+    let on = collect_sers(space).iter().any(|ser| {
+        ser.child_by_local("bubble3D")
+            .and_then(|e| e.attr_local("val"))
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    });
+    Some(on)
+}
+
 pub fn insert_type_keys(m: &mut Map<String, Value>, ty: &str, space: &Element) {
     m.insert("type".into(), json!(ty));
     if matches!(ty, "bar" | "col" | "line" | "area" | "pie") {
@@ -560,6 +771,26 @@ pub fn insert_type_keys(m: &mut Map<String, Value>, ty: &str, space: &Element) {
     if matches!(ty, "bar" | "col" | "line" | "area") {
         if let Some(g) = inspect_grouping(space) {
             m.insert("grouping".into(), json!(g));
+        }
+    }
+    if ty == "line" {
+        if let Some(v) = inspect_marker(space) {
+            m.insert("marker".into(), json!(v));
+        }
+    }
+    if ty == "scatter" {
+        if let Some(v) = inspect_scatter_style(space) {
+            m.insert("scatterStyle".into(), json!(v));
+        }
+    }
+    if ty == "radar" {
+        if let Some(v) = inspect_radar_style(space) {
+            m.insert("radarStyle".into(), json!(v));
+        }
+    }
+    if ty == "bubble" {
+        if let Some(v) = inspect_bubble3d(space) {
+            m.insert("bubble3D".into(), json!(v));
         }
     }
     if ty == "ofPie" {
@@ -750,6 +981,102 @@ pub fn reject_is3d_on_other(ty: ChartType, is3d: Option<bool>, path: &str) -> Re
     Ok(())
 }
 
+pub fn parse_bool_field(
+    v: Option<&Value>,
+    field: &str,
+    path: &str,
+) -> Result<Option<bool>, Error> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: field.into(),
+                expected: crate::error::TypeName::Boolean,
+            },
+            path,
+        )),
+    }
+}
+
+pub fn parse_scatter_style_field(
+    v: Option<&Value>,
+    path: &str,
+) -> Result<Option<ScatterStyle>, Error> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => ScatterStyle::parse(s)
+            .map(Some)
+            .ok_or_else(|| Error::with_path(ErrorKind::InvalidScatterStyle, path)),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "scatterStyle".into(),
+                expected: crate::error::TypeName::String,
+            },
+            path,
+        )),
+    }
+}
+
+pub fn parse_radar_style_field(
+    v: Option<&Value>,
+    path: &str,
+) -> Result<Option<RadarStyle>, Error> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => RadarStyle::parse(s)
+            .map(Some)
+            .ok_or_else(|| Error::with_path(ErrorKind::InvalidRadarStyle, path)),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "radarStyle".into(),
+                expected: crate::error::TypeName::String,
+            },
+            path,
+        )),
+    }
+}
+
+pub fn reject_marker_on_other(ty: ChartType, marker: Option<bool>, path: &str) -> Result<(), Error> {
+    if marker.is_some() && ty != ChartType::Line {
+        return Err(Error::with_path(ErrorKind::InvalidChartMarker, path));
+    }
+    Ok(())
+}
+
+pub fn reject_scatter_on_other(
+    ty: ChartType,
+    style: Option<ScatterStyle>,
+    path: &str,
+) -> Result<(), Error> {
+    if style.is_some() && ty != ChartType::Scatter {
+        return Err(Error::with_path(ErrorKind::InvalidScatterStyle, path));
+    }
+    Ok(())
+}
+
+pub fn reject_radar_on_other(
+    ty: ChartType,
+    style: Option<RadarStyle>,
+    path: &str,
+) -> Result<(), Error> {
+    if style.is_some() && ty != ChartType::Radar {
+        return Err(Error::with_path(ErrorKind::InvalidRadarStyle, path));
+    }
+    Ok(())
+}
+
+pub fn reject_bubble3d_on_other(
+    ty: ChartType,
+    bubble3d: Option<bool>,
+    path: &str,
+) -> Result<(), Error> {
+    if bubble3d.is_some() && ty != ChartType::Bubble {
+        return Err(Error::with_path(ErrorKind::InvalidBubble3D, path));
+    }
+    Ok(())
+}
+
 /// `insert` 为真时体积图合法，且缺 `stockKind` 可按系列条数推断。
 pub fn parse_chart_extra(
     obj: &Map<String, Value>,
@@ -763,10 +1090,18 @@ pub fn parse_chart_extra(
     let layout = parse_layout_id_field(obj.get("layoutId"), &format!("{prefix}.layoutId"))?;
     let grouping_raw = parse_grouping_field(obj.get("grouping"), &format!("{prefix}.grouping"))?;
     let is3d_raw = parse_is3d_field(obj.get("is3D"), &format!("{prefix}.is3D"))?;
+    let marker_raw = parse_bool_field(obj.get("marker"), "marker", &format!("{prefix}.marker"))?;
+    let scatter_raw = parse_scatter_style_field(obj.get("scatterStyle"), &format!("{prefix}.scatterStyle"))?;
+    let radar_raw = parse_radar_style_field(obj.get("radarStyle"), &format!("{prefix}.radarStyle"))?;
+    let bubble3d_raw = parse_bool_field(obj.get("bubble3D"), "bubble3D", &format!("{prefix}.bubble3D"))?;
     reject_stock_on_other(ty, stock_raw, &format!("{prefix}.stockKind"))?;
     reject_surface_on_other(ty, surface_raw, &format!("{prefix}.surfaceKind"))?;
     reject_layout_on_other(ty, layout.as_deref(), &format!("{prefix}.layoutId"))?;
     reject_is3d_on_other(ty, is3d_raw, &format!("{prefix}.is3D"))?;
+    reject_marker_on_other(ty, marker_raw, &format!("{prefix}.marker"))?;
+    reject_scatter_on_other(ty, scatter_raw, &format!("{prefix}.scatterStyle"))?;
+    reject_radar_on_other(ty, radar_raw, &format!("{prefix}.radarStyle"))?;
+    reject_bubble3d_on_other(ty, bubble3d_raw, &format!("{prefix}.bubble3D"))?;
     let is3d = is3d_raw.unwrap_or(false);
     reject_grouping_on_other(ty, grouping_raw, is3d, &format!("{prefix}.grouping"))?;
     if ty == ChartType::Chartex && !insert {
@@ -812,6 +1147,25 @@ pub fn parse_chart_extra(
         (ChartType::Line | ChartType::Area, None) => ChartGrouping::Standard,
         _ => ChartGrouping::Clustered,
     };
+    let marker = match (ty, marker_raw) {
+        (ChartType::Line, Some(v)) => v,
+        (ChartType::Line, None) => true,
+        _ => true,
+    };
+    let scatter_style = match (ty, scatter_raw) {
+        (ChartType::Scatter, Some(v)) => v,
+        (ChartType::Scatter, None) => ScatterStyle::Marker,
+        _ => ScatterStyle::Marker,
+    };
+    let radar_style = match (ty, radar_raw) {
+        (ChartType::Radar, Some(v)) => v,
+        (ChartType::Radar, None) => RadarStyle::Standard,
+        _ => RadarStyle::Marker,
+    };
+    let bubble3d = match (ty, bubble3d_raw) {
+        (ChartType::Bubble, Some(v)) => v,
+        _ => false,
+    };
     Ok(ChartExtra {
         stock,
         stock_given: stock_raw.is_some(),
@@ -822,6 +1176,14 @@ pub fn parse_chart_extra(
         grouping_given: grouping_raw.is_some(),
         is3d,
         is3d_given: is3d_raw.is_some(),
+        marker,
+        marker_given: marker_raw.is_some(),
+        scatter_style,
+        scatter_style_given: scatter_raw.is_some(),
+        radar_style,
+        radar_style_given: radar_raw.is_some(),
+        bubble3d,
+        bubble3d_given: bubble3d_raw.is_some(),
     })
 }
 
@@ -1797,6 +2159,7 @@ pub fn convert_type(
         if target == ChartType::Stock && extra.stock_given {
             apply_stock_kind(space, extra.stock);
         }
+        apply_style_params(space, target, extra, false);
         return Ok(());
     }
     if matches!(current.as_str(), "bar" | "col")
@@ -1865,7 +2228,7 @@ pub fn convert_type(
         for ser in &mut sers {
             reshape_ser(ser, target);
         }
-        let wrap = build_type_wrapper(target, extra.surface, stock_kind, extra.grouping, extra.is3d, sers, &ax_ids, &of_pie);
+        let wrap = build_type_wrapper(target, extra.surface, stock_kind, extra.grouping, extra.is3d, extra.scatter_style, extra.radar_style, sers, &ax_ids, &of_pie);
         let at = insert_at.unwrap_or(plot.children.len());
         plot.children.insert(at, Node::Element(wrap));
     }
@@ -1887,6 +2250,7 @@ pub fn convert_type(
     } else {
         strip_chart_3d_extras(space);
     }
+    apply_style_params(space, target, extra, true);
     Ok(())
 }
 
@@ -2243,7 +2607,7 @@ pub fn build_chart_xml(
             &ser.values,
             xy,
             size_pair,
-            default_insert_smooth(ty),
+            ser_style_for(ty, extra),
         ));
     }
     let is3d = extra.is3d && ty.supports_3d();
@@ -2255,7 +2619,14 @@ pub fn build_chart_xml(
     let wf = if extra.surface.wireframe() { "1" } else { "0" };
     let prefix = match ty {
         ChartType::Surface => format!(r#"<c:wireframe val="{wf}"/>"#),
-        _ => wrapper_prefix_xml(ty, of_pie_for_insert(of_pie_type), extra.grouping, is3d),
+        _ => wrapper_prefix_xml(
+            ty,
+            of_pie_for_insert(of_pie_type),
+            extra.grouping,
+            is3d,
+            extra.scatter_style,
+            extra.radar_style,
+        ),
     };
     let suffix = match ty {
         ChartType::Stock if extra.stock == StockKind::Ohlc => {
@@ -2353,7 +2724,7 @@ fn build_volume_stock_xml(
             &ser.values,
             false,
             None,
-            None,
+            SerStyleOpts::default(),
         );
         if i == 0 {
             vol.push_str(&xml);
@@ -2388,7 +2759,7 @@ pub fn ser_xml(
     vals: &[Value],
     xy: bool,
     sizes: Option<(&[Value], &str)>,
-    smooth: Option<bool>,
+    style: SerStyleOpts,
 ) -> String {
     let (cat_tag, val_tag) = if xy {
         ("c:xVal", "c:yVal")
@@ -2396,18 +2767,28 @@ pub fn ser_xml(
         ("c:cat", "c:val")
     };
     let mut body = format!(
-        r#"<c:ser><c:idx val="{idx}"/><c:order val="{idx}"/><c:tx>{}</c:tx><{cat_tag}>{}</{cat_tag}><{val_tag}>{}</{val_tag}>"#,
+        r#"<c:ser><c:idx val="{idx}"/><c:order val="{idx}"/><c:tx>{}</c:tx>"#,
         str_ref(name_ref, &[json!(name)]),
+    );
+    if style.line_no_fill {
+        body.push_str(r#"<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>"#);
+    }
+    if style.marker_none {
+        body.push_str(r#"<c:marker><c:symbol val="none"/></c:marker>"#);
+    }
+    body.push_str(&format!(
+        r#"<{cat_tag}>{}</{cat_tag}><{val_tag}>{}</{val_tag}>"#,
         str_or_num_ref(cat_ref, cats),
         str_or_num_ref(val_ref, vals),
-    );
+    ));
     if let Some((sz, sz_ref)) = sizes {
         body.push_str(&format!(
-            "<c:bubbleSize>{}</c:bubbleSize><c:bubble3D val=\"0\"/>",
-            str_or_num_ref(sz_ref, sz)
+            r#"<c:bubbleSize>{}</c:bubbleSize><c:bubble3D val="{}"/>"#,
+            str_or_num_ref(sz_ref, sz),
+            if style.bubble3d { "1" } else { "0" }
         ));
     }
-    if let Some(on) = smooth {
+    if let Some(on) = style.smooth {
         body.push_str(&format!(
             r#"<c:smooth val="{}"/>"#,
             if on { "1" } else { "0" }
@@ -2416,6 +2797,48 @@ pub fn ser_xml(
     body.push_str("</c:ser>");
     body
 }
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SerStyleOpts {
+    pub smooth: Option<bool>,
+    pub marker_none: bool,
+    pub line_no_fill: bool,
+    pub bubble3d: bool,
+}
+
+fn ser_style_for(ty: ChartType, extra: &ChartExtra) -> SerStyleOpts {
+    match ty {
+        ChartType::Line => SerStyleOpts {
+            smooth: default_insert_smooth(ty),
+            marker_none: !extra.marker,
+            line_no_fill: false,
+            bubble3d: false,
+        },
+        ChartType::Scatter => SerStyleOpts {
+            smooth: Some(extra.scatter_style.smooth()),
+            marker_none: !extra.scatter_style.show_marker(),
+            line_no_fill: extra.scatter_style.line_no_fill(),
+            bubble3d: false,
+        },
+        ChartType::Radar => SerStyleOpts {
+            smooth: None,
+            marker_none: matches!(extra.radar_style, RadarStyle::Standard),
+            line_no_fill: false,
+            bubble3d: false,
+        },
+        ChartType::Bubble => SerStyleOpts {
+            smooth: None,
+            marker_none: false,
+            line_no_fill: false,
+            bubble3d: extra.bubble3d,
+        },
+        _ => SerStyleOpts {
+            smooth: default_insert_smooth(ty),
+            ..SerStyleOpts::default()
+        },
+    }
+}
+
 
 pub fn data_table_cells(
     ty: ChartType,
@@ -2575,11 +2998,21 @@ fn build_combo_chart_xml(
                 &ser.values,
                 ty.is_xy(),
                 None,
-                default_insert_smooth(*ty),
+                SerStyleOpts {
+                    smooth: default_insert_smooth(*ty),
+                    ..SerStyleOpts::default()
+                },
             ));
         }
         let g = ChartGrouping::default_for(*ty).unwrap_or(ChartGrouping::Clustered);
-            let extra = wrapper_prefix_xml(*ty, "pie", g, false);
+            let extra = wrapper_prefix_xml(
+            *ty,
+            "pie",
+            g,
+            false,
+            ScatterStyle::LineMarker,
+            RadarStyle::Marker,
+        );
         wrappers.push_str(&format!(
             "<c:{w}>{extra}{sers}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:{w}>",
             w = ty.wrapper()
@@ -2647,7 +3080,14 @@ fn needs_ser_ax(ty: ChartType, is3d: bool, grouping: ChartGrouping) -> bool {
     }
 }
 
-fn wrapper_prefix_xml(ty: ChartType, of_pie: &str, grouping: ChartGrouping, is3d: bool) -> String {
+fn wrapper_prefix_xml(
+    ty: ChartType,
+    of_pie: &str,
+    grouping: ChartGrouping,
+    is3d: bool,
+    scatter_style: ScatterStyle,
+    radar_style: RadarStyle,
+) -> String {
     let g = grouping.as_str();
     let stacked_overlap = !is3d
         && matches!(
@@ -2677,8 +3117,14 @@ fn wrapper_prefix_xml(ty: ChartType, of_pie: &str, grouping: ChartGrouping, is3d
             format!(r#"<c:grouping val="{g}"/><c:varyColors val="0"/>"#)
         }
         ChartType::Pie | ChartType::Doughnut => r#"<c:varyColors val="1"/>"#.into(),
-        ChartType::Scatter => r#"<c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>"#.into(),
-        ChartType::Radar => r#"<c:radarStyle val="marker"/><c:varyColors val="0"/>"#.into(),
+        ChartType::Scatter => format!(
+            r#"<c:scatterStyle val="{}"/><c:varyColors val="0"/>"#,
+            scatter_style.xml_scatter_style()
+        ),
+        ChartType::Radar => format!(
+            r#"<c:radarStyle val="{}"/><c:varyColors val="0"/>"#,
+            radar_style.xml_radar_style()
+        ),
         ChartType::Bubble => r#"<c:varyColors val="0"/>"#.into(),
         ChartType::Combo => {
             r#"<c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>"#.into()
@@ -2708,7 +3154,14 @@ pub(crate) fn wrapper_prefix_els(
     of_pie: &str,
     grouping: ChartGrouping,
 ) -> Vec<Element> {
-    wrapper_prefix_els_ex(ty, of_pie, grouping, false)
+    wrapper_prefix_els_ex(
+        ty,
+        of_pie,
+        grouping,
+        false,
+        ScatterStyle::Marker,
+        RadarStyle::Standard,
+    )
 }
 
 pub(crate) fn wrapper_prefix_els_ex(
@@ -2716,6 +3169,8 @@ pub(crate) fn wrapper_prefix_els_ex(
     of_pie: &str,
     grouping: ChartGrouping,
     is3d: bool,
+    scatter_style: ScatterStyle,
+    radar_style: RadarStyle,
 ) -> Vec<Element> {
     let g = grouping.as_str();
     let stacked_overlap = !is3d
@@ -2754,11 +3209,11 @@ pub(crate) fn wrapper_prefix_els_ex(
             vec![Element::new("c:varyColors").with_attr("val", "1")]
         }
         ChartType::Scatter => vec![
-            Element::new("c:scatterStyle").with_attr("val", "lineMarker"),
+            Element::new("c:scatterStyle").with_attr("val", scatter_style.xml_scatter_style()),
             Element::new("c:varyColors").with_attr("val", "0"),
         ],
         ChartType::Radar => vec![
-            Element::new("c:radarStyle").with_attr("val", "marker"),
+            Element::new("c:radarStyle").with_attr("val", radar_style.xml_radar_style()),
             Element::new("c:varyColors").with_attr("val", "0"),
         ],
         ChartType::Bubble => vec![Element::new("c:varyColors").with_attr("val", "0")],
@@ -3004,6 +3459,8 @@ fn build_type_wrapper(
     stock: StockKind,
     grouping: ChartGrouping,
     is3d: bool,
+    scatter_style: ScatterStyle,
+    radar_style: RadarStyle,
     sers: Vec<Element>,
     ax_ids: &[String],
     of_pie: &str,
@@ -3019,7 +3476,7 @@ fn build_type_wrapper(
         let wf = if surface.wireframe() { "1" } else { "0" };
         w.push_element(Element::new("c:wireframe").with_attr("val", wf));
     } else {
-        for p in wrapper_prefix_els_ex(ty, of_pie, grouping, is3d) {
+        for p in wrapper_prefix_els_ex(ty, of_pie, grouping, is3d, scatter_style, radar_style) {
             w.push_element(p);
         }
     }
@@ -3504,6 +3961,222 @@ fn apply_is3d(space: &mut Element, target: ChartType, is3d: bool, grouping: Char
         strip_chart_3d_extras(space);
     }
     sync_3d_axes(space, target, is3d, grouping);
+}
+
+fn apply_style_params(space: &mut Element, target: ChartType, extra: &ChartExtra, force: bool) {
+    match target {
+        ChartType::Line => {
+            if force || extra.marker_given {
+                for_each_ser_mut(space, |ser| apply_ser_marker_none(ser, !extra.marker));
+            }
+        }
+        ChartType::Scatter => {
+            if force || extra.scatter_style_given {
+                apply_scatter_style(space, extra.scatter_style);
+            }
+        }
+        ChartType::Radar => {
+            if force || extra.radar_style_given {
+                apply_radar_style(space, extra.radar_style);
+            }
+        }
+        ChartType::Bubble => {
+            if force || extra.bubble3d_given {
+                for_each_ser_mut(space, |ser| apply_ser_bubble3d(ser, extra.bubble3d));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn apply_scatter_style(space: &mut Element, style: ScatterStyle) {
+    if let Some(plot) = plot_area_mut(space) {
+        for w in plot.element_children_mut() {
+            if w.local_name() != "scatterChart" {
+                continue;
+            }
+            if let Some(el) = w.child_by_local_mut("scatterStyle") {
+                el.set_attr("val", style.xml_scatter_style());
+            } else {
+                w.children.insert(
+                    0,
+                    Node::Element(
+                        Element::new("c:scatterStyle").with_attr("val", style.xml_scatter_style()),
+                    ),
+                );
+            }
+        }
+    }
+    let opts = SerStyleOpts {
+        smooth: Some(style.smooth()),
+        marker_none: !style.show_marker(),
+        line_no_fill: style.line_no_fill(),
+        bubble3d: false,
+    };
+    for_each_ser_mut(space, |ser| apply_ser_style(ser, opts));
+}
+
+fn apply_radar_style(space: &mut Element, style: RadarStyle) {
+    if let Some(plot) = plot_area_mut(space) {
+        for w in plot.element_children_mut() {
+            if w.local_name() != "radarChart" {
+                continue;
+            }
+            if let Some(el) = w.child_by_local_mut("radarStyle") {
+                el.set_attr("val", style.xml_radar_style());
+            } else {
+                w.children.insert(
+                    0,
+                    Node::Element(
+                        Element::new("c:radarStyle").with_attr("val", style.xml_radar_style()),
+                    ),
+                );
+            }
+        }
+    }
+    for_each_ser_mut(space, |ser| {
+        apply_ser_marker_none(ser, matches!(style, RadarStyle::Standard));
+        strip_ser_line_no_fill(ser);
+        strip_ser_smooth(ser);
+    });
+}
+
+fn apply_ser_style(ser: &mut Element, style: SerStyleOpts) {
+    apply_ser_marker_none(ser, style.marker_none);
+    if style.line_no_fill {
+        ensure_ser_line_no_fill(ser);
+    } else {
+        strip_ser_line_no_fill(ser);
+    }
+    if let Some(on) = style.smooth {
+        ensure_ser_smooth(ser, on);
+    } else {
+        strip_ser_smooth(ser);
+    }
+    if ser.child_by_local("bubbleSize").is_some() {
+        apply_ser_bubble3d(ser, style.bubble3d);
+    }
+}
+
+fn apply_ser_marker_none(ser: &mut Element, none: bool) {
+    if none {
+        if let Some(m) = ser.child_by_local_mut("marker") {
+            if let Some(sym) = m.child_by_local_mut("symbol") {
+                sym.set_attr("val", "none");
+            } else {
+                m.children.insert(
+                    0,
+                    Node::Element(Element::new("c:symbol").with_attr("val", "none")),
+                );
+            }
+        } else {
+            let at = ser
+                .children
+                .iter()
+                .position(|n| matches!(n, Node::Element(e) if e.local_name() == "tx"))
+                .map(|i| i + 1)
+                .unwrap_or(2.min(ser.children.len()));
+            let mut marker = Element::new("c:marker");
+            marker.push_element(Element::new("c:symbol").with_attr("val", "none"));
+            ser.children.insert(at, Node::Element(marker));
+        }
+    } else {
+        ser.children.retain(|n| match n {
+            Node::Element(e) => e.local_name() != "marker",
+            _ => true,
+        });
+    }
+}
+
+fn ensure_ser_line_no_fill(ser: &mut Element) {
+    if ser_has_line_no_fill(ser) {
+        return;
+    }
+    ser.children.retain(|n| match n {
+        Node::Element(e) => e.local_name() != "spPr",
+        _ => true,
+    });
+    let xml = concat!(
+        r#"<c:spPr xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+        r#"<a:ln w="38100"><a:noFill/></a:ln></c:spPr>"#,
+    );
+    if let Ok(doc) = xml::parse(xml.as_bytes()) {
+        let at = ser
+            .children
+            .iter()
+            .position(|n| matches!(n, Node::Element(e) if e.local_name() == "tx"))
+            .map(|i| i + 1)
+            .unwrap_or(2.min(ser.children.len()));
+        ser.children.insert(at, Node::Element(doc.take_root()));
+    }
+}
+
+fn strip_ser_line_no_fill(ser: &mut Element) {
+    if !ser_has_line_no_fill(ser) {
+        return;
+    }
+    ser.children.retain(|n| match n {
+        Node::Element(e) => e.local_name() != "spPr",
+        _ => true,
+    });
+}
+
+fn ser_has_line_no_fill(ser: &Element) -> bool {
+    ser.child_by_local("spPr")
+        .map(|sp| descendants_local(sp, "ln").any(|ln| ln.child_by_local("noFill").is_some()))
+        .unwrap_or(false)
+}
+
+fn ensure_ser_smooth(ser: &mut Element, on: bool) {
+    let v = if on { "1" } else { "0" };
+    if let Some(el) = ser.child_by_local_mut("smooth") {
+        el.set_attr("val", v);
+        return;
+    }
+    ser.push_element(Element::new("c:smooth").with_attr("val", v));
+}
+
+fn strip_ser_smooth(ser: &mut Element) {
+    ser.children.retain(|n| match n {
+        Node::Element(e) => e.local_name() != "smooth",
+        _ => true,
+    });
+}
+
+fn apply_ser_bubble3d(ser: &mut Element, on: bool) {
+    let v = if on { "1" } else { "0" };
+    if let Some(el) = ser.child_by_local_mut("bubble3D") {
+        el.set_attr("val", v);
+        return;
+    }
+    if ser.child_by_local("bubbleSize").is_none() {
+        return;
+    }
+    let at = ser
+        .children
+        .iter()
+        .position(|n| matches!(n, Node::Element(e) if e.local_name() == "bubbleSize"))
+        .map(|i| i + 1)
+        .unwrap_or(ser.children.len());
+    ser.children
+        .insert(at, Node::Element(Element::new("c:bubble3D").with_attr("val", v)));
+}
+
+fn for_each_ser_mut(space: &mut Element, mut f: impl FnMut(&mut Element)) {
+    let Some(plot) = plot_area_mut(space) else {
+        return;
+    };
+    for w in plot.element_children_mut() {
+        if !WRAPPERS.contains(&w.local_name()) {
+            continue;
+        }
+        for ser in w.element_children_mut() {
+            if ser.local_name() == "ser" {
+                f(ser);
+            }
+        }
+    }
 }
 
 fn apply_grouping(space: &mut Element, target: ChartType, grouping: ChartGrouping) {

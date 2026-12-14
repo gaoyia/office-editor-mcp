@@ -1177,6 +1177,10 @@ pub(super) fn render(kind: &ErrorKind) -> String {
         }
         ErrorKind::InvalidChartGrouping => "invalid grouping: bar/col use clustered|stacked|percentStacked (true 3D column is3D+col may use standard); line/area use standard|stacked|percentStacked; other types must omit grouping".into(),
         ErrorKind::InvalidChartIs3D => "is3D is only valid for bar/col/line/area/pie; other types must omit is3D".into(),
+        ErrorKind::InvalidChartMarker => "marker is only valid for line; other types must omit marker".into(),
+        ErrorKind::InvalidScatterStyle => "invalid scatterStyle or used on a non-scatter type".into(),
+        ErrorKind::InvalidRadarStyle => "invalid radarStyle or used on a non-radar type".into(),
+        ErrorKind::InvalidBubble3D => "bubble3D is only valid for bubble; other types must omit bubble3D".into(),
         ErrorKind::InvalidSurfaceKind => {
             "surfaceKind must be surface3d, wireframe, contour, or contourWire, and is only valid when type is surface".into()
         }

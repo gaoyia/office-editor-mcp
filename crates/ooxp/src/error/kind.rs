@@ -978,6 +978,10 @@ define_error_kinds! {
     InvalidSurfaceKind => vec![Self::InvalidSurfaceKind],
     InvalidChartGrouping => vec![Self::InvalidChartGrouping],
     InvalidChartIs3D => vec![Self::InvalidChartIs3D],
+    InvalidChartMarker => vec![Self::InvalidChartMarker],
+    InvalidScatterStyle => vec![Self::InvalidScatterStyle],
+    InvalidRadarStyle => vec![Self::InvalidRadarStyle],
+    InvalidBubble3D => vec![Self::InvalidBubble3D],
     InvalidLayoutId => vec![Self::InvalidLayoutId],
     RegionMapChart => vec![Self::RegionMapChart],
     SizesOnNonBubble => vec![Self::SizesOnNonBubble],
@@ -2184,6 +2188,10 @@ impl ErrorKind {
             | Self::InvalidSurfaceKind
             | Self::InvalidChartGrouping
             | Self::InvalidChartIs3D
+            | Self::InvalidChartMarker
+            | Self::InvalidScatterStyle
+            | Self::InvalidRadarStyle
+            | Self::InvalidBubble3D
             | Self::InvalidLayoutId
             | Self::SizesOnNonBubble
             | Self::InvalidComboSeriesType

@@ -137,6 +137,10 @@ pub fn bind_set_type<T>(
             "layoutId",
             "grouping",
             "is3D",
+            "marker",
+            "scatterStyle",
+            "radarStyle",
+            "bubble3D",
         ],
         host,
     )?;
