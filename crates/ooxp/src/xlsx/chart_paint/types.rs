@@ -730,9 +730,27 @@ impl Default for View3D {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Chart3DKind {
+    /// bar3DChart barDir=col grouping=clustered: series side-by-side on X.
     ColumnClustered,
+    /// bar3DChart barDir=col grouping=stacked.
+    ColumnStacked,
+    /// bar3DChart barDir=col grouping=percentStacked.
+    ColumnPercent,
+    /// bar3DChart barDir=col grouping=standard: series along Z depth.
+    Column,
+    /// bar3DChart barDir=bar grouping=clustered.
+    BarClustered,
+    /// bar3DChart barDir=bar grouping=stacked.
+    BarStacked,
+    /// bar3DChart barDir=bar grouping=percentStacked.
+    BarPercent,
     Line,
+    /// area3DChart grouping=standard: series along Z.
     Area,
+    /// area3DChart grouping=stacked: cumulative Y, single depth slab.
+    AreaStacked,
+    /// area3DChart grouping=percentStacked: percent Y, single depth slab.
+    AreaPercent,
     Pie,
     Surface,
 }

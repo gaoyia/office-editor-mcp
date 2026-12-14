@@ -1256,9 +1256,22 @@ pub(super) fn read_chart_hosted(
                 .child_by_local("shape")
                 .and_then(|el| el.attr_local("val"))
                 .unwrap_or("box");
-            // Official F24 gold is col/clustered/shape=box. Other 3D bar
-            // directions, grouping, and prism shapes stay NI.
-            if dir != "col" || grouping != "clustered" || shape != "box" {
+            // Official Excel Chart.Export covers col/bar × clustered/stacked/
+            // percentStacked/standard with shape=box. Non-box prism shapes stay NI.
+            if shape != "box" {
+                return Err(unsupported());
+            }
+            if !matches!(dir, "col" | "bar") {
+                return Err(unsupported());
+            }
+            stacking = match grouping {
+                "clustered" | "standard" => Stacking::Clustered,
+                "stacked" => Stacking::Stacked,
+                "percentStacked" => Stacking::PercentStacked,
+                _ => return Err(unsupported()),
+            };
+            // standard is only meaningful for columns (series along Z).
+            if grouping == "standard" && dir != "col" {
                 return Err(unsupported());
             }
             if flag(wrapper, "varyColors").unwrap_or(false) {
@@ -1269,7 +1282,11 @@ pub(super) fn read_chart_hosted(
             if !slide {
                 data_labels_hidden(wrapper.child_by_local("dLbls"))?;
             }
-            PlotKind::ClusteredColumn
+            match dir {
+                "col" => PlotKind::ClusteredColumn,
+                "bar" => PlotKind::ClusteredBar,
+                _ => return Err(unsupported()),
+            }
         }
         "line3DChart" => {
             let grouping = wrapper
@@ -1291,7 +1308,13 @@ pub(super) fn read_chart_hosted(
                 .child_by_local("grouping")
                 .and_then(|el| el.attr_local("val"))
                 .unwrap_or("standard");
-            if grouping != "standard" || flag(wrapper, "varyColors").unwrap_or(false) {
+            stacking = match grouping {
+                "standard" => Stacking::Clustered,
+                "stacked" => Stacking::Stacked,
+                "percentStacked" => Stacking::PercentStacked,
+                _ => return Err(unsupported()),
+            };
+            if flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
             // Excel leftover_3d stays hidden-only. A slide may paint
@@ -1363,9 +1386,38 @@ pub(super) fn read_chart_hosted(
         }
     }
     let chart3d = match wrapper.local_name() {
-        "bar3DChart" => Some(Chart3DKind::ColumnClustered),
+        "bar3DChart" => {
+            let dir = wrapper
+                .child_by_local("barDir")
+                .and_then(|el| el.attr_local("val"))
+                .unwrap_or("col");
+            let grouping = wrapper
+                .child_by_local("grouping")
+                .and_then(|el| el.attr_local("val"))
+                .unwrap_or("clustered");
+            Some(match (dir, grouping) {
+                ("col", "clustered") => Chart3DKind::ColumnClustered,
+                ("col", "stacked") => Chart3DKind::ColumnStacked,
+                ("col", "percentStacked") => Chart3DKind::ColumnPercent,
+                ("col", "standard") => Chart3DKind::Column,
+                ("bar", "clustered") => Chart3DKind::BarClustered,
+                ("bar", "stacked") => Chart3DKind::BarStacked,
+                ("bar", "percentStacked") => Chart3DKind::BarPercent,
+                _ => Chart3DKind::ColumnClustered,
+            })
+        }
         "line3DChart" => Some(Chart3DKind::Line),
-        "area3DChart" => Some(Chart3DKind::Area),
+        "area3DChart" => {
+            let grouping = wrapper
+                .child_by_local("grouping")
+                .and_then(|el| el.attr_local("val"))
+                .unwrap_or("standard");
+            Some(match grouping {
+                "stacked" => Chart3DKind::AreaStacked,
+                "percentStacked" => Chart3DKind::AreaPercent,
+                _ => Chart3DKind::Area,
+            })
+        }
         "pie3DChart" => Some(Chart3DKind::Pie),
         "surface3DChart" => Some(Chart3DKind::Surface),
         _ => None,
