@@ -730,6 +730,30 @@ pub(super) fn cell_line_box_spaced(sz: u32, line: LineSpacing) -> Result<i64, Er
     }
 }
 
+/// Table cell line box for actual run text: font-aware single advance (EA 1.3 /
+/// Latin design), then the same DEFAULT_SZ cell extra as empty_auto_row_twip
+/// (Word COM/PDF: cell row box is ~11 twip taller than body single at 11pt).
+/// Empty cells keep `cell_line_box_spaced(DEFAULT_SZ, …)`.
+pub(super) fn cell_line_box_spaced_for_text(
+    sz: u32,
+    line: LineSpacing,
+    text: &str,
+    fonts: &RunFonts,
+    bold: bool,
+    italic: bool,
+) -> Result<i64, Error> {
+    if text.chars().all(|c| c.is_whitespace()) {
+        return cell_line_box_spaced(sz, line);
+    }
+    let adv = line_advance_spaced_for_text(sz, line, text, fonts, bold, italic)?;
+    if sz == DEFAULT_SZ {
+        let extra = empty_auto_row_twip()? - line_advance_twip(DEFAULT_SZ)?;
+        Ok(adv.saturating_add(extra.max(0)))
+    } else {
+        Ok(adv)
+    }
+}
+
 
 fn face_word_line_ratio(sz: u32, name: &str, bold: bool, italic: bool) -> Option<f64> {
     use std::cell::RefCell;
