@@ -1725,6 +1725,27 @@ fn plain_box(
 }
 
 /// 实心矩形上的 `schemeClr`（可带 lumMod / tint / shade 等常见变换）。不是这种填充时返回 `None`，解析不了则整页失败。
+fn scheme_translucent_rect(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    dpi: RenderDpi,
+) -> Option<([u8; 3], u8, i32, i32, i32, i32)> {
+    let sp_pr = sp.child_by_local("spPr")?;
+    let fill = sp_pr.child_by_local("solidFill")?;
+    let clr = only_child(fill)?;
+    if clr.local_name() != "schemeClr" {
+        return None;
+    }
+    let (color, alpha) = color_rgba(pkg, part, clr)?;
+    if alpha == 255 {
+        return None;
+    }
+    let (x, y, w, h) = plain_box(sp, chain, dpi)?;
+    Some((color, alpha, x, y, w, h))
+}
+
 fn scheme_rect_color(pkg: &Package, part: &str, sp_pr: &Element) -> Result<Option<[u8; 3]>, Error> {
     let Some(fill) = sp_pr.child_by_local("solidFill") else {
         return Ok(None);

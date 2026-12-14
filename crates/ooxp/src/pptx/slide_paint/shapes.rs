@@ -126,6 +126,15 @@ fn paint_rect(
             );
             return Ok(());
         }
+        if let Some((color, alpha, sx, sy, sw, sh)) =
+            scheme_translucent_rect(pkg, part, sp, chain, dpi)
+        {
+            blend_rect(rgb, width, height, sx, sy, sw, sh, color, alpha);
+            paint_rect_inner_and_tx(
+                pkg, part, sp, sp_pr, chain, dpi, rgb, width, height, &effects, sx, sy, sw, sh,
+            );
+            return Ok(());
+        }
         if let Some(color) = scheme_rect_color(pkg, part, sp_pr)? {
             fill_rect(rgb, width, height, x, y, w, h, color);
             overlay_resolved_rect_stroke(pkg, part, sp, sp_pr, rgb, width, height, x, y, w, h, dpi);

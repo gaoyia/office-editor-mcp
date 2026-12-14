@@ -90,6 +90,22 @@ fn paint_page_background(
                 }
             }
         }
+        if let Some(reference) = bg.child_by_local("bgRef") {
+            if paint_bg_ref_style(
+                pkg,
+                part,
+                theme_part.as_deref(),
+                reference,
+                map,
+                theme,
+                rgb,
+                width,
+                height,
+                dpi,
+            ) {
+                return Ok(());
+            }
+        }
         // 这一层已经写了页底但画不成：铺白，不再继承。
         fill(rgb, WHITE);
         return Ok(());
@@ -212,6 +228,74 @@ fn paint_opaque_page_blip(
     }
     #[cfg(not(windows))]
     paint_image(rgb, width, height, 0, 0, width, height, &image, None).is_ok()
+}
+
+
+/// Theme background styles referenced by `p:bgRef` can be a picture or a
+/// gradient whose colors are `phClr`, the color written on the reference.
+fn paint_bg_ref_style(
+    pkg: &Package,
+    part: &str,
+    theme_part: Option<&str>,
+    reference: &Element,
+    map: Option<&Element>,
+    theme: Option<&Element>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+) -> bool {
+    let Some(theme) = theme else {
+        return false;
+    };
+    let Some(idx) = reference.attr("idx").and_then(|raw| raw.parse::<u32>().ok()) else {
+        return false;
+    };
+    if idx == 0 || idx == 1000 {
+        return false;
+    }
+    let Some(style) = fill_style(theme, idx) else {
+        return false;
+    };
+    let Some(ph) = only_child(reference) else {
+        return false;
+    };
+    let Some(ph_rgb) = plain_color(ph, map, Some(theme)) else {
+        return false;
+    };
+    let mut style = style.clone();
+    replace_ph_clr(&mut style, ph_rgb);
+    if style.local_name() == "blipFill" {
+        let Some(theme_part) = theme_part else {
+            return false;
+        };
+        return paint_opaque_page_blip(pkg, theme_part, &style, rgb, width, height, dpi);
+    }
+    if style.local_name() == "gradFill" {
+        let Some(grad) = linear_gradient_el(pkg, part, &style) else {
+            return false;
+        };
+        if grad_is_translucent(&grad) {
+            return false;
+        }
+        fill_gradient(rgb, width, height, 0, 0, width as i32, height as i32, grad);
+        return true;
+    }
+    false
+}
+
+fn replace_ph_clr(el: &mut Element, rgb: [u8; 3]) {
+    if el.local_name() == "schemeClr" && el.attr("val") == Some("phClr") {
+        let prefix = el.name.split_once(':').map(|(p, _)| p.to_string());
+        el.name = match prefix {
+            Some(prefix) => format!("{prefix}:srgbClr"),
+            None => "srgbClr".to_string(),
+        };
+        el.set_attr("val", format!("{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]));
+    }
+    for child in el.element_children_mut() {
+        replace_ph_clr(child, rgb);
+    }
 }
 
 fn page_bg(root: &Element) -> Option<&Element> {

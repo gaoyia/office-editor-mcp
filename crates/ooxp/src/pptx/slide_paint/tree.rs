@@ -37,10 +37,13 @@ fn paint_inherited(
     let layout = super::list_pin::parse_part(pkg, &layout_part)?;
     if shows_master_shapes(&layout.root) {
         if let Some(master_part) = linked_part(pkg, &layout_part, "/slideMaster")? {
-            let master = super::list_pin::parse_part(pkg, &master_part)?;
+            let mut master = super::list_pin::parse_part(pkg, &master_part)?;
+            drop_inherited_placeholders(&mut master.root);
             paint_tree(pkg, &master_part, &master.root, rgb, bg, width, height, dpi)?;
         }
     }
+    let mut layout = layout;
+    drop_inherited_placeholders(&mut layout.root);
     paint_tree(pkg, &layout_part, &layout.root, rgb, bg, width, height, dpi)
 }
 
@@ -98,6 +101,21 @@ fn visit(
         match child.local_name() {
             "nvGrpSpPr" | "grpSpPr" | "extLst" => {}
             "pic" => {
+                // A picture placeholder often omits its own xfrm and inherits
+                // the layout picture placeholder box.
+                if shape_ph(child).is_some()
+                    && slide_part_is_slide(slide_part)
+                    && !PH_RESOLVED.with(|c| c.get())
+                {
+                    if let Some(resolved) = resolve_slide_placeholder(pkg, slide_part, child)? {
+                        PH_RESOLVED.with(|c| c.set(true));
+                        let painted =
+                            blit_pic(pkg, slide_part, &resolved, chain, rgb, width, height, dpi);
+                        PH_RESOLVED.with(|c| c.set(false));
+                        painted?;
+                        continue;
+                    }
+                }
                 blit_pic(pkg, slide_part, child, chain, rgb, width, height, dpi)?;
             }
             "cxnSp" => paint_cxn(pkg, slide_part, child, chain, rgb, width, height, dpi)?,

@@ -863,6 +863,7 @@
             small_cap_px: 0.0,
             small_cap: Vec::new(),
             baseline_dy: 0.0,
+        highlight: None,
         };
         assert!((line_em(&line(24.0)) - 28.8).abs() < 1e-9);
         assert!((line_em(&line(48.0)) - 57.6).abs() < 1e-9);
@@ -1765,6 +1766,7 @@
             small_cap_px: 0.0,
             small_cap: Vec::new(),
             baseline_dy: 0.0,
+        highlight: None,
         };
         let office_first = [
             (12.0, 5),

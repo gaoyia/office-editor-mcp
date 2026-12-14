@@ -148,17 +148,23 @@ fn paint_text_block(
         let n = wrapped.len().max(1) as f64;
         block += line.space_before + em * n + line.space_after;
     }
+    let mut block = block;
+    if let Some(first) = lines.first() {
+        block -= first.space_before;
+    }
     let mut cursor_y = match anchor {
         "ctr" => f64::from(top) + (f64::from(inner_h) - block) / 2.0,
         "b" => f64::from(bottom) - block,
         _ => f64::from(top),
     };
-    for (line, wrapped) in lines.iter().zip(&wrapped_lines) {
+    for (line_index, (line, wrapped)) in lines.iter().zip(&wrapped_lines).enumerate() {
         let em = line_em(line);
         if em <= 0.0 && line.space_before <= 0.0 && line.space_after <= 0.0 {
             continue;
         }
-        cursor_y += line.space_before;
+        if line_index > 0 {
+            cursor_y += line.space_before;
+        }
         let line_left = f64::from(left) + line.margin_left;
         let line_w = (f64::from(right) - line_left).max(0.0);
         let first_x = (line_left + line.first_indent).max(f64::from(left));
@@ -177,6 +183,26 @@ fn paint_text_block(
                 _ => line_left + indent,
             };
             let mut line_ascent = typo_line_ascent(line, piece);
+            if let Some(color) = line.highlight {
+                let tw = piece_width(line, piece);
+                let indent = if index == 0 { first_x - line_left } else { 0.0 };
+                let hx = match line.align.as_str() {
+                    "ctr" => line_left + indent + (line_w - indent - tw) / 2.0,
+                    "r" => f64::from(right) - tw,
+                    _ if hang_bullet => line_left,
+                    _ => line_left + indent,
+                };
+                fill_rect(
+                    rgb,
+                    width,
+                    height,
+                    hx.round() as i32,
+                    cursor_y.round() as i32,
+                    tw.round() as i32,
+                    line_em(line).round() as i32,
+                    color,
+                );
+            }
             if index == 0 && hang_bullet {
                 line_ascent = line_ascent.max(typo_line_ascent(line, &line.hang_bullet));
                 paint_line_text(
@@ -228,6 +254,7 @@ struct TextLine {
     small_cap_px: f32,
     small_cap: Vec<bool>,
     baseline_dy: f64,
+    highlight: Option<[u8; 3]>,
 }
 
 fn roman_uc(n: u32) -> Option<String> {
@@ -317,21 +344,13 @@ fn bu_autonum_prefix(ppr: Option<&Element>) -> Option<String> {
                 typ.as_ref()?;
             }
             "buFont" => {
+                // Master body styles commonly set buFont to Arial, with
+                // pitchFamily and charset. The bullet character is still buChar.
                 if child.element_children().next().is_some() {
                     return None;
                 }
-                let mut typeface = None;
-                for (name, value) in child.attrs.iter() {
-                    let local = name.rsplit(':').next().unwrap_or(name);
-                    if local != "typeface" || typeface.is_some() {
-                        return None;
-                    }
-                    typeface = Some(value.as_str());
-                }
-                if typeface != Some("Calibri") {
-                    return None;
-                }
             }
+            "buSzPct" | "buSzPts" | "buClr" | "buFontTx" | "buClrTx" | "buSzTx" => {}
             _ => return None,
         }
     }
@@ -368,21 +387,15 @@ fn bullet_char_prefix(ppr: Option<&Element>) -> Option<String> {
                 ch = Some(raw.to_string());
             }
             "buFont" => {
+                // Master body styles commonly set buFont to Arial, with
+                // pitchFamily and charset. The bullet character is still buChar.
                 if child.element_children().next().is_some() {
                     return None;
                 }
-                let mut typeface = None;
-                for (name, value) in child.attrs.iter() {
-                    let local = name.rsplit(':').next().unwrap_or(name);
-                    if local != "typeface" || typeface.is_some() {
-                        return None;
-                    }
-                    typeface = Some(value.as_str());
-                }
-                if typeface != Some("Calibri") {
-                    return None;
-                }
             }
+            // Paragraph spacing copied from the placeholder list style sits
+            // beside buChar. It does not turn the bullet off.
+            "spcBef" | "spcAft" | "lnSpc" | "buSzPct" | "buSzPts" | "buClr" => {}
             _ => return None,
         }
     }
@@ -392,7 +405,7 @@ fn bullet_char_prefix(ppr: Option<&Element>) -> Option<String> {
 fn typo_ppr_lvl(ppr: Option<&Element>) -> Option<u32> {
     match ppr.and_then(|el| el.attr("lvl")) {
         None => Some(0),
-        Some(raw) => raw.parse().ok().filter(|&n| n <= 3),
+        Some(raw) => raw.parse().ok().filter(|&n| n <= 8),
     }
 }
 
@@ -466,8 +479,8 @@ fn para_lines(
         .and_then(|el| el.attr("algn"))
         .unwrap_or("l")
         .to_string();
-    let space_before = para_spc_px(ppr, "spcBef", dpi);
-    let space_after = para_spc_px(ppr, "spcAft", dpi);
+    let space_before = para_spc_px(ppr, lst, "spcBef", dpi);
+    let space_after = para_spc_px(ppr, lst, "spcAft", dpi);
     let (margin_left, first_indent) = typo_para_indent(ppr, lst, dpi);
     let mut lines = Vec::new();
     // Official typo-prepend of buChar (no added space) on a short unwrapped
@@ -540,14 +553,43 @@ fn para_lines(
         }
     }
     flush(&mut text, &mut rpr);
+    // An empty paragraph still occupies one line, but PowerPoint does not
+    // paint its bullet. sample.pptx slide 2 ends with an empty bulleted
+    // paragraph that official export leaves blank.
+    let had_text = para.element_children().any(|child| {
+        matches!(child.local_name(), "r" | "fld")
+            && child
+                .child_by_local("t")
+                .is_some_and(|t| !t.text_content().trim().is_empty())
+    });
+    if !had_text {
+        lines.clear();
+    }
+    // An empty paragraph still occupies one line. SampleShow keeps a blank
+    // paragraph between the subtitle and the italic green line.
+    if lines.is_empty() {
+        let end = para.child_by_local("endParaRPr");
+        lines.push(text_line(
+            String::new(),
+            end,
+            align.clone(),
+            dpi,
+            pkg,
+            part,
+            default_color,
+            typo_def_rpr(ppr, lst),
+        ));
+    }
     if let Some(first) = lines.first_mut() {
-        first.space_before = space_before;
+        first.space_before = resolve_spc(space_before, first.px);
         first.margin_left = margin_left;
         first.first_indent = first_indent;
-        first.hang_bullet = hang_bullet;
+        if had_text {
+            first.hang_bullet = hang_bullet;
+        }
     }
     if let Some(last) = lines.last_mut() {
-        last.space_after = space_after;
+        last.space_after = resolve_spc(space_after, last.px);
         last.margin_left = margin_left;
     }
     for line in lines.iter_mut().skip(1) {
@@ -587,6 +629,55 @@ fn typo_rpr_child<'a>(
         .or_else(|| fallback.and_then(|el| el.child_by_local(name)))
 }
 
+
+fn resolve_scheme_typeface(pkg: &Package, part: &str, name: &str) -> String {
+    // ECMA-376 theme font references on a:latin/a:ea/a:cs.
+    let (group, face) = match name {
+        "+mj-lt" => ("majorFont", "latin"),
+        "+mn-lt" => ("minorFont", "latin"),
+        "+mj-ea" => ("majorFont", "ea"),
+        "+mn-ea" => ("minorFont", "ea"),
+        "+mj-cs" => ("majorFont", "cs"),
+        "+mn-cs" => ("minorFont", "cs"),
+        _ => return name.to_string(),
+    };
+    let Some(theme_part) = slide_theme_part(pkg, part) else {
+        return String::new();
+    };
+    let Ok(doc) = super::list_pin::parse_part(pkg, &theme_part) else {
+        return String::new();
+    };
+    let scheme = doc
+        .root
+        .child_by_local("themeElements")
+        .and_then(|el| el.child_by_local("fontScheme"));
+    crate::theme::scheme_typeface(scheme, group, face)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_default()
+}
+
+fn slide_theme_part(pkg: &Package, part: &str) -> Option<String> {
+    if let Ok(Some(theme)) = linked_part(pkg, part, "/theme") {
+        return Some(theme);
+    }
+    if part.contains("/slides/") {
+        let layout = linked_part(pkg, part, "/slideLayout").ok().flatten()?;
+        if let Ok(Some(theme)) = linked_part(pkg, &layout, "/theme") {
+            return Some(theme);
+        }
+        let master = linked_part(pkg, &layout, "/slideMaster").ok().flatten()?;
+        return linked_part(pkg, &master, "/theme").ok().flatten();
+    }
+    if part.contains("/slideLayouts/") {
+        let master = linked_part(pkg, part, "/slideMaster").ok().flatten()?;
+        return linked_part(pkg, &master, "/theme").ok().flatten();
+    }
+    if part.contains("/slideMasters/") {
+        return linked_part(pkg, part, "/theme").ok().flatten();
+    }
+    None
+}
+
 fn typo_typeface(rpr: Option<&Element>, fallback: Option<&Element>, slot: &str) -> String {
     let face = typeface(rpr, slot);
     if face.is_empty() {
@@ -617,6 +708,7 @@ fn text_line(
         .and_then(|raw| raw.parse::<f32>().ok())
         .unwrap_or(1800.0);
     let bold = typo_rpr_attr(rpr, fallback, "b").is_some_and(|v| v == "1" || v == "true");
+
     let italic = typo_rpr_attr(rpr, fallback, "i").is_some_and(|v| v == "1" || v == "true");
     let cap = typo_rpr_attr(rpr, fallback, "cap").unwrap_or("");
     let (color, alpha) = typo_rpr_child(rpr, fallback, "solidFill")
@@ -711,9 +803,9 @@ fn text_line(
         bold,
         italic,
         color,
-        latin: typo_typeface(rpr, fallback, "latin"),
-        ea: typo_typeface(rpr, fallback, "ea"),
-        cs: typeface(rpr, "cs"),
+        latin: resolve_scheme_typeface(pkg, part, &typo_typeface(rpr, fallback, "latin")),
+        ea: resolve_scheme_typeface(pkg, part, &typo_typeface(rpr, fallback, "ea")),
+        cs: resolve_scheme_typeface(pkg, part, &typeface(rpr, "cs")),
         sym: typeface(rpr, "sym"),
         lang: rpr.and_then(|el| el.attr("lang")).unwrap_or("").to_string(),
         align,
@@ -727,6 +819,9 @@ fn text_line(
         small_cap_px,
         small_cap,
         baseline_dy,
+        highlight: typo_rpr_child(rpr, fallback, "highlight")
+            .and_then(|fill| solid_fill_rgba(pkg, part, fill))
+            .map(|(color, _)| color),
     }
 }
 
@@ -782,21 +877,38 @@ fn sized_spans(line: &TextLine, text: &str) -> Vec<(String, String, f32)> {
     out
 }
 
-fn para_spc_px(ppr: Option<&Element>, name: &str, dpi: RenderDpi) -> f64 {
-    let Some(ppr) = ppr else {
+
+fn resolve_spc(stored: f64, px: f32) -> f64 {
+    if stored < 0.0 {
+        f64::from(px) * 1.2 * -stored
+    } else {
+        stored
+    }
+}
+
+fn para_spc_px(ppr: Option<&Element>, lst: Option<&Element>, name: &str, dpi: RenderDpi) -> f64 {
+    let spc = ppr
+        .and_then(|el| el.child_by_local(name))
+        .or_else(|| lst_lvl_ppr(lst, ppr).and_then(|el| el.child_by_local(name)));
+    let Some(spc) = spc else {
         return 0.0;
     };
-    let Some(spc) = ppr.child_by_local(name) else {
+    if let Some(pts) = spc.child_by_local("spcPts") {
+        let Ok(val) = pts.attr("val").unwrap_or("").parse::<f64>() else {
+            return 0.0;
+        };
+        // spcPts 是百分之一磅；24 磅 = 2400。
+        return dpi.pt_to_px_font(val / 100.0);
+    }
+    let Some(pct) = spc.child_by_local("spcPct") else {
         return 0.0;
     };
-    let Some(pts) = spc.child_by_local("spcPts") else {
+    let Ok(val) = pct.attr("val").unwrap_or("").parse::<f64>() else {
         return 0.0;
     };
-    let Ok(val) = pts.attr("val").unwrap_or("").parse::<f64>() else {
-        return 0.0;
-    };
-    // spcPts 是百分之一磅；24 磅 = 2400。
-    dpi.pt_to_px_font(val / 100.0)
+    // spcPct is thousandths of a percent of the paragraph line spacing.
+    // Stored as a negative sentinel-free ratio; resolved against line_em later.
+    -(val / 100_000.0)
 }
 
 fn typeface(rpr: Option<&Element>, slot: &str) -> String {
@@ -935,17 +1047,52 @@ fn line_em(line: &TextLine) -> f64 {
 }
 
 fn wrap_text(text: &str, max_w: f64, width: impl Fn(&str) -> f64) -> Vec<String> {
-    if max_w <= 0.0 || width(text) <= max_w {
+    wrap_text_words(text, max_w, max_w, &width)
+}
+
+fn is_break_space(ch: char) -> bool {
+    ch == ' ' || ch == '\u{00a0}'
+}
+
+fn push_wrapped_overflow(lines: &mut Vec<String>, cur: &mut String, ch: char) {
+    // Latin words stay together. Break at the last space when one exists;
+    // otherwise break between characters, which is also the CJK case.
+    if is_break_space(ch) {
+        lines.push(cur.trim_end().to_string());
+        cur.clear();
+        return;
+    }
+    if let Some(idx) = cur.rfind(|c: char| is_break_space(c)) {
+        let head = cur[..idx].trim_end().to_string();
+        let tail = cur[idx..].trim_start().to_string();
+        if !head.is_empty() {
+            lines.push(head);
+            *cur = tail;
+            cur.push(ch);
+            return;
+        }
+    }
+    lines.push(std::mem::take(cur));
+    cur.push(ch);
+}
+
+fn wrap_text_words(
+    text: &str,
+    first_w: f64,
+    rest_w: f64,
+    width: &impl Fn(&str) -> f64,
+) -> Vec<String> {
+    if first_w <= 0.0 || (width(text) <= first_w) {
         return vec![text.to_string()];
     }
     let mut lines = Vec::new();
     let mut cur = String::new();
     for ch in text.chars() {
+        let limit = if lines.is_empty() { first_w } else { rest_w };
         let mut trial = cur.clone();
         trial.push(ch);
-        if width(&trial) > max_w && !cur.is_empty() {
-            lines.push(std::mem::take(&mut cur));
-            cur.push(ch);
+        if width(&trial) > limit && !cur.is_empty() {
+            push_wrapped_overflow(&mut lines, &mut cur, ch);
         } else {
             cur = trial;
         }
@@ -969,24 +1116,7 @@ fn wrap_text_first(
     // Official hanging wrap: the first line starts at the hang origin and
     // uses the wider first-line width; continuation is at marL. Official
     // net-zero hanging first line is typo-identical to flush.
-    let mut first = String::new();
-    let mut rest_at = text.len();
-    for (i, ch) in text.char_indices() {
-        let mut trial = first.clone();
-        trial.push(ch);
-        if width(&trial) > first_w && !first.is_empty() {
-            rest_at = i;
-            break;
-        }
-        first = trial;
-        rest_at = i + ch.len_utf8();
-    }
-    if rest_at >= text.len() {
-        return vec![text.to_string()];
-    }
-    let mut out = vec![first];
-    out.extend(wrap_text(&text[rest_at..], rest_w, width));
-    out
+    wrap_text_words(text, first_w, rest_w, &width)
 }
 
 fn typo_line_ascent(line: &TextLine, text: &str) -> f64 {
