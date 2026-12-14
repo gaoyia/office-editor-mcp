@@ -914,9 +914,16 @@ pub(super) fn paint_bar(
             budget,
         )?
     } else if chart.stacking == Stacking::Stacked {
+        // Official stacked Chart.Export auto bounds include the zero baseline.
+        // Pinning min=0 skips scale_values' tight-cluster NI (raw_min in the
+        // top sixth), which is for non-stacked one-sided data only.
+        let mut stacked_axis = chart.axis;
+        if stacked_axis.min.is_none() {
+            stacked_axis.min = Some(0.0);
+        }
         axis::scale_values(
             stacked_extent_values(&chart.series).into_iter(),
-            chart.axis,
+            stacked_axis,
             budget,
         )?
     } else {
@@ -1970,7 +1977,11 @@ pub(super) fn paint(
         } else {
             stacked_extent_values(&chart.series)
         };
-        axis::scale_values(extents.into_iter(), chart.axis, budget)?
+        let mut stacked_axis = chart.axis;
+        if stacked_axis.min.is_none() {
+            stacked_axis.min = Some(0.0);
+        }
+        axis::scale_values(extents.into_iter(), stacked_axis, budget)?
     } else {
         axis::scale(&chart.series, chart.axis, budget)?
     };

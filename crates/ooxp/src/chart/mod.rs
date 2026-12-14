@@ -2759,12 +2759,10 @@ pub fn build_chart_xml(
     } else if xy {
         ax_pair_scatter()
     } else if ty == ChartType::Surface || needs_ser {
-        let base = if ty == ChartType::Bar { ax_pair_bar() } else { ax_pair() };
+        let base = ax_pair_for(ty, extra.grouping);
         format!("{}{}", base, ser_ax_xml())
-    } else if ty == ChartType::Bar {
-        ax_pair_bar()
     } else {
-        ax_pair()
+        ax_pair_for(ty, extra.grouping)
     };
     let ax_ids = if ty.no_axes() {
         String::new()
@@ -3470,6 +3468,46 @@ fn ax_pair_with_secondary() -> String {
 fn ax_pair_bar() -> String {
     r#"<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="maxMin"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="2"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:majorGridlines/><c:numFmt formatCode="General" sourceLinked="1"/><c:crossAx val="1"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>"#.into()
 }
+
+/// Official Excel percentStacked valAx: 0..1 with formatCode 0% sourceLinked=1.
+/// Stacked / percentStacked area writes crossBetween=midCat.
+fn ax_pair_for(ty: ChartType, grouping: ChartGrouping) -> String {
+    let percent = matches!(grouping, ChartGrouping::PercentStacked);
+    let stacked = matches!(
+        grouping,
+        ChartGrouping::Stacked | ChartGrouping::PercentStacked
+    );
+    let area_mid = matches!(ty, ChartType::Area) && stacked;
+    let cross = if area_mid { "midCat" } else { "between" };
+    let (scaling, numfmt) = if percent {
+        (
+            r#"<c:scaling><c:orientation val="minMax"/><c:min val="0"/><c:max val="1"/></c:scaling>"#,
+            r#"<c:numFmt formatCode="0%" sourceLinked="1"/>"#,
+        )
+    } else if matches!(grouping, ChartGrouping::Stacked) {
+        // Official stacked auto includes the zero baseline; write min=0 so
+        // export does not hit the tight-cluster auto-scale NI on short runs.
+        (
+            r#"<c:scaling><c:orientation val="minMax"/><c:min val="0"/></c:scaling>"#,
+            r#"<c:numFmt formatCode="General" sourceLinked="1"/>"#,
+        )
+    } else {
+        (
+            r#"<c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+            r#"<c:numFmt formatCode="General" sourceLinked="1"/>"#,
+        )
+    };
+    if ty == ChartType::Bar {
+        format!(
+            r#"<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="maxMin"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="2"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="2"/>{scaling}<c:delete val="0"/><c:axPos val="b"/><c:majorGridlines/>{numfmt}<c:crossAx val="1"/><c:crosses val="autoZero"/><c:crossBetween val="{cross}"/></c:valAx>"#
+        )
+    } else {
+        format!(
+            r#"<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="2"/>{scaling}<c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>{numfmt}<c:crossAx val="1"/><c:crosses val="autoZero"/><c:crossBetween val="{cross}"/></c:valAx>"#
+        )
+    }
+}
+
 
 fn ax_pair_scatter() -> String {
     r#"<c:valAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:valAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="General" sourceLinked="1"/><c:crossAx val="1"/><c:crosses val="autoZero"/></c:valAx>"#.into()

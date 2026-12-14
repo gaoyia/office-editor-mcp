@@ -1607,16 +1607,17 @@ pub(super) fn read_chart_hosted(
     }
     let mut overlap = number_val(wrapper, "overlap").unwrap_or(0.0);
     // Official Excel 16 stacked / percentStacked barChart writes overlap=100.
-    // lineChart / areaChart have no overlap element. Excel keeps that gate.
-    // A slide that only changes grouping (no overlap element) still paints
-    // as fully overlapping stacked bars/columns, close enough to Office.
+    // lineChart / areaChart have no overlap element. A package that only
+    // changes grouping (no overlap element) still paints as fully overlapping
+    // stacked bars/columns, close enough to Office — including Excel host so
+    // insertChart / setChartType stacked col/bar export without a second pass.
     if stacking != Stacking::Clustered
         && matches!(kind, PlotKind::ClusteredColumn | PlotKind::ClusteredBar)
     {
         match number_val(wrapper, "overlap") {
             Some(v) if (v - 100.0).abs() <= 1e-9 => {}
-            _ if slide => overlap = 100.0,
-            _ => return Err(unsupported()),
+            Some(_) => return Err(unsupported()),
+            None => overlap = 100.0,
         }
     }
     let mut series = Vec::new();
@@ -1700,11 +1701,14 @@ pub(super) fn read_chart_hosted(
                 };
             let label_spec = if matches!(
                 kind,
-                PlotKind::ClusteredColumn | PlotKind::ClusteredBar | PlotKind::StandardLine
+                PlotKind::ClusteredColumn
+                    | PlotKind::ClusteredBar
+                    | PlotKind::StandardLine
+                    | PlotKind::StandardArea
             ) || (slide
                 && matches!(
                     kind,
-                    PlotKind::StandardArea | PlotKind::Pie | PlotKind::Scatter { .. }
+                    PlotKind::Pie | PlotKind::Scatter { .. }
                 )) {
                 read_value_label_spec(wrap, ser, kind, slide)?
             } else {
@@ -2116,12 +2120,12 @@ pub(super) fn read_chart_hosted(
                 line_color,
                 x_values,
                 // OOXML default invertIfNegative is true, but official stacked
-                // bar/column paints still export when the flag is omitted. Excel
-                // keeps the existing reject; a slide treats an omitted flag as
-                // false so grouping-only stacked columns can paint.
+                // bar/column paints still export when the flag is omitted.
+                // Treat an omitted flag as false for stacked / percentStacked
+                // so grouping-only stacked columns/bars can paint on Excel host.
                 invert_if_negative: is_bar
                     && flag(ser, "invertIfNegative")
-                        .unwrap_or(!(slide && stacking != Stacking::Clustered)),
+                        .unwrap_or(stacking == Stacking::Clustered),
                 point_inversion,
                 negative_outline,
                 value_label,
@@ -2447,7 +2451,8 @@ pub(super) fn read_chart_hosted(
     // Official Excel 16 areaChart writes valAx crossBetween=midCat
     // (first/last categories on the plot edges), including the default
     // standard-area encoding. Line charts stay on the existing between path.
-    // Stacked / percentStacked area still require midCat (between stays NI).
+    // Stacked / percentStacked area prefer midCat; between reuses the
+    // category-center slot path (official PowerPoint; close-enough Excel).
     // midCat composes with already-allowed catAx crosses=min/max and
     // crossesAt (official F17-8 / F16-8); that is reuse, not a new lock.
     let area_midcat = matches!(kind, PlotKind::StandardArea)
@@ -2579,11 +2584,10 @@ pub(super) fn read_chart_hosted(
         };
         (spec, None, false, true)
     };
-    // Official PowerPoint 16 Export of percentStacked with omitted min/max
-    // and General numFmt still paints a 0..1 percent axis. Apply that
-    // default on a slide only. Excel leftover still keeps auto percent NI.
-    if slide
-        && stacking == Stacking::PercentStacked
+    // Official Excel / PowerPoint percentStacked with omitted min/max and
+    // General numFmt still paints a 0..1 percent axis. Apply that default on
+    // Excel host too so insertChart percentStacked (General, no min/max) exports.
+    if stacking == Stacking::PercentStacked
         && matches!(
             kind,
             PlotKind::ClusteredColumn
@@ -2683,31 +2687,23 @@ pub(super) fn read_chart_hosted(
         return Err(unsupported());
     }
     if stacking != Stacking::Clustered {
-        // Official F22 evidence is linear autoZero minMax, no value labels,
-        // no inversion, no log / maxMin / delete / custom crosses. Official
-        // F22-6 / F23-7 omit min/max/major on stacked charts; that reuses
-        // scale_values on stacked or algebraic-cumulative extents
-        // (close-enough, not a unique official auto-scale lock).
-        // Official PowerPoint 16 also paints stacked column/bar/line/area
-        // valAx delete=1 and orientation=maxMin, and percentStacked column
-        // delete=1 and maxMin. A slide reuses the existing deleted / reversed
-        // paint path. Official PowerPoint 16 also paints showVal on stacked
-        // and percentStacked column, bar, line, and area (no explicit
-        // dLblPos; area explicit ctr stays 0x80070570). A slide reuses the
-        // existing stacked label placement. Official PowerPoint 16 also
-        // paints stacked column/bar/line/area valAx logBase=10; a slide
-        // reuses the existing log scale. Excel leftover still rejects
-        // those encodings. percentStacked auto and log, custom crosses,
-        // and invert stay NI.
+        // Official F22-6 / F23-7 omit min/max/major on stacked charts; that
+        // reuses scale_values on stacked or algebraic-cumulative extents
+        // (close-enough). percentStacked omitted min/max + General was filled
+        // to 0..1 / Percent above. Official Office also paints showVal,
+        // valAx delete / maxMin, auto or shaped markers on stacked lines, and
+        // stacked area with crossBetween=between (category-center slots).
+        // Excel host reuses those existing paint paths. Custom crossesAt /
+        // non-autoZero cat crosses, invertIfNegative, and percentStacked
+        // mixed / blank points stay NI. Stacked log stays slide-audited.
         if (axis.min.is_none() || axis.max.is_none())
-            && (stacking != Stacking::Stacked
-                || !matches!(
-                    kind,
-                    PlotKind::ClusteredColumn
-                        | PlotKind::ClusteredBar
-                        | PlotKind::StandardLine
-                        | PlotKind::StandardArea
-                ))
+            && !matches!(
+                kind,
+                PlotKind::ClusteredColumn
+                    | PlotKind::ClusteredBar
+                    | PlotKind::StandardLine
+                    | PlotKind::StandardArea
+            )
         {
             return Err(unsupported());
         }
@@ -2723,11 +2719,9 @@ pub(super) fn read_chart_hosted(
                 )))
             || axis.crosses_at.is_some()
             || !matches!(axis.cat_crosses, axis::CatCrosses::AutoZero)
-            || (series.iter().any(|ser| ser.value_label.is_some()) && !slide)
             || series.iter().any(|ser| {
                 ser.invert_if_negative || ser.point_inversion.iter().any(|p| p.is_some())
             })
-            || ((axis.reversed || axis.deleted) && !slide)
         {
             return Err(unsupported());
         }
@@ -2757,24 +2751,10 @@ pub(super) fn read_chart_hosted(
         {
             return Err(unsupported());
         }
-        // Official xlLineStacked / Excel export writes c:marker/symbol=none.
-        // A slide may also paint auto or shaped markers on a stacked line.
-        // Official Excel 16 stacked area writes valAx crossBetween=midCat.
-        // Official PowerPoint 16 on a stacked area with between places
-        // first/last vertices on the category-center slots (same as the
-        // A/B/C labels and drop lines). A slide paints that layout; Excel
-        // leftover still requires midCat.
-        if kind == PlotKind::StandardLine
-            && series
-                .iter()
-                .any(|ser| !matches!(ser.marker, MarkerKind::None))
-            && !slide
-        {
-            return Err(unsupported());
-        }
-        if kind == PlotKind::StandardArea && !area_midcat && !slide {
-            return Err(unsupported());
-        }
+        // Stacked / percentStacked line may carry auto or shaped markers
+        // (including insertChart marker=true). Stacked area with
+        // crossBetween=between paints on category-center slots, same as
+        // official PowerPoint and close enough to Excel midCat gold.
         if !matches!(
             kind,
             PlotKind::ClusteredColumn

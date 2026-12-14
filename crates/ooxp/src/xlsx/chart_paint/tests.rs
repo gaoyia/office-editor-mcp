@@ -15797,10 +15797,20 @@ fn stacked_and_percent_stacked_bars_accumulate_in_series_order() {
     let labs =
         crate::xml::parse(stacked_xml("col", "stacked", &series, false, false, true).as_bytes())
             .unwrap();
-    assert!(
-        read_chart(&labs.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT).is_err(),
-        "value labels plus stacked stay NI"
-    );
+    let labs_chart = read_chart(&labs.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT)
+        .expect("official-like showVal on stacked columns paints on Excel host");
+    assert!(labs_chart.series.iter().any(|s| s.value_label.is_some()));
+    render_rgb_chart(
+        &labs.root,
+        424,
+        265,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .expect("stacked column with value labels must produce an image");
     let pct_mixed = crate::xml::parse(
         stacked_xml("col", "percentStacked", &mixed, false, false, false).as_bytes(),
     )
@@ -15822,16 +15832,24 @@ fn stacked_and_percent_stacked_bars_accumulate_in_series_order() {
         1,
     );
     let no_over_doc = crate::xml::parse(no_overlap.as_bytes()).unwrap();
+    let no_over = read_chart(
+        &no_over_doc.root,
+        FALLBACK_ACCENTS,
+        None,
+        "",
+        RenderDpi::DEFAULT,
+    )
+    .expect("grouping-only stacked col defaults overlap to 100");
+    assert!((no_over.overlap - 100.0).abs() < 1e-9);
+    let bad_overlap = stacked_xml("col", "stacked", &series, false, false, false).replacen(
+        r#"<c:overlap val="100"/>"#,
+        r#"<c:overlap val="50"/>"#,
+        1,
+    );
+    let bad_doc = crate::xml::parse(bad_overlap.as_bytes()).unwrap();
     assert!(
-        read_chart(
-            &no_over_doc.root,
-            FALLBACK_ACCENTS,
-            None,
-            "",
-            RenderDpi::DEFAULT
-        )
-        .is_err(),
-        "stacked without official overlap=100 stays NI"
+        read_chart(&bad_doc.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT).is_err(),
+        "stacked with non-100 overlap stays NI"
     );
 }
 
@@ -16526,17 +16544,25 @@ fn stacked_and_percent_stacked_lines_and_areas_use_algebraic_cumulative() {
         .as_bytes(),
     )
     .unwrap();
-    assert!(
-        read_chart(
-            &between_area.root,
-            FALLBACK_ACCENTS,
-            None,
-            "",
-            RenderDpi::DEFAULT
-        )
-        .is_err(),
-        "stacked area with crossBetween=between stays NI"
-    );
+    read_chart(
+        &between_area.root,
+        FALLBACK_ACCENTS,
+        None,
+        "",
+        RenderDpi::DEFAULT,
+    )
+    .expect("stacked area with crossBetween=between paints on Excel host");
+    render_rgb_chart(
+        &between_area.root,
+        424,
+        265,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .expect("stacked area between must produce an image");
     let marked = crate::xml::parse(
         line_area_stacked_xml(
             "lineChart",
@@ -16551,10 +16577,26 @@ fn stacked_and_percent_stacked_lines_and_areas_use_algebraic_cumulative() {
         .as_bytes(),
     )
     .unwrap();
+    let marked_chart = read_chart(&marked.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT)
+        .expect("stacked line with auto markers paints on Excel host");
     assert!(
-        read_chart(&marked.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT).is_err(),
-        "stacked line without official marker=none stays NI"
+        marked_chart
+            .series
+            .iter()
+            .any(|s| !matches!(s.marker, super::MarkerKind::None)),
+        "expected visible markers on stacked line without symbol=none"
     );
+    render_rgb_chart(
+        &marked.root,
+        424,
+        265,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .expect("marked stacked line must produce an image");
     let blank_s2 = [Some(20.0), None, Some(20.0), Some(10.0)];
     let blank: [&[Option<f64>]; 3] = [&s1, &blank_s2, &s3];
     let blank_doc = crate::xml::parse(
@@ -16607,6 +16649,49 @@ fn stacked_and_percent_stacked_lines_and_areas_use_algebraic_cumulative() {
         .is_err(),
         "percentStacked mixed signs on a line stay NI"
     );
+}
+
+#[test]
+fn percent_stacked_general_auto_axis_and_marked_line_paint_on_excel_host() {
+    let s1 = [Some(10.0), Some(20.0), Some(30.0), Some(40.0)];
+    let s2 = [Some(20.0), Some(10.0), Some(20.0), Some(10.0)];
+    let s3 = [Some(20.0), Some(30.0), Some(10.0), Some(20.0)];
+    let series: [&[Option<f64>]; 3] = [&s1, &s2, &s3];
+    // insertChart-like: percentStacked, General numFmt, omitted min/max, between.
+    let auto = line_area_stacked_xml(
+        "lineChart",
+        "percentStacked",
+        &series,
+        true,
+        "0",
+        "1",
+        false,
+        false,
+    );
+    let doc = crate::xml::parse(auto.as_bytes()).unwrap();
+    let chart = read_chart(&doc.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT)
+        .expect("percentStacked General auto axis on Excel host");
+    assert_eq!(chart.stacking, Stacking::PercentStacked);
+    assert_eq!(chart.axis.min, Some(0.0));
+    assert_eq!(chart.axis.max, Some(1.0));
+    assert_eq!(chart.axis.tick_format, super::axis::TickFormat::Percent);
+    assert!(
+        chart
+            .series
+            .iter()
+            .any(|s| !matches!(s.marker, super::MarkerKind::None))
+    );
+    render_rgb_chart(
+        &doc.root,
+        424,
+        265,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .expect("percentStacked marked line must produce an image");
 }
 
 fn titled_legend_xml(def_rpr: &str) -> String {

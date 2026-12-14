@@ -452,7 +452,7 @@ fn read_existing_bar_part_exports_and_unsupported_details_stay_ni() {
 }
 
 #[test]
-fn chartsheet_bar_png_matches_chart_image_and_stacked_stays_ni() {
+fn chartsheet_bar_png_matches_chart_image_and_stacked_exports() {
     let src = create_book("cs");
     let book = tmp("cs-bar");
     apply(
@@ -519,21 +519,27 @@ fn chartsheet_bar_png_matches_chart_image_and_stacked_stays_ni() {
     let part = chart_part(&book);
     let xml = part_text(&book, &part);
     let stacked = xml.replace(r#"grouping val="clustered""#, r#"grouping val="stacked""#);
-    let ni_path = tmp("cs-stacked");
-    rewrite_part(&book, &ni_path, &part, &stacked);
+    let stacked_path = tmp("cs-stacked");
+    rewrite_part(&book, &stacked_path, &part, &stacked);
+    let mut pngs = Vec::new();
     for (action, id, tag) in [
-        ("exportSheetImage", "sheet:Chart1", "cs-ni-sheet"),
-        ("exportChartImage", "sheet:Chart1/chart:2", "cs-ni-chart"),
+        ("exportSheetImage", "sheet:Chart1", "cs-stacked-sheet"),
+        ("exportChartImage", "sheet:Chart1/chart:2", "cs-stacked-chart"),
     ] {
-        let err = run(&json!({
+        let out = tmp(tag).with_extension("png");
+        run(&json!({
             "schemaVersion": 1,
             "action": action,
-            "path": ni_path.to_string_lossy(),
+            "path": stacked_path.to_string_lossy(),
             "id": id,
-            "output": tmp(tag).with_extension("png").to_string_lossy()
+            "output": out.to_string_lossy()
         })
         .to_string())
-        .unwrap_err();
-        assert_eq!(err.code(), ErrorCode::NotImplemented, "{action}");
+        .unwrap_or_else(|e| panic!("{action} stacked bar should export: {e}"));
+        pngs.push(std::fs::read(&out).unwrap());
     }
+    assert_eq!(pngs[0], pngs[1], "sheet and chart stacked bar exports match");
+    let (_, _, rgb) = decode_rgb(&pngs[0]);
+    assert!(count_color(&rgb, ACCENT1, 18) >= 20);
+    assert!(count_color(&rgb, ACCENT2, 18) >= 20);
 }
