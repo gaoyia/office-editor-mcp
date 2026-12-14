@@ -453,6 +453,17 @@ pub(super) fn interval_budget_dpi(height: u32, label_em: f64, dpi: RenderDpi) ->
     )
 }
 
+/// Horizontal value axes (bar charts) lay labels side by side, so the slot
+/// that limits the major count is the widest tick label plus a gap of 1.8
+/// label font sizes, not the label line box used by vertical axes. Checked
+/// against official Excel and PowerPoint exports of percent-stacked and
+/// stacked bars at several chart sizes: percent bars step 50% / 20% / 10%
+/// and stacked bars step 50 / 20 / 10 as the plot gets wider.
+pub(super) fn interval_budget_horizontal_labels(span: f64, widest_label: f64, label_px: f64) -> i32 {
+    let slot = widest_label.max(1.0) + 1.8 * label_px.max(1.0);
+    (span.max(1.0) / slot).floor().clamp(1.0, 10.0) as i32
+}
+
 pub(super) fn interval_budget_span(span: f64, label_em: f64, occupancy: f64) -> i32 {
     let room = span.max(1.0);
     (room / (label_em.max(1.0) * occupancy.max(1.0) + 1.0))
@@ -1134,7 +1145,7 @@ fn bar_axes_kind(
 /// padding. t194u/t196u (user-authorized approximation, not a unique Office lock
 /// for every chart size): prefer 4..=8 intervals, or 10 when padding fired at
 /// both ends (official signed +/-8 stays -10..10/2; signed +/-9 is -10..10/5)
-/// or when min/max are both explicit (percent 0..1 → major 0.1 if budget
+/// or when min/max are both explicit on a percent axis (percent 0..1 → major 0.1 if budget
 /// allows). The preferred window was tightened from 5..=9 so official
 /// 9-interval leftovers (max 8/16/40, etc.) use a coarser 1-2-5 step.
 /// 8-interval official scales including protected max 14 (0-16/2) stay in the
@@ -1308,7 +1319,16 @@ pub(super) fn scale_values(
                 });
             }
         }
-        pick_auto_major(&cands, spec.min.is_some() && spec.max.is_some()).ok_or_else(unsupported)?
+        pick_auto_major(
+            &cands,
+            spec.min.is_some()
+                && spec.max.is_some()
+                && matches!(
+                    spec.tick_format,
+                    TickFormat::Percent | TickFormat::PercentFixed2
+                ),
+        )
+        .ok_or_else(unsupported)?
     };
     let (min, max, major) = result;
     let minor = spec.minor.unwrap_or(major / 5.0);
@@ -1499,6 +1519,34 @@ mod tests {
             interval_budget_span(537.0, em, 3.0) < 10,
             "occupancy 3 is what used to reject major=2 on this width"
         );
+    }
+
+    #[test]
+    fn horizontal_percent_label_budget_prefers_width_not_line_box() {
+        // Official Excel def percent bar (~487px plot) uses 20% majors (5
+        // intervals). Line-box occupancy 1 still budgets 10; label-width
+        // budgeting must drop below 10 so 0.1 is rejected and 0.2 wins.
+        let label_px = 13.333_333;
+        let widest = 28.0; // measured "100%" at 10pt
+        assert!(
+            interval_budget_horizontal_labels(487.0, widest, label_px) < 10,
+            "def percent-bar width must not prefer 10 intervals"
+        );
+        assert_eq!(
+            interval_budget_horizontal_labels(871.0, widest, label_px),
+            10,
+            "wide/big percent bars still allow 10% majors"
+        );
+        // Explicit percent min/max may prefer 10 only when the budget allows.
+        let values = [Some(0.2), Some(0.4), Some(0.5)];
+        let mut spec = Spec::default();
+        spec.min = Some(0.0);
+        spec.max = Some(1.0);
+        spec.tick_format = TickFormat::Percent;
+        let fine = scale_values(values.into_iter(), spec, 10).unwrap();
+        assert_eq!((fine.min, fine.max, fine.major), (0.0, 1.0, 0.1));
+        let coarse = scale_values(values.into_iter(), spec, 8).unwrap();
+        assert_eq!((coarse.min, coarse.max, coarse.major), (0.0, 1.0, 0.2));
     }
     #[test]
     fn explicit_xml_is_not_silently_ignored() {

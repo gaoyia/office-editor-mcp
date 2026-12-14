@@ -265,6 +265,24 @@ pub(super) fn text_width(
         .sum()
 }
 
+/// Line box of the Calibri face that Excel chart export measures with.
+/// Slide and Word chart painting pass no font bytes, so their label em falls
+/// back to the GDI box (about 14px at 10pt) while Excel measures about
+/// 16.3px; the vertical interval budget then differs for the same chart
+/// size. Use the larger of the two so every host budgets like Excel.
+pub(super) fn calibri_line_height(px: f32) -> Option<f64> {
+    static CALIBRI: std::sync::OnceLock<Option<Font>> = std::sync::OnceLock::new();
+    let font = CALIBRI.get_or_init(|| {
+        let windir = std::env::var_os("WINDIR")?;
+        let path = std::path::Path::new(&windir).join("Fonts").join("calibri.ttf");
+        let bytes = std::fs::read(path).ok()?;
+        Font::from_bytes(bytes, FontSettings::default()).ok()
+    });
+    font.as_ref()
+        .and_then(|font| font.horizontal_line_metrics(px))
+        .map(|metrics| f64::from(metrics.new_line_size))
+}
+
 pub(super) fn text_height(font: Option<&Font>, px: f32) -> f64 {
     font.and_then(|font| font.horizontal_line_metrics(px))
         .map(|metrics| f64::from(metrics.new_line_size))

@@ -902,7 +902,37 @@ pub(super) fn paint_bar(
     // 行盒口径，上限仍是 10。occupancy=3 是散点 X 轴为较长标签留的余量，在典型
     // 条形宽度下会把预算压到 9，从而把 Office 对 -8..8 的自动主间隔 2（-10..10
     // 共 10 格）拒掉，改成间隔 5。短数字标签在 10 格下仍放得下。
-    let budget = axis::interval_budget_span(plot.w, em, 1.0);
+    // Horizontal value-axis labels sit side by side: budget by the widest
+    // tick label plus a gap of 1.8 label font sizes instead of the line box.
+    let widest_value_label = {
+        let mut probes: Vec<f64> = vec![0.0];
+        if let Some(v) = chart.axis.min {
+            probes.push(v);
+        }
+        if let Some(v) = chart.axis.max {
+            probes.push(v);
+        }
+        if chart.axis.min.is_none() || chart.axis.max.is_none() {
+            let extents: Vec<Option<f64>> = if chart.stacking == Stacking::Stacked {
+                stacked_extent_values(&chart.series)
+            } else {
+                chart
+                    .series
+                    .iter()
+                    .flat_map(|ser| ser.values.iter().copied())
+                    .collect()
+            };
+            for v in extents.into_iter().flatten().filter(|v| v.is_finite()) {
+                probes.push(v);
+            }
+        }
+        probes
+            .iter()
+            .map(|v| text_width(font, gdi.as_ref(), &fmt_tick_with(*v, chart.axis.tick_format), label_px))
+            .fold(0.0, f64::max)
+    };
+    let budget =
+        axis::interval_budget_horizontal_labels(plot.w, widest_value_label, f64::from(label_px));
     let scale = if chart.axis_secondary.is_some() {
         axis::scale_values(
             chart
@@ -1959,7 +1989,9 @@ pub(super) fn paint(
     // Use the full supplied font line box, not just the GDI raster ascent.
     // Glyph drawing can use the existing GDI fallback; label packing must reserve
     // the larger declared line box so the two paths cannot over-pack the axis.
-    let em = text_height(font, label_px).max(gdi.as_ref().map_or(0.0, |f| f.em_box()));
+    let em = text_height(font, label_px)
+        .max(gdi.as_ref().map_or(0.0, |f| f.em_box()))
+        .max(calibri_line_height(label_px).unwrap_or(0.0));
     let budget = axis::interval_budget_dpi(canvas.h, em, canvas.dpi);
     let scale = if chart.axis_secondary.is_some() {
         axis::scale_values(
