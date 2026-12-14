@@ -12,6 +12,9 @@ use crate::error::{Error, ErrorKind};
 
 use super::*;
 
+/// Default of-pie series-line colour (sampled from official Chart.Export).
+const SER_LINE_RGB: [u8; 3] = [0, 0, 0];
+
 fn unsupported() -> Error {
     Error::with_path(ErrorKind::ChartImageUnsupported, "id")
 }
@@ -91,6 +94,18 @@ pub(super) fn paint_of_pie(
         canvas.dpi,
     )
     .ok_or_else(unsupported)?;
+    // pie_plot_bounds is the pie square (avail * 7/8 - 22 pt, i.e. a 1/16 +
+    // 11 pt inset per side). Excel's of-pie plot-inside rect keeps that
+    // height and applies the same inset rule to the width (COM PlotArea
+    // InsideLeft/Width on 427 and 643 pt wide charts both follow w/16 + c).
+    let avail_w = f64::from(canvas.w) - legend_band;
+    let inset_w = (avail_w - (avail_w * 0.875 - canvas.dpi.pt_to_px_font(22.0))) / 2.0;
+    let plot = Rect {
+        x: inset_w,
+        y: plot.y,
+        w: (avail_w - 2.0 * inset_w).max(plot.w),
+        h: plot.h,
+    };
     if let Some(fill) = canvas.plot_fill.clone() {
         canvas.paint_fractional_plot(&plot, fill)?;
     }
@@ -160,12 +175,9 @@ fn draw_of_pie_slices(
     };
     let other_sum: f64 = second.iter().map(|p| p.1).sum();
     let mut main = pts;
-    let _other_index = if other_sum > 0.0 {
-        // "Other" is a composite slice; color is close-enough (next accent).
-        Some(main.len())
-    } else {
-        None
-    };
+    // Excel's composite "Other" point is the point after the last category
+    // (COM Points(n+1)); its default fill is that point's accent slot.
+    let other_idx = ser.values.len();
     if other_sum > 0.0 {
         main.push((usize::MAX, other_sum));
     }
@@ -173,67 +185,75 @@ fn draw_of_pie_slices(
     if main_sum <= 0.0 {
         return;
     }
-    // Close-enough two-pie layout: main on the left 58%, second on the right,
-    // gap from gapWidth (100 ~= a sliver, 150 official).
-    let gap_frac = (spec.of_pie_gap / 150.0 * 0.08).clamp(0.04, 0.16);
-    let second_scale = (spec.second_pie_size / 100.0).clamp(0.3, 1.2);
-    let work_w = plot.w;
-    let main_d = (work_w * (0.50 - gap_frac / 2.0)).min(plot.h) * 0.95;
-    let sec_d = main_d * second_scale;
-    let main_cx = plot.x + main_d * 0.52;
-    let main_cy = plot.y + plot.h * 0.52;
-    let sec_cx = plot.x + plot.w - sec_d * 0.52;
-    let sec_cy = main_cy;
-    let main_r = main_d / 2.0;
-    let sec_r = sec_d / 2.0;
+    // Excel of-pie layout, from Chart.Export plus PlotArea/Point COM probes
+    // over gapWidth 0..500 and secondPieSize 25..200. In units of the primary
+    // radius R the block is
+    //   pie: 2 + gap/100 + 2*second/100 wide (gap edge-to-edge = gap/100*R)
+    //   bar: 2 + gap/200 + second/100 wide (bar w = second/100*R, h = 2*second/100*R)
+    // and max(2, 2*second/100) tall. R is the largest that fits the plot-inside
+    // rect; the block is centred in it and both plots sit on its midline.
+    let g = spec.of_pie_gap.max(0.0) / 100.0;
+    let s = spec.second_pie_size.max(0.0) / 100.0;
+    let bar = spec.of_pie_bar;
+    let wu = if bar {
+        2.0 + g * 0.5 + s
+    } else {
+        2.0 + g + 2.0 * s
+    };
+    let hu = (2.0 * s).max(2.0);
+    let main_r = (plot.w / wu).min(plot.h / hu);
+    if main_r <= 0.5 {
+        return;
+    }
+    let left = plot.x + (plot.w - main_r * wu) / 2.0;
+    let cy = plot.y + plot.h / 2.0;
+    let main_cx = left + main_r;
+    let sec_r = s * main_r;
+    let sec_left = left + 2.0 * main_r + if bar { g * 0.5 * main_r } else { g * main_r };
+    let sec_cx = sec_left + sec_r;
+    // Angles (official boundary measurements): the Other wedge is centred on
+    // 3 o'clock, facing the second plot. The first primary point starts at
+    // the Other wedge's lower edge (90 + other/2, clockwise from 12) and
+    // Other is drawn last. The second pie starts at the same angle.
+    let other_ang = 360.0 * other_sum / main_sum;
+    let start0 = 90.0 + other_ang / 2.0;
     let mut label_pts: Vec<(f64, f64, usize, f64)> = Vec::new();
-
-    let mut start = chart.first_slice_ang.rem_euclid(360.0);
-    let mut other_start = 0.0;
-    let mut other_end = 0.0;
-    for (k, (idx, value)) in main.iter().enumerate() {
+    let mut start = start0;
+    for (idx, value) in &main {
         let end = start + 360.0 * (value / main_sum);
         let fill = if *idx == usize::MAX {
-            other_start = start;
-            other_end = end;
-            SliceFill::solid(
-                chart.accents[(chart.categories.len().saturating_sub(1) + 1) % 6],
-                255,
-            )
+            pie_slice_fill(chart, other_idx)
         } else {
             pie_slice_fill(chart, *idx)
         };
         if fill.alpha > 0 {
-            canvas.fill_wedge(main_cx, main_cy, main_r, start, end, fill.color, fill.alpha);
+            canvas.fill_wedge(main_cx, cy, main_r, start, end, fill.color, fill.alpha);
         }
         let mid = ((start + end) / 2.0).to_radians();
         label_pts.push((
             main_cx + mid.sin() * main_r * 0.55,
-            main_cy - mid.cos() * main_r * 0.55,
+            cy - mid.cos() * main_r * 0.55,
             *idx,
             *value,
         ));
-        let _ = k;
         start = end;
     }
 
     let sec_sum: f64 = second.iter().map(|p| p.1).sum();
-    let bar_w = (sec_d * 0.28).max(8.0);
-    let bar_h = sec_d.max(8.0);
-    let bar_x = sec_cx - bar_w / 2.0;
-    let bar_top = sec_cy - bar_h / 2.0;
-    if sec_sum > 0.0 {
-        if spec.of_pie_bar {
-            // Close-enough bar-of-pie: a vertical stacked bar on the right.
-            let mut y = bar_top + bar_h;
+    let bar_w = sec_r;
+    let bar_h = 2.0 * sec_r;
+    let bar_top = cy - sec_r;
+    if sec_sum > 0.0 && sec_r > 0.0 {
+        if bar {
+            // First second-plot point on top (COM Point.Top order).
+            let mut y = bar_top;
             for (idx, value) in &second {
                 let h = bar_h * (value / sec_sum);
-                y -= h;
                 let fill = pie_slice_fill(chart, *idx);
                 if fill.alpha > 0 && h > 0.0 {
                     canvas.fill_fractional_rect_cov(
                         &Rect {
-                            x: bar_x,
+                            x: sec_left,
                             y,
                             w: bar_w,
                             h,
@@ -241,21 +261,22 @@ fn draw_of_pie_slices(
                         fill.color,
                         fill.alpha,
                     );
-                    label_pts.push((bar_x + bar_w / 2.0, y + h / 2.0, *idx, *value));
                 }
+                label_pts.push((sec_left + bar_w / 2.0, y + h / 2.0, *idx, *value));
+                y += h;
             }
         } else {
-            let mut s0 = 0.0;
+            let mut s0 = start0;
             for (idx, value) in &second {
                 let end = s0 + 360.0 * (value / sec_sum);
                 let fill = pie_slice_fill(chart, *idx);
                 if fill.alpha > 0 {
-                    canvas.fill_wedge(sec_cx, sec_cy, sec_r, s0, end, fill.color, fill.alpha);
+                    canvas.fill_wedge(sec_cx, cy, sec_r, s0, end, fill.color, fill.alpha);
                 }
                 let mid = ((s0 + end) / 2.0).to_radians();
                 label_pts.push((
                     sec_cx + mid.sin() * sec_r * 0.55,
-                    sec_cy - mid.cos() * sec_r * 0.55,
+                    cy - mid.cos() * sec_r * 0.55,
                     *idx,
                     *value,
                 ));
@@ -265,30 +286,36 @@ fn draw_of_pie_slices(
     }
 
     if spec.ser_lines && other_sum > 0.0 && sec_r > 0.0 {
-        // Close-enough connectors from the Other slice chord to the second pie
-        // or to the stacked bar.
-        let mid_a = ((other_start + other_end) / 2.0).to_radians();
-        let a0 = other_start.to_radians();
-        let a1 = other_end.to_radians();
-        let p0 = (main_cx + a0.sin() * main_r, main_cy - a0.cos() * main_r);
-        let p1 = (main_cx + a1.sin() * main_r, main_cy - a1.cos() * main_r);
-        let left = (sec_cx - sec_r, sec_cy);
-        let left_top = if spec.of_pie_bar {
-            (bar_x, bar_top)
-        } else {
-            (sec_cx - sec_r * 0.3, sec_cy - sec_r * 0.85)
+        // Series lines run from the Other wedge's edges (upper 90-o/2, lower
+        // 90+o/2) to the bar's left corners, or tangent to the second pie.
+        let at = |a: f64| {
+            let t = a.to_radians();
+            (main_cx + t.sin() * main_r, cy - t.cos() * main_r)
         };
-        let left_bot = if spec.of_pie_bar {
-            (bar_x, bar_top + bar_h)
+        let p_up = at(90.0 - other_ang / 2.0);
+        let p_lo = at(90.0 + other_ang / 2.0);
+        let (q_up, q_lo) = if bar {
+            ((sec_left, bar_top), (sec_left, bar_top + bar_h))
         } else {
-            (sec_cx - sec_r * 0.3, sec_cy + sec_r * 0.85)
+            let tangent = |p: (f64, f64), upper: bool| {
+                let dx = sec_cx - p.0;
+                let dy = cy - p.1;
+                let d = dx.hypot(dy);
+                if d <= sec_r + 1e-9 {
+                    return (sec_cx, if upper { cy - sec_r } else { cy + sec_r });
+                }
+                let phi = dy.atan2(dx);
+                let alpha = (sec_r / d).asin();
+                let a = if upper { phi - alpha } else { phi + alpha };
+                let l = (d * d - sec_r * sec_r).sqrt();
+                (p.0 + l * a.cos(), p.1 + l * a.sin())
+            };
+            (tangent(p_up, true), tangent(p_lo, false))
         };
-        let _ = mid_a;
-        canvas.stroke_segment(p0.0, p0.1, left_top.0, left_top.1, 1.0, [90, 90, 90]);
-        canvas.stroke_segment(p1.0, p1.1, left_bot.0, left_bot.1, 1.0, [90, 90, 90]);
-        let _ = left;
+        let w = canvas.dpi.scale_f(1.0);
+        canvas.stroke_segment(p_up.0, p_up.1, q_up.0, q_up.1, w, SER_LINE_RGB);
+        canvas.stroke_segment(p_lo.0, p_lo.1, q_lo.0, q_lo.1, w, SER_LINE_RGB);
     }
-    let ser = &chart.series[0];
     if ser.value_label.is_some() {
         let total: f64 = ser
             .values
@@ -298,22 +325,17 @@ fn draw_of_pie_slices(
             .map(|value| value.abs())
             .sum();
         for (x, y, idx, value) in label_pts {
-            let Some(text) = (if idx == usize::MAX {
-                // Composite "Other" slice: official showVal is the sum.
-                // Do not invent a category name.
-                if ser.label_show_val {
-                    value_label_text(value)
-                } else {
-                    None
-                }
-            } else {
-                point_label_text(chart, ser, idx, value, Some(total))
-            }) else {
+            // Other has no category text of its own (Excel shows a UI-locale
+            // word); point_label_text omits the missing category.
+            let pi = if idx == usize::MAX { other_idx } else { idx };
+            let Some(text) = point_label_text(chart, ser, pi, value, Some(total)) else {
                 continue;
             };
-            let key = ser
-                .label_show_legend_key
-                .then_some(series_label_color(chart, ser, idx));
+            let key = ser.label_show_legend_key.then_some(if idx == usize::MAX {
+                pie_slice_fill(chart, other_idx).color
+            } else {
+                series_label_color(chart, ser, idx)
+            });
             let w = label_block_width(canvas, font, gdi, &text, label_px, key.is_some());
             let h = value_label_height(font, gdi, label_px);
             draw_label_block(

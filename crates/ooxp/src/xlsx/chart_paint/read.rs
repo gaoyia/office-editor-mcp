@@ -920,9 +920,7 @@ pub(super) fn read_chart_hosted(
             {
                 return Err(unsupported());
             }
-            if !slide {
-                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
-            }
+            // Item 7: Excel and slides both paint pie labels when present.
             let blanks = chart
                 .child_by_local("dispBlanksAs")
                 .and_then(|el| el.attr_local("val"))
@@ -950,11 +948,7 @@ pub(super) fn read_chart_hosted(
             {
                 return Err(unsupported());
             }
-            // Excel leftover stays hidden-only. A slide may paint official-like
-            // visible doughnut labels via read_value_label_spec.
-            if !slide {
-                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
-            }
+            // Item 7: Excel and slides both paint doughnut labels when present.
             let blanks = chart
                 .child_by_local("dispBlanksAs")
                 .and_then(|el| el.attr_local("val"))
@@ -971,10 +965,9 @@ pub(super) fn read_chart_hosted(
             // Close-enough: holeSize is percent of the outer diameter.
             // ECMA default is 50; official F25 gold writes 50. Out of 10..=90 stays NI.
             let hole = number_val(wrapper, "holeSize").unwrap_or(50.0);
-            // Excel keeps the official-gold 10..=90 hole. A slide may also
-            // paint a smaller official-exportable hole such as 5.
-            let hole_ok = hole.is_finite()
-                && ((10.0..=90.0).contains(&hole) || (slide && (1.0..=90.0).contains(&hole)));
+            // Item 7: Excel and slides both paint holeSize in 1..=90
+            // (official-exportable small holes such as 5).
+            let hole_ok = hole.is_finite() && (1.0..=90.0).contains(&hole);
             if !hole_ok {
                 return Err(unsupported());
             }
@@ -986,10 +979,10 @@ pub(super) fn read_chart_hosted(
                 .child_by_local("ofPieType")
                 .and_then(|el| el.attr_local("val"))
                 .unwrap_or("pie");
-            // Excel keeps pie-of-pie only. A slide may also paint bar-of-pie
-            // with the existing close-enough of-pie layout (bar instead of
-            // the second pie). Residuals stay under review.
-            if typ != "pie" && !(slide && typ == "bar") {
+            // Pie-of-pie and bar-of-pie both paint on Excel and slides
+            // (item 7). Bar uses the close-enough stacked-bar second pane in
+            // paint_of_pie. Residuals stay under review.
+            if typ != "pie" && typ != "bar" {
                 return Err(unsupported());
             }
             if wrapper
@@ -1000,11 +993,7 @@ pub(super) fn read_chart_hosted(
             {
                 return Err(unsupported());
             }
-            // Excel leftover stays hidden-only. A slide may paint official-like
-            // visible of-pie labels via read_value_label_spec.
-            if !slide {
-                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
-            }
+            // Item 7: Excel and slides both paint of-pie labels when present.
             let blanks = chart
                 .child_by_local("dispBlanksAs")
                 .and_then(|el| el.attr_local("val"))
@@ -1018,13 +1007,9 @@ pub(super) fn read_chart_hosted(
             {
                 return Err(unsupported());
             }
-            // Official F25 gold omits splitType/splitPos/custSplit (Excel auto =
-            // last three points, keeping at least one on the main pie).
-            // Excel leftover still rejects explicit splits. A slide may paint
-            // official-like splitType=pos (last splitPos points), val (value
-            // strictly less than splitPos), percent (share*100 strictly less
-            // than splitPos), or cust (c:secondPiePt indices). Close-enough,
-            // not a unique official-matrix lock.
+            // Default when omitted: last three points (Excel auto). Explicit
+            // splitType=pos/val/percent/cust paint on Excel and slides (item 7).
+            // Close-enough, not a unique official-matrix lock.
             let split_type = wrapper
                 .child_by_local("splitType")
                 .and_then(|el| el.attr_local("val"));
@@ -1032,10 +1017,12 @@ pub(super) fn read_chart_hosted(
             let cust = wrapper.child_by_local("custSplit");
             let (split_last, split_kind, split_threshold, split_points) =
                 if split_type.is_some() || split_pos.is_some() || cust.is_some() {
-                    if !slide {
-                        return Err(unsupported());
-                    }
+                    // Item 7: Excel and slides both paint explicit of-pie splits
+                    // (pos/val/percent/cust). Close-enough; residuals under review.
                     match split_type {
+                        Some("auto") if split_pos.is_none() && cust.is_none() => {
+                            (usize::MAX, OfPieSplit::Pos, None, Vec::new())
+                        }
                         Some("pos") => {
                             if cust.is_some() {
                                 return Err(unsupported());
@@ -1093,7 +1080,9 @@ pub(super) fn read_chart_hosted(
                         _ => return Err(unsupported()),
                     }
                 } else {
-                    (3, OfPieSplit::Pos, None, Vec::new())
+                    // Omitted splitType is Excel auto: by position, last
+                    // ceil(n/3) points (resolved once n is known, below).
+                    (usize::MAX, OfPieSplit::Pos, None, Vec::new())
                 };
             let gap = number_val(wrapper, "gapWidth").unwrap_or(150.0);
             let second = number_val(wrapper, "secondPieSize").unwrap_or(75.0);
@@ -1757,11 +1746,10 @@ pub(super) fn read_chart_hosted(
                     | PlotKind::ClusteredBar
                     | PlotKind::StandardLine
                     | PlotKind::StandardArea
-            ) || (slide
-                && matches!(
-                    kind,
-                    PlotKind::Pie | PlotKind::Scatter { .. }
-                )) {
+                    | PlotKind::Pie
+            ) || (slide && matches!(kind, PlotKind::Scatter { .. })) {
+                // Item 7: Excel pie/doughnut/of-pie labels via the same
+                // read_value_label_spec path slides already used.
                 read_value_label_spec(wrap, ser, kind, slide)?
             } else {
                 data_labels_hidden(ser.child_by_local("dLbls"))?;
@@ -2307,6 +2295,11 @@ pub(super) fn read_chart_hosted(
                         .count()
                 })
                 .unwrap_or(0);
+            if spec.split_last == usize::MAX {
+                // Excel auto split (COM SplitType=position, SplitValue for
+                // n = 3,4,5,6,8,10 points: 1,2,2,2,3,4 = ceil(n/3)).
+                spec.split_last = n_pts.div_ceil(3);
+            }
             spec.split_last = spec.split_last.min(n_pts.saturating_sub(1));
             if matches!(
                 spec.split_kind,
@@ -6251,6 +6244,24 @@ pub(super) fn read_value_label_spec(
     .into_iter()
     .filter_map(|(series_level, labels)| labels.map(|labels| (series_level, labels)))
     .collect();
+    // Excel treats a show* flag omitted from a present c:dLbls as on (COM
+    // DataLabels on pie / of-pie / column variants with only showVal written
+    // report ShowSeriesName, ShowCategoryName, ShowPercentage, ShowLegendKey
+    // all true, and Chart.Export paints them). Applied to the pie family here.
+    let omitted = matches!(kind, PlotKind::Pie).then_some(true);
+    let flag = |labels: &Element, name: &str| -> Option<bool> {
+        let v = flag(labels, name);
+        if v.is_none()
+            && omitted.is_some()
+            && matches!(
+                name,
+                "showLegendKey" | "showVal" | "showCatName" | "showSerName" | "showPercent"
+            )
+        {
+            return omitted;
+        }
+        v
+    };
     for (series_level, labels) in &configs {
         if flag(labels, "delete").unwrap_or(false) {
             visible = false;
@@ -6267,25 +6278,27 @@ pub(super) fn read_value_label_spec(
             read_deleted_label_points(Some(labels), usize::MAX)?;
         }
         if let Some(v) = flag(labels, "showSerName") {
-            if v && !slide {
+            if v && !slide && !matches!(kind, PlotKind::Pie) {
                 return Err(unsupported());
             }
             show_ser = v;
         }
         if let Some(v) = flag(labels, "showLegendKey") {
-            if v && !slide {
+            if v && !slide && !matches!(kind, PlotKind::Pie) {
                 return Err(unsupported());
             }
             show_legend_key = v;
         }
         if let Some(v) = flag(labels, "showCatName") {
-            if v && !slide {
+            // Item 7: Excel pie/doughnut/of-pie may show category names too.
+            if v && !slide && !matches!(kind, PlotKind::Pie) {
                 return Err(unsupported());
             }
             show_cat = v;
         }
         if let Some(v) = flag(labels, "showPercent") {
-            if v && (!slide || !matches!(kind, PlotKind::Pie)) {
+            // Item 7: Excel pie family may show percent (was slide+Pie only).
+            if v && !matches!(kind, PlotKind::Pie) {
                 return Err(unsupported());
             }
             show_percent = v;
@@ -6313,9 +6326,10 @@ pub(super) fn read_value_label_spec(
         return Ok(None);
     }
     // showLeaderLines is often written on official packages. Default pie or
-    // doughnut leaders are inert. Leader geometry is not locked — a slide
-    // still paints the labels and does not invent leader paths. Excel stays NI.
-    if !slide
+    // doughnut leaders are inert. Leader geometry is not locked — paint labels
+    // and do not invent leader paths (Excel + slides, item 7).
+    if !matches!(kind, PlotKind::Pie)
+        && !slide
         && configs
             .iter()
             .any(|(_, labels)| flag(labels, "showLeaderLines").unwrap_or(false))

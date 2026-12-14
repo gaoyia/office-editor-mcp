@@ -13230,11 +13230,6 @@ fn unsupported_pie_inputs_stay_not_implemented() {
             "",
             "",
         ),
-        base.replacen(
-            r#"</c:pieChart>"#,
-            r#"<c:dLbls><c:showVal val="1"/></c:dLbls></c:pieChart>"#,
-            1,
-        ),
         pie_space(
             &format!(
                 r#"<c:pieChart><c:varyColors val="1"/>{ser}</c:pieChart>
@@ -13251,6 +13246,14 @@ fn unsupported_pie_inputs_stay_not_implemented() {
             "pie case {i} should stay NotImplemented"
         );
     }
+    // Item 7: Excel pie wrapper labels paint (omitted show* flags count as on,
+    // per official Chart.Export / COM DataLabels).
+    let labelled = base.replacen(
+        r#"</c:pieChart>"#,
+        r#"<c:dLbls><c:showVal val="1"/></c:dLbls></c:pieChart>"#,
+        1,
+    );
+    render_pie(&labelled).expect("Excel pie visible labels paint");
     // Omitted firstSliceAng and hidden labels stay supported; a column chart is unharmed.
     render_pie(
             &standard_pie_xml(&ser, r#"<c:dispBlanksAs val="gap"/>"#, "").replacen(
@@ -17890,13 +17893,26 @@ fn official_like_f25_other_types_export_and_paint_ink() {
 
 #[test]
 fn leftover_f25_variants_without_official_gold_stay_not_implemented() {
-    let cases = [
-        official_like_doughnut_xml().replace(r#"holeSize val="50""#, r#"holeSize val="5""#),
-        official_like_ofpie_xml().replace(r#"ofPieType val="pie""#, r#"ofPieType val="bar""#),
-        official_like_ofpie_xml().replace(
-            r#"<c:gapWidth val="150"/>"#,
-            r#"<c:splitType val="cust"/><c:gapWidth val="150"/>"#,
+    // Item 7 lifts Excel doughnut holeSize=5, ofPie bar, and explicit cust split
+    // to close-enough painters (residuals under review). Those three now export.
+    let now_ok = [
+        ("doughnut hole=5", official_like_doughnut_xml().replace(r#"holeSize val="50""#, r#"holeSize val="5""#)),
+        ("ofPie bar", official_like_ofpie_xml().replace(r#"ofPieType val="pie""#, r#"ofPieType val="bar""#)),
+        (
+            "ofPie cust split",
+            official_like_ofpie_xml().replace(
+                r#"<c:gapWidth val="150"/>"#,
+                r#"<c:splitType val="cust"/><c:custSplit><c:secondPiePt val="3"/><c:secondPiePt val="4"/></c:custSplit><c:gapWidth val="150"/>"#,
+            ),
         ),
+    ];
+    for (name, xml) in now_ok {
+        let png = render_line(&xml).unwrap_or_else(|err| panic!("{name} must export; got {:?} {}", err.code(), err));
+        let (_w, _h, rgb) = png_rgb(&png);
+        let ink = count_nonwhite_rgb(&rgb);
+        assert!(ink >= 80, "{name} must paint ink, got {ink}");
+    }
+    let cases = [
         official_like_radar_xml()
             .replace(r#"radarStyle val="marker""#, r#"radarStyle val="filled""#),
         official_like_radar_xml()
