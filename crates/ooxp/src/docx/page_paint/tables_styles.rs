@@ -1105,7 +1105,14 @@ pub(super) fn cell_paras_height(
                         line.bold,
                         line.italic,
                     )?;
-                    let box_h = cell_line_box_spaced(line.sz, line.line)?;
+                    let box_h = cell_line_box_spaced_for_text(
+                        line.sz,
+                        line.line,
+                        &line.text,
+                        &line.fonts,
+                        line.bold,
+                        line.italic,
+                    )?;
                     height = height
                         .saturating_add(line.before_twip.max(0))
                         .saturating_add(text_w.max(box_h))
@@ -1127,13 +1134,23 @@ pub(super) fn cell_paras_height(
                 )?;
                 reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
                 reject_bidi_wrap(line, &rows)?;
-                let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
-                if n <= 0 {
+                if rows.is_empty() {
                     return Err(unsupported());
+                }
+                let mut lines_h = 0i64;
+                for row_text in &rows {
+                    lines_h = lines_h.saturating_add(cell_line_box_spaced_for_text(
+                        line.sz,
+                        line.line,
+                        row_text,
+                        &line.fonts,
+                        line.bold,
+                        line.italic,
+                    )?);
                 }
                 height = height
                     .saturating_add(line.before_twip.max(0))
-                    .saturating_add(cell_line_box_spaced(line.sz, line.line)?.saturating_mul(n))
+                    .saturating_add(lines_h)
                     .saturating_add(line.after_twip.max(0));
             }
             CellPara::Image(img) => {
@@ -1389,8 +1406,18 @@ pub(super) fn cell_nested_table_height(
 pub(super) fn mixed_line_cell_height(line: &MixedLine, spacing: LineSpacing) -> Result<i64, Error> {
     let mut h = line.height_twip;
     for seg in &line.segs {
-        if let MixedSeg::Text { line_sz, .. } = seg {
-            h = h.max(cell_line_box_spaced(*line_sz, spacing)?);
+        if let MixedSeg::Text {
+            text,
+            fonts,
+            bold,
+            italic,
+            line_sz,
+            ..
+        } = seg
+        {
+            h = h.max(cell_line_box_spaced_for_text(
+                *line_sz, spacing, text, fonts, *bold, *italic,
+            )?);
         }
     }
     Ok(h.max(1))
@@ -1608,7 +1635,14 @@ pub(super) fn place_table_cells(
                         )?;
                         y = y
                             .saturating_add(line.before_twip.max(0))
-                            .saturating_add(tw.max(cell_line_box_spaced(line.sz, line.line)?))
+                            .saturating_add(tw.max(cell_line_box_spaced_for_text(
+                                line.sz,
+                                line.line,
+                                &line.text,
+                                &line.fonts,
+                                line.bold,
+                                line.italic,
+                            )?))
                             .saturating_add(line.after_twip.max(0));
                         continue;
                     }
@@ -1651,10 +1685,17 @@ pub(super) fn place_table_cells(
                         // was not measured.
                         return Err(unsupported());
                     }
-                    let adv = cell_line_box_spaced(line.sz, line.line)?;
                     y = y.saturating_add(line.before_twip.max(0));
                     let n_rows = rows.len();
                     for (i, row_text) in rows.into_iter().enumerate() {
+                        let adv = cell_line_box_spaced_for_text(
+                            line.sz,
+                            line.line,
+                            &row_text,
+                            &line.fonts,
+                            line.bold,
+                            line.italic,
+                        )?;
                         if y.saturating_add(adv) > cell_bottom {
                             break;
                         }

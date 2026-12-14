@@ -215,6 +215,20 @@ pub(super) fn wrap_text_lines(
             i += 1;
             continue;
         }
+        // Official mixed CJK/Latin (web-sample tip / §7): when the overflow sits
+        // on an East-Asian boundary, break there. Preferring a much earlier
+        // ASCII last_space (e.g. the space before 「90°」) pulls the wrap point
+        // back across the whole CJK run and mismatches Word. Same rule as
+        // fit_text_chunk (feaa76dc).
+        if i > start
+            && (is_east_asia_char(chars[i]) || is_east_asia_char(chars[i - 1]))
+        {
+            let line: String = chars[start..i].iter().collect();
+            lines.push(line);
+            start = i;
+            last_space = None;
+            continue;
+        }
         // Official typo: wordWrap=off breaks at the line extent, mid-word, and
         // does not hyphenate. A single Latin word wider than the line also
         // breaks at the last fitting character whether wordWrap is on or off
@@ -487,7 +501,7 @@ pub(super) fn format_list_marker(num_fmt: &str, lvl_text: &str, n: u32) -> Resul
     match num_fmt {
         "bullet" => {
             // Official Export of the library's ilvl=0 bullet (lvlText U+F0B7,
-            // Symbol) paints U+2022 in SymbolMT. Other bullet glyphs are not invented.
+            // Symbol) paints U+2022; soft fonts resolve Segoe UI Symbol for that glyph.
             if lvl_text == "\u{F0B7}" {
                 Ok("\u{2022}".to_string())
             } else {
@@ -520,7 +534,17 @@ pub(super) fn apply_list_pack(
     let n = *numbering.next.entry(num_id).or_insert(level.start);
     numbering.next.insert(num_id, n.saturating_add(1));
     let text = format_list_marker(&level.num_fmt, &level.lvl_text, n)?;
-    let fonts = if let Some(name) = level.marker_ascii_font {
+    // Official Export of ilvl=0 bullet (lvlText U+F0B7, Symbol) paints U+2022
+    // with Segoe UI Symbol (SymbolMT face name does not resolve to symbol.ttf here). Keeping Symbol+U+2022 yields
+    // .notdef hollow squares; Segoe UI Symbol has U+2022 round bullets.
+    let fonts = if level.num_fmt == "bullet" && level.lvl_text == "\u{F0B7}" {
+        RunFonts {
+            ascii: "Segoe UI Symbol".into(),
+            east_asia: body_fonts.east_asia.clone(),
+            cs: String::new(),
+            cs_on: false,
+        }
+    } else if let Some(name) = level.marker_ascii_font {
         RunFonts {
             ascii: name,
             east_asia: body_fonts.east_asia.clone(),

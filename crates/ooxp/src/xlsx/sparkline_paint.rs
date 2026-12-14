@@ -214,8 +214,8 @@ pub(crate) fn raster_columns_at(
     let mut px = Raster::new(width, height, dpi);
     let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let plot_h = height as i32 - dpi.scale_px(8);
-    let bottom = height as i32 - dpi.scale_px(4);
+    let plot_h = height as i32 - dpi.px96_to_px_native(8);
+    let bottom = height as i32 - dpi.px96_to_px_native(4);
     for (index, value) in values.iter().enumerate() {
         let bar = bar_px(*value, lo, hi, plot_h);
         if bar <= 0 {
@@ -285,8 +285,8 @@ pub(crate) fn raster_win_loss_at(
         return Err(unsupported());
     }
     let mut px = Raster::new(width, height, dpi);
-    let top = dpi.scale_px(5);
-    let bottom = height as i32 - dpi.scale_px(4);
+    let top = dpi.px96_to_px_native(5);
+    let bottom = height as i32 - dpi.px96_to_px_native(4);
     let plot_h = bottom - top + 1;
     if plot_h < 2 {
         return Err(unsupported());
@@ -344,7 +344,7 @@ fn column_x_at_dpi(width: u32, count: usize, u: f64, dpi: RenderDpi) -> Option<(
         return None;
     }
     let n = i64::try_from(count).ok()?;
-    let span = i64::from(width) - i64::from(dpi.scale_px(5));
+    let span = i64::from(width) - i64::from(dpi.px96_to_px_native(5));
     if n <= 0 || span <= 0 {
         return None;
     }
@@ -354,7 +354,7 @@ fn column_x_at_dpi(width: u32, count: usize, u: f64, dpi: RenderDpi) -> Option<(
     if !start.is_finite() || !end.is_finite() {
         return None;
     }
-    let origin = i64::from(dpi.scale_px(3));
+    let origin = i64::from(dpi.px96_to_px_native(3));
     let x0 = origin + start.floor() as i64;
     let x1 = origin + end.ceil() as i64 - 1;
     Some((i32::try_from(x0).ok()?, i32::try_from(x1).ok()?))
@@ -415,7 +415,7 @@ fn dates_use_category_slots(dates: &[f64]) -> Result<bool, Error> {
 /// 等距日期不走这里。
 fn date_axis_center(width: u32, dpi: RenderDpi, dates: &[f64], index: usize) -> Result<f64, Error> {
     let frac = date_frac(dates, index)?;
-    let left = f64::from(dpi.scale_px(DATE_PAD_X));
+    let left = f64::from(dpi.px96_to_px_native(DATE_PAD_X));
     let right = f64::from(width) - 1.0 - left;
     if !(left.is_finite() && right.is_finite()) || right < left {
         return Err(unsupported());
@@ -1045,7 +1045,7 @@ mod tests {
         assert!((date_axis_center(231, dpi, &dates, 1).unwrap() - 33.4).abs() < 1e-9);
         assert!((date_axis_center(231, dpi, &dates, 2).unwrap() - 217.0).abs() < 1e-9);
         // 12 px @96 is the unique integer pad that rounds to official 13 @106.
-        assert_eq!(dpi.scale_px(12), 13);
+        assert_eq!(dpi.px96_to_px_native(12), 13);
         assert_eq!(RenderDpi::DEFAULT.scale_px(12), 12);
         // Equal dates must keep the slot formula, not the continuous 13-217 range.
         let equal = [10.0, 11.0, 12.0];

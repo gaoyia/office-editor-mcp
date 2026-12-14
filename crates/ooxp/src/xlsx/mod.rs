@@ -105,6 +105,10 @@ pub(crate) fn render_clustered_chart_at(
     theme_xml: Option<&[u8]>,
     dpi: RenderDpi,
 ) -> Result<Vec<u8>, crate::error::Error> {
+    // Word-hosted c:chart (docx page paint). Official Word ExportAsFixedFormat of
+    // chartSpace without c:spPr/a:ln uses the same default as Excel: roundedCorners
+    // default true and a 1px gray outer border (read_frame_with). ChartHost::Slide
+    // skips that frame for PPT transparency and must not be used here.
     let accents = chart_paint::theme_accents(theme_xml);
     chart_paint::render_chart_at(
         root,
@@ -112,7 +116,7 @@ pub(crate) fn render_clustered_chart_at(
         height,
         accents,
         None,
-        chart_paint::ChartHost::Slide,
+        chart_paint::ChartHost::Excel,
         None,
         "",
         dpi,

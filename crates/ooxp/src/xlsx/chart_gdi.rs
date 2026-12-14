@@ -84,6 +84,13 @@ mod win {
         fn GetTextFaceW(hdc: *mut c_void, count: i32, face: *mut u16) -> i32;
         fn GetTextMetricsW(hdc: *mut c_void, metric: *mut TextMetric) -> i32;
         fn GetOutlineTextMetricsW(hdc: *mut c_void, size: u32, metrics: *mut u8) -> u32;
+        fn GetGlyphIndicesW(
+            hdc: *mut c_void,
+            lpstr: *const u16,
+            c: i32,
+            pgi: *mut u16,
+            fl: u32,
+        ) -> u32;
         fn CreateFontW(
             height: i32,
             width: i32,
@@ -757,9 +764,9 @@ mod win {
                 self.draw(text, x, top, color, blend);
                 return;
             }
-            if self.draw_gdiplus_hscaled(text, x, top, scale_x, color, &mut blend) {
-                return;
-            }
+            // MAT2 GetGlyphOutline gray8 with eM11 X-scale: outline-level w:w
+            // before raster. GDI+ ScaleWorldTransform + GridFit re-hints after
+            // scale and doubles CJK stems (w:w>100); keep that path out.
             self.draw_gray8_hscaled(text, x, top, scale_x, color, &mut blend);
         }
 
@@ -1314,158 +1321,6 @@ mod win {
             true
         }
 
-        fn draw_gdiplus_hscaled(
-            &self,
-            text: &str,
-            x: f64,
-            top: f64,
-            scale_x: f64,
-            color: [u8; 3],
-            blend: &mut impl FnMut(i32, i32, [u8; 3], u8),
-        ) -> bool {
-            if gdiplus_token().is_none() {
-                return false;
-            }
-            let pad = 4i32;
-            let natural = self.width(text).max(self.typo_width(text));
-            let bw = (natural * scale_x).ceil() as i32 + pad * 2 + 8;
-            let bh = (self.em_box().ceil() as i32 + pad * 2 + 8).max(1);
-            let bw = bw.max(1);
-            let mut pixels = vec![0xFFFF_FFFFu32; (bw as usize) * (bh as usize)];
-            let chars: Vec<u16> = text.encode_utf16().collect();
-            let mut name: Vec<u16> = self.name.encode_utf16().collect();
-            name.push(0);
-            let typo_w = self.typo_width(text);
-            let typo_h = self.em_box();
-            let drawn = unsafe {
-                let mut bitmap = std::ptr::null_mut();
-                if GdipCreateBitmapFromScan0(
-                    bw,
-                    bh,
-                    bw * 4,
-                    PIXEL_FORMAT_32BPP_ARGB,
-                    pixels.as_mut_ptr().cast(),
-                    &mut bitmap,
-                ) != 0
-                    || bitmap.is_null()
-                {
-                    return false;
-                }
-                GdipBitmapSetResolution(bitmap, self.dpi, self.dpi);
-                let mut graphics = std::ptr::null_mut();
-                if GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0 || graphics.is_null() {
-                    GdipDisposeImage(bitmap);
-                    return false;
-                }
-                GdipSetPageUnit(graphics, UNIT_PIXEL);
-                GdipSetTextRenderingHint(graphics, TEXT_ANTIALIAS_GRIDFIT);
-                if GdipTranslateWorldTransform(
-                    graphics,
-                    pad as f32,
-                    pad as f32,
-                    MATRIX_ORDER_PREPEND,
-                ) != 0
-                    || GdipScaleWorldTransform(graphics, scale_x as f32, 1.0, MATRIX_ORDER_PREPEND)
-                        != 0
-                {
-                    GdipDeleteGraphics(graphics);
-                    GdipDisposeImage(bitmap);
-                    return false;
-                }
-                let mut family = std::ptr::null_mut();
-                if GdipCreateFontFamilyFromName(name.as_ptr(), std::ptr::null_mut(), &mut family)
-                    != 0
-                    || family.is_null()
-                {
-                    GdipDeleteGraphics(graphics);
-                    GdipDisposeImage(bitmap);
-                    return false;
-                }
-                let mut font = std::ptr::null_mut();
-                let style = self.gdip_style();
-                if GdipCreateFont(family, self.pt, style, UNIT_POINT, &mut font) != 0
-                    || font.is_null()
-                {
-                    GdipDeleteFontFamily(family);
-                    GdipDeleteGraphics(graphics);
-                    GdipDisposeImage(bitmap);
-                    return false;
-                }
-                let mut brush = std::ptr::null_mut();
-                if GdipCreateSolidFill(0xFF00_0000, &mut brush) != 0 || brush.is_null() {
-                    GdipDeleteFont(font);
-                    GdipDeleteFontFamily(family);
-                    GdipDeleteGraphics(graphics);
-                    GdipDisposeImage(bitmap);
-                    return false;
-                }
-                let mut generic = std::ptr::null_mut();
-                let mut format = std::ptr::null_mut();
-                if GdipStringFormatGetGenericTypographic(&mut generic) != 0
-                    || GdipCloneStringFormat(generic, &mut format) != 0
-                    || format.is_null()
-                {
-                    GdipDeleteBrush(brush);
-                    GdipDeleteFont(font);
-                    GdipDeleteFontFamily(family);
-                    GdipDeleteGraphics(graphics);
-                    GdipDisposeImage(bitmap);
-                    return false;
-                }
-                GdipSetStringFormatFlags(format, STRING_FORMAT_TYPO);
-                let rect = RectF {
-                    x: 0.0,
-                    y: 0.0,
-                    w: typo_w as f32 + 8.0,
-                    h: typo_h as f32 + 8.0,
-                };
-                // 世界变换已水平缩放：DrawString 在变换后的轮廓上栅格化，不是位图拉伸。
-                let status = GdipDrawString(
-                    graphics,
-                    chars.as_ptr(),
-                    chars.len() as i32,
-                    font,
-                    &rect,
-                    format,
-                    brush,
-                );
-                GdipDeleteStringFormat(format);
-                GdipDeleteBrush(brush);
-                GdipDeleteFont(font);
-                GdipDeleteFontFamily(family);
-                GdipDeleteGraphics(graphics);
-                GdipDisposeImage(bitmap);
-                status == 0
-            };
-            if !drawn {
-                return false;
-            }
-            let ox = x.round() as i32 - pad;
-            let oy = top.round() as i32 - pad;
-            // Same empty-GDI+ fallback contract as draw_gdiplus.
-            let mut any = false;
-            for py in 0..bh {
-                for px in 0..bw {
-                    let row = pixels[py as usize * bw as usize + px as usize];
-                    let red = ((row >> 16) & 0xff) as u8;
-                    let green = ((row >> 8) & 0xff) as u8;
-                    let blue = (row & 0xff) as u8;
-                    if red == 255 && green == 255 && blue == 255 {
-                        continue;
-                    }
-                    let cov = (255 - u16::from(red))
-                        .max(255 - u16::from(green))
-                        .max(255 - u16::from(blue))
-                        .min(255) as u8;
-                    if cov == 0 {
-                        continue;
-                    }
-                    any = true;
-                    blend(ox + px, oy + py, color, cov);
-                }
-            }
-            any
-        }
 
         fn draw_gray8_hscaled(
             &self,
@@ -1795,6 +1650,61 @@ mod win {
             }
         }
 
+        /// Word 单倍行距相对 em 的比例。
+        /// 拉丁字体用设计行距（hhea ascent - descent + lineGap）。
+        /// 含 U+4E00 的东亚字体用 1.3 × (cell ascent + cell descent) / em。
+        pub fn word_line_em_ratio(&self) -> Option<f64> {
+            gdiplus_token()?;
+            let mut name: Vec<u16> = self.name.encode_utf16().collect();
+            name.push(0);
+            unsafe {
+                let mut family = std::ptr::null_mut();
+                if GdipCreateFontFamilyFromName(name.as_ptr(), std::ptr::null_mut(), &mut family)
+                    != 0
+                    || family.is_null()
+                {
+                    return None;
+                }
+                let (mut em, mut ascent, mut descent, mut spacing) = (0u16, 0u16, 0u16, 0u16);
+                let style = self.gdip_style();
+                let valid = GdipGetEmHeight(family, style, &mut em) == 0
+                    && GdipGetCellAscent(family, style, &mut ascent) == 0
+                    && GdipGetCellDescent(family, style, &mut descent) == 0
+                    && GdipGetLineSpacing(family, style, &mut spacing) == 0;
+                GdipDeleteFontFamily(family);
+                if !valid || em == 0 {
+                    return None;
+                }
+                let east_asian = self.has_glyph('\u{4e00}');
+                let ratio = if east_asian {
+                    1.3 * (f64::from(ascent) + f64::from(descent)) / f64::from(em)
+                } else {
+                    f64::from(spacing) / f64::from(em)
+                };
+                if ratio.is_finite() && ratio > 0.2 && ratio < 4.0 {
+                    Some(ratio)
+                } else {
+                    None
+                }
+            }
+        }
+
+        fn has_glyph(&self, ch: char) -> bool {
+            let mut units = [0u16; 2];
+            let encoded = ch.encode_utf16(&mut units);
+            let mut indices = [0u16; 2];
+            let n = unsafe {
+                GetGlyphIndicesW(
+                    self.dc,
+                    encoded.as_ptr(),
+                    encoded.len() as i32,
+                    indices.as_mut_ptr(),
+                    1,
+                )
+            };
+            n != GDI_ERROR && indices[0] != 0xFFFF
+        }
+
         /// 一整行的高度，含内部行距。标题下面的绘图区从这里往下排。
         pub fn em_box(&self) -> f64 {
             self.text_metric()
@@ -1851,6 +1761,7 @@ mod win {
         fn GdipGetEmHeight(family: *mut c_void, style: i32, value: *mut u16) -> i32;
         fn GdipGetCellAscent(family: *mut c_void, style: i32, value: *mut u16) -> i32;
         fn GdipGetCellDescent(family: *mut c_void, style: i32, value: *mut u16) -> i32;
+        fn GdipGetLineSpacing(family: *mut c_void, style: i32, value: *mut u16) -> i32;
         fn GdipCreateFontFamilyFromName(
             name: *const u16,
             collection: *mut c_void,
@@ -4031,6 +3942,13 @@ impl Face {
         match &self.inner {
             FaceInner::Gdi(face) => face.em_box(),
             FaceInner::Soft(face) => face.em_box(),
+        }
+    }
+
+    pub fn word_line_em_ratio(&self) -> Option<f64> {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.word_line_em_ratio(),
+            FaceInner::Soft(face) => face.word_line_em_ratio(),
         }
     }
 

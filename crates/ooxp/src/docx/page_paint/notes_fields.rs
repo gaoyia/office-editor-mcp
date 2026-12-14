@@ -4404,7 +4404,15 @@ pub(super) fn paint_wave_underline(
     }
     let x0 = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
     let top = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
-    let baseline = top + ascii.typo_ascent_px();
+    // Wave baseline follows the face that paints the glyphs. ASCII Calibri ascent
+    // under an EA-heavy run (宋体/微软雅黑) sits the wave too high through stems;
+    // official ExportAsFixedFormat tracks the EA face metrics for that run.
+    let ascent_face = if line.text.chars().any(is_east_asia_char) {
+        east.as_ref().unwrap_or(ascii)
+    } else {
+        ascii
+    };
+    let baseline = top + ascent_face.typo_ascent_px();
     let dpi_f = dpi.get();
     let period = 2.4 * dpi_f / 72.0;
     let half = period / 2.0;

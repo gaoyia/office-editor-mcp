@@ -6626,42 +6626,4 @@ pub(super) fn push_block_sdt(
     Ok(())
 }
 
-pub(super) fn push_control_chrome(page: &mut Page, left: i64, top: i64, width: i64, height: i64) {
-    let b = CONTROL_BORDER_TWIP;
-    page.fills.push(RuleBlit {
-        left_twip: left,
-        top_twip: top,
-        width_twip: width,
-        thickness_twip: height,
-        color: [248, 248, 248],
-    });
-    let border = [160u8, 160, 160];
-    page.fills.push(RuleBlit {
-        left_twip: left,
-        top_twip: top,
-        width_twip: width,
-        thickness_twip: b,
-        color: border,
-    });
-    page.fills.push(RuleBlit {
-        left_twip: left,
-        top_twip: top.saturating_add(height.saturating_sub(b)),
-        width_twip: width,
-        thickness_twip: b,
-        color: border,
-    });
-    page.fills.push(RuleBlit {
-        left_twip: left,
-        top_twip: top,
-        width_twip: b,
-        thickness_twip: height,
-        color: border,
-    });
-    page.fills.push(RuleBlit {
-        left_twip: left.saturating_add(width.saturating_sub(b)),
-        top_twip: top,
-        width_twip: b,
-        thickness_twip: height,
-        color: border,
-    });
-}
+

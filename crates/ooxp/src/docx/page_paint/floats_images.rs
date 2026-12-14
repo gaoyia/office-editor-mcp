@@ -129,23 +129,75 @@ pub(super) fn ac_choice_drawing(ac: &Element) -> Option<&Element> {
     None
 }
 
-pub(super) fn xfrm_rot_deg(root: &Element) -> Result<f64, Error> {
+pub(super) fn xfrm_flip_rot(root: &Element) -> Result<(bool, bool, f64), Error> {
     let Some(xfrm) = find_local_desc(root, "xfrm") else {
-        return Ok(0.0);
+        return Ok((false, false, 0.0));
     };
-    if parse_bool_attr(xfrm.attr_local("flipH"), false)?
-        || parse_bool_attr(xfrm.attr_local("flipV"), false)?
-    {
+    let flip_h = parse_bool_attr(xfrm.attr_local("flipH"), false)?;
+    let flip_v = parse_bool_attr(xfrm.attr_local("flipV"), false)?;
+    let rot = match xfrm.attr_local("rot") {
+        None | Some("0") => 0.0,
+        Some(raw) => {
+            let units: i64 = raw.parse().map_err(|_| unsupported())?;
+            units as f64 / 60_000.0
+        }
+    };
+    Ok((flip_h, flip_v, rot))
+}
+
+pub(super) fn xfrm_rot_deg(root: &Element) -> Result<f64, Error> {
+    let (flip_h, flip_v, rot) = xfrm_flip_rot(root)?;
+    if flip_h || flip_v {
         return Err(unsupported());
     }
-    let Some(raw) = xfrm.attr_local("rot") else {
-        return Ok(0.0);
-    };
-    if raw == "0" {
-        return Ok(0.0);
+    Ok(rot)
+}
+
+pub(super) fn rot_is_on(deg: f64) -> bool {
+    let mut deg = deg % 360.0;
+    if deg < 0.0 {
+        deg += 360.0;
     }
-    let units: i64 = raw.parse().map_err(|_| unsupported())?;
-    Ok(units as f64 / 60_000.0)
+    deg >= 1e-9 && (deg - 360.0).abs() >= 1e-9
+}
+
+/// DrawingML pic xfrm: flip around centre, then clockwise rot (same order as PPT).
+pub(super) fn flip_rgba(rgba: &mut [u8], width: u32, height: u32, flip_h: bool, flip_v: bool) {
+    if !flip_h && !flip_v {
+        return;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let mut out = vec![0u8; rgba.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let sx = if flip_h { w - 1 - x } else { x };
+            let sy = if flip_v { h - 1 - y } else { y };
+            let si = (sy * w + sx) * 4;
+            let di = (y * w + x) * 4;
+            out[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
+        }
+    }
+    rgba.copy_from_slice(&out);
+}
+
+pub(super) fn apply_pic_xfrm(
+    mut rgba: Vec<u8>,
+    mut width_px: u32,
+    mut height_px: u32,
+    root: &Element,
+) -> Result<(u32, u32, Vec<u8>), Error> {
+    let (flip_h, flip_v, rot) = xfrm_flip_rot(root)?;
+    if flip_h || flip_v {
+        flip_rgba(&mut rgba, width_px, height_px, flip_h, flip_v);
+    }
+    if rot_is_on(rot) {
+        let (rw, rh, rotated) = rotate_rgba(&rgba, width_px, height_px, rot)?;
+        width_px = rw;
+        height_px = rh;
+        rgba = rotated;
+    }
+    Ok((width_px, height_px, rgba))
 }
 
 pub(super) fn px_to_twip(px: i64, dpi: RenderDpi) -> i64 {
@@ -854,7 +906,15 @@ pub(super) fn render_text_watermark(
     let typo_w = typo_width_mixed(&text, &ascii, east.as_ref());
     let line_h = f64::from(twip_px_unclamped(line_advance_twip(sz)?, dpi)?);
     let mut x = ((f64::from(width_px) - typo_w) / 2.0).max(0.0);
-    let y = ((f64::from(height_px) - line_h) / 2.0).max(0.0);
+    // bodyPr/@anchor defaults to top. The sample watermark omits anchor.
+    let anchor = find_local_desc(wsp, "bodyPr")
+        .and_then(|body| body.attr_local("anchor"))
+        .unwrap_or("t");
+    let y = match anchor {
+        "ctr" => ((f64::from(height_px) - line_h) / 2.0).max(0.0),
+        "b" => (f64::from(height_px) - line_h).max(0.0),
+        _ => 0.0,
+    };
     let mut buf = String::new();
     let mut current_is_ea: Option<bool> = None;
     let mut flush = |buf: &mut String, is_ea: bool, x: &mut f64| {
@@ -924,12 +984,11 @@ pub(super) fn parse_drawing(
     }
 }
 
-/// Word-hosted c:chart in wp:inline/anchor, painted through the existing
-/// chart path (ChartHost::Slide / read_chart_hosted). Do not use the Excel
-/// rounded-frame reader (`read_frame_with`) and do not invent plotArea
-/// manualLayout. Official Word Export of the demo col/doughnut charts has
-/// no Excel rounded frame; a light gray official-PDF outline and font
-/// face residuals are not overfitted.
+/// Word-hosted c:chart in wp:inline/anchor. Painted via
+/// `render_clustered_chart_at` → ChartHost::Excel so chartSpace without
+/// `c:spPr`/`a:ln` gets official Word Export defaults: roundedCorners
+/// true and the 1px gray outer border (`read_frame_with`). Do not invent
+/// plotArea manualLayout; font-face residuals are not overfitted.
 pub(super) fn try_decode_hosted_chart(
     pkg: &Package,
     doc_part: &str,
@@ -1480,7 +1539,7 @@ pub(super) fn decode_pic_frame(
     }
     let media = super::super::picture::resolve_embed(pkg, doc_part, &rid)?;
     let bytes = pkg.get(&media)?;
-    let (mut sw, mut sh, mut rgba) = decode_png(bytes)?;
+    let (mut sw, mut sh, mut rgba) = crate::raster::decode_portable_rgba(bytes).ok_or_else(unsupported)?;
     if let Some((sx, sy, cw, ch)) = src_rect_window(blip_fill, sw, sh)? {
         rgba = crop_rgba(&rgba, sw, sh, sx, sy, cw, ch)?;
         sw = cw;
@@ -1494,6 +1553,8 @@ pub(super) fn decode_pic_frame(
     if let Some(amt) = alpha_mod {
         apply_alpha_mod(&mut rgba, amt);
     }
+    // Inline/anchor pic: apply pic/spPr/xfrm flip then rot (PPT order).
+    let (width_px, height_px, rgba) = apply_pic_xfrm(rgba, width_px, height_px, pic)?;
     Ok((cx, cy, width_px, height_px, rgba))
 }
 
@@ -1542,15 +1603,7 @@ pub(super) fn parse_anchor(
             let frame = render_text_watermark(drawing, anchor, dpi)?;
             (frame.0, frame.1, frame.2, frame.3, frame.4, true)
         };
-    if find_local_desc(anchor, "pic").is_some() {
-        let rot = xfrm_rot_deg(anchor)?;
-        if rot != 0.0 {
-            let (rw, rh, rotated) = rotate_rgba(&rgba, width_px, height_px, rot)?;
-            width_px = rw;
-            height_px = rh;
-            rgba = rotated;
-        }
-    }
+    // pic flip/rot already applied in decode_pic_frame.
     let _ = (&mut cx_emu, &mut cy_emu);
     let mut wrap = None;
     let mut side = WrapSide::Both;

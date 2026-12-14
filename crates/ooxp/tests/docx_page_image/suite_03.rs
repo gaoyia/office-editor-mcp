@@ -2135,7 +2135,8 @@ pub(super) fn body_checkbox_control_is_drawn() {
     let a = ink_box_in(&rgb, 794, 1123, 90, 90, 130, 130).expect("body A");
     assert_eq!(a.0, 96, "body A left");
     let ctrl = ink_box_in(&rgb, 794, 1123, 110, 80, 280, 200).expect("checkbox control");
-    assert!(ctrl.2 >= 8 && ctrl.3 >= 8, "checkbox box={ctrl:?}");
+    // Official ExportAsFixedFormat: checkbox is the MS Gothic mark only (no SDT chrome).
+    assert!(ctrl.2 >= 6 && ctrl.3 >= 8, "checkbox mark box={ctrl:?}");
 }
 
 #[cfg(windows)]

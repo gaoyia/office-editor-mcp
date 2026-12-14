@@ -10,6 +10,14 @@ fn paint_sp(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if shape_ph(sp).is_some() && slide_part_is_slide(part) && !PH_RESOLVED.with(|c| c.get()) {
+        if let Some(resolved) = resolve_slide_placeholder(pkg, part, sp)? {
+            PH_RESOLVED.with(|c| c.set(true));
+            let painted = paint_sp(pkg, part, &resolved, chain, rgb, bg, width, height, dpi);
+            PH_RESOLVED.with(|c| c.set(false));
+            return painted;
+        }
+    }
     let Some(sp_pr) = sp.child_by_local("spPr") else {
         return Ok(());
     };

@@ -3562,7 +3562,9 @@ impl Styles {
                 edges: Edges::default(),
                 num_fmt: 0,
                 h_align: HAlign::General,
-                v_align: VAlign::Bottom,
+                // Excel 缺省（无 alignment 节点）：COM VerticalAlignment=xlCenter，
+                // CopyPicture 与官方行高样本一致；显式 bottom 仍走 Bottom。
+                v_align: VAlign::Center,
                 wrap: false,
                 indent: 0,
                 reading_order: 0,
@@ -3627,7 +3629,8 @@ impl Styles {
                 edges: Edges::default(),
                 num_fmt: 0,
                 h_align: HAlign::General,
-                v_align: VAlign::Bottom,
+                // 与 Styles::normal 相同：无 alignment 时按 Excel 缺省 center。
+                v_align: VAlign::Center,
                 wrap: false,
                 indent: 0,
                 reading_order: 0,
@@ -3971,9 +3974,18 @@ fn read_xf(xf: &Element, borders: &[Edges]) -> Result<Xf, Error> {
         .unwrap_or(0);
     let (h_align, v_align, wrap, indent, reading_order, rotation, justify_last_line) =
         match xf.child_by_local("alignment") {
+            // 无 alignment 子节点：
+            // - applyAlignment 为真：按 OOXML 属性缺省（vertical=bottom）。Excel 把显式
+            //   bottom 存成 applyAlignment=1 且不写 alignment 子节点。
+            // - 否则：不套本 xf 的对齐，Excel Normal / 无样式时 COM 与 CopyPicture 为 center。
+            // alignment 存在但未写 vertical 时仍由 read_v(None)->bottom。
             None => (
                 HAlign::General,
-                VAlign::Bottom,
+                if truthy(xf.attr("applyAlignment")) {
+                    VAlign::Bottom
+                } else {
+                    VAlign::Center
+                },
                 false,
                 0u32,
                 0u8,

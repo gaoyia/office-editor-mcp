@@ -129,9 +129,20 @@ fn line_stroke(
         if ln.child_by_local("noFill").is_some() {
             return Err(unsupported());
         }
-        let fill = ln.child_by_local("solidFill").ok_or_else(unsupported)?;
-        let color = solid_line_color(pkg, part, fill)?;
-        return Ok((color, stroke_width_f(sp_pr, dpi)));
+        if let Some(fill) = ln.child_by_local("solidFill") {
+            let color = solid_line_color(pkg, part, fill)?;
+            return Ok((color, stroke_width_f(sp_pr, dpi)));
+        }
+        // An a:ln that only sets arrow ends still takes its color from style lnRef.
+        if let Some(stroke) = style_ln_ref_stroke(pkg, part, sp, dpi) {
+            let width = if ln.attr("w").is_some() {
+                stroke_width_f(sp_pr, dpi)
+            } else {
+                stroke.width
+            };
+            return Ok((stroke.color, width));
+        }
+        return Err(unsupported());
     }
     if let Some(stroke) = style_ln_ref_stroke(pkg, part, sp, dpi) {
         return Ok((stroke.color, stroke.width));
@@ -577,13 +588,19 @@ fn dml_hue_off(rgb: [u8; 3], offset: i64) -> [u8; 3] {
 }
 
 fn dml_tint(rgb: [u8; 3], t: f64) -> [u8; 3] {
-    let (h, s, l) = dml_rgb_hsl(rgb);
-    dml_hsl_rgb(h, s, (l * (1.0 - t) + t).clamp(0.0, 1.0))
+    // Official PowerPoint tint matches IEC 61966-2-1 linear sRGB, the same
+    // rule already measured for Word: black with tint 75000 exports as 137,
+    // not the HSL lightness result 191.
+    rgb.map(|c| linear_to_srgb8(srgb8_to_linear(c) * t + (1.0 - t)))
 }
 
+
 fn dml_shade(rgb: [u8; 3], t: f64) -> [u8; 3] {
-    let (h, s, l) = dml_rgb_hsl(rgb);
-    dml_hsl_rgb(h, s, (l * t).clamp(0.0, 1.0))
+    // Official PowerPoint shade multiplies IEC 61966-2-1 linear sRGB, the same
+    // rule already measured for Word. Austin bgRef stops match that result:
+    // lt2 shaded 94000 then satMod/lumMod exports as (194, 243, 95), not the
+    // HSL lightness result (192, 250, 77).
+    rgb.map(|c| linear_to_srgb8(srgb8_to_linear(c) * t))
 }
 
 fn dml_rgb_hsl(rgb: [u8; 3]) -> (f64, f64, f64) {

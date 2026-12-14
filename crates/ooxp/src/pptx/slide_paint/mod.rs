@@ -29,6 +29,7 @@ use crate::xlsx::{scale_device_rgba, scale_device_rgba_window, scale_device_rgba
 include!("export.rs");
 include!("background.rs");
 include!("tree.rs");
+include!("placeholder.rs");
 include!("preset.rs");
 include!("stroke.rs");
 include!("shapes.rs");

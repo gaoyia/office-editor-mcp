@@ -172,6 +172,11 @@ impl Face {
         self.em_box
     }
 
+    /// Software fonts keep the existing Calibri single-line formula.
+    pub fn word_line_em_ratio(&self) -> Option<f64> {
+        None
+    }
+
     fn advance(&self, ch: char) -> f64 {
         f64::from(self.font.metrics(ch, self.px).advance_width)
     }
@@ -499,6 +504,9 @@ fn map_family_files(name: &str, bold: bool, italic: bool) -> Vec<(&'static str, 
         add(&mut rows, "msyh", false, false);
         add(&mut rows, "microsoftyahei", bold, italic);
         add(&mut rows, "msyhl", false, false);
+    } else if key == "segoe ui symbol" || key == "symbolmt" || key == "symbol" {
+        add(&mut rows, "seguisym", false, false);
+        add(&mut rows, "symbol", false, false);
     } else if key == "calibri" {
         if bold && italic {
             add(&mut rows, "calibriz", true, true);

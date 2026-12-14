@@ -872,6 +872,10 @@ pub(crate) fn slot_rgb(scheme: Option<&Element>, slot: &str) -> Option<[u8; 3]> 
     ])
 }
 
+pub(crate) fn scheme_typeface(scheme: Option<&Element>, group: &str, face: &str) -> Option<String> {
+    typeface_of(scheme, group, face)
+}
+
 fn typeface_of(scheme: Option<&Element>, group: &str, face: &str) -> Option<String> {
     scheme?
         .child_by_local(group)

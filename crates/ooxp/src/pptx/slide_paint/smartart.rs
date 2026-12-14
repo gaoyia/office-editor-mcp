@@ -481,6 +481,7 @@ fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -
         small_cap_px: 0.0,
         small_cap: Vec::new(),
         baseline_dy: 0.0,
+        highlight: None,
     }
 }
 

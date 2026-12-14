@@ -162,6 +162,11 @@ pub(super) fn paint_rule(
     let y0 = twip_px_unclamped(rule.top_twip, dpi)? as i32;
     let rw = twip_px_unclamped(rule.width_twip, dpi)?.max(1) as i32;
     let rh = twip_px_unclamped(rule.thickness_twip, dpi)?.max(1) as i32;
+    // Official ExportAsFixedFormat @96dpi of w:separator (t677b): a 15-twip
+    // rule lands as one dark row plus a light AA row above (e.g. 33 + 239 on
+    // white). Hard 1px black alone often disappears when the page PNG is
+    // scaled in a viewer; match the PDF AA footprint for thin horizontal rules.
+    let thin_h_rule = rh == 1 && rw > rh * 4;
     for y in y0..(y0 + rh) {
         if y < 0 || y >= height as i32 {
             continue;
@@ -172,6 +177,27 @@ pub(super) fn paint_rule(
             }
             let i = (y as usize * width as usize + x as usize) * 3;
             rgb[i..i + 3].copy_from_slice(&rule.color);
+        }
+    }
+    if thin_h_rule {
+        let y_aa = y0 - 1;
+        if y_aa >= 0 && y_aa < height as i32 {
+            // Coverage ~1/16 of the stroke onto the row above (255 - (255-c)/16).
+            let aa = [
+                255 - (255 - rule.color[0]) / 16,
+                255 - (255 - rule.color[1]) / 16,
+                255 - (255 - rule.color[2]) / 16,
+            ];
+            for x in x0..(x0 + rw) {
+                if x < 0 || x >= width as i32 {
+                    continue;
+                }
+                let i = (y_aa as usize * width as usize + x as usize) * 3;
+                // Only lighten blank/near-white; do not erase existing ink.
+                if rgb[i] > 240 && rgb[i + 1] > 240 && rgb[i + 2] > 240 {
+                    rgb[i..i + 3].copy_from_slice(&aa);
+                }
+            }
         }
     }
     Ok(())
