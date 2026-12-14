@@ -376,7 +376,7 @@ pub(super) fn parse_insert_series(
                 format!("ops[{i}].series[{j}]"),
             )
         })?;
-        deny_keys(obj, i, &["name", "categories", "values", "sizes", "type"])?;
+        deny_keys(obj, i, &["name", "categories", "values", "sizes", "type", "axis", "grouping"])?;
         let name = match obj.get("name") {
             None | Some(Value::Null) => None,
             Some(Value::String(s)) => Some(s.clone()),
@@ -419,12 +419,22 @@ pub(super) fn parse_insert_series(
             obj.get("type"),
             &format!("ops[{i}].series[{j}].type"),
         )?;
+        let secondary = crate::chart::fields::parse_series_axis_field(
+            obj.get("axis"),
+            &format!("ops[{i}].series[{j}].axis"),
+        )?;
+        let grouping = crate::chart::fields::parse_series_grouping_field(
+            obj.get("grouping"),
+            &format!("ops[{i}].series[{j}].grouping"),
+        )?;
         out.push(NewSeries {
             name,
             categories,
             values,
             sizes,
             series_type,
+            secondary,
+            grouping,
         });
     }
     Ok(out)

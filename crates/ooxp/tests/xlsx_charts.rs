@@ -157,6 +157,8 @@ fn insert_inspect_series_type_delete() {
             "cx",
             "cy",
             "type",
+            "grouping",
+            "is3D",
             "title",
             "catAxisTitle",
             "valAxisTitle",
@@ -1305,8 +1307,8 @@ fn insert_ohlc_contour_chartex_and_cust_error_bars() {
     )
     .unwrap();
     let vch = &inspect_charts(&vol)["sheets"][0]["charts"][0];
-    assert_eq!(vch["type"], "combo");
-    assert!(vch.get("stockKind").is_none());
+    assert_eq!(vch["type"], "stock");
+    assert_eq!(vch["stockKind"], "vhlc");
     let col = insert_col("cx-eb");
     let eb = tmp("cx-eb");
     apply(
@@ -1708,4 +1710,216 @@ fn chartex_alternate_content_prefixes_stay_charts() {
         .unwrap();
     assert_eq!(funnel["series"][0]["values"], json!([7, 8]));
     assert_eq!(back["sheets"][0]["shapeCount"], 0);
+}
+
+
+#[test]
+fn combo_secondary_and_stacked_area() {
+    let src = create_book("combo4");
+    let out = tmp("combo4");
+    apply(
+        &src,
+        &out,
+        json!([
+            {
+                "op": "insertChart",
+                "id": "sheet:Sheet1",
+                "type": "combo",
+                "from": "E2",
+                "dataFrom": "A10",
+                "title": "次轴组合",
+                "series": [
+                    { "type": "col", "name": "柱", "categories": ["A", "B"], "values": [1, 2] },
+                    {
+                        "type": "line",
+                        "name": "线",
+                        "categories": ["A", "B"],
+                        "values": [10, 20],
+                        "axis": "secondary"
+                    }
+                ]
+            },
+            {
+                "op": "insertChart",
+                "id": "sheet:Sheet1",
+                "type": "combo",
+                "from": "E18",
+                "dataFrom": "F10",
+                "title": "堆积面积柱",
+                "series": [
+                    {
+                        "type": "area",
+                        "grouping": "stacked",
+                        "name": "面积1",
+                        "categories": ["A", "B"],
+                        "values": [1, 2]
+                    },
+                    {
+                        "type": "area",
+                        "grouping": "stacked",
+                        "name": "面积2",
+                        "categories": ["A", "B"],
+                        "values": [3, 1]
+                    },
+                    {
+                        "type": "col",
+                        "grouping": "clustered",
+                        "name": "柱",
+                        "categories": ["A", "B"],
+                        "values": [2, 4],
+                        "axis": "secondary"
+                    }
+                ]
+            }
+        ]),
+    )
+    .unwrap();
+    let tree = inspect_charts(&out);
+    let charts = tree["sheets"][0]["charts"].as_array().unwrap();
+    assert_eq!(charts.len(), 2);
+    for c in charts {
+        assert_eq!(c["type"], "combo");
+    }
+    let sec = &charts[0];
+    assert_eq!(sec["series"][0]["type"], "col");
+    assert_eq!(sec["series"][0]["axis"], "primary");
+    assert_eq!(sec["series"][1]["type"], "line");
+    assert_eq!(sec["series"][1]["axis"], "secondary");
+    let flags = sec["flags"].as_array().unwrap();
+    assert!(flags.iter().any(|f| f == "secondaryAxis"));
+    let xml1 = part_text(&out, "xl/charts/chart1.xml");
+    assert!(xml1.contains("barChart"));
+    assert!(xml1.contains("lineChart"));
+    assert!(xml1.contains(r#"<c:axId val="3"/>"#));
+    assert!(xml1.contains(r#"<c:axId val="4"/>"#));
+    assert!(xml1.contains(r#"<c:delete val="1"/>"#));
+    let stacked = &charts[1];
+    assert_eq!(stacked["series"][0]["type"], "area");
+    assert_eq!(stacked["series"][0]["grouping"], "stacked");
+    assert_eq!(stacked["series"][2]["type"], "col");
+    assert_eq!(stacked["series"][2]["axis"], "secondary");
+    let xml2 = part_text(&out, "xl/charts/chart2.xml");
+    assert!(xml2.contains("areaChart"));
+    assert!(xml2.contains(r#"grouping val="stacked""#));
+    assert!(xml2.contains("barChart"));
+}
+
+#[test]
+fn volume_stock_insert_inspect_not_combo() {
+    let src = create_book("vstock");
+    let out = tmp("vstock");
+    apply(
+        &src,
+        &out,
+        json!([
+            {
+                "op": "insertChart",
+                "id": "sheet:Sheet1",
+                "type": "stock",
+                "stockKind": "vhlc",
+                "from": "E2",
+                "dataFrom": "A10",
+                "series": [
+                    { "name": "成交量", "categories": ["甲", "乙", "丙"], "values": [100, 120, 90] },
+                    { "name": "高", "categories": ["甲", "乙", "丙"], "values": [30, 40, 50] },
+                    { "name": "低", "categories": ["甲", "乙", "丙"], "values": [10, 15, 20] },
+                    { "name": "收", "categories": ["甲", "乙", "丙"], "values": [20, 25, 35] }
+                ]
+            },
+            {
+                "op": "insertChart",
+                "id": "sheet:Sheet1",
+                "type": "stock",
+                "stockKind": "vohlc",
+                "from": "E20",
+                "dataFrom": "F10",
+                "series": [
+                    { "name": "成交量", "categories": ["甲", "乙"], "values": [80, 95] },
+                    { "name": "开", "categories": ["甲", "乙"], "values": [18, 22] },
+                    { "name": "高", "categories": ["甲", "乙"], "values": [30, 40] },
+                    { "name": "低", "categories": ["甲", "乙"], "values": [10, 15] },
+                    { "name": "收", "categories": ["甲", "乙"], "values": [20, 25] }
+                ]
+            }
+        ]),
+    )
+    .unwrap();
+    let tree = inspect_charts(&out);
+    let charts = tree["sheets"][0]["charts"].as_array().unwrap();
+    let vhlc = charts.iter().find(|c| c["stockKind"] == "vhlc").unwrap();
+    assert_eq!(vhlc["type"], "stock");
+    assert_ne!(vhlc["type"], "combo");
+    assert_eq!(vhlc["series"].as_array().unwrap().len(), 4);
+    let xml1 = part_text(&out, "xl/charts/chart1.xml");
+    assert!(xml1.contains("barChart"));
+    assert!(xml1.contains("stockChart"));
+    assert!(!xml1.contains("upDownBars"));
+    let vohlc = charts.iter().find(|c| c["stockKind"] == "vohlc").unwrap();
+    assert_eq!(vohlc["type"], "stock");
+    assert_eq!(vohlc["series"].as_array().unwrap().len(), 5);
+    let xml2 = part_text(&out, "xl/charts/chart2.xml");
+    assert!(xml2.contains("barChart"));
+    assert!(xml2.contains("stockChart"));
+    assert!(xml2.contains("upDownBars"));
+    // setChartType col -> vhlc
+    let src2 = create_book("vstock2");
+    let mid = tmp("vstock2-mid");
+    apply(
+        &src2,
+        &mid,
+        json!([{
+            "op": "insertChart",
+            "id": "sheet:Sheet1",
+            "type": "col",
+            "from": "E2",
+            "dataFrom": "A10",
+            "series": [
+                { "name": "成交量", "categories": ["甲", "乙", "丙"], "values": [100, 120, 90] },
+                { "name": "高", "categories": ["甲", "乙", "丙"], "values": [30, 40, 50] },
+                { "name": "低", "categories": ["甲", "乙", "丙"], "values": [10, 15, 20] },
+                { "name": "收", "categories": ["甲", "乙", "丙"], "values": [20, 25, 35] }
+            ]
+        }]),
+    )
+    .unwrap();
+    let out2 = tmp("vstock2-out");
+    let charts_mid = inspect_charts(&mid);
+    let id = charts_mid["sheets"][0]["charts"][0]["id"].as_str().unwrap();
+    apply(
+        &mid,
+        &out2,
+        json!([{ "op": "setChartType", "id": id, "type": "stock", "stockKind": "vhlc" }]),
+    )
+    .unwrap();
+    let tree2 = inspect_charts(&out2);
+    let c = &tree2["sheets"][0]["charts"][0];
+    assert_eq!(c["type"], "stock");
+    assert_eq!(c["stockKind"], "vhlc");
+    let xml = part_text(&out2, "xl/charts/chart1.xml");
+    assert!(xml.contains("barChart") && xml.contains("stockChart"));
+}
+
+#[test]
+fn region_map_insert_is_ni() {
+    let src = create_book("rmap");
+    let err = apply(
+        &src,
+        &tmp("rmap-out"),
+        json!([{
+            "op": "insertChart",
+            "id": "sheet:Sheet1",
+            "type": "chartex",
+            "layoutId": "regionMap",
+            "from": "E2",
+            "dataFrom": "A10",
+            "series": [{ "name": "值", "categories": ["中国", "美国"], "values": [1, 2] }]
+        }]),
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let msg = format!("{err}");
+    assert!(
+        msg.contains("regionMap") || msg.contains("地图"),
+        "unexpected regionMap error: {msg}"
+    );
 }

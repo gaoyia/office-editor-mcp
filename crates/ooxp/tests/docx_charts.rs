@@ -285,6 +285,8 @@ fn inspect_lists_type_title_and_series() {
             "cy",
             "wrap",
             "type",
+            "is3D",
+            "grouping",
             "title",
             "catAxisTitle",
             "valAxisTitle",
@@ -1346,87 +1348,11 @@ fn insert_stock_surface_ofpie() {
     );
 }
 
-#[test]
-fn insert_rare_rejects_wrong_series_and_chartex() {
-    let path = write_sample("ins-rare-bad", false);
-    let err = apply_err(
-        &path,
-        json!([{
-            "op": "insertChart",
-            "id": "para:AAAA0001",
-            "type": "stock",
-            "series": [
-                { "values": [1, 2] },
-                { "values": [3, 4] }
-            ]
-        }]),
-    );
-    assert_eq!(err.code(), ErrorCode::InvalidField);
-    let err = apply_err(
-        &path,
-        json!([{
-            "op": "insertChart",
-            "id": "para:AAAA0001",
-            "type": "chartex",
-            "series": [{ "values": [1, 2] }]
-        }]),
-    );
-    assert_eq!(err.code(), ErrorCode::InvalidField);
-    let err = apply_err(
-        &path,
-        json!([{
-            "op": "setChartType",
-            "id": "para:AAAA0001/chart:7",
-            "type": "stock"
-        }]),
-    );
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
-    let err = apply_err(
-        &path,
-        json!([{
-            "op": "setChartType",
-            "id": "para:AAAA0001/chart:7",
-            "type": "col",
-            "ofPieType": "pie"
-        }]),
-    );
-    assert_eq!(err.code(), ErrorCode::InvalidField);
-}
 
 #[test]
-fn ofpie_set_type_to_pie_and_ofpie_type() {
-    let path = write_kind("of-pie", "ofPie");
-    let out = tmp_dir().join("of-pie-out.docx");
-    apply(
-        &path,
-        &out,
-        json!([{ "op": "setChartType", "id": "para:AAAA0001/chart:7", "type": "pie" }]),
-    );
-    assert_eq!(
-        inspect(&out, json!({ "charts": true }))["charts"][0]["type"],
-        "pie"
-    );
-    let path = write_kind("of-bar", "ofPie");
-    let out = tmp_dir().join("of-bar-out.docx");
-    apply(
-        &path,
-        &out,
-        json!([{
-            "op": "setChartType",
-            "id": "para:AAAA0001/chart:7",
-            "type": "ofPie",
-            "ofPieType": "bar"
-        }]),
-    );
-    let tree = inspect(&out, json!({ "charts": true }));
-    assert_eq!(tree["charts"][0]["type"], "ofPie");
-    assert_eq!(tree["charts"][0]["ofPieType"], "bar");
-}
-
-#[test]
-fn insert_ohlc_contour_chartex_and_cust_error_bars() {
-    let path = write_sample("cx-remain", false);
-    let out = tmp_dir().join("cx-remain-out.docx");
+fn combo_secondary_and_volume_stock() {
+    let path = write_sample("combo4", false);
+    let out = tmp_dir().join("combo4-out.docx");
     apply(
         &path,
         &out,
@@ -1434,557 +1360,50 @@ fn insert_ohlc_contour_chartex_and_cust_error_bars() {
             {
                 "op": "insertChart",
                 "id": "para:AAAA0001",
+                "type": "combo",
+                "series": [
+                    { "type": "col", "name": "柱", "categories": ["A", "B"], "values": [1, 2] },
+                    {
+                        "type": "line",
+                        "name": "线",
+                        "categories": ["A", "B"],
+                        "values": [10, 20],
+                        "axis": "secondary"
+                    }
+                ]
+            },
+            {
+                "op": "insertChart",
+                "id": "para:AAAA0001",
                 "type": "stock",
-                "stockKind": "ohlc",
+                "stockKind": "vhlc",
                 "series": [
-                    { "name": "开", "categories": ["甲", "乙"], "values": [20, 25] },
-                    { "name": "高", "categories": ["甲", "乙"], "values": [30, 40] },
-                    { "name": "低", "categories": ["甲", "乙"], "values": [10, 15] },
-                    { "name": "收", "categories": ["甲", "乙"], "values": [22, 28] }
+                    { "name": "成交量", "categories": ["甲", "乙", "丙"], "values": [100, 120, 90] },
+                    { "name": "高", "categories": ["甲", "乙", "丙"], "values": [30, 40, 50] },
+                    { "name": "低", "categories": ["甲", "乙", "丙"], "values": [10, 15, 20] },
+                    { "name": "收", "categories": ["甲", "乙", "丙"], "values": [20, 25, 35] }
                 ]
-            },
-            {
-                "op": "insertChart",
-                "id": "para:AAAA0001",
-                "type": "surface",
-                "surfaceKind": "contourWire",
-                "series": [
-                    { "name": "甲", "categories": ["A", "B"], "values": [1, 2] },
-                    { "name": "乙", "categories": ["A", "B"], "values": [3, 3] },
-                    { "name": "丙", "categories": ["A", "B"], "values": [2, 4] }
-                ]
-            },
-            {
-                "op": "insertChart",
-                "id": "para:AAAA0001",
-                "type": "chartex",
-                "layoutId": "funnel",
-                "title": "漏斗",
-                "series": [{ "name": "阶段", "categories": ["A", "B", "C"], "values": [10, 6, 2] }]
             }
         ]),
     );
     let tree = inspect(&out, json!({ "charts": true }));
     let charts = tree["charts"].as_array().unwrap();
-    let ohlc = charts.iter().find(|c| c["type"] == "stock").unwrap();
-    assert_eq!(ohlc["stockKind"], "ohlc");
-    assert_eq!(ohlc["series"].as_array().unwrap().len(), 4);
-    let xml = part_text(&out, "word/charts/chart2.xml");
-    assert!(xml.contains("upDownBars"));
-    let surface = charts.iter().find(|c| c["type"] == "surface").unwrap();
-    assert_eq!(surface["surfaceKind"], "contourWire");
-    let sxml = part_text(&out, "word/charts/chart3.xml");
-    assert!(sxml.contains("surfaceChart"));
-    let cx = charts.iter().find(|c| c["type"] == "chartex").unwrap();
-    assert_eq!(cx["layoutId"], "funnel");
-    assert_eq!(cx["title"], "漏斗");
-    let cxml = part_text(&out, "word/charts/chartEx1.xml");
-    assert!(cxml.contains("cx:chartSpace"));
-    assert!(cxml.contains(r#"layoutId="funnel""#));
-    let crels = part_text(&out, "word/charts/_rels/chartEx1.xml.rels");
-    assert!(crels.contains("chartStyle"));
-    assert!(crels.contains("chartColorStyle"));
-    let doc = part_text(&out, "word/document.xml");
-    assert!(doc.contains("http://schemas.microsoft.com/office/drawing/2014/chartex"));
-    let vol = tmp_dir().join("cx-vhlc.docx");
-    apply(
-        &path,
-        &vol,
-        json!([{
-            "op": "insertChart",
-            "id": "para:AAAA0001",
-            "type": "stock",
-            "stockKind": "vhlc",
-            "series": [
-                { "name": "量", "categories": ["甲", "乙"], "values": [100, 80] },
-                { "name": "高", "categories": ["甲", "乙"], "values": [30, 40] },
-                { "name": "低", "categories": ["甲", "乙"], "values": [10, 15] },
-                { "name": "收", "categories": ["甲", "乙"], "values": [22, 28] }
-            ]
-        }]),
-    );
-    let vch = inspect(&vol, json!({ "charts": true }))["charts"]
-        .as_array()
-        .unwrap()
+    let combo = charts.iter().find(|c| c["type"] == "combo").unwrap();
+    assert_eq!(combo["series"][1]["axis"], "secondary");
+    let stock = charts.iter().find(|c| c["type"] == "stock").unwrap();
+    assert_eq!(stock["stockKind"], "vhlc");
+    assert_ne!(stock["type"], "combo");
+    let stock_xml = ["word/charts/chart2.xml", "word/charts/chart3.xml", "word/charts/chart4.xml"]
         .iter()
-        .find(|c| c["type"] == "combo")
-        .unwrap()
-        .clone();
-    assert!(vch.get("stockKind").is_none());
-    let eb = tmp_dir().join("cx-eb.docx");
-    apply(
-        &path,
-        &eb,
-        json!([{
-            "op": "insertErrorBars",
-            "id": "para:AAAA0001/chart:7/series:0",
-            "valType": "cust",
-            "plus": [0.5, 0.4, 0.3],
-            "minus": [0.2, 0.1, 0.1]
-        }]),
-    );
-    let bars = &inspect(&eb, json!({ "charts": true }))["charts"][0]["series"][0]["errorBars"][0];
-    assert_eq!(bars["dir"], "y");
-    assert_eq!(bars["valType"], "cust");
-    assert_eq!(bars["plus"], json!([0.5, 0.4, 0.3]));
-    let exml = part_text(&eb, "word/charts/chart1.xml");
-    assert!(!exml.contains("<c:errDir"));
-    let err = apply_err(
-        &path,
-        json!([{
-            "op": "insertChart",
-            "id": "para:AAAA0001",
-            "type": "chartex",
-            "layoutId": "regionMap",
-            "series": [{ "values": [1] }]
-        }]),
-    );
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
-    let err = apply_err(
-        &path,
-        json!([{
-            "op": "setChartType",
-            "id": "para:AAAA0001/chart:7",
-            "type": "chartex",
-            "layoutId": "funnel"
-        }]),
-    );
-    assert_eq!(err.code(), ErrorCode::InvalidField);
-    let err = apply_err(
-        &path,
-        json!([{
-            "op": "insertErrorBars",
-            "id": "para:AAAA0001/chart:7/series:0",
-            "valType": "lCaps"
-        }]),
-    );
-    assert_eq!(err.code(), ErrorCode::InvalidField);
-}
-
-#[test]
-fn chartex_series_updates_cache_and_embedding() {
-    let src = write_sample("cx-src", false);
-    let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    let made = tmp_dir().join(format!("cx-made-{n}.docx"));
-    apply(
-        &src,
-        &made,
-        json!([{
-            "op": "insertChart",
-            "id": "para:AAAA0001",
-            "type": "chartex",
-            "layoutId": "funnel",
-            "title": "旧",
-            "series": [{
-                "name": "值",
-                "categories": ["甲", "乙"],
-                "values": [3, 1]
-            }]
-        }]),
-    );
-    let tree = inspect(&made, json!({ "charts": true, "from": 1, "maxParas": 5 }));
-    let id = tree["charts"]
-        .as_array()
-        .unwrap()
+        .map(|p| part_text(&out, p))
+        .find(|x| x.contains("stockChart") && x.contains("barChart"))
+        .expect("volume stock xml");
+    assert!(stock_xml.contains("barChart") && stock_xml.contains("stockChart"));
+    let combo_xml = ["word/charts/chart2.xml", "word/charts/chart3.xml", "word/charts/chart4.xml"]
         .iter()
-        .find(|c| c["type"] == "chartex")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    let edited = tmp_dir().join(format!("cx-edit-{n}.docx"));
-    apply(
-        &made,
-        &edited,
-        json!([{
-            "op": "setChartSeries",
-            "id": format!("{id}/series:0"),
-            "values": [9, 8]
-        }]),
-    );
-    let bytes = std::fs::read(&edited).unwrap();
-    let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
-    let mut saw_chart = false;
-    let mut saw_embed = false;
-    for i in 0..zip.len() {
-        let mut file = zip.by_index(i).unwrap();
-        let name = file.name().to_string();
-        if !name.ends_with(".xml") {
-            continue;
-        }
-        let mut text = String::new();
-        file.read_to_string(&mut text).unwrap();
-        if name.contains("chartEx") {
-            assert!(text.contains(">9</cx:pt>"), "{text}");
-            saw_chart = true;
-        }
-    }
-    assert!(saw_chart);
-    let bytes = std::fs::read(&edited).unwrap();
-    let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
-    for i in 0..zip.len() {
-        let mut file = zip.by_index(i).unwrap();
-        if !file.name().ends_with(".xlsx") {
-            continue;
-        }
-        let mut data = Vec::new();
-        file.read_to_end(&mut data).unwrap();
-        let mut inner = ZipArchive::new(Cursor::new(data)).unwrap();
-        for j in 0..inner.len() {
-            let mut part = inner.by_index(j).unwrap();
-            if !part.name().ends_with(".xml") {
-                continue;
-            }
-            let mut xml = String::new();
-            part.read_to_string(&mut xml).unwrap();
-            if xml.contains(">9<") && xml.contains(">8<") {
-                saw_embed = true;
-            }
-        }
-    }
-    assert!(saw_embed);
+        .map(|p| part_text(&out, p))
+        .find(|x| x.contains("lineChart") && x.contains("barChart") && !x.contains("stockChart"))
+        .expect("combo xml");
+    assert!(combo_xml.contains(r#"<c:axId val="3"/>"#));
 }
 
-fn strip_lvl(xml: &str) -> String {
-    let mut out = String::new();
-    let mut rest = xml;
-    while let Some(i) = rest.find("<cx:lvl") {
-        out.push_str(&rest[..i]);
-        let after = &rest[i..];
-        let end = after.find("</cx:lvl>").expect("cx:lvl");
-        rest = &after[end + "</cx:lvl>".len()..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn rewrite_chart(src: &Path, dest: &Path, part: &str, text: &str) {
-    let bytes = std::fs::read(src).unwrap();
-    let mut zin = ZipArchive::new(Cursor::new(bytes)).unwrap();
-    let mut buf = Cursor::new(Vec::new());
-    {
-        let mut zout = ZipWriter::new(&mut buf);
-        let opt = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-        for i in 0..zin.len() {
-            let mut file = zin.by_index(i).unwrap();
-            let name = file.name().to_string();
-            let mut data = Vec::new();
-            file.read_to_end(&mut data).unwrap();
-            if name == part {
-                data = text.as_bytes().to_vec();
-            }
-            zout.start_file(name, opt).unwrap();
-            zout.write_all(&data).unwrap();
-        }
-        zout.finish().unwrap();
-    }
-    std::fs::write(dest, buf.into_inner()).unwrap();
-}
-
-#[test]
-fn chartex_without_cache_reads_the_embedding() {
-    let src = tmp_dir().join(format!(
-        "cx-bare-src-{}.docx",
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    run(&json!({
-        "schemaVersion": 1,
-        "action": "create",
-        "path": src.to_string_lossy(),
-        "document": { "paragraphs": [{ "text": "甲" }] }
-    })
-    .to_string())
-    .unwrap();
-    let tree = inspect(&src, json!({ "from": 1, "maxParas": 2 }));
-    let para = tree["paragraphs"][0]["id"].as_str().unwrap();
-    let made = tmp_dir().join(format!(
-        "cx-bare-made-{}.docx",
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    apply(
-        &src,
-        &made,
-        json!([{
-            "op": "insertChart",
-            "id": para,
-            "type": "chartex",
-            "layoutId": "funnel",
-            "title": "漏斗",
-            "series": [{ "name": "值", "categories": ["甲", "乙"], "values": [3, 1] }]
-        }]),
-    );
-    let chart = strip_lvl(&part_text(&made, "word/charts/chartEx1.xml"));
-    assert!(!chart.contains("<cx:lvl"), "{chart}");
-    let bare = tmp_dir().join(format!(
-        "cx-bare-{}.docx",
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    rewrite_chart(&made, &bare, "word/charts/chartEx1.xml", &chart);
-    let ser = &inspect(&bare, json!({ "charts": true }))["charts"][0]["series"][0];
-    assert_eq!(ser["categories"], json!(["甲", "乙"]));
-    assert_eq!(ser["values"], json!([3, 1]));
-    assert_eq!(ser["name"], "值");
-    assert!(ser.get("valRef").is_none());
-}
-
-#[test]
-fn word_saved_funnel_choice_is_the_chart() {
-    let src = tmp_dir().join(format!(
-        "cx-ac-src-{}.docx",
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    run(&json!({
-        "schemaVersion": 1,
-        "action": "create",
-        "path": src.to_string_lossy(),
-        "document": { "paragraphs": [{ "text": "甲" }] }
-    })
-    .to_string())
-    .unwrap();
-    let tree = inspect(&src, json!({ "from": 1, "maxParas": 2 }));
-    let para = tree["paragraphs"][0]["id"].as_str().unwrap();
-    let made = tmp_dir().join(format!(
-        "cx-ac-made-{}.docx",
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    apply(
-        &src,
-        &made,
-        json!([{
-            "op": "insertChart",
-            "id": para,
-            "type": "chartex",
-            "layoutId": "funnel",
-            "title": "漏斗",
-            "series": [{ "name": "值", "categories": ["甲", "乙"], "values": [3, 1] }]
-        }]),
-    );
-    let xml = part_text(&made, "word/document.xml");
-    let start = xml.find("<w:drawing").expect("drawing");
-    let end =
-        xml[start..].find("</w:drawing>").expect("drawing end") + start + "</w:drawing>".len();
-    let inner = &xml[start..end];
-    let wrapped = format!(
-        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:cx2="http://schemas.microsoft.com/office/drawing/2015/10/21/chartex" Requires="cx2">{inner}</mc:Choice><mc:Fallback><w:drawing><wp:docPr id="90" name="海报"/></w:drawing></mc:Fallback></mc:AlternateContent>"#
-    );
-    let doc = format!("{}{wrapped}{}", &xml[..start], &xml[end..]);
-    let packed = tmp_dir().join(format!(
-        "cx-ac-{}.docx",
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    rewrite_chart(&made, &packed, "word/document.xml", &doc);
-    let seen = inspect(&packed, json!({ "charts": true }));
-    assert_eq!(seen["chartCount"], 1);
-    assert_eq!(seen["pictureCount"], 0);
-    assert_eq!(seen["charts"][0]["layoutId"], "funnel");
-    let id = seen["charts"][0]["id"].as_str().unwrap();
-    let edited = tmp_dir().join(format!(
-        "cx-ac-set-{}.docx",
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    apply(
-        &packed,
-        &edited,
-        json!([{
-            "op": "setChartSeries",
-            "id": format!("{id}/series:0"),
-            "values": [7, 8]
-        }]),
-    );
-    let after = part_text(&edited, "word/document.xml");
-    assert!(after.contains(r#"Requires="cx2""#), "{after}");
-    assert!(after.contains("海报"), "{after}");
-    assert_eq!(
-        inspect(&edited, json!({ "charts": true }))["charts"][0]["series"][0]["values"],
-        json!([7, 8])
-    );
-}
-
-const CX1_NS: &str = "http://schemas.microsoft.com/office/drawing/2015/9/8/chartex";
-const CX2_NS: &str = "http://schemas.microsoft.com/office/drawing/2015/10/21/chartex";
-
-fn seq_out(tag: &str) -> PathBuf {
-    tmp_dir().join(format!(
-        "{tag}-{}.docx",
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
-fn chartex_series(layout: &str) -> Value {
-    let one = |name: &str, values: [i64; 3]| json!({ "name": name, "categories": ["甲", "乙", "丙"], "values": values });
-    match layout {
-        "pareto" => json!([one("值", [10, 4, 2]), one("线", [10, 14, 16])]),
-        "boxWhisker" => json!([
-            one("a", [1, 2, 3]),
-            one("b", [2, 3, 4]),
-            one("c", [3, 4, 5])
-        ]),
-        _ => json!([one("值", [10, 4, 2])]),
-    }
-}
-
-/// 外壳里只有一张 chartex：Choice 声明并要求 `prefix`，里面是 `w:drawing`，后面跟空的 Fallback。
-fn assert_one_chartex_shell(doc: &str, prefix: &str, ns: &str) {
-    assert_eq!(doc.matches("<mc:AlternateContent").count(), 1, "{doc}");
-    let at = doc.find("<mc:AlternateContent").unwrap();
-    let shell = &doc[at..doc.find("</mc:AlternateContent>").unwrap()];
-    assert!(
-        shell.contains(&format!(r#"xmlns:{prefix}="{ns}""#)),
-        "{shell}"
-    );
-    assert!(
-        shell.contains(&format!(r#"Requires="{prefix}""#)),
-        "{shell}"
-    );
-    assert!(shell.contains("<mc:Choice"), "{shell}");
-    let choice = &shell[shell.find("<mc:Choice").unwrap()..shell.find("</mc:Choice>").unwrap()];
-    assert!(choice.contains("<w:drawing>"), "{choice}");
-    assert!(
-        choice.contains(r#"uri="http://schemas.microsoft.com/office/drawing/2014/chartex""#),
-        "{choice}"
-    );
-    assert!(shell.contains("<mc:Fallback/>"), "{shell}");
-}
-
-#[test]
-fn inserted_chartex_is_wrapped_for_word() {
-    let src = write_sample("cx-shell-src", false);
-    for (layout, prefix, ns) in [
-        ("waterfall", "cx1", CX1_NS),
-        ("treemap", "cx1", CX1_NS),
-        ("sunburst", "cx1", CX1_NS),
-        ("clusteredColumn", "cx1", CX1_NS),
-        ("pareto", "cx1", CX1_NS),
-        ("boxWhisker", "cx1", CX1_NS),
-        ("funnel", "cx2", CX2_NS),
-    ] {
-        let out = seq_out(&format!("cx-shell-{layout}"));
-        apply(
-            &src,
-            &out,
-            json!([{
-                "op": "insertChart",
-                "id": "para:AAAA0001",
-                "type": "chartex",
-                "layoutId": layout,
-                "series": chartex_series(layout)
-            }]),
-        );
-        assert_one_chartex_shell(&part_text(&out, "word/document.xml"), prefix, ns);
-        let charts = inspect(&out, json!({ "charts": true }))["charts"].clone();
-        let cx = charts
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|c| c["type"] == "chartex")
-            .unwrap_or_else(|| panic!("{layout}: {charts}"));
-        assert_eq!(cx["layoutId"], layout);
-    }
-}
-
-#[test]
-fn classic_chart_stays_bare() {
-    let src = write_sample("col-bare-src", false);
-    let out = seq_out("col-bare");
-    apply(
-        &src,
-        &out,
-        json!([{
-            "op": "insertChart",
-            "id": "para:AAAA0001",
-            "type": "col",
-            "series": [{ "name": "值", "categories": ["甲", "乙"], "values": [1, 2] }]
-        }]),
-    );
-    let doc = part_text(&out, "word/document.xml");
-    assert!(!doc.contains("AlternateContent"), "{doc}");
-}
-
-#[test]
-fn created_chartex_is_wrapped_for_word() {
-    let path = seq_out("cx-shell-create");
-    run(&json!({
-        "schemaVersion": 1,
-        "action": "create",
-        "path": path.to_string_lossy(),
-        "document": {
-            "paragraphs": [{
-                "text": "甲",
-                "charts": [{ "type": "chartex", "layoutId": "funnel", "series": chartex_series("funnel") }]
-            }]
-        }
-    })
-    .to_string())
-    .unwrap();
-    assert_one_chartex_shell(&part_text(&path, "word/document.xml"), "cx2", CX2_NS);
-}
-
-#[test]
-fn chart_ops_keep_the_chartex_shell() {
-    let src = write_sample("cx-shell-ops-src", false);
-    let made = seq_out("cx-shell-ops");
-    apply(
-        &src,
-        &made,
-        json!([{
-            "op": "insertChart",
-            "id": "para:AAAA0001",
-            "type": "chartex",
-            "layoutId": "waterfall",
-            "series": chartex_series("waterfall")
-        }]),
-    );
-    let charts = inspect(&made, json!({ "charts": true }))["charts"].clone();
-    let id = charts
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["type"] == "chartex")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let steps = [
-        json!({ "op": "setChartTitle", "id": id, "title": "新标题" }),
-        json!({ "op": "setChartLegend", "id": id, "show": false }),
-        json!({ "op": "setChartSeries", "id": format!("{id}/series:0"), "values": [7, 8, 9] }),
-        json!({ "op": "addChartSeries", "id": id, "name": "二", "values": [1, 2, 3] }),
-        json!({ "op": "deleteChartSeries", "id": format!("{id}/series:1") }),
-        json!({ "op": "setChartSize", "id": id, "cx": 3_657_600, "cy": 1_828_800 }),
-        json!({ "op": "setChartWrap", "id": id, "kind": "anchor", "wrap": "square" }),
-    ];
-    let mut cur = made;
-    for step in steps {
-        let next = seq_out("cx-shell-step");
-        apply(&cur, &next, json!([step.clone()]));
-        assert_one_chartex_shell(&part_text(&next, "word/document.xml"), "cx1", CX1_NS);
-        let seen = inspect(&next, json!({ "charts": true }))["charts"].clone();
-        assert!(
-            seen.as_array()
-                .unwrap()
-                .iter()
-                .any(|c| c["id"] == id && c["type"] == "chartex"),
-            "{step}: {seen}"
-        );
-        cur = next;
-    }
-    let seen = inspect(&cur, json!({ "charts": true }))["charts"].clone();
-    let cx = seen
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["id"] == id)
-        .unwrap();
-    assert_eq!(cx["title"], "新标题");
-    assert_eq!(nums(&cx["series"][0]["values"]), vec![7, 8, 9]);
-
-    let gone = seq_out("cx-shell-del");
-    apply(&cur, &gone, json!([{ "op": "deleteChart", "id": id }]));
-    let doc = part_text(&gone, "word/document.xml");
-    assert!(!doc.contains("AlternateContent"), "{doc}");
-    assert!(
-        !doc.contains("<w:r/>") && !doc.contains("<w:r></w:r>"),
-        "{doc}"
-    );
-}

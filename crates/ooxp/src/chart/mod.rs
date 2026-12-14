@@ -196,7 +196,7 @@ impl ChartType {
     }
 }
 
-/// 股价写入变体。体积图 inspect 仍是 `combo`。
+/// 股价写入变体。成交量股价（vhlc/vohlc）为 barChart+stockChart，inspect 报 stock。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StockKind {
     Hlc,
@@ -492,6 +492,8 @@ pub struct NewSeries {
     pub values: Vec<Value>,
     pub sizes: Option<Vec<Value>>,
     pub series_type: Option<ChartType>,
+    pub secondary: bool,
+    pub grouping: Option<ChartGrouping>,
 }
 
 #[derive(Debug, Clone)]
@@ -536,6 +538,9 @@ pub fn inspect_type(space: &Element, _chartex: bool) -> String {
     let Some(plot) = plot_area(space) else {
         return "other".into();
     };
+    if is_volume_stock_plot(plot) {
+        return "stock".into();
+    }
     let mut kinds = Vec::new();
     for c in plot.element_children() {
         if let Some(k) = wrapper_kind(c) {
@@ -551,6 +556,25 @@ pub fn inspect_type(space: &Element, _chartex: bool) -> String {
         Some(k) => (*k).into(),
         None => "other".into(),
     }
+}
+
+fn is_volume_stock_plot(plot: &Element) -> bool {
+    let mut has_bar = false;
+    let mut has_stock = false;
+    let mut other = false;
+    for c in plot.element_children() {
+        match c.local_name() {
+            "barChart" | "bar3DChart" => has_bar = true,
+            "stockChart" => has_stock = true,
+            name if name.ends_with("Chart") => other = true,
+            _ => {}
+        }
+    }
+    has_bar && has_stock && !other
+}
+
+pub fn is_volume_stock(space: &Element) -> bool {
+    plot_area(space).is_some_and(is_volume_stock_plot)
 }
 
 /// 复合饼的 `c:ofPieType`。缺或对不上当作 `pie`。
@@ -593,6 +617,15 @@ pub fn inspect_layout_id(space: &Element) -> Option<String> {
 }
 
 pub fn inspect_stock_kind(space: &Element) -> String {
+    if is_volume_stock(space) {
+        let n = series_count(space);
+        let has_ud = has_local(space, "upDownBars");
+        return if n >= 5 || has_ud {
+            StockKind::Vohlc.as_str().into()
+        } else {
+            StockKind::Vhlc.as_str().into()
+        };
+    }
     let n = series_count(space);
     let has_ud = has_local(space, "upDownBars");
     if n >= 4 || has_ud {
@@ -1119,18 +1152,11 @@ pub fn parse_chart_extra(
         ));
     }
     let stock = match (ty, stock_raw) {
-        (ChartType::Stock, Some(k)) => {
-            if !insert && k.is_volume() {
-                return Err(Error::with_path(
-                    ErrorKind::InvalidStockKind,
-                    format!("{prefix}.stockKind"),
-                ));
-            }
-            k
-        }
+        (ChartType::Stock, Some(k)) => k,
         (ChartType::Stock, None) if insert => match series_len {
             3 => StockKind::Hlc,
             4 => StockKind::Ohlc,
+            5 => StockKind::Vohlc,
             _ => StockKind::Hlc,
         },
         (ChartType::Stock, None) => StockKind::Hlc,
@@ -1405,6 +1431,22 @@ where
                 stale |= size_stale;
             }
             series_decor::attach_series_extras(&mut node, space, ser, chart_id, index);
+            if let Some(k) = wrapper_kind(wrap) {
+                let chart_ty = inspect_type(space, false);
+                if chart_ty == "combo" || (chart_ty == "stock" && is_volume_stock(space)) {
+                    node.insert("type".into(), json!(k));
+                }
+                if chart_ty == "combo" {
+                    if let Some(g) = wrap
+                        .child_by_local("grouping")
+                        .and_then(|e| e.attr_local("val"))
+                    {
+                        if matches!(k, "bar" | "col" | "line" | "area") {
+                            node.insert("grouping".into(), json!(g));
+                        }
+                    }
+                }
+            }
             if stale {
                 node.insert("cacheStale".into(), json!(true));
             }
@@ -2104,12 +2146,6 @@ pub fn convert_type(
             format!("ops[{i}].type"),
         ));
     }
-    if extra.stock_given && extra.stock.is_volume() && target == ChartType::Stock {
-        return Err(Error::with_path(
-            ErrorKind::InvalidStockKind,
-            format!("ops[{i}].stockKind"),
-        ));
-    }
     let of_pie = resolve_of_pie_for_convert(space, target, of_pie_type, &current);
     if target == ChartType::Surface && series_count(space) != 3 {
         return Err(Error::with_path(
@@ -2157,7 +2193,13 @@ pub fn convert_type(
             apply_surface_kind(space, extra.surface);
         }
         if target == ChartType::Stock && extra.stock_given {
-            apply_stock_kind(space, extra.stock);
+            if extra.stock.is_volume() {
+                rebuild_as_volume_stock(space, extra.stock, i)?;
+            } else if is_volume_stock(space) {
+                rebuild_as_plain_stock(space, extra.stock)?;
+            } else {
+                apply_stock_kind(space, extra.stock);
+            }
         }
         apply_style_params(space, target, extra, false);
         return Ok(());
@@ -2185,6 +2227,14 @@ pub fn convert_type(
             ErrorKind::ChartTypeNotConvertible,
             format!("ops[{i}].type"),
         ));
+    }
+    if target == ChartType::Stock && stock_kind.is_volume() {
+        rebuild_as_volume_stock(space, stock_kind, i)?;
+        return Ok(());
+    }
+    if target == ChartType::Stock && is_volume_stock(space) && !stock_kind.is_volume() {
+        rebuild_as_plain_stock(space, stock_kind)?;
+        return Ok(());
     }
     let from_xy = uses_xy_axes(&current) || (current == "combo" && any_ser_xy(space));
     let to_xy = target.is_xy();
@@ -2254,6 +2304,75 @@ pub fn convert_type(
     Ok(())
 }
 
+fn rebuild_as_volume_stock(space: &mut Element, kind: StockKind, i: usize) -> Result<(), Error> {
+    if series_count(space) != kind.series_len() {
+        return Err(Error::with_path(
+            ErrorKind::ChartTypeNotConvertible,
+            format!("ops[{i}].type"),
+        ));
+    }
+    let Some(plot) = plot_area_mut(space) else {
+        return Err(Error::with_path(
+            ErrorKind::ChartTypeNotConvertible,
+            format!("ops[{i}].type"),
+        ));
+    };
+    let (insert_at, mut sers, ax_ids) = extract_wrapper_sers(plot);
+    if sers.is_empty() {
+        return Err(Error::with_path(
+            ErrorKind::ChartTypeNotConvertible,
+            format!("ops[{i}].type"),
+        ));
+    }
+    let vol = sers.remove(0);
+    let a = ax_ids.first().map(String::as_str).unwrap_or("1");
+    let b = ax_ids.get(1).map(String::as_str).unwrap_or("2");
+    let mut bar = Element::new("c:barChart");
+    bar.push_element(Element::new("c:barDir").with_attr("val", "col"));
+    bar.push_element(Element::new("c:grouping").with_attr("val", "clustered"));
+    bar.push_element(Element::new("c:varyColors").with_attr("val", "0"));
+    bar.push_element(vol);
+    bar.push_element(Element::new("c:gapWidth").with_attr("val", "150"));
+    bar.push_element(Element::new("c:axId").with_attr("val", a));
+    bar.push_element(Element::new("c:axId").with_attr("val", b));
+    let mut stock = Element::new("c:stockChart");
+    for ser in sers {
+        stock.push_element(ser);
+    }
+    stock.push_element(Element::new("c:hiLowLines"));
+    if kind == StockKind::Vohlc {
+        stock.push_element(up_down_bars_el());
+    }
+    stock.push_element(Element::new("c:axId").with_attr("val", a));
+    stock.push_element(Element::new("c:axId").with_attr("val", b));
+    let at = insert_at.unwrap_or(plot.children.len());
+    plot.children.insert(at, Node::Element(bar));
+    plot.children.insert(at + 1, Node::Element(stock));
+    strip_chart_3d_extras(space);
+    Ok(())
+}
+
+fn rebuild_as_plain_stock(space: &mut Element, kind: StockKind) -> Result<(), Error> {
+    let Some(plot) = plot_area_mut(space) else {
+        return Ok(());
+    };
+    let (insert_at, sers, ax_ids) = extract_wrapper_sers(plot);
+    let mut wrap = Element::new("c:stockChart");
+    for ser in sers {
+        wrap.push_element(ser);
+    }
+    wrap.push_element(Element::new("c:hiLowLines"));
+    if kind == StockKind::Ohlc {
+        wrap.push_element(up_down_bars_el());
+    }
+    let a = ax_ids.first().map(String::as_str).unwrap_or("1");
+    let b = ax_ids.get(1).map(String::as_str).unwrap_or("2");
+    wrap.push_element(Element::new("c:axId").with_attr("val", a));
+    wrap.push_element(Element::new("c:axId").with_attr("val", b));
+    let at = insert_at.unwrap_or(plot.children.len());
+    plot.children.insert(at, Node::Element(wrap));
+    Ok(())
+}
 fn apply_stock_kind(space: &mut Element, kind: StockKind) {
     let Some(plot) = plot_area_mut(space) else {
         return;
@@ -2941,17 +3060,24 @@ fn build_combo_chart_xml(
     origin: CellRef,
     include_external_data: bool,
 ) -> String {
-    let mut groups: Vec<(ChartType, Vec<(usize, &NewSeries)>)> = Vec::new();
+    let mut groups: Vec<(ChartType, ChartGrouping, bool, Vec<(usize, &NewSeries)>)> = Vec::new();
     for (i, s) in series.iter().enumerate() {
         let ty = s.series_type.unwrap_or(ChartType::Col);
-        if let Some((_, items)) = groups.iter_mut().find(|(t, _)| *t == ty) {
+        let g = s
+            .grouping
+            .unwrap_or_else(|| ChartGrouping::default_for(ty).unwrap_or(ChartGrouping::Clustered));
+        let sec = s.secondary;
+        if let Some((_, _, _, items)) = groups
+            .iter_mut()
+            .find(|(t, gg, ss, _)| *t == ty && *gg == g && *ss == sec)
+        {
             items.push((i, s));
         } else {
-            groups.push((ty, vec![(i, s)]));
+            groups.push((ty, g, sec, vec![(i, s)]));
         }
     }
     let mut wrappers = String::new();
-    for (ty, items) in &groups {
+    for (ty, g, sec, items) in &groups {
         let mut sers = String::new();
         for (i, ser) in items {
             let col = origin.col + (*i as u32) + 1;
@@ -3004,22 +3130,25 @@ fn build_combo_chart_xml(
                 },
             ));
         }
-        let g = ChartGrouping::default_for(*ty).unwrap_or(ChartGrouping::Clustered);
-            let extra = wrapper_prefix_xml(
+        let extra = wrapper_prefix_xml(
             *ty,
             "pie",
-            g,
+            *g,
             false,
-            ScatterStyle::LineMarker,
-            RadarStyle::Marker,
+            ScatterStyle::Marker,
+            RadarStyle::Standard,
         );
+        let (ax1, ax2) = if *sec { ("3", "4") } else { ("1", "2") };
         wrappers.push_str(&format!(
-            "<c:{w}>{extra}{sers}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:{w}>",
+            "<c:{w}>{extra}{sers}<c:axId val=\"{ax1}\"/><c:axId val=\"{ax2}\"/></c:{w}>",
             w = ty.wrapper()
         ));
     }
-    let axes = if groups.iter().all(|(t, _)| t.is_xy()) {
+    let need_sec = groups.iter().any(|(_, _, sec, _)| *sec);
+    let axes = if groups.iter().all(|(t, _, _, _)| t.is_xy()) {
         ax_pair_scatter()
+    } else if need_sec {
+        ax_pair_with_secondary()
     } else {
         ax_pair()
     };
@@ -3327,6 +3456,14 @@ pub(crate) fn title_el(text: &str) -> String {
 
 fn ax_pair() -> String {
     r#"<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="General" sourceLinked="1"/><c:crossAx val="1"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>"#.into()
+}
+
+fn ax_pair_with_secondary() -> String {
+    format!(
+        "{}{}",
+        ax_pair(),
+        r#"<c:catAx><c:axId val="3"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/><c:axPos val="b"/><c:crossAx val="4"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx><c:axId val="4"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="r"/><c:numFmt formatCode="General" sourceLinked="1"/><c:crossAx val="3"/><c:crosses val="max"/><c:crossBetween val="between"/></c:valAx>"#
+    )
 }
 
 /// 簇状条形图：类目在左，数值在下。类目轴用 maxMin，使第一类落在上方（Excel 默认条形图写法）。

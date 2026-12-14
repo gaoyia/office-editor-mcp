@@ -450,6 +450,30 @@ pub fn parse_datum_list_at(
     }
 }
 
+
+pub fn parse_series_axis_field(v: Option<&Value>, path: &str) -> Result<bool, Error> {
+    match v {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::String(s)) if s == "primary" => Ok(false),
+        Some(Value::String(s)) if s == "secondary" => Ok(true),
+        Some(Value::String(_)) => Err(Error::with_path(ErrorKind::InvalidSeriesAxis, path)),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "axis".into(),
+                expected: TypeName::String,
+            },
+            path,
+        )),
+    }
+}
+
+pub fn parse_series_grouping_field(
+    v: Option<&Value>,
+    path: &str,
+) -> Result<Option<crate::chart::ChartGrouping>, Error> {
+    crate::chart::parse_grouping_field(v, path)
+}
+
 fn parse_opt_name(obj: &Map<String, Value>, i: usize) -> Result<Option<String>, Error> {
     match obj.get("name") {
         None | Some(Value::Null) => Ok(None),

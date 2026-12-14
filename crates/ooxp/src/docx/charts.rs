@@ -1300,25 +1300,8 @@ fn series_json(chart_id: &str, space: &Element, embed: Option<&[u8]>) -> Result<
     })
 }
 
-fn inspect_type(space: &Element, _chartex: bool) -> String {
-    let Some(plot) = plot_area(space) else {
-        return "other".into();
-    };
-    let mut kinds = Vec::new();
-    for c in plot.element_children() {
-        if let Some(k) = wrapper_kind(c) {
-            if !kinds.contains(&k) {
-                kinds.push(k);
-            }
-        }
-    }
-    if kinds.len() > 1 {
-        return "combo".into();
-    }
-    match kinds.first() {
-        Some(k) => (*k).into(),
-        None => "other".into(),
-    }
+fn inspect_type(space: &Element, chartex: bool) -> String {
+    crate::chart::inspect_type(space, chartex)
 }
 
 fn wrapper_kind(el: &Element) -> Option<&'static str> {

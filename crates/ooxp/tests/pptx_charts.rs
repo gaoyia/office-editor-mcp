@@ -216,6 +216,8 @@ fn insert_inspect_series_pos_type_delete_export() {
             "cx",
             "cy",
             "type",
+            "is3D",
+            "grouping",
             "title",
             "catAxisTitle",
             "valAxisTitle",
@@ -1129,8 +1131,8 @@ fn insert_ohlc_contour_chartex_and_cust_error_bars() {
     .unwrap();
     let vtree = inspect_charts(&vol);
     let vch = &vtree["slides"][0]["charts"][0];
-    assert_eq!(vch["type"], "combo");
-    assert!(vch.get("stockKind").is_none());
+    assert_eq!(vch["type"], "stock");
+    assert_eq!(vch["stockKind"], "vhlc");
     let col = insert_col_deck("cx-eb");
     let eb = tmp("cx-eb").with_extension("pptx");
     apply(
@@ -1446,4 +1448,66 @@ fn powerpoint_saved_histogram_choice_is_the_chart() {
         inspect_charts(&edited)["slides"][0]["charts"][0]["series"][0]["values"],
         json!([7, 8])
     );
+}
+
+
+#[test]
+fn combo_secondary_and_volume_stock() {
+    let src = create_deck("combo4");
+    let out = tmp("combo4").with_extension("pptx");
+    apply(
+        &src,
+        &out,
+        json!([
+            {
+                "op": "insertChart",
+                "id": "slide:1",
+                "type": "combo",
+                "x": 914400,
+                "y": 200000,
+                "cx": 3657600,
+                "cy": 1828800,
+                "series": [
+                    { "type": "col", "name": "柱", "categories": ["A", "B"], "values": [1, 2] },
+                    {
+                        "type": "line",
+                        "name": "线",
+                        "categories": ["A", "B"],
+                        "values": [10, 20],
+                        "axis": "secondary"
+                    }
+                ]
+            },
+            {
+                "op": "insertChart",
+                "id": "slide:1",
+                "type": "stock",
+                "stockKind": "vohlc",
+                "x": 914400,
+                "y": 2200000,
+                "cx": 3657600,
+                "cy": 1828800,
+                "series": [
+                    { "name": "成交量", "categories": ["甲", "乙"], "values": [80, 95] },
+                    { "name": "开", "categories": ["甲", "乙"], "values": [18, 22] },
+                    { "name": "高", "categories": ["甲", "乙"], "values": [30, 40] },
+                    { "name": "低", "categories": ["甲", "乙"], "values": [10, 15] },
+                    { "name": "收", "categories": ["甲", "乙"], "values": [20, 25] }
+                ]
+            }
+        ]),
+    )
+    .unwrap();
+    let tree = inspect_charts(&out);
+    let charts = tree["slides"][0]["charts"].as_array().unwrap();
+    let combo = charts.iter().find(|c| c["type"] == "combo").unwrap();
+    assert_eq!(combo["series"][1]["axis"], "secondary");
+    let stock = charts.iter().find(|c| c["type"] == "stock").unwrap();
+    assert_eq!(stock["stockKind"], "vohlc");
+    let cxml = String::from_utf8(part_bytes(&out, "ppt/charts/chart1.xml")).unwrap();
+    assert!(cxml.contains("lineChart") && cxml.contains("barChart"));
+    assert!(cxml.contains(r#"<c:axId val="3"/>"#));
+    let sxml = String::from_utf8(part_bytes(&out, "ppt/charts/chart2.xml")).unwrap();
+    assert!(sxml.contains("barChart") && sxml.contains("stockChart"));
+    assert!(sxml.contains("upDownBars"));
 }

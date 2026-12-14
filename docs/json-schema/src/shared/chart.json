@@ -163,6 +163,14 @@
         "scatter"
       ]
     },
+    "chartGrouping": {
+      "enum": [
+        "clustered",
+        "standard",
+        "stacked",
+        "percentStacked"
+      ]
+    },
     "chartSeriesData": {
       "type": "object",
       "additionalProperties": false,
@@ -200,6 +208,15 @@
               "number"
             ]
           }
+        },
+        "axis": {
+          "enum": [
+            "primary",
+            "secondary"
+          ]
+        },
+        "grouping": {
+          "$ref": "#/$defs/chartGrouping"
         }
       }
     },
