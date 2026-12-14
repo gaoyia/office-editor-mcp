@@ -168,6 +168,7 @@ pub(crate) fn parse_chart(v: &Value, prefix: &str, sheet: &str) -> Result<Insert
                 | "surfaceKind"
                 | "layoutId"
         | "grouping"
+                | "is3D"
                 | "title"
                 | "series"
                 | "from"

@@ -977,6 +977,7 @@ define_error_kinds! {
     InvalidStockKind => vec![Self::InvalidStockKind],
     InvalidSurfaceKind => vec![Self::InvalidSurfaceKind],
     InvalidChartGrouping => vec![Self::InvalidChartGrouping],
+    InvalidChartIs3D => vec![Self::InvalidChartIs3D],
     InvalidLayoutId => vec![Self::InvalidLayoutId],
     RegionMapChart => vec![Self::RegionMapChart],
     SizesOnNonBubble => vec![Self::SizesOnNonBubble],
@@ -2182,6 +2183,7 @@ impl ErrorKind {
             | Self::InvalidStockKind
             | Self::InvalidSurfaceKind
             | Self::InvalidChartGrouping
+            | Self::InvalidChartIs3D
             | Self::InvalidLayoutId
             | Self::SizesOnNonBubble
             | Self::InvalidComboSeriesType

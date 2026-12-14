@@ -148,20 +148,35 @@ impl ChartType {
     }
 
     pub fn wrapper(self) -> &'static str {
-        match self {
-            Self::Bar | Self::Col => "barChart",
-            Self::Line => "lineChart",
-            Self::Pie => "pieChart",
-            Self::Area => "areaChart",
-            Self::Scatter => "scatterChart",
-            Self::Doughnut => "doughnutChart",
-            Self::Radar => "radarChart",
-            Self::Bubble => "bubbleChart",
-            Self::Combo | Self::Chartex => "barChart",
-            Self::Stock => "stockChart",
-            Self::Surface => "surface3DChart",
-            Self::OfPie => "ofPieChart",
+        self.wrapper_for(false)
+    }
+
+    pub fn wrapper_for(self, is3d: bool) -> &'static str {
+        match (self, is3d) {
+            (Self::Bar | Self::Col, true) => "bar3DChart",
+            (Self::Bar | Self::Col, false) => "barChart",
+            (Self::Line, true) => "line3DChart",
+            (Self::Line, false) => "lineChart",
+            (Self::Pie, true) => "pie3DChart",
+            (Self::Pie, false) => "pieChart",
+            (Self::Area, true) => "area3DChart",
+            (Self::Area, false) => "areaChart",
+            (Self::Scatter, _) => "scatterChart",
+            (Self::Doughnut, _) => "doughnutChart",
+            (Self::Radar, _) => "radarChart",
+            (Self::Bubble, _) => "bubbleChart",
+            (Self::Combo | Self::Chartex, _) => "barChart",
+            (Self::Stock, _) => "stockChart",
+            (Self::Surface, _) => "surface3DChart",
+            (Self::OfPie, _) => "ofPieChart",
         }
+    }
+
+    pub fn supports_3d(self) -> bool {
+        matches!(
+            self,
+            Self::Bar | Self::Col | Self::Line | Self::Area | Self::Pie
+        )
     }
 
     pub fn is_xy(self) -> bool {
@@ -305,10 +320,20 @@ impl ChartGrouping {
         }
     }
 
-    pub fn allowed_for(self, ty: ChartType) -> bool {
+    pub fn allowed_for(self, ty: ChartType, is3d: bool) -> bool {
         match ty {
-            ChartType::Bar | ChartType::Col => {
+            ChartType::Bar => {
                 matches!(self, Self::Clustered | Self::Stacked | Self::PercentStacked)
+            }
+            ChartType::Col => {
+                if is3d {
+                    matches!(
+                        self,
+                        Self::Clustered | Self::Stacked | Self::PercentStacked | Self::Standard
+                    )
+                } else {
+                    matches!(self, Self::Clustered | Self::Stacked | Self::PercentStacked)
+                }
             }
             ChartType::Line | ChartType::Area => {
                 matches!(self, Self::Standard | Self::Stacked | Self::PercentStacked)
@@ -327,6 +352,8 @@ pub struct ChartExtra {
     pub layout_id: Option<String>,
     pub grouping: ChartGrouping,
     pub grouping_given: bool,
+    pub is3d: bool,
+    pub is3d_given: bool,
 }
 
 impl Default for ChartExtra {
@@ -339,6 +366,8 @@ impl Default for ChartExtra {
             layout_id: None,
             grouping: ChartGrouping::Clustered,
             grouping_given: false,
+            is3d: false,
+            is3d_given: false,
         }
     }
 }
@@ -509,8 +538,25 @@ pub fn inspect_grouping(space: &Element) -> Option<String> {
     ChartGrouping::parse(raw).map(|g| g.as_str().to_string())
 }
 
+/// 三维包裹：bar3DChart / line3DChart / area3DChart / pie3DChart。
+pub fn inspect_is3d(space: &Element) -> Option<bool> {
+    let plot = plot_area(space)?;
+    let is3d = plot.element_children().any(|c| {
+        matches!(
+            c.local_name(),
+            "bar3DChart" | "line3DChart" | "area3DChart" | "pie3DChart"
+        )
+    });
+    Some(is3d)
+}
+
 pub fn insert_type_keys(m: &mut Map<String, Value>, ty: &str, space: &Element) {
     m.insert("type".into(), json!(ty));
+    if matches!(ty, "bar" | "col" | "line" | "area" | "pie") {
+        if let Some(v) = inspect_is3d(space) {
+            m.insert("is3D".into(), json!(v));
+        }
+    }
     if matches!(ty, "bar" | "col" | "line" | "area") {
         if let Some(g) = inspect_grouping(space) {
             m.insert("grouping".into(), json!(g));
@@ -671,13 +717,35 @@ pub fn parse_grouping_field(v: Option<&Value>, path: &str) -> Result<Option<Char
 pub fn reject_grouping_on_other(
     ty: ChartType,
     grouping: Option<ChartGrouping>,
+    is3d: bool,
     path: &str,
 ) -> Result<(), Error> {
     let Some(g) = grouping else {
         return Ok(());
     };
-    if !g.allowed_for(ty) {
+    if !g.allowed_for(ty, is3d) {
         return Err(Error::with_path(ErrorKind::InvalidChartGrouping, path));
+    }
+    Ok(())
+}
+
+pub fn parse_is3d_field(v: Option<&Value>, path: &str) -> Result<Option<bool>, Error> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: "is3D".into(),
+                expected: crate::error::TypeName::Boolean,
+            },
+            path,
+        )),
+    }
+}
+
+pub fn reject_is3d_on_other(ty: ChartType, is3d: Option<bool>, path: &str) -> Result<(), Error> {
+    if is3d.is_some() && !ty.supports_3d() {
+        return Err(Error::with_path(ErrorKind::InvalidChartIs3D, path));
     }
     Ok(())
 }
@@ -694,10 +762,13 @@ pub fn parse_chart_extra(
     let surface_raw = parse_surface_kind(obj.get("surfaceKind"), &format!("{prefix}.surfaceKind"))?;
     let layout = parse_layout_id_field(obj.get("layoutId"), &format!("{prefix}.layoutId"))?;
     let grouping_raw = parse_grouping_field(obj.get("grouping"), &format!("{prefix}.grouping"))?;
+    let is3d_raw = parse_is3d_field(obj.get("is3D"), &format!("{prefix}.is3D"))?;
     reject_stock_on_other(ty, stock_raw, &format!("{prefix}.stockKind"))?;
     reject_surface_on_other(ty, surface_raw, &format!("{prefix}.surfaceKind"))?;
     reject_layout_on_other(ty, layout.as_deref(), &format!("{prefix}.layoutId"))?;
-    reject_grouping_on_other(ty, grouping_raw, &format!("{prefix}.grouping"))?;
+    reject_is3d_on_other(ty, is3d_raw, &format!("{prefix}.is3D"))?;
+    let is3d = is3d_raw.unwrap_or(false);
+    reject_grouping_on_other(ty, grouping_raw, is3d, &format!("{prefix}.grouping"))?;
     if ty == ChartType::Chartex && !insert {
         return Err(Error::with_path(
             ErrorKind::InvalidChartType,
@@ -749,6 +820,8 @@ pub fn parse_chart_extra(
         layout_id: layout,
         grouping,
         grouping_given: grouping_raw.is_some(),
+        is3d,
+        is3d_given: is3d_raw.is_some(),
     })
 }
 
@@ -1705,6 +1778,16 @@ pub fn convert_type(
         {
             apply_grouping(space, target, extra.grouping);
         }
+        if target.supports_3d() {
+            if extra.is3d_given {
+                apply_is3d(space, target, extra.is3d, extra.grouping);
+            } else if extra.grouping_given {
+                let cur = inspect_is3d(space).unwrap_or(false);
+                if cur {
+                    apply_is3d(space, target, true, extra.grouping);
+                }
+            }
+        }
         if target == ChartType::OfPie {
             set_of_pie_type(space, &of_pie);
         }
@@ -1723,6 +1806,14 @@ pub fn convert_type(
         set_bar_layout(space, target);
         if extra.grouping_given {
             apply_grouping(space, target, extra.grouping);
+        }
+        if extra.is3d_given {
+            apply_is3d(space, target, extra.is3d, extra.grouping);
+        } else if extra.grouping_given {
+            let cur = inspect_is3d(space).unwrap_or(false);
+            if cur {
+                apply_is3d(space, target, true, extra.grouping);
+            }
         }
         return Ok(());
     }
@@ -1760,7 +1851,9 @@ pub fn convert_type(
             ));
         };
         let (insert_at, mut sers, mut ax_ids) = extract_wrapper_sers(plot);
-        if target == ChartType::Surface && ax_ids.len() < 3 {
+        let need3 = target == ChartType::Surface
+            || needs_ser_ax(target, extra.is3d, extra.grouping);
+        if need3 && ax_ids.len() < 3 {
             if ax_ids.is_empty() {
                 ax_ids.push("1".into());
             }
@@ -1772,7 +1865,7 @@ pub fn convert_type(
         for ser in &mut sers {
             reshape_ser(ser, target);
         }
-        let wrap = build_type_wrapper(target, extra.surface, stock_kind, extra.grouping, sers, &ax_ids, &of_pie);
+        let wrap = build_type_wrapper(target, extra.surface, stock_kind, extra.grouping, extra.is3d, sers, &ax_ids, &of_pie);
         let at = insert_at.unwrap_or(plot.children.len());
         plot.children.insert(at, Node::Element(wrap));
     }
@@ -1788,6 +1881,11 @@ pub fn convert_type(
         ChartType::Bar | ChartType::Col | ChartType::Line | ChartType::Area
     ) {
         apply_grouping(space, target, extra.grouping);
+    }
+    if target.supports_3d() {
+        apply_is3d(space, target, extra.is3d, extra.grouping);
+    } else {
+        strip_chart_3d_extras(space);
     }
     Ok(())
 }
@@ -2148,28 +2246,31 @@ pub fn build_chart_xml(
             default_insert_smooth(ty),
         ));
     }
+    let is3d = extra.is3d && ty.supports_3d();
     let wrapper = if ty == ChartType::Surface {
         extra.surface.wrapper()
     } else {
-        ty.wrapper()
+        ty.wrapper_for(is3d)
     };
     let wf = if extra.surface.wireframe() { "1" } else { "0" };
     let prefix = match ty {
         ChartType::Surface => format!(r#"<c:wireframe val="{wf}"/>"#),
-        _ => wrapper_prefix_xml(ty, of_pie_for_insert(of_pie_type), extra.grouping),
+        _ => wrapper_prefix_xml(ty, of_pie_for_insert(of_pie_type), extra.grouping, is3d),
     };
     let suffix = match ty {
         ChartType::Stock if extra.stock == StockKind::Ohlc => {
             r#"<c:hiLowLines/><c:upDownBars><c:gapWidth val="150"/><c:upBars/><c:downBars/></c:upDownBars>"#
         }
-        _ => wrapper_suffix_xml(ty),
+        _ => wrapper_suffix_xml(ty, is3d),
     };
+    let needs_ser = needs_ser_ax(ty, is3d, extra.grouping);
     let axes = if ty.no_axes() {
         String::new()
     } else if xy {
         ax_pair_scatter()
-    } else if ty == ChartType::Surface {
-        format!("{}{}", ax_pair(), ser_ax_xml())
+    } else if ty == ChartType::Surface || needs_ser {
+        let base = if ty == ChartType::Bar { ax_pair_bar() } else { ax_pair() };
+        format!("{}{}", base, ser_ax_xml())
     } else if ty == ChartType::Bar {
         ax_pair_bar()
     } else {
@@ -2177,8 +2278,10 @@ pub fn build_chart_xml(
     };
     let ax_ids = if ty.no_axes() {
         String::new()
-    } else if ty == ChartType::Surface {
+    } else if ty == ChartType::Surface || needs_ser {
         r#"<c:axId val="1"/><c:axId val="2"/><c:axId val="3"/>"#.into()
+    } else if is3d {
+        r#"<c:axId val="1"/><c:axId val="2"/><c:axId val="0"/>"#.into()
     } else {
         r#"<c:axId val="1"/><c:axId val="2"/>"#.into()
     };
@@ -2192,6 +2295,8 @@ pub fn build_chart_xml(
         } else {
             None
         },
+        is3d,
+        is3d && ty == ChartType::Pie,
     )
 }
 
@@ -2264,7 +2369,7 @@ fn build_volume_stock_xml(
     let body = format!(
         r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>{vol}<c:gapWidth val="150"/><c:axId val="1"/><c:axId val="2"/></c:barChart><c:stockChart>{stock}<c:hiLowLines/>{ud}<c:axId val="1"/><c:axId val="2"/></c:stockChart>"#
     );
-    chart_space_xml(title, &body, &ax_pair(), embed, None)
+    chart_space_xml(title, &body, &ax_pair(), embed, None, false, false)
 }
 
 /// Office 把省略的 `c:smooth` 当作开启（平滑曲线），与 ECMA 缺省 0 不一致。
@@ -2474,7 +2579,7 @@ fn build_combo_chart_xml(
             ));
         }
         let g = ChartGrouping::default_for(*ty).unwrap_or(ChartGrouping::Clustered);
-            let extra = wrapper_prefix_xml(*ty, "pie", g);
+            let extra = wrapper_prefix_xml(*ty, "pie", g, false);
         wrappers.push_str(&format!(
             "<c:{w}>{extra}{sers}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:{w}>",
             w = ty.wrapper()
@@ -2485,7 +2590,7 @@ fn build_combo_chart_xml(
     } else {
         ax_pair()
     };
-    chart_space_xml(title, &wrappers, &axes, include_external_data, None)
+    chart_space_xml(title, &wrappers, &axes, include_external_data, None, false, false)
 }
 
 fn chart_space_xml(
@@ -2494,6 +2599,8 @@ fn chart_space_xml(
     axes: &str,
     embed: bool,
     surface: Option<SurfaceKind>,
+    is3d: bool,
+    pie3d: bool,
 ) -> String {
     let title_xml = match title {
         Some(t) if !t.is_empty() => format!(r#"<c:autoTitleDeleted val="0"/>{}"#, title_el(t)),
@@ -2511,9 +2618,15 @@ fn chart_space_xml(
         Some(_) => {
             r#"<c:view3D><c:rotX val="15"/><c:rotY val="20"/><c:rAngAx val="0"/></c:view3D>"#
         }
+        None if pie3d => {
+            r#"<c:view3D><c:rotX val="15"/><c:rotY val="0"/><c:rAngAx val="0"/></c:view3D>"#
+        }
+        None if is3d => {
+            r#"<c:view3D><c:rotX val="15"/><c:rotY val="20"/><c:rAngAx val="0"/></c:view3D>"#
+        }
         None => "",
     };
-    let walls = if surface.is_some() {
+    let walls = if surface.is_some() || is3d {
         r#"<c:floor><c:thickness val="0"/></c:floor><c:sideWall><c:thickness val="0"/></c:sideWall><c:backWall><c:thickness val="0"/></c:backWall>"#
     } else {
         ""
@@ -2523,12 +2636,24 @@ fn chart_space_xml(
     )
 }
 
-fn wrapper_prefix_xml(ty: ChartType, of_pie: &str, grouping: ChartGrouping) -> String {
+fn needs_ser_ax(ty: ChartType, is3d: bool, grouping: ChartGrouping) -> bool {
+    if !is3d {
+        return false;
+    }
+    match ty {
+        ChartType::Line => true,
+        ChartType::Area | ChartType::Col => grouping == ChartGrouping::Standard,
+        _ => false,
+    }
+}
+
+fn wrapper_prefix_xml(ty: ChartType, of_pie: &str, grouping: ChartGrouping, is3d: bool) -> String {
     let g = grouping.as_str();
-    let stacked_overlap = matches!(
-        grouping,
-        ChartGrouping::Stacked | ChartGrouping::PercentStacked
-    );
+    let stacked_overlap = !is3d
+        && matches!(
+            grouping,
+            ChartGrouping::Stacked | ChartGrouping::PercentStacked
+        );
     match ty {
         ChartType::Bar => {
             let mut s = format!(
@@ -2564,8 +2689,11 @@ fn wrapper_prefix_xml(ty: ChartType, of_pie: &str, grouping: ChartGrouping) -> S
     }
 }
 
-fn wrapper_suffix_xml(ty: ChartType) -> &'static str {
+fn wrapper_suffix_xml(ty: ChartType, is3d: bool) -> &'static str {
     match ty {
+        ChartType::Bar | ChartType::Col if is3d => {
+            r#"<c:gapWidth val="150"/><c:shape val="box"/>"#
+        }
         ChartType::Doughnut => r#"<c:holeSize val="50"/>"#,
         ChartType::Bubble => r#"<c:bubbleScale val="100"/><c:showNegBubbles val="0"/>"#,
         ChartType::Stock => r#"<c:hiLowLines/>"#,
@@ -2580,11 +2708,21 @@ pub(crate) fn wrapper_prefix_els(
     of_pie: &str,
     grouping: ChartGrouping,
 ) -> Vec<Element> {
+    wrapper_prefix_els_ex(ty, of_pie, grouping, false)
+}
+
+pub(crate) fn wrapper_prefix_els_ex(
+    ty: ChartType,
+    of_pie: &str,
+    grouping: ChartGrouping,
+    is3d: bool,
+) -> Vec<Element> {
     let g = grouping.as_str();
-    let stacked_overlap = matches!(
-        grouping,
-        ChartGrouping::Stacked | ChartGrouping::PercentStacked
-    );
+    let stacked_overlap = !is3d
+        && matches!(
+            grouping,
+            ChartGrouping::Stacked | ChartGrouping::PercentStacked
+        );
     match ty {
         ChartType::Bar => {
             let mut v = vec![
@@ -2639,7 +2777,15 @@ pub(crate) fn wrapper_prefix_els(
 }
 
 pub(crate) fn wrapper_suffix_els(ty: ChartType) -> Vec<Element> {
+    wrapper_suffix_els_ex(ty, false)
+}
+
+pub(crate) fn wrapper_suffix_els_ex(ty: ChartType, is3d: bool) -> Vec<Element> {
     match ty {
+        ChartType::Bar | ChartType::Col if is3d => vec![
+            Element::new("c:gapWidth").with_attr("val", "150"),
+            Element::new("c:shape").with_attr("val", "box"),
+        ],
         ChartType::Doughnut => vec![Element::new("c:holeSize").with_attr("val", "50")],
         ChartType::Bubble => vec![
             Element::new("c:bubbleScale").with_attr("val", "100"),
@@ -2857,28 +3003,30 @@ fn build_type_wrapper(
     surface: SurfaceKind,
     stock: StockKind,
     grouping: ChartGrouping,
+    is3d: bool,
     sers: Vec<Element>,
     ax_ids: &[String],
     of_pie: &str,
 ) -> Element {
+    let is3d = is3d && ty.supports_3d();
     let wrap_name = if ty == ChartType::Surface {
         surface.wrapper()
     } else {
-        ty.wrapper()
+        ty.wrapper_for(is3d)
     };
     let mut w = Element::new(format!("c:{wrap_name}"));
     if ty == ChartType::Surface {
         let wf = if surface.wireframe() { "1" } else { "0" };
         w.push_element(Element::new("c:wireframe").with_attr("val", wf));
     } else {
-        for p in wrapper_prefix_els(ty, of_pie, grouping) {
+        for p in wrapper_prefix_els_ex(ty, of_pie, grouping, is3d) {
             w.push_element(p);
         }
     }
     for s in sers {
         w.push_element(s);
     }
-    for s in wrapper_suffix_els(ty) {
+    for s in wrapper_suffix_els_ex(ty, is3d) {
         w.push_element(s);
     }
     if ty == ChartType::Stock && stock == StockKind::Ohlc {
@@ -2889,9 +3037,11 @@ fn build_type_wrapper(
         let b = ax_ids.get(1).map(String::as_str).unwrap_or("2");
         w.push_element(Element::new("c:axId").with_attr("val", a));
         w.push_element(Element::new("c:axId").with_attr("val", b));
-        if ty == ChartType::Surface {
+        if ty == ChartType::Surface || needs_ser_ax(ty, is3d, grouping) {
             let c = ax_ids.get(2).map(String::as_str).unwrap_or("3");
             w.push_element(Element::new("c:axId").with_attr("val", c));
+        } else if is3d {
+            w.push_element(Element::new("c:axId").with_attr("val", "0"));
         }
     }
     w
@@ -3197,6 +3347,165 @@ fn set_bar_layout(space: &mut Element, target: ChartType) {
 }
 
 
+fn strip_chart_3d_extras(space: &mut Element) {
+    if let Some(chart) = inner_chart_mut(space) {
+        chart.children.retain(|n| match n {
+            Node::Element(e) => {
+                !matches!(e.local_name(), "view3D" | "floor" | "sideWall" | "backWall")
+            }
+            _ => true,
+        });
+    }
+    if let Some(plot) = plot_area_mut(space) {
+        plot.children.retain(|n| match n {
+            Node::Element(e) => e.local_name() != "serAx",
+            _ => true,
+        });
+    }
+}
+
+fn rename_wrapper_3d(space: &mut Element, target: ChartType, is3d: bool) {
+    let Some(plot) = plot_area_mut(space) else {
+        return;
+    };
+    let want = target.wrapper_for(is3d);
+    for w in plot.element_children_mut() {
+        let name = w.local_name();
+        let remap = match name {
+            "barChart" | "bar3DChart" if matches!(target, ChartType::Bar | ChartType::Col) => {
+                Some(want)
+            }
+            "lineChart" | "line3DChart" if target == ChartType::Line => Some(want),
+            "areaChart" | "area3DChart" if target == ChartType::Area => Some(want),
+            "pieChart" | "pie3DChart" if target == ChartType::Pie => Some(want),
+            _ => None,
+        };
+        if let Some(to) = remap {
+            if name != to {
+                w.name = format!("c:{to}");
+            }
+        }
+    }
+}
+
+fn ensure_bar3d_shape(space: &mut Element, target: ChartType, is3d: bool) {
+    if !matches!(target, ChartType::Bar | ChartType::Col) {
+        return;
+    }
+    let Some(plot) = plot_area_mut(space) else {
+        return;
+    };
+    for w in plot.element_children_mut() {
+        if !matches!(w.local_name(), "barChart" | "bar3DChart") {
+            continue;
+        }
+        if is3d {
+            if w.child_by_local("gapWidth").is_none() {
+                w.push_element(Element::new("c:gapWidth").with_attr("val", "150"));
+            }
+            if w.child_by_local("shape").is_none() {
+                w.push_element(Element::new("c:shape").with_attr("val", "box"));
+            }
+            // 三维官方样张无 overlap
+            w.children.retain(|n| match n {
+                Node::Element(e) => e.local_name() != "overlap",
+                _ => true,
+            });
+        } else {
+            w.children.retain(|n| match n {
+                Node::Element(e) => e.local_name() != "shape",
+                _ => true,
+            });
+        }
+    }
+}
+
+fn sync_3d_axes(space: &mut Element, target: ChartType, is3d: bool, grouping: ChartGrouping) {
+    if target.no_axes() {
+        if let Some(plot) = plot_area_mut(space) {
+            plot.children.retain(|n| match n {
+                Node::Element(e) => e.local_name() != "serAx",
+                _ => true,
+            });
+        }
+        return;
+    }
+    let need_ser = needs_ser_ax(target, is3d, grouping);
+    if need_ser {
+        ensure_ser_ax(space);
+    } else if let Some(plot) = plot_area_mut(space) {
+        plot.children.retain(|n| match n {
+            Node::Element(e) => e.local_name() != "serAx",
+            _ => true,
+        });
+    }
+    let Some(plot) = plot_area_mut(space) else {
+        return;
+    };
+    for w in plot.element_children_mut() {
+        if !matches!(
+            w.local_name(),
+            "barChart" | "bar3DChart" | "lineChart" | "line3DChart" | "areaChart" | "area3DChart"
+        ) {
+            continue;
+        }
+        let mut ids: Vec<String> = w
+            .element_children()
+            .filter(|c| c.local_name() == "axId")
+            .filter_map(|c| c.attr_local("val").map(|s| s.to_string()))
+            .collect();
+        w.children.retain(|n| match n {
+            Node::Element(e) => e.local_name() != "axId",
+            _ => true,
+        });
+        if ids.is_empty() {
+            ids.push("1".into());
+        }
+        if ids.len() == 1 {
+            ids.push("2".into());
+        }
+        if is3d {
+            if need_ser {
+                if ids.len() < 3 {
+                    ids.push("3".into());
+                } else {
+                    ids[2] = "3".into();
+                }
+            } else if ids.len() < 3 {
+                ids.push("0".into());
+            } else {
+                ids[2] = "0".into();
+            }
+        } else if ids.len() > 2 {
+            ids.truncate(2);
+        }
+        for id in ids {
+            w.push_element(Element::new("c:axId").with_attr("val", id));
+        }
+    }
+}
+
+fn apply_is3d(space: &mut Element, target: ChartType, is3d: bool, grouping: ChartGrouping) {
+    let is3d = is3d && target.supports_3d();
+    rename_wrapper_3d(space, target, is3d);
+    ensure_bar3d_shape(space, target, is3d);
+    if is3d {
+        ensure_view3d(space);
+        // 饼图官方 rotY=0
+        if target == ChartType::Pie {
+            if let Some(chart) = inner_chart_mut(space) {
+                if let Some(v) = chart.child_by_local_mut("view3D") {
+                    set_child_val(v, "rotY", "0");
+                }
+            }
+        }
+        ensure_surface_walls(space);
+    } else {
+        strip_chart_3d_extras(space);
+    }
+    sync_3d_axes(space, target, is3d, grouping);
+}
+
 fn apply_grouping(space: &mut Element, target: ChartType, grouping: ChartGrouping) {
     let Some(plot) = plot_area_mut(space) else {
         return;
@@ -3231,7 +3540,8 @@ fn apply_grouping(space: &mut Element, target: ChartType, grouping: ChartGroupin
                 Node::Element(Element::new("c:grouping").with_attr("val", g)),
             );
         }
-        if matches!(target, ChartType::Bar | ChartType::Col) {
+        let is3d_wrap = w.local_name().ends_with("3DChart");
+        if matches!(target, ChartType::Bar | ChartType::Col) && !is3d_wrap {
             if stacked {
                 if let Some(el) = w.child_by_local_mut("overlap") {
                     el.set_attr("val", "100");
@@ -3253,6 +3563,11 @@ fn apply_grouping(space: &mut Element, target: ChartType, grouping: ChartGroupin
                     _ => true,
                 });
             }
+        } else if is3d_wrap {
+            w.children.retain(|n| match n {
+                Node::Element(e) => e.local_name() != "overlap",
+                _ => true,
+            });
         }
     }
 }

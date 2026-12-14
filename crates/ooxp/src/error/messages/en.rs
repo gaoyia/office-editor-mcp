@@ -1175,7 +1175,8 @@ pub(super) fn render(kind: &ErrorKind) -> String {
         ErrorKind::InvalidStockKind => {
             "stockKind must be hlc, ohlc, vhlc, or vohlc, and is only valid when type is stock; setChartType cannot use vhlc or vohlc".into()
         }
-        ErrorKind::InvalidChartGrouping => "invalid grouping: bar/col use clustered|stacked|percentStacked; line/area use standard|stacked|percentStacked; other types must omit grouping".into(),
+        ErrorKind::InvalidChartGrouping => "invalid grouping: bar/col use clustered|stacked|percentStacked (true 3D column is3D+col may use standard); line/area use standard|stacked|percentStacked; other types must omit grouping".into(),
+        ErrorKind::InvalidChartIs3D => "is3D is only valid for bar/col/line/area/pie; other types must omit is3D".into(),
         ErrorKind::InvalidSurfaceKind => {
             "surfaceKind must be surface3d, wireframe, contour, or contourWire, and is only valid when type is surface".into()
         }

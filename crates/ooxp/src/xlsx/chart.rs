@@ -66,6 +66,7 @@ pub struct ChartInfo {
     pub surface_kind: Option<String>,
     pub layout_id: Option<String>,
     pub grouping: Option<String>,
+    pub is3d: Option<bool>,
 }
 
 pub fn parse_insert_sheet_id(id: &str, op_index: usize) -> Result<String, Error> {
@@ -283,6 +284,9 @@ fn chart_to_json(c: &ChartInfo) -> Value {
     if let Some(g) = &c.grouping {
         m.insert("grouping".into(), json!(g));
     }
+    if let Some(v) = c.is3d {
+        m.insert("is3D".into(), json!(v));
+    }
     m.insert("title".into(), c.title.clone());
     m.insert("catAxisTitle".into(), c.cat_axis_title.clone());
     m.insert("valAxisTitle".into(), c.val_axis_title.clone());
@@ -333,6 +337,7 @@ fn chart_info(
     let mut surface_kind = None;
     let mut layout_id = None;
     let mut grouping = None;
+    let mut is3d = None;
     if let Some(rid) = chart_rid(frame) {
         if let Ok(chart_part) = crate::opc::resolve_id(pkg, drawing_part, &rid) {
             if let Ok(bytes) = pkg.get(&chart_part) {
@@ -361,6 +366,9 @@ fn chart_info(
                     }
                     if ty == "chartex" {
                         layout_id = chart::inspect_layout_id(&doc.root);
+                    }
+                    if matches!(ty.as_str(), "bar" | "col" | "line" | "area" | "pie") {
+                        is3d = chart::inspect_is3d(&doc.root);
                     }
                     if matches!(ty.as_str(), "bar" | "col" | "line" | "area") {
                         grouping = chart::inspect_grouping(&doc.root);
@@ -427,6 +435,7 @@ fn chart_info(
         surface_kind,
         layout_id,
         grouping,
+        is3d,
     })
 }
 

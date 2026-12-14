@@ -136,6 +136,7 @@ pub fn bind_set_type<T>(
             "surfaceKind",
             "layoutId",
             "grouping",
+            "is3D",
         ],
         host,
     )?;

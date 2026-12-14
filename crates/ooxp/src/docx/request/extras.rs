@@ -29,6 +29,7 @@ pub(super) fn parse_insert_chart(
             "surfaceKind",
             "layoutId",
             "grouping",
+            "is3D",
             "title",
             "series",
             "kind",
