@@ -1,4 +1,4 @@
-//! Slide-only close-enough ChartEx layouts. Funnel, waterfall, treemap,
+//! Close-enough ChartEx layouts for slide and Excel/Word export. Funnel, waterfall, treemap,
 //! sunburst, clusteredColumn, pareto, and boxWhisker (as insertChart encodes
 //! short value marks, not statistical quartile boxes) may paint. Other
 //! layouts stay skipped. Residuals stay under review and are not auto-marked

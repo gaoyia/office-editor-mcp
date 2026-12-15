@@ -1005,10 +1005,25 @@ pub(super) fn try_decode_hosted_chart(
         .or_else(|| data.attr_local("uri"))
         .unwrap_or("")
         .trim_end_matches('/');
-    if uri == crate::chart::CHARTEX_NS {
-        return Err(unsupported());
-    }
     let chart = data.child_by_local("chart");
+    if uri == crate::chart::CHARTEX_NS {
+        let chart = chart.ok_or_else(unsupported)?;
+        let rid = chart
+            .attr_local("id")
+            .filter(|s| !s.is_empty())
+            .ok_or_else(unsupported)?;
+        let part = opc::resolve_id(pkg, doc_part, rid).map_err(|_| unsupported())?;
+        let bytes = pkg.get(&part).map_err(|_| unsupported())?;
+        let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
+        let theme = pkg.get("/word/theme/theme1.xml").ok();
+        let png = crate::xlsx::render_chartex_at(&doc.root, width_px, height_px, theme, dpi)
+            .map_err(|_| unsupported())?;
+        let (w, h, rgba) = decode_png(&png)?;
+        if w != width_px || h != height_px {
+            return Err(unsupported());
+        }
+        return Ok(Some(rgba));
+    }
     if uri != crate::chart::CHART_NS && chart.is_none() {
         return Ok(None);
     }

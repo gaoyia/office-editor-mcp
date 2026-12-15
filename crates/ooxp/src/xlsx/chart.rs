@@ -2162,6 +2162,14 @@ pub(crate) fn export_chart_image_at(
     let chart_part = crate::opc::resolve_id(&pkg, &drawing_part, &rid)?;
     let space = super::list_pin::parse_part(&pkg, &chart_part)?;
     let theme_xml = pkg.get("/xl/theme/theme1.xml").ok();
+    // ChartEx (cx:chartSpace) shares the slide funnel/waterfall/... painter.
+    if chart::chartex::is_space(&space.root) {
+        let png = super::render_chartex_at(&space.root, width, height, theme_xml, dpi)?;
+        return Ok(super::ExportedMedia {
+            bytes: png,
+            content_type: Some("image/png".to_string()),
+        });
+    }
     let accents = super::chart_paint::theme_accents(theme_xml);
     let cells = chart_cell_cache(&pkg)?;
     let blips = load_chart_blips(&pkg, &chart_part)?;
@@ -2200,6 +2208,9 @@ pub(crate) fn render_anchored_chart_png(
     let chart_part = crate::opc::resolve_id(pkg, drawing_part, &rid)?;
     let space = super::list_pin::parse_part(pkg, &chart_part)?;
     let theme_xml = pkg.get("/xl/theme/theme1.xml").ok();
+    if chart::chartex::is_space(&space.root) {
+        return super::render_chartex_at(&space.root, width, height, theme_xml, dpi);
+    }
     let accents = super::chart_paint::theme_accents(theme_xml);
     let cells = chart_cell_cache(pkg)?;
     let blips = load_chart_blips(pkg, &chart_part)?;
