@@ -14,6 +14,11 @@ use super::*;
 
 /// Default of-pie series-line colour (sampled from official Chart.Export).
 const SER_LINE_RGB: [u8; 3] = [0, 0, 0];
+/// 股价图数值标签离轴线的间距，96 dpi 像素。测量和绘制共用。
+const STOCK_VAL_GAP_PX96: f64 = 6.0;
+/// 股价图分类标签离轴线的间距，96 dpi 像素。测量和绘制共用。
+const STOCK_CAT_GAP_PX96: f64 = 4.0;
+const STOCK_MIN_PLOT_EDGE: f64 = 16.0;
 
 fn unsupported() -> Error {
     Error::with_path(ErrorKind::ChartImageUnsupported, "id")
@@ -359,6 +364,7 @@ pub(super) fn paint_radar(
     host: ChartHost,
 ) -> Result<(), Error> {
     let (plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
+    paint_plot_fill_once(canvas, &plot)?;
     let (font, gdi, label_px, title_lines, title_px, title_top, title_face) = font_bits;
     let dpi = canvas.dpi;
     let n_cat = chart
@@ -903,10 +909,64 @@ pub(super) fn paint_stock(
     if chart.series.len() != 3 && chart.series.len() != 4 {
         return Err(unsupported());
     }
-    let (plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
+    let (mut plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
     let (font, gdi, label_px, title_lines, title_px, title_top, title_face) = font_bits;
-    let budget = axis::interval_budget_dpi(canvas.h, 12.0, canvas.dpi);
+    let (cat_tick, val_tick) = if chart.axis_secondary.is_some() {
+        (None, None)
+    } else {
+        (
+            open_explicit_tick(canvas.dpi, chart.cat_label_pt),
+            open_explicit_tick(canvas.dpi, chart.val_label_pt),
+        )
+    };
+    let (cat_px, cat_gdi) = resolve_tick_face(&cat_tick, label_px, gdi.as_ref());
+    let (val_px, val_gdi) = resolve_tick_face(&val_tick, label_px, gdi.as_ref());
+    let budget = if val_tick.is_some() {
+        let em = tick_ink_height(font, val_gdi, val_px).max(12.0);
+        axis::interval_budget_dpi(canvas.h, em, canvas.dpi)
+    } else {
+        axis::interval_budget_dpi(canvas.h, 12.0, canvas.dpi)
+    };
     let scale = axis::scale(&chart.series, chart.axis, budget)?;
+    let val_line = val_tick
+        .is_some()
+        .then(|| tick_ink_height(font, val_gdi, val_px));
+    let legacy_line = text_height(font, label_px);
+    let frame = (f64::from(canvas.plot_leading(INSET_TOP)) - legacy_line / 2.0).max(1.0);
+    if val_tick.is_some() && scale.value_labels_visible() {
+        let ticks = tick_values(scale.min, scale.max, scale.major);
+        let widest = ticks
+            .iter()
+            .map(|value| {
+                text_width(
+                    font,
+                    val_gdi,
+                    &fmt_tick_with(*value, scale.tick_format),
+                    val_px,
+                )
+            })
+            .fold(0.0, f64::max);
+        let gap = canvas.dpi.scale_f(STOCK_VAL_GAP_PX96);
+        let min_axis = f64::from(canvas.dpi.scale_px(LABEL_EDGE)) + widest + gap;
+        if min_axis > plot.x {
+            let shift = min_axis - plot.x;
+            plot.x += shift;
+            plot.w -= shift;
+        }
+        if let Some(line) = val_line {
+            let min_top = frame + line / 2.0;
+            if plot.y < min_top {
+                let shift = min_top - plot.y;
+                plot.y += shift;
+                plot.h -= shift;
+            }
+            let below = f64::from(canvas.h) - (plot.y + plot.h);
+            let min_below = frame + line / 2.0;
+            if below < min_below {
+                plot.h -= min_below - below;
+            }
+        }
+    }
     let n = chart
         .series
         .iter()
@@ -915,17 +975,60 @@ pub(super) fn paint_stock(
         .unwrap_or(0)
         .max(chart.categories.len())
         .max(1);
+    let date_labels: Vec<(usize, f64)> = if cat_tick.is_some() {
+        (0..n)
+            .filter_map(|index| {
+                let name = chart.categories.get(index)?;
+                if name.is_empty() {
+                    None
+                } else {
+                    Some((index, text_width(font, cat_gdi, name, cat_px)))
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let date_plan = if date_labels.is_empty() {
+        Vec::new()
+    } else {
+        let legend_limit = stock_legend_limit(canvas, chart, font, gdi.as_ref(), label_px, frame);
+        let (next, placed) = layout_stock_dates(
+            plot,
+            n,
+            &date_labels,
+            tick_ink_height(font, cat_gdi, cat_px),
+            canvas.dpi.scale_f(STOCK_CAT_GAP_PX96),
+            f64::from(canvas.w),
+            f64::from(canvas.h),
+            legend_limit,
+            frame,
+            cat_gdi.is_some(),
+        );
+        plot = next;
+        placed
+    };
+    if plot.w < STOCK_MIN_PLOT_EDGE || plot.h < STOCK_MIN_PLOT_EDGE {
+        return Err(unsupported());
+    }
+    paint_plot_fill_once(canvas, &plot)?;
     draw_val_grid_y_only(
         canvas,
         chart,
         &plot,
         &scale,
         font,
-        gdi.as_ref(),
-        label_px,
-        n,
+        val_gdi,
+        val_px,
+        if cat_tick.is_none() { n } else { 0 },
         true,
+        cat_gdi,
+        cat_px,
+        val_line,
     );
+    if !date_plan.is_empty() {
+        draw_stock_dates(canvas, chart, font, cat_gdi, cat_px, &date_plan);
+    }
     let ohlc = chart.series.len() == 4;
     let (open, high, low, close) = if ohlc {
         (
@@ -1105,6 +1208,7 @@ pub(super) fn paint_surface_top(
     host: ChartHost,
 ) -> Result<(), Error> {
     let (mut plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
+    paint_plot_fill_once(canvas, &plot)?;
     let (font, gdi, label_px, title_lines, title_px, title_top, title_face) = font_bits;
     let scale = axis::scale_contour(&chart.series, chart.axis)?;
     let legend =
@@ -1386,9 +1490,7 @@ fn cartesian_frame<'a>(
         w: f64::from(plot_r - plot_x),
         h: f64::from(plot_b - plot_y),
     };
-    if let Some(fill) = canvas.plot_fill.clone() {
-        canvas.paint_fractional_plot(&plot, fill)?;
-    }
+    // 底色由调用方在自己的最终矩形上铺一次。这里先铺会让股价图在边距收完之前留下旧填充。
     Ok((
         plot,
         (
@@ -1401,6 +1503,14 @@ fn cartesian_frame<'a>(
             title_face,
         ),
     ))
+}
+
+/// 每个图只铺一次绘图区底色。不透明色直接盖住，半透明色也只混合这一次。
+fn paint_plot_fill_once(canvas: &mut Canvas, plot: &Rect) -> Result<(), Error> {
+    if let Some(fill) = canvas.plot_fill.clone() {
+        canvas.paint_fractional_plot(plot, fill)?;
+    }
+    Ok(())
 }
 
 fn finish_frame(
@@ -1454,6 +1564,9 @@ fn draw_val_grid(
         label_px,
         0,
         !x_scale.deleted,
+        gdi,
+        label_px,
+        None,
     );
     let xt = tick_values(x_scale.min, x_scale.max, x_scale.major);
     for t in &xt {
@@ -1476,19 +1589,359 @@ fn draw_val_grid(
     }
 }
 
+/// 显式日期字号的布局结果。`deg` 为 0 时 `(x, y)` 是水平字的左上角；
+/// 为 45 时是 `draw_cells_rotated` 的原点，旋转后字的右上角落在槽位中心下方。
+pub(super) struct StockDatePlacement {
+    pub index: usize,
+    pub x: f64,
+    pub y: f64,
+    pub deg: f64,
+}
+
+fn escapement_xy(x: f64, y: f64, deg: f64) -> (f64, f64) {
+    let rad = deg.to_radians();
+    let (sin, cos) = (rad.sin(), rad.cos());
+    (x * cos + y * sin, -x * sin + y * cos)
+}
+
+/// 45° 时，未旋转字框的右上角 `(width, 0)` 映射到 `(center, attach)`。
+fn stock_date_anchor(center: f64, attach: f64, width: f64) -> (f64, f64) {
+    let (rx, ry) = escapement_xy(width, 0.0, 45.0);
+    (center - rx, attach - ry)
+}
+
+/// 旋转后字框在画布上的左右上下。上沿就是锚点所在的横线。
+fn stock_date_rot_bounds(center: f64, attach: f64, width: f64, ink: f64) -> (f64, f64, f64, f64) {
+    let (sin, cos) = (45_f64.to_radians().sin(), 45_f64.to_radians().cos());
+    let left = center - width * cos;
+    let right = center + ink * sin;
+    let top = attach;
+    let bottom = attach + width * sin + ink * cos;
+    (left, top, right, bottom)
+}
+
+fn stock_legend_limit(
+    canvas: &Canvas,
+    chart: &ColumnChart,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    label_px: f32,
+    frame: f64,
+) -> f64 {
+    let page = f64::from(canvas.w) - frame;
+    if chart.legend != Some(LegendPos::Right) {
+        return page;
+    }
+    let inset = f64::from(legend_right_inset(chart, font, gdi, label_px, canvas.dpi));
+    let text_x = f64::from(canvas.w) - inset + f64::from(canvas.dpi.scale_px(LEGEND_PLOT_GAP));
+    let swatch = canvas.dpi.scale_f(f64::from(LEGEND_SWATCH));
+    page.min(text_x - swatch)
+}
+
+fn horizontal_date_overlap(centers: &[f64], widths: &[f64]) -> bool {
+    for index in 1..widths.len() {
+        let left = centers[index - 1] - widths[index - 1] / 2.0;
+        let right = centers[index - 1] + widths[index - 1] / 2.0;
+        let next_left = centers[index] - widths[index] / 2.0;
+        let next_right = centers[index] + widths[index] / 2.0;
+        if left < next_right - 0.5 && next_left < right - 0.5 {
+            return true;
+        }
+    }
+    false
+}
+
+fn keep_separated_dates(centers: &[f64], widths: &[f64]) -> Vec<bool> {
+    let mut keep = vec![false; widths.len()];
+    let mut last: Option<(f64, f64)> = None;
+    for index in 0..widths.len() {
+        let left = centers[index] - widths[index] / 2.0;
+        let right = centers[index] + widths[index] / 2.0;
+        let hits = last.is_some_and(|(prev_left, prev_right)| {
+            left < prev_right - 0.5 && prev_left < right - 0.5
+        });
+        if !hits {
+            keep[index] = true;
+            last = Some((left, right));
+        }
+    }
+    keep
+}
+
+fn ranges_overlap(a: (f64, f64), b: (f64, f64)) -> bool {
+    a.0 < b.1 - 0.5 && b.0 < a.1 - 0.5
+}
+
+/// 45° 局部字框在文本切线和法线上的区间。锚点是旋转后的右上角。
+fn slant_label_axes(center: f64, attach: f64, width: f64, ink: f64) -> ((f64, f64), (f64, f64)) {
+    let (ox, oy) = stock_date_anchor(center, attach, width);
+    let rad = 45_f64.to_radians();
+    let (sin, cos) = (rad.sin(), rad.cos());
+    let tangent = ox * cos + oy * -sin;
+    let normal = ox * sin + oy * cos;
+    ((tangent, tangent + width), (normal, normal + ink))
+}
+
+fn box_inside(
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    frame: f64,
+    right_limit: f64,
+    page_bottom: f64,
+) -> bool {
+    left >= frame - 0.5
+        && top >= frame - 0.5
+        && right <= right_limit + 0.5
+        && bottom <= page_bottom + 0.5
+}
+
+/// 按槽位从左到右保留整段标签。越界的不留下，斜排时切线与法线同时重叠的也不留下。
+fn keep_fitting_dates(
+    centers: &[f64],
+    widths: &[f64],
+    ink: f64,
+    attach: f64,
+    frame: f64,
+    right_limit: f64,
+    page_bottom: f64,
+    slanted: bool,
+) -> Vec<bool> {
+    let mut keep = vec![false; widths.len()];
+    let mut held_flat: Option<(f64, f64)> = None;
+    let mut held_slant: Vec<((f64, f64), (f64, f64))> = Vec::new();
+    for index in 0..widths.len() {
+        let center = centers[index];
+        let width = widths[index];
+        let (left, top, right, bottom) = if slanted {
+            stock_date_rot_bounds(center, attach, width, ink)
+        } else {
+            (
+                center - width / 2.0,
+                attach,
+                center + width / 2.0,
+                attach + ink,
+            )
+        };
+        if !box_inside(left, top, right, bottom, frame, right_limit, page_bottom) {
+            continue;
+        }
+        if slanted {
+            let axes = slant_label_axes(center, attach, width, ink);
+            let hits = held_slant
+                .iter()
+                .any(|prev| ranges_overlap(prev.0, axes.0) && ranges_overlap(prev.1, axes.1));
+            if hits {
+                continue;
+            }
+            held_slant.push(axes);
+        } else {
+            let span = (left, right);
+            let hits = held_flat.is_some_and(|prev| ranges_overlap(prev, span));
+            if hits {
+                continue;
+            }
+            held_flat = Some(span);
+        }
+        keep[index] = true;
+    }
+    keep
+}
+
+/// 在数值边距已经更新的绘图区上决定日期标签水平还是 45°。
+/// 只把绘图区往更大边距的方向收，收完用同一结果再量一次。
+pub(super) fn layout_stock_dates(
+    mut plot: Rect,
+    n_slots: usize,
+    labels: &[(usize, f64)],
+    ink: f64,
+    gap: f64,
+    canvas_w: f64,
+    canvas_h: f64,
+    legend_limit: f64,
+    frame: f64,
+    can_rotate: bool,
+) -> (Rect, Vec<StockDatePlacement>) {
+    if n_slots == 0 || labels.is_empty() || plot.w < 1.0 || plot.h < 1.0 {
+        return (plot, Vec::new());
+    }
+    let right_limit = legend_limit.min(canvas_w - frame);
+    let mut must_rotate = false;
+    for _ in 0..8 {
+        if plot.w < 1.0 || plot.h < 1.0 {
+            break;
+        }
+        let slot = plot.w / n_slots as f64;
+        let centers: Vec<f64> = labels
+            .iter()
+            .map(|(index, _)| plot.x + slot * (*index as f64 + 0.5))
+            .collect();
+        let widths: Vec<f64> = labels.iter().map(|(_, width)| *width).collect();
+        if horizontal_date_overlap(&centers, &widths) {
+            must_rotate = true;
+        }
+        let attach = plot.y + plot.h + gap;
+        let mut need_left = plot.x;
+        let mut need_right = plot.x + plot.w;
+        let mut need_bottom = plot.y + plot.h;
+        let page_bottom = if must_rotate {
+            canvas_h - frame
+        } else {
+            canvas_h
+        };
+        let kept = if must_rotate && !can_rotate {
+            keep_separated_dates(&centers, &widths)
+        } else {
+            vec![true; labels.len()]
+        };
+        let min_plot_w = plot.w.min(STOCK_MIN_PLOT_EDGE);
+        let min_plot_h = plot.h.min(STOCK_MIN_PLOT_EDGE);
+        for (pos, (&keep, &(index, width))) in kept.iter().zip(labels).enumerate() {
+            if !keep {
+                continue;
+            }
+            let center = centers[pos];
+            let (left, _top, right, bottom) = if must_rotate && can_rotate {
+                stock_date_rot_bounds(center, attach, width, ink)
+            } else {
+                (
+                    center - width / 2.0,
+                    attach,
+                    center + width / 2.0,
+                    attach + ink,
+                )
+            };
+            // 即使把绘图区缩到最小也装不下的标签，不能再为它预留边距。
+            let slot_fraction = (index as f64 + 0.5) / n_slots as f64;
+            let min_center = plot.x + min_plot_w * slot_fraction;
+            let max_center = plot.x + plot.w - min_plot_w * (1.0 - slot_fraction);
+            let left_offset = left - center;
+            let right_offset = right - center;
+            if min_center.max(frame - left_offset) > max_center.min(right_limit - right_offset)
+                || plot.y + min_plot_h + gap + (bottom - attach) > page_bottom
+            {
+                continue;
+            }
+            if left < frame {
+                need_left = need_left.max(plot.x + (frame - left));
+            }
+            if right > right_limit {
+                need_right = need_right.min(plot.x + plot.w - (right - right_limit));
+            }
+            if bottom > page_bottom {
+                need_bottom = need_bottom.min(plot.y + plot.h - (bottom - page_bottom));
+            }
+        }
+        let previous = (plot.x, plot.y, plot.w, plot.h);
+        if need_right - need_left >= min_plot_w {
+            plot.x = need_left;
+            plot.w = need_right - need_left;
+        }
+        if need_bottom - plot.y >= min_plot_h {
+            plot.h = need_bottom - plot.y;
+        }
+        let next = (plot.x, plot.y, plot.w, plot.h);
+        if (previous.0 - next.0).abs() < 0.25
+            && (previous.1 - next.1).abs() < 0.25
+            && (previous.2 - next.2).abs() < 0.25
+            && (previous.3 - next.3).abs() < 0.25
+        {
+            break;
+        }
+    }
+    let slot = plot.w / n_slots as f64;
+    let centers: Vec<f64> = labels
+        .iter()
+        .map(|(index, _)| plot.x + slot * (*index as f64 + 0.5))
+        .collect();
+    let widths: Vec<f64> = labels.iter().map(|(_, width)| *width).collect();
+    let attach = plot.y + plot.h + gap;
+    let page_bottom = if must_rotate {
+        canvas_h - frame
+    } else {
+        canvas_h
+    };
+    // 缩边结束后仍越界或斜排仍相交的标签整段丢掉，不按包围盒裁开。
+    let kept = keep_fitting_dates(
+        &centers,
+        &widths,
+        ink,
+        attach,
+        frame,
+        right_limit,
+        page_bottom,
+        must_rotate && can_rotate,
+    );
+    let mut placed = Vec::new();
+    for (pos, ((index, width), keep)) in labels.iter().zip(kept.iter()).enumerate() {
+        if !*keep {
+            continue;
+        }
+        let center = centers[pos];
+        if must_rotate && can_rotate {
+            let (x, y) = stock_date_anchor(center, attach, *width);
+            placed.push(StockDatePlacement {
+                index: *index,
+                x,
+                y,
+                deg: 45.0,
+            });
+        } else {
+            placed.push(StockDatePlacement {
+                index: *index,
+                x: center - *width / 2.0,
+                y: attach,
+                deg: 0.0,
+            });
+        }
+    }
+    (plot, placed)
+}
+
+fn draw_stock_dates(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    font: Option<&Font>,
+    face: Option<&super::super::chart_gdi::Face>,
+    px: f32,
+    placed: &[StockDatePlacement],
+) {
+    for item in placed {
+        let Some(name) = chart.categories.get(item.index) else {
+            continue;
+        };
+        if item.deg.abs() < 1e-6 {
+            draw_text(canvas, font, face, name, item.x, item.y, px, INK);
+            continue;
+        }
+        let Some(face) = face else {
+            continue;
+        };
+        face.draw_cells_rotated(name, item.x, item.y, item.deg, INK, |col, row, rgb, cov| {
+            canvas.blend(col, row, rgb, cov);
+        });
+    }
+}
+
 fn draw_val_grid_y_only(
     canvas: &mut Canvas,
     chart: &ColumnChart,
     plot: &Rect,
     scale: &axis::Scale,
     font: Option<&Font>,
-    gdi: Option<&super::super::chart_gdi::Face>,
-    label_px: f32,
+    val_gdi: Option<&super::super::chart_gdi::Face>,
+    val_px: f32,
     n_cat: usize,
     draw_horizontal_axis: bool,
+    cat_gdi: Option<&super::super::chart_gdi::Face>,
+    cat_px: f32,
+    val_line: Option<f64>,
 ) {
     let hide_val = !scale.value_labels_visible();
     let ticks = tick_values(scale.min, scale.max, scale.major);
+    let val_gap = canvas.dpi.scale_f(STOCK_VAL_GAP_PX96);
+    let cat_gap = canvas.dpi.scale_f(STOCK_CAT_GAP_PX96);
     for t in &ticks {
         let y = y_map(
             *t,
@@ -1503,15 +1956,16 @@ fn draw_val_grid_y_only(
         }
         if !hide_val {
             let s = fmt_tick_with(*t, scale.tick_format);
-            let w = text_width(font, gdi, &s, label_px);
+            let w = text_width(font, val_gdi, &s, val_px);
+            let line = val_line.unwrap_or_else(|| text_height(font, val_px));
             draw_text(
                 canvas,
                 font,
-                gdi,
+                val_gdi,
                 &s,
-                plot.x - w - canvas.dpi.scale_f(6.0),
-                y - text_height(font, label_px) / 2.0,
-                label_px,
+                plot.x - w - val_gap,
+                y - line / 2.0,
+                val_px,
                 [0, 0, 0],
             );
         }
@@ -1533,15 +1987,15 @@ fn draw_val_grid_y_only(
         for i in 0..n_cat {
             let x = cat_center(i, n_cat, plot);
             if let Some(name) = chart.categories.get(i) {
-                let w = text_width(font, gdi, name, label_px);
+                let w = text_width(font, cat_gdi, name, cat_px);
                 draw_text(
                     canvas,
                     font,
-                    gdi,
+                    cat_gdi,
                     name,
                     x - w / 2.0,
-                    plot.y + plot.h + canvas.dpi.scale_f(4.0),
-                    label_px,
+                    plot.y + plot.h + cat_gap,
+                    cat_px,
                     [0, 0, 0],
                 );
             }

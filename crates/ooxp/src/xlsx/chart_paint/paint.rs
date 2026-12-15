@@ -816,6 +816,16 @@ pub(super) fn paint_bar(
     let legend_layout = legend::Layout::new(canvas, chart, font)?;
     let label_px = canvas.dpi.pt_to_px_font(LABEL_PT) as f32;
     let gdi = super::super::chart_gdi::Face::open(label_px, false);
+    let (cat_tick, val_tick) = if chart.axis_secondary.is_some() {
+        (None, None)
+    } else {
+        (
+            open_explicit_tick(canvas.dpi, chart.cat_label_pt),
+            open_explicit_tick(canvas.dpi, chart.val_label_pt),
+        )
+    };
+    let (cat_px, cat_gdi) = resolve_tick_face(&cat_tick, label_px, gdi.as_ref());
+    let (val_px, val_gdi) = resolve_tick_face(&val_tick, label_px, gdi.as_ref());
     let title_px = title_face_px(chart.title_typo.as_ref(), canvas.dpi, label_px);
     let title_face = chart
         .title
@@ -833,7 +843,7 @@ pub(super) fn paint_bar(
     let widest_cat = chart
         .categories
         .iter()
-        .map(|label| text_width(font, gdi.as_ref(), label, label_px).ceil() as i32)
+        .map(|label| text_width(font, cat_gdi, label, cat_px).ceil() as i32)
         .max()
         .unwrap_or(0);
     let mut axis_x = axis_x_of(widest_cat, canvas.dpi);
@@ -857,8 +867,20 @@ pub(super) fn paint_bar(
         && !chart.secondary_line_on_right;
     let need_top_val = (val_axis_at_top && val_labels) || sec_labels;
     let need_bottom_val = !val_axis_at_top && val_labels;
-    let val_label_top = canvas.plot_leading(INSET_BOTTOM);
-    let val_label_bottom = canvas.plot_trailing(INSET_BOTTOM);
+    let val_gap = canvas.dpi.scale_f(10.0);
+    let val_ink = tick_ink_height(font, val_gdi, val_px);
+    let val_label_top = grown_band(
+        canvas.plot_leading(INSET_BOTTOM),
+        val_tick.is_some(),
+        val_gap,
+        val_ink,
+    );
+    let val_label_bottom = grown_band(
+        canvas.plot_trailing(INSET_BOTTOM),
+        val_tick.is_some(),
+        val_gap,
+        val_ink,
+    );
     let unused_top = canvas.plot_leading(INSET_TOP);
     let unused_bottom = canvas.plot_trailing(INSET_TOP);
     let mut plot_y = if chart.title.is_some() {
@@ -1017,15 +1039,15 @@ pub(super) fn paint_bar(
             .map(|v| {
                 text_width(
                     font,
-                    gdi.as_ref(),
+                    val_gdi,
                     &fmt_tick_with(*v, chart.axis.tick_format),
-                    label_px,
+                    val_px,
                 )
             })
             .fold(0.0, f64::max)
     };
     let budget =
-        axis::interval_budget_horizontal_labels(plot.w, widest_value_label, f64::from(label_px));
+        axis::interval_budget_horizontal_labels(plot.w, widest_value_label, f64::from(val_px));
     let scale = if chart.axis_secondary.is_some() {
         axis::scale_values(
             chart
@@ -1363,28 +1385,36 @@ pub(super) fn paint_bar(
             continue;
         }
         let mid = category_center_y(&plot, chart, i);
-        let w = text_width(font, gdi.as_ref(), label, label_px);
-        let h = text_height(font, label_px);
+        let w = text_width(font, cat_gdi, label, cat_px);
+        let h = if cat_tick.is_some() {
+            tick_ink_height(font, cat_gdi, cat_px)
+        } else {
+            text_height(font, cat_px)
+        };
         draw_text(
             canvas,
             font,
-            gdi.as_ref(),
+            cat_gdi,
             label,
             f64::from(cat_label_axis_x) - w - f64::from(canvas.dpi.scale_px(TICK_GAP)),
             mid - h / 2.0,
-            label_px,
+            cat_px,
             INK,
         );
     }
     if scale.value_labels_visible() {
-        let tick_h = text_height(font, label_px);
-        let label_top = if val_axis_at_top {
-            f64::from(axis_y) - canvas.dpi.scale_f(10.0) - tick_h
+        let tick_h = if val_tick.is_some() {
+            val_ink
         } else {
-            f64::from(axis_y) + canvas.dpi.scale_f(10.0)
+            text_height(font, label_px)
+        };
+        let label_top = if val_axis_at_top {
+            f64::from(axis_y) - val_gap - tick_h
+        } else {
+            f64::from(axis_y) + val_gap
         };
         for (tick, label) in ticks.iter().zip(&tick_labels) {
-            let w = text_width(font, gdi.as_ref(), label, label_px);
+            let w = text_width(font, val_gdi, label, val_px);
             let x = x_map(
                 *tick,
                 axis_min,
@@ -1393,16 +1423,7 @@ pub(super) fn paint_bar(
                 scale.log_base,
                 scale.reversed,
             ) - w / 2.0;
-            draw_text(
-                canvas,
-                font,
-                gdi.as_ref(),
-                label,
-                x,
-                label_top,
-                label_px,
-                INK,
-            );
+            draw_text(canvas, font, val_gdi, label, x, label_top, val_px, INK);
         }
     }
     if let Some(sec) = secondary_scale.as_ref() {
@@ -2083,6 +2104,17 @@ pub(super) fn paint(
     let legend_layout = legend::Layout::new(canvas, chart, font)?;
     let label_px = canvas.dpi.pt_to_px_font(LABEL_PT) as f32;
     let gdi = super::super::chart_gdi::Face::open(label_px, false);
+    // 另有一条数值轴时不采用轴字号，避免改动未证实的多轴布局。
+    let (cat_tick, val_tick) = if chart.axis_secondary.is_some() {
+        (None, None)
+    } else {
+        (
+            open_explicit_tick(canvas.dpi, chart.cat_label_pt),
+            open_explicit_tick(canvas.dpi, chart.val_label_pt),
+        )
+    };
+    let (cat_px, cat_gdi) = resolve_tick_face(&cat_tick, label_px, gdi.as_ref());
+    let (val_px, val_gdi) = resolve_tick_face(&val_tick, label_px, gdi.as_ref());
     let title_px = title_face_px(chart.title_typo.as_ref(), canvas.dpi, label_px);
     let title_face = chart
         .title
@@ -2102,7 +2134,14 @@ pub(super) fn paint(
     let em = text_height(font, label_px)
         .max(gdi.as_ref().map_or(0.0, |f| f.em_box()))
         .max(calibri_line_height(label_px).unwrap_or(0.0));
-    let budget = axis::interval_budget_dpi(canvas.h, em, canvas.dpi);
+    let val_em = if val_tick.is_some() {
+        text_height(font, val_px)
+            .max(val_gdi.map_or(0.0, |face| face.em_box()))
+            .max(calibri_line_height(val_px).unwrap_or(0.0))
+    } else {
+        em
+    };
+    let budget = axis::interval_budget_dpi(canvas.h, val_em, canvas.dpi);
     let scale = if chart.axis_secondary.is_some() {
         axis::scale_values(
             chart
@@ -2167,29 +2206,26 @@ pub(super) fn paint(
         .collect();
     let intervals = ticks.len().saturating_sub(1).max(1) as i32;
     let labels_on_right = val_axis_on_far_side(chart);
+    // 负号有一半挂在数字列外面。把它算成整字会把所有带符号的图加宽。
+    let measured_val = tick_labels
+        .iter()
+        .map(|label| {
+            let width = text_width(font, val_gdi, label, val_px);
+            let hanging = if label.starts_with('-') {
+                text_width(font, val_gdi, "-", val_px) / 2.0
+            } else {
+                0.0
+            };
+            (width - hanging).ceil() as i32
+        })
+        .max()
+        .unwrap_or(0);
     let widest_tick = if !scale.value_labels_visible() || labels_on_right {
-        // Official valAx delete=true and tickLblPos=none both release the
-        // value-label gutter. delete=true also omits the axis line;
-        // tickLblPos=none keeps it. This is not a 1px fudge.
-        // Official tickLblPos=high / valAx crosses=max move labels to the
-        // far side and also release the left gutter (close-enough).
+        // delete=true 和 tickLblPos=none 都放开左侧数值标签槽。
+        // 标签改到对侧时，左侧槽同样放开，宽度改记在对侧。
         0
     } else {
-        tick_labels
-            .iter()
-            .map(|label| {
-                let width = text_width(font, gdi.as_ref(), label, label_px);
-                // Excel hangs half the minus advance outside the numeric label
-                // column. Counting it as a full digit widens all signed plots.
-                let hanging = if label.starts_with('-') {
-                    text_width(font, gdi.as_ref(), "-", label_px) / 2.0
-                } else {
-                    0.0
-                };
-                (width - hanging).ceil() as i32
-            })
-            .max()
-            .unwrap_or(0)
+        measured_val
     };
     let mut axis_x = axis_x_of(widest_tick, canvas.dpi);
     let mut plot_x = axis_x + 1;
@@ -2214,7 +2250,15 @@ pub(super) fn paint(
     };
     let inset_right = legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi);
     let mut plot_r = canvas.w as i32 - inset_right;
-    let mut plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_BOTTOM);
+    let legacy_bottom = canvas.plot_trailing(INSET_BOTTOM);
+    let cat_gap = canvas.dpi.scale_f(10.0);
+    let bottom_band = grown_band(
+        legacy_bottom,
+        cat_tick.is_some(),
+        cat_gap,
+        tick_ink_height(font, cat_gdi, cat_px),
+    );
+    let mut plot_b = canvas.h as i32 - bottom_band;
     if !chart.legend_spec.legacy {
         let reserve = legend_layout.reserve();
         axis_x += reserve[0];
@@ -2240,7 +2284,11 @@ pub(super) fn paint(
     // (F16-6) does not get this top gutter. Official valAx maxMin with the
     // crossing at min likewise keeps the category labels in the top gutter.
     if scale.category_labels_above() {
-        plot_y += canvas.plot_trailing(INSET_BOTTOM) - canvas.plot_leading(INSET_TOP);
+        let legacy_lift = canvas.plot_trailing(INSET_BOTTOM) - canvas.plot_leading(INSET_TOP);
+        plot_y += legacy_lift + (bottom_band - legacy_bottom);
+    } else if chart.cat_tick_lbl_high && cat_tick.is_some() {
+        // 分类标签在顶侧时，多出来的行盒加在绘图区上方，不留在已经放开的底槽。
+        plot_y += bottom_band - legacy_bottom;
     }
     let (secondary_ticks, secondary_tick_labels, right_axis_x) =
         if let Some(sec) = secondary_scale.as_ref() {
@@ -2286,6 +2334,13 @@ pub(super) fn paint(
         } else {
             (Vec::new(), Vec::new(), plot_r)
         };
+    if labels_on_right && val_tick.is_some() && scale.value_labels_visible() {
+        let gutter = measured_val + canvas.dpi.scale_px(TICK_GAP);
+        plot_r -= gutter;
+        if plot_r <= plot_x {
+            return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+        }
+    }
     // Slide-only close-enough axis-title bands: one label-em so the rotated
     // val title sits left of the ticks and the cat title sits below the
     // category labels. Not a unique official inset lock. Excel leftover
@@ -2799,8 +2854,8 @@ pub(super) fn paint(
     draw_tick_labels(
         canvas,
         font,
-        gdi.as_ref(),
-        label_px,
+        val_gdi,
+        val_px,
         &plot,
         axis_x,
         &ticks,
@@ -2816,15 +2871,17 @@ pub(super) fn paint(
             && !chart.val_tick_lbl_high
             && !matches!(chart.val_ax_crosses, axis::CatCrosses::Max)
             && !chart.cat_reversed,
+        cat_gdi,
+        cat_px,
+        cat_tick.is_some(),
     );
     if scale.value_labels_visible() && val_axis_on_far_side(chart) {
-        // Official PowerPoint 16 places these labels on the far side.
-        // Close-enough reuse of the secondary-axis right label path.
+        // 主数值轴在对侧时，字号和左侧槽用同一套字体。
         draw_right_tick_labels(
             canvas,
             font,
-            gdi.as_ref(),
-            label_px,
+            val_gdi,
+            val_px,
             &plot,
             val_axis_x,
             &ticks,
@@ -7028,6 +7085,9 @@ pub(super) fn draw_tick_labels(
     labels_above: bool,
     reversed: bool,
     draw_value: bool,
+    cat_gdi: Option<&super::super::chart_gdi::Face>,
+    cat_px: f32,
+    cat_explicit: bool,
 ) {
     if draw_value {
         for (tick, label) in ticks.iter().zip(labels) {
@@ -7048,12 +7108,17 @@ pub(super) fn draw_tick_labels(
     }
     let categories = &chart.categories;
     let gap = canvas.dpi.scale_f(10.0);
-    // Official tickLblPos=high places category labels at the far (top)
-    // side of the plot. Close-enough; gutter residuals stay under review.
+    // 显式分类字号用同一行盒上移，缺省仍只用 fontdue 行高，避免改旧基线。
+    let cat_h = if cat_explicit {
+        tick_ink_height(font, cat_gdi, cat_px)
+    } else {
+        text_height(font, cat_px)
+    };
+    // tickLblPos=high 把分类标签放到绘图区顶侧。
     let baseline = if chart.cat_tick_lbl_high {
-        plot.y - gap - text_height(font, px)
+        plot.y - gap - cat_h
     } else if labels_above {
-        f64::from(category_y) - gap - text_height(font, px)
+        f64::from(category_y) - gap - cat_h
     } else {
         f64::from(category_y) + gap
     };
@@ -7061,9 +7126,9 @@ pub(super) fn draw_tick_labels(
         if !cat_label_visible(chart, i) {
             continue;
         }
-        let w = text_width(font, gdi, label, px);
+        let w = text_width(font, cat_gdi, label, cat_px);
         let x = category_center_x(plot, chart, i) - w / 2.0;
-        draw_text(canvas, font, gdi, label, x, baseline, px, INK);
+        draw_text(canvas, font, cat_gdi, label, x, baseline, cat_px, INK);
     }
 }
 

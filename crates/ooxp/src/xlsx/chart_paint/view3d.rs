@@ -35,6 +35,26 @@ pub(super) fn paint_3d(
     let legend_layout = legend::Layout::new(canvas, chart, font)?;
     let label_px = canvas.dpi.pt_to_px_font(LABEL_PT) as f32;
     let gdi = super::super::chart_gdi::Face::open(label_px, false);
+    let column_ticks = chart.axis_secondary.is_none()
+        && matches!(
+            kind,
+            Chart3DKind::ColumnClustered
+                | Chart3DKind::ColumnStacked
+                | Chart3DKind::ColumnPercent
+                | Chart3DKind::Column
+        );
+    let cat_tick = if column_ticks {
+        open_explicit_tick(canvas.dpi, chart.cat_label_pt)
+    } else {
+        None
+    };
+    let val_tick = if column_ticks {
+        open_explicit_tick(canvas.dpi, chart.val_label_pt)
+    } else {
+        None
+    };
+    let (cat_px, cat_gdi) = resolve_tick_face(&cat_tick, label_px, gdi.as_ref());
+    let (val_px, val_gdi) = resolve_tick_face(&val_tick, label_px, gdi.as_ref());
     let title_px = title_face_px(chart.title_typo.as_ref(), canvas.dpi, label_px);
     let title_face = chart
         .title
@@ -48,7 +68,11 @@ pub(super) fn paint_3d(
         title_px,
         canvas,
     );
-    let em = text_height(font, label_px).max(gdi.as_ref().map_or(0.0, |f| f.em_box()));
+    let em = if val_tick.is_some() {
+        text_height(font, val_px).max(val_gdi.map_or(0.0, |face| face.em_box()))
+    } else {
+        text_height(font, label_px).max(gdi.as_ref().map_or(0.0, |f| f.em_box()))
+    };
     let budget = axis::interval_budget_dpi(canvas.h, em, canvas.dpi);
     let scale = chart_scale_3d(chart, kind, budget)?;
 
@@ -132,6 +156,10 @@ pub(super) fn paint_3d(
             font,
             gdi.as_ref(),
             label_px,
+            cat_gdi,
+            cat_px,
+            val_gdi,
+            val_px,
         )?,
         _ => draw_cartesian_3d(
             canvas,
@@ -143,6 +171,10 @@ pub(super) fn paint_3d(
             font,
             gdi.as_ref(),
             label_px,
+            cat_gdi,
+            cat_px,
+            val_gdi,
+            val_px,
         )?,
     }
 
@@ -161,7 +193,6 @@ pub(super) fn paint_3d(
     } else if !matches!(kind, Chart3DKind::Surface) && chart.legend.is_some() {
         draw_legend(canvas, chart, font, gdi.as_ref(), label_px, plot_r)?;
     }
-    let _ = em;
     Ok(())
 }
 
@@ -202,6 +233,10 @@ fn draw_cartesian_3d(
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
     label_px: f32,
+    cat_gdi: Option<&super::super::chart_gdi::Face>,
+    cat_px: f32,
+    val_gdi: Option<&super::super::chart_gdi::Face>,
+    val_px: f32,
 ) -> Result<(), Error> {
     let n_cat = chart
         .categories
@@ -216,7 +251,9 @@ fn draw_cartesian_3d(
         )
         .max(1);
     let n_ser = chart.series.len().max(1);
-    let plot = cartesian_viewport(viewport, chart, kind, scale, font, gdi, label_px);
+    let plot = cartesian_viewport(
+        viewport, chart, kind, scale, font, gdi, label_px, cat_gdi, cat_px, val_gdi, val_px,
+    );
     let model = Model::new(view, chart.gap_width, kind, &plot, n_cat, n_ser);
     let y_world_h = model.size[1];
     let camera = Camera::fit(view, model.size, &plot);
@@ -243,7 +280,8 @@ fn draw_cartesian_3d(
 
     mesh.resolve(canvas);
     draw_cartesian_labels(
-        canvas, chart, &camera, &model, &edges, scale, font, gdi, label_px,
+        canvas, chart, &camera, &model, &edges, scale, font, gdi, label_px, cat_gdi, cat_px,
+        val_gdi, val_px,
     );
     draw_3d_value_labels(canvas, chart, &camera, &model, map_y, font, gdi, label_px);
     Ok(())
@@ -437,32 +475,24 @@ fn cartesian_viewport(
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
     label_px: f32,
+    cat_gdi: Option<&super::super::chart_gdi::Face>,
+    cat_px: f32,
+    val_gdi: Option<&super::super::chart_gdi::Face>,
+    val_px: f32,
 ) -> Rect {
-    let em = f64::from(label_px);
-    let cat_width = |text: &str| text_width(font, gdi, text, label_px);
-    let cats = chart
-        .categories
-        .iter()
-        .map(|name| cat_width(name))
-        .fold(0.0, f64::max);
-    let ticks = tick_values(scale.min, scale.max, scale.major)
-        .iter()
-        .map(|&v| cat_width(&fmt_tick_with(v, scale.tick_format)))
-        .fold(0.0, f64::max);
-    let depth_width = if matches!(
-        kind,
-        Chart3DKind::Column | Chart3DKind::Line | Chart3DKind::Area | Chart3DKind::Surface
-    ) && chart.series_axis.is_some_and(|axis| !axis.hide_labels)
-    {
-        chart
-            .series
-            .iter()
-            .map(|s| cat_width(&s.name))
-            .fold(0.0, f64::max)
-    } else {
-        0.0
-    };
     let (left, top, right, bottom) = if Model::is_bar(kind) {
+        // 三维条形不读轴字号，预留仍按 10 磅。
+        let em = f64::from(label_px);
+        let width = |text: &str| text_width(font, gdi, text, label_px);
+        let cats = chart
+            .categories
+            .iter()
+            .map(|name| width(name))
+            .fold(0.0, f64::max);
+        let ticks = tick_values(scale.min, scale.max, scale.major)
+            .iter()
+            .map(|&v| width(&fmt_tick_with(v, scale.tick_format)))
+            .fold(0.0, f64::max);
         (
             cats.max(ticks * 0.5) + em,
             em * 1.6,
@@ -470,11 +500,39 @@ fn cartesian_viewport(
             em * 0.6,
         )
     } else {
+        let legacy_em = f64::from(label_px);
+        let val_em = f64::from(val_px);
+        let cat_em = f64::from(cat_px);
+        let cat_width = |text: &str| text_width(font, cat_gdi, text, cat_px);
+        let val_width = |text: &str| text_width(font, val_gdi, text, val_px);
+        let cats = chart
+            .categories
+            .iter()
+            .map(|name| cat_width(name))
+            .fold(0.0, f64::max);
+        let ticks = tick_values(scale.min, scale.max, scale.major)
+            .iter()
+            .map(|&v| val_width(&fmt_tick_with(v, scale.tick_format)))
+            .fold(0.0, f64::max);
+        // 系列名仍用缺省字号，不把分类轴字号套到深度轴。
+        let depth_width = if matches!(
+            kind,
+            Chart3DKind::Column | Chart3DKind::Line | Chart3DKind::Area | Chart3DKind::Surface
+        ) && chart.series_axis.is_some_and(|axis| !axis.hide_labels)
+        {
+            chart
+                .series
+                .iter()
+                .map(|s| text_width(font, gdi, &s.name, label_px))
+                .fold(0.0, f64::max)
+        } else {
+            0.0
+        };
         (
-            ticks.max(cats * 0.5) + em,
-            em * 0.5,
-            depth_width.max(cats * 0.5) + em,
-            em * 1.55,
+            ticks.max(cats * 0.5) + val_em,
+            val_em * 0.5,
+            depth_width.max(cats * 0.5) + legacy_em,
+            cat_em * 1.55,
         )
     };
     // 极小画布也应保留绘图区；文字预留最多占各边的四分之一。
@@ -607,10 +665,22 @@ fn draw_cartesian_labels(
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
     label_px: f32,
+    cat_gdi: Option<&super::super::chart_gdi::Face>,
+    cat_px: f32,
+    val_gdi: Option<&super::super::chart_gdi::Face>,
+    val_px: f32,
 ) {
     let [w, h, _] = model.size;
     let bar = Model::is_bar(model.kind);
-    let em = f64::from(label_px);
+    // 三维条形继续用缺省字号。柱图的分类轴和数值轴可以分开。
+    let (v_gdi, v_px, c_gdi, c_px) = if bar {
+        (gdi, label_px, gdi, label_px)
+    } else {
+        (val_gdi, val_px, cat_gdi, cat_px)
+    };
+    let v_em = f64::from(v_px);
+    let c_em = f64::from(c_px);
+    let series_em = f64::from(label_px);
     let val_gap = ticks::label_gap(canvas.dpi, chart.val_ticks.y);
     let cat_gap = ticks::label_gap(canvas.dpi, chart.cat_ticks);
     let align_left = |x, width| {
@@ -625,7 +695,7 @@ fn draw_cartesian_labels(
             break;
         }
         let s = fmt_tick_with(v, scale.tick_format);
-        let width = text_width(font, gdi, &s, label_px);
+        let width = text_width(font, v_gdi, &s, v_px);
         let p = if bar {
             [map_value(scale, v, w), edges.value_y, edges.back_z]
         } else {
@@ -638,13 +708,13 @@ fn draw_cartesian_labels(
                 if edges.value_y == 0.0 {
                     y + val_gap
                 } else {
-                    y - em - val_gap
+                    y - v_em - val_gap
                 },
             )
         } else {
-            (align_left(x, width), y - em * 0.5)
+            (align_left(x, width), y - v_em * 0.5)
         };
-        draw_text(canvas, font, gdi, &s, x, y, label_px, LABEL_RGB);
+        draw_text(canvas, font, v_gdi, &s, x, y, v_px, LABEL_RGB);
     }
     if !chart.hide_cat_tick_labels && !chart.cat_ax_deleted {
         for (i, name) in chart.categories.iter().enumerate() {
@@ -655,13 +725,13 @@ fn draw_cartesian_labels(
                 [cat, map_value(scale, scale.crossing(), h), edges.front_z]
             };
             let (x, y) = camera.project(p);
-            let width = text_width(font, gdi, name, label_px);
+            let width = text_width(font, c_gdi, name, c_px);
             let (x, y) = if bar {
-                (x - width - cat_gap, y - em * 0.5)
+                (x - width - cat_gap, y - c_em * 0.5)
             } else {
                 (x - width * 0.5, y + cat_gap)
             };
-            draw_text(canvas, font, gdi, name, x, y, label_px, LABEL_RGB);
+            draw_text(canvas, font, c_gdi, name, x, y, c_px, LABEL_RGB);
         }
     }
     if let Some(axis) = model.series_axis(chart).filter(|axis| !axis.hide_labels) {
@@ -680,7 +750,7 @@ fn draw_cartesian_labels(
                 gdi,
                 &ser.name,
                 x,
-                y - em * 0.4,
+                y - series_em * 0.4,
                 label_px,
                 LABEL_RGB,
             );

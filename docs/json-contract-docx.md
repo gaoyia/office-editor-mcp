@@ -2420,6 +2420,14 @@ xlsx / pptx 上发此 op 报 `InvalidField`。读不到 `file` 报 `Io`。
 不要 `mc:Fallback` 或 `w:pict`。文字水印用 `wps:wsp` 文本框，灰色字，`a:xfrm/@rot` 为 `18900000`（315 度）。
 图片水印按 `insertPicture` 同一套规则把媒体写入 `/word/media/…`。
 
+`exportPageImage` 对这种页眉文字水印按文字水印画，不按图片或图表解码：
+
+- `a:graphicData` 里是 `wps:wsp` 文本框，没有 `pic`
+- 没有 `pic` 不得因此整页 `NotImplemented`
+- 页面对齐、`behindDoc`、`wrapNone` 和 `a:xfrm/@rot` 沿用上面的写出规则
+- 图片水印仍走已覆盖的浮动图
+- 不是水印的文本框仍不在这条路径里画
+
 create 的 `document.watermarks` 复用同一套规则。不要 `id`。
 
 ### deleteWatermark
@@ -4373,6 +4381,13 @@ create 给了 `tables[].cellFormats[].borders` 时按同一套规则写入。
     - `wavyHeavy`
     - `wavyDouble`
   - `null` 表示去掉 `w:u`
+  - `exportPageImage` 画 `wave`、`wavyHeavy`、`wavyDouble` 时：
+    - 每条波浪笔画在其覆盖区只合成一次
+    - 笔宽用本次 DPI 换算的实际像素宽度，不设最小像素半径
+    - `wave` 与 `wavyDouble` 仍是 0.24 磅，`wavyHeavy` 仍是 0.96 磅
+    - `wavyDouble` 的两条子路径分别绘制
+    - 路径两端是平头，只裁端点附近的外伸，不延长切线去裁相邻波峰
+    - 不改颜色、槽位、周期或行位
 - **`sz`**
   - 可选
   - 半磅整数，2 到 3276

@@ -2399,6 +2399,7 @@ pub(super) fn grayish_ink_box_excluding(
 #[cfg(windows)]
 #[test]
 pub(super) fn text_watermark_is_drawn_centered_and_behind_body_text() {
+    // 页眉文字水印是 graphicData 里的 wps 文本框，没有 pic。导出不得因此整页失败。
     let src = tmp("wm-text0");
     run_ok(json!({
         "schemaVersion": 1,

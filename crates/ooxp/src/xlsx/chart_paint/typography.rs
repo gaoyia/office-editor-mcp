@@ -248,6 +248,108 @@ pub(super) fn open_title_face(
     }
 }
 
+/// 刻度标签的显式字号。只在调用方已经确认要脱离 10 磅时打开。
+pub(super) struct TickFace {
+    pub px: f32,
+    pub face: Option<super::super::chart_gdi::Face>,
+}
+
+pub(super) fn open_tick_face(dpi: RenderDpi, pt: f64) -> TickFace {
+    let px = dpi.pt_to_px_font(pt) as f32;
+    let face = super::super::chart_gdi::Face::open_dpi(px, false, dpi.get());
+    TickFace { px, face }
+}
+
+/// 显式 10 磅与省略共用缺省字体。其它显式磅值才另开字体。
+pub(super) fn open_explicit_tick(dpi: RenderDpi, pt: Option<f64>) -> Option<TickFace> {
+    let pt = pt.filter(|value| (*value - LABEL_PT).abs() > 1e-9)?;
+    Some(open_tick_face(dpi, pt))
+}
+
+/// 有显式字号时用新字体，否则用原来的 10 磅字体，避免缺省路径多开一次字体。
+pub(super) fn resolve_tick_face<'a>(
+    tick: &'a Option<TickFace>,
+    legacy_px: f32,
+    legacy: Option<&'a super::super::chart_gdi::Face>,
+) -> (f32, Option<&'a super::super::chart_gdi::Face>) {
+    match tick {
+        Some(face) => (face.px, face.face.as_ref()),
+        None => (legacy_px, legacy),
+    }
+}
+
+/// 行盒取 fontdue 行高和字体 em 的较大值，测量和绘字共用这一高度。
+pub(super) fn tick_ink_height(
+    font: Option<&Font>,
+    face: Option<&super::super::chart_gdi::Face>,
+    px: f32,
+) -> f64 {
+    text_height(font, px).max(face.map_or(0.0, |item| item.em_box()))
+}
+
+/// 显式字号的槽不小于原来的边距。缺省时原样返回，已有图的槽不变。
+pub(super) fn grown_band(legacy: i32, explicit: bool, gap: f64, ink: f64) -> i32 {
+    if !explicit {
+        return legacy;
+    }
+    legacy.max((gap + ink).ceil() as i32)
+}
+
+/// 主轴 `c:txPr` 里唯一一段的 `a:pPr/a:defRPr/@sz`，单位磅。
+/// 只有端段、没有 `defRPr` 时不读。两者都在时只用 `defRPr`。
+/// `sz` 必须是整数字面量。缺省、冲突或带未证实属性时返回 None。
+pub(super) fn axis_tick_label_pt(axis: &Element) -> Option<f64> {
+    let txpr = axis.child_by_local("txPr")?;
+    if txpr
+        .child_by_local("lstStyle")
+        .is_some_and(|node| node.element_children().next().is_some())
+    {
+        return None;
+    }
+    if let Some(body) = txpr.child_by_local("bodyPr") {
+        let has_attr = body
+            .attrs
+            .iter()
+            .any(|(name, _)| !name.starts_with("xmlns"));
+        if has_attr || body.element_children().next().is_some() {
+            return None;
+        }
+    }
+    let paragraphs = txpr.children_by_local("p");
+    if paragraphs.len() != 1 {
+        return None;
+    }
+    let paragraph = paragraphs[0];
+    if !paragraph.children_by_local("r").is_empty() {
+        return None;
+    }
+    let def = paragraph.child_by_local("pPr")?.child_by_local("defRPr")?;
+    let inert = [
+        "sz", "lang", "altLang", "dirty", "err", "smtClean", "smtId", "noProof", "bmk",
+    ];
+    for (name, _) in def.attrs.iter() {
+        if name.starts_with("xmlns") {
+            continue;
+        }
+        let local = name.rsplit(':').next().unwrap_or(name.as_str());
+        if !inert.contains(&local) {
+            return None;
+        }
+    }
+    if def.element_children().next().is_some() {
+        return None;
+    }
+    let raw = def.attr_local("sz")?;
+    if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let sz: u32 = raw.parse().ok()?;
+    if !(100..=400_000).contains(&sz) || sz > 40_900 {
+        return None;
+    }
+    Some(f64::from(sz) / 100.0)
+}
+
 pub(super) fn text_width(
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
@@ -274,7 +376,9 @@ pub(super) fn calibri_line_height(px: f32) -> Option<f64> {
     static CALIBRI: std::sync::OnceLock<Option<Font>> = std::sync::OnceLock::new();
     let font = CALIBRI.get_or_init(|| {
         let windir = std::env::var_os("WINDIR")?;
-        let path = std::path::Path::new(&windir).join("Fonts").join("calibri.ttf");
+        let path = std::path::Path::new(&windir)
+            .join("Fonts")
+            .join("calibri.ttf");
         let bytes = std::fs::read(path).ok()?;
         Font::from_bytes(bytes, FontSettings::default()).ok()
     });

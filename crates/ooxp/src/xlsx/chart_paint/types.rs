@@ -6,6 +6,8 @@ use super::stroke;
 pub(super) const MAX_PX: u32 = 4096;
 
 /// 图里没写字号时，标题、轴、类目、图例都是 10 磅。标题另用粗体。
+/// 主分类轴和主数值轴若写出可解析的 defRPr sz，刻度标签改用该磅值。
+/// 标题、图例、数据标签，以及没有这条 sz 的轴，仍用 10 磅。
 pub(super) const LABEL_PT: f64 = 10.0;
 
 pub(super) const INK: [u8; 3] = [0, 0, 0];
@@ -510,6 +512,11 @@ pub(super) struct ColumnChart {
     /// None means omitted defRPr/rPr, which stays on the legacy 10pt Face::open path
     /// because Excel Font.Size for that pattern is not a unique constant (10 vs 18).
     pub(super) title_typo: Option<TitleTypo>,
+    /// 主分类轴或主日期轴刻度标签的显式字号（磅）。
+    /// None 表示没有可解析的 defRPr sz，出图仍用 LABEL_PT。
+    pub(super) cat_label_pt: Option<f64>,
+    /// 唯一主数值轴刻度标签的显式字号（磅）。None 同上。
+    pub(super) val_label_pt: Option<f64>,
     /// Close-enough category-axis title. Painted on a slide only.
     pub(super) cat_axis_title: Option<String>,
     /// Close-enough value-axis title. Painted on a slide only; the column-style
