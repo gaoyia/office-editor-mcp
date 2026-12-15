@@ -9,6 +9,7 @@ use super::*;
 
 mod camera;
 mod raster;
+mod ticks;
 use camera::{Camera, Mesh, Point};
 #[cfg(test)]
 mod tests;
@@ -221,6 +222,7 @@ fn draw_cartesian_3d(
     let map_y = |v: f64| map_value(scale, v, y_world_h);
     let mut mesh = Mesh::new(&camera, &plot, canvas);
     let edges = draw_cartesian_frame(canvas, &camera, &model, chart, scale);
+    ticks::draw(canvas, &camera, &model, &edges, chart, scale);
 
     match kind {
         Chart3DKind::ColumnClustered
@@ -246,7 +248,7 @@ fn draw_cartesian_3d(
     Ok(())
 }
 
-fn shade(rgb: [u8; 3], k: f64) -> [u8; 3] {
+pub(super) fn shade(rgb: [u8; 3], k: f64) -> [u8; 3] {
     let t = |c: u8| -> u8 {
         let v = f64::from(c) * k;
         v.round().clamp(0.0, 255.0) as u8
@@ -382,12 +384,20 @@ impl Model {
         } else {
             index
         };
-        let midcat = if bar {
+        cat_x(
+            i,
+            self.categories,
+            self.size[usize::from(bar)],
+            self.categories_at_ends(chart),
+        )
+    }
+
+    fn categories_at_ends(&self, chart: &ColumnChart) -> bool {
+        if Self::is_bar(self.kind) {
             chart.bar_midcat
         } else {
             self.kind == Chart3DKind::Surface || chart.area_midcat || chart.col_midcat
-        };
-        cat_x(i, self.categories, self.size[usize::from(bar)], midcat)
+        }
     }
 }
 
@@ -553,11 +563,13 @@ fn draw_cartesian_labels(
     let [w, h, _] = model.size;
     let bar = Model::is_bar(model.kind);
     let em = f64::from(label_px);
+    let val_gap = ticks::label_gap(canvas.dpi, chart.val_ticks.y);
+    let cat_gap = ticks::label_gap(canvas.dpi, chart.cat_ticks);
     let align_left = |x, width| {
         if edges.side_x == 0.0 {
-            x - width - 3.0
+            x - width - val_gap
         } else {
-            x + 3.0
+            x + val_gap
         }
     };
     for v in tick_values(scale.min, scale.max, scale.major) {
@@ -576,9 +588,9 @@ fn draw_cartesian_labels(
             (
                 x - width * 0.5,
                 if edges.value_y == 0.0 {
-                    y + 3.0
+                    y + val_gap
                 } else {
-                    y - em - 3.0
+                    y - em - val_gap
                 },
             )
         } else {
@@ -597,9 +609,9 @@ fn draw_cartesian_labels(
             let (x, y) = camera.project(p);
             let width = text_width(font, gdi, name, label_px);
             let (x, y) = if bar {
-                (x - width - 3.0, y - em * 0.5)
+                (x - width - cat_gap, y - em * 0.5)
             } else {
-                (x - width * 0.5, y + 3.0)
+                (x - width * 0.5, y + cat_gap)
             };
             draw_text(canvas, font, gdi, name, x, y, label_px, LABEL_RGB);
         }
@@ -957,6 +969,41 @@ fn surface_light([a, b, c]: [Point; 3], light: Point) -> f64 {
     }
     let diffuse = n.into_iter().zip(light).map(|(a, b)| a * b).sum::<f64>() / length;
     0.44 + 0.84 * diffuse.max(0.0)
+}
+
+pub(super) struct ContourLight {
+    step: Point,
+    direction: Point,
+}
+
+impl ContourLight {
+    pub(super) fn new(
+        view: &View3D,
+        plot: &Rect,
+        scale: &axis::Scale,
+        categories: usize,
+        series: usize,
+        reversed: bool,
+    ) -> Self {
+        let height = plot.w * view.h_percent.unwrap_or(100.0).clamp(5.0, 500.0) / 100.0;
+        let direction = Camera::fit(view, [plot.w, height, plot.h], plot).surface_key_light();
+        let sign = if reversed { -1.0 } else { 1.0 };
+        Self {
+            step: [
+                sign * plot.w / (categories - 1) as f64,
+                height / (scale.max - scale.min),
+                plot.h / (series - 1) as f64,
+            ],
+            direction,
+        }
+    }
+
+    pub(super) fn shades(&self, heights: [f64; 4], triangles: [[usize; 3]; 2]) -> [f64; 2] {
+        let [dx, dy, dz] = self.step;
+        let [a, b, c, d] = heights.map(|v| (v - heights[0]) * dy);
+        let corners = [[0.0, a, 0.0], [dx, b, 0.0], [dx, c, dz], [0.0, d, dz]];
+        triangles.map(|face| surface_light(face.map(|i| corners[i]), self.direction))
+    }
 }
 
 fn clip_tri3_band(verts: [(Point, f64); 3], lo: f64, hi: f64) -> Vec<(Point, f64)> {

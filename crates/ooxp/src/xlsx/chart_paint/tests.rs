@@ -17869,6 +17869,58 @@ fn excel_serial_formats_official_stock_dates() {
 }
 
 #[test]
+fn hlc_close_uses_the_package_marker_in_the_plot_and_legend() {
+    let source = official_like_stock_xml();
+    let marker_ink = |symbol: &str| {
+        let xml = source.replace(
+            r#"<c:symbol val="circle"/>"#,
+            &format!(r#"<c:symbol val="{symbol}"/>"#),
+        );
+        let png = render_line(&xml).unwrap();
+        let (w, _, rgb) = png_rgb(&png);
+        let w = w as usize;
+        let is_green = |p: &[u8]| p[1] > p[0].saturating_add(32) && p[1] > p[2].saturating_add(32);
+        rgb.chunks_exact(3)
+            .enumerate()
+            .fold([0, 0], |mut n, (i, p)| {
+                if is_green(p) {
+                    let plot = i % w < w * 5 / 6;
+                    n[usize::from(!plot)] += 1;
+                }
+                n
+            })
+    };
+    assert_eq!(marker_ink("none"), [0, 0]);
+    let dot = marker_ink("dot");
+    let square = marker_ink("square");
+    assert!(dot[0] > 0 && dot[1] > 0, "plot, legend: {dot:?}");
+    assert!(
+        square[0] > dot[0] && square[1] > dot[1],
+        "{square:?} vs {dot:?}"
+    );
+}
+
+#[test]
+fn hlc_high_low_line_includes_a_hidden_close_outside_the_range() {
+    let source = official_like_stock_xml().replace(
+        r#"<c:symbol val="circle"/>"#,
+        r#"<c:symbol val="none"/>"#,
+    );
+    for (endpoints, extended, new_close) in [
+        ("20,25,30,28", "15,25,30,28", "15,35,40,36"),
+        ("40,45,50,48", "40,55,50,48", "30,55,40,36"),
+    ] {
+        let expected = source.replace(&val_pts(endpoints), &val_pts(extended));
+        let actual = source.replace(&val_pts("30,35,40,36"), &val_pts(new_close));
+        assert!(expected != source && actual != source);
+        assert!(
+            png_rgb(&render_line(&expected).unwrap()) == png_rgb(&render_line(&actual).unwrap()),
+            "收盘系列 {new_close} 应当延长高低竖线"
+        );
+    }
+}
+
+#[test]
 fn official_like_f25_other_types_export_and_paint_ink() {
     // Official F25 Chart.Export gold exists for these six wrappers.
     // Close-enough painters must produce an image with real ink.

@@ -198,6 +198,34 @@ fn surface_key_light_turns_with_the_camera() {
 }
 
 #[test]
+fn contour_keeps_planar_cells_uniform_and_relights_mirrored_slopes() {
+    let plot = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 360.0,
+        h: 220.0,
+    };
+    let scale = axis::scale_values_3d([Some(6.0)].into_iter(), axis::Spec::default(), 10).unwrap();
+    let view = View3D {
+        rot_x: 90.0,
+        rot_y: 0.0,
+        right_angle_axes: false,
+        ..View3D::default()
+    };
+    let normal = ContourLight::new(&view, &plot, &scale, 4, 4, false);
+    let mirror = ContourLight::new(&view, &plot, &scale, 4, 4, true);
+    let heights = [1.0, 3.0, 3.0, 1.0];
+    let triangles = surface_triangles(heights);
+    let a = normal.shades(heights, triangles);
+    let b = mirror.shades(heights, triangles);
+    assert!((a[0] - a[1]).abs() < 1e-12 && (b[0] - b[1]).abs() < 1e-12);
+    assert!(a[0] + 0.25 < b[0]);
+    let uneven = [3.0, 1.0, 3.0, 3.0];
+    let c = normal.shades(uneven, surface_triangles(uneven));
+    assert!((c[0] - c[1]).abs() > 0.05);
+}
+
+#[test]
 fn surface_legend_centers_and_compacts_to_available_height() {
     assert_eq!(
         surface_legend_rows(10, 4, 396, 8, 14, 24),

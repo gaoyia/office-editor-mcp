@@ -3783,6 +3783,35 @@ fn series_point_marker(
     }
 }
 
+pub(super) fn paint_stock_close_marker(
+    canvas: &mut Canvas,
+    ser: &Series,
+    index: usize,
+    x: f64,
+    y: f64,
+    accents: &[[u8; 3]; 6],
+) {
+    let (marker, fill, hollow, line) = series_point_marker(ser, index);
+    let color = fill
+        .or(ser.color)
+        .unwrap_or(accents[ser.slot % accents.len()]);
+    if let MarkerKind::Shaped {
+        symbol: MarkerSymbol::Dot,
+        size,
+    } = marker
+    {
+        // HLC 的点标记左边贴着高低线，只有短边伸向右侧。
+        let edge = canvas.dpi.scale_f(0.5);
+        let width = size * 0.5;
+        let height = size * 0.2;
+        if !hollow {
+            canvas.stroke_segment(x - edge, y, x + width, y, height.max(1.0), color);
+            return;
+        }
+    }
+    paint_marker_styled(canvas, marker, x, y, color, hollow, line);
+}
+
 fn series_has_any_marker(ser: &Series) -> bool {
     !matches!(ser.marker, MarkerKind::None)
         || ser.point_markers.iter().any(|point| {
@@ -7125,12 +7154,21 @@ pub(super) fn draw_legend(
     let legend_series = legend::series_paint_order(chart);
     for (index, ser) in legend_series {
         let color = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
-        // Stock OHLC/HLC legend: series names only (no accent line keys).
-        // Volume stock keeps a filled key for the volume column series.
+        // 股价的高低项无色样，HLC 的收盘项保留标记；成交量柱仍用填充色块。
         let stock_plain = legend_is_stock(chart)
-            || (legend_volume_stock(chart)
-                && matches!(ser.plot_kind, PlotKind::StandardLine));
+            || (legend_volume_stock(chart) && matches!(ser.plot_kind, PlotKind::StandardLine));
         if stock_plain {
+            if legend_is_stock(chart) && chart.series.len() == 3 && index == 2 {
+                let swatch = canvas.dpi.scale_f(f64::from(LEGEND_SWATCH));
+                paint_stock_close_marker(
+                    canvas,
+                    ser,
+                    usize::MAX,
+                    f64::from(x) - swatch,
+                    f64::from(y) + swatch * 0.5,
+                    &chart.accents,
+                );
+            }
             draw_text(
                 canvas,
                 font,

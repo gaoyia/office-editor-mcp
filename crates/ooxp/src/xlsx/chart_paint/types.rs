@@ -601,6 +601,8 @@ pub(super) struct ColumnChart {
     /// Y). An omitted element is the ECMA default cross, which official Excel
     /// Chart.Export paints as cross.
     pub(super) val_ticks: ValTicks,
+    /// 主分类轴的刻线样式，供三维绘图使用。
+    pub(super) cat_ticks: AxisTicks,
     /// Slide-only official-like solid a:ln on valAx majorGridlines.
     /// Colors the existing 1px grid. Fancy dashes and width snapping are
     /// not invented. Excel leftover is unchanged.

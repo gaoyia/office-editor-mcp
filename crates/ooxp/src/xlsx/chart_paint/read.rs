@@ -2920,6 +2920,10 @@ pub(super) fn read_chart_hosted(
         cat_axis_line,
         val_ax_crosses,
         val_ticks: ValTicks::of_plot(plot),
+        cat_ticks: AxisTicks::of(
+            plot.child_by_local("catAx")
+                .or_else(|| plot.child_by_local("dateAx")),
+        ),
         val_grid_line,
         cat_grid,
         cat_grid_line,

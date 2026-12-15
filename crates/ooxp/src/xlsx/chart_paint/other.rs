@@ -953,6 +953,16 @@ pub(super) fn paint_stock(
         if !h.is_finite() || !l.is_finite() {
             continue;
         }
+        let close_value = close
+            .values
+            .get(i)
+            .copied()
+            .flatten()
+            .filter(|v| v.is_finite());
+        let (h, l) = match (ohlc, close_value) {
+            (false, Some(c)) => (h.max(l).max(c), h.min(l).min(c)),
+            _ => (h, l),
+        };
         let y_h = y_map(
             h,
             scale.min,
@@ -1014,27 +1024,16 @@ pub(super) fn paint_stock(
             }
             continue;
         }
-        if let Some(c) = close.values.get(i).copied().flatten() {
-            if c.is_finite() {
-                let y_c = y_map(
-                    c,
-                    scale.min,
-                    scale.max,
-                    &plot,
-                    scale.log_base,
-                    scale.reversed,
-                );
-                // Close tick: short horizontal bar centered on the hi-low stem.
-                let tick = (slot * 0.22).clamp(
-                    canvas.dpi.pt_to_px_font(3.0),
-                    canvas.dpi.pt_to_px_font(7.0),
-                );
-                let color = close
-                    .marker_color
-                    .or(close.color)
-                    .unwrap_or(chart.accents[close.slot % 6]);
-                canvas.stroke_segment(x - tick, y_c, x + tick, y_c, 1.5, color);
-            }
+        if let Some(c) = close_value {
+            let y_c = y_map(
+                c,
+                scale.min,
+                scale.max,
+                &plot,
+                scale.log_base,
+                scale.reversed,
+            );
+            paint_stock_close_marker(canvas, close, i, x, y_c, &chart.accents);
         }
     }
     let pad = canvas.dpi.pt_to_px_font(6.0);
@@ -1209,6 +1208,11 @@ pub(super) fn paint_surface_top(
                 }
             }
         } else {
+            use super::view3d::{shade, surface_color, surface_triangles, ContourLight};
+            let view = chart.view3d.as_ref().ok_or_else(unsupported)?;
+            let light = ContourLight::new(view, &plot, &scale, n_cat, n_ser, chart.cat_reversed);
+            let mut last_cell = (usize::MAX, usize::MAX);
+            let mut face_data = None;
             super::coverage::paint(canvas, &plot, |x, y| {
                 let u = (x - plot.x) / plot.w;
                 let v = 1.0 - (y - plot.y) / plot.h;
@@ -1219,9 +1223,21 @@ pub(super) fn paint_surface_top(
                 let v = v * (n_ser - 1) as f64;
                 let i = (u as usize).min(n_cat - 2);
                 let j = (v as usize).min(n_ser - 2);
-                let heights = cell(i, j)?;
-                let value = contour_value(heights, u - i as f64, v - j as f64);
-                Some(super::view3d::surface_color(chart, &scale, value))
+                if last_cell != (i, j) {
+                    face_data = cell(i, j).map(|heights| {
+                        let triangles = surface_triangles(heights);
+                        let heights = heights.map(|v| v.clamp(scale.min, scale.max));
+                        (
+                            heights,
+                            triangles[0] == [0, 1, 2],
+                            light.shades(heights, triangles),
+                        )
+                    });
+                    last_cell = (i, j);
+                }
+                let (heights, forward, light) = face_data?;
+                let (value, face) = contour_value(heights, forward, u - i as f64, v - j as f64);
+                Some(shade(surface_color(chart, &scale, value), light[face]))
             });
         }
     }
@@ -1289,18 +1305,18 @@ pub(super) fn paint_surface_top(
     Ok(())
 }
 
-fn contour_value(heights: [f64; 4], u: f64, v: f64) -> f64 {
+fn contour_value(heights: [f64; 4], forward: bool, u: f64, v: f64) -> (f64, usize) {
     let [a, b, c, d] = heights;
-    if super::view3d::surface_triangles(heights)[0] == [0, 1, 2] {
+    if forward {
         if u >= v {
-            a * (1.0 - u) + b * (u - v) + c * v
+            (a * (1.0 - u) + b * (u - v) + c * v, 0)
         } else {
-            a * (1.0 - v) + c * u + d * (v - u)
+            (a * (1.0 - v) + c * u + d * (v - u), 1)
         }
     } else if u + v <= 1.0 {
-        a * (1.0 - u - v) + b * u + d * v
+        (a * (1.0 - u - v) + b * u + d * v, 0)
     } else {
-        b * (1.0 - v) + c * (u + v - 1.0) + d * (1.0 - u)
+        (b * (1.0 - v) + c * (u + v - 1.0) + d * (1.0 - u), 1)
     }
 }
 
