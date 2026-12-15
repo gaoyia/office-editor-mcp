@@ -26,6 +26,12 @@ pub(super) fn parse_insert_chart(
             "stockKind",
             "surfaceKind",
             "layoutId",
+            "grouping",
+            "is3D",
+            "marker",
+            "scatterStyle",
+            "radarStyle",
+            "bubble3D",
             "title",
             "series",
             "x",
@@ -447,7 +453,7 @@ pub(super) fn parse_insert_series(
         deny_keys_at(
             obj,
             &format!("{base}.series[{j}]"),
-            &["name", "categories", "values", "sizes", "type"],
+            &["name", "categories", "values", "sizes", "type", "axis", "grouping"],
         )?;
         let name = match obj.get("name") {
             None | Some(Value::Null) => None,
@@ -491,12 +497,22 @@ pub(super) fn parse_insert_series(
             obj.get("type"),
             &format!("{base}.series[{j}].type"),
         )?;
+        let secondary = crate::chart::fields::parse_series_axis_field(
+            obj.get("axis"),
+            &format!("{base}.series[{j}].axis"),
+        )?;
+        let grouping = crate::chart::fields::parse_series_grouping_field(
+            obj.get("grouping"),
+            &format!("{base}.series[{j}].grouping"),
+        )?;
         out.push(NewSeries {
             name,
             categories,
             values,
             sizes,
             series_type,
+            secondary,
+            grouping,
         });
     }
     Ok(out)
@@ -525,6 +541,12 @@ pub(crate) fn parse_create_chart(
             "stockKind",
             "surfaceKind",
             "layoutId",
+            "grouping",
+            "is3D",
+            "marker",
+            "scatterStyle",
+            "radarStyle",
+            "bubble3D",
             "title",
             "series",
             "x",

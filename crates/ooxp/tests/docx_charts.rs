@@ -285,6 +285,8 @@ fn inspect_lists_type_title_and_series() {
             "cy",
             "wrap",
             "type",
+            "is3D",
+            "grouping",
             "title",
             "catAxisTitle",
             "valAxisTitle",
@@ -1507,10 +1509,10 @@ fn insert_ohlc_contour_chartex_and_cust_error_bars() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|c| c["type"] == "combo")
+        .find(|c| c["type"] == "stock")
         .unwrap()
         .clone();
-    assert!(vch.get("stockKind").is_none());
+    assert_eq!(vch["stockKind"], "vhlc");
     let eb = tmp_dir().join("cx-eb.docx");
     apply(
         &path,
@@ -1987,4 +1989,63 @@ fn chart_ops_keep_the_chartex_shell() {
         !doc.contains("<w:r/>") && !doc.contains("<w:r></w:r>"),
         "{doc}"
     );
+}
+
+
+#[test]
+fn combo_secondary_and_volume_stock() {
+    let path = write_sample("combo4", false);
+    let out = tmp_dir().join("combo4-out.docx");
+    apply(
+        &path,
+        &out,
+        json!([
+            {
+                "op": "insertChart",
+                "id": "para:AAAA0001",
+                "type": "combo",
+                "series": [
+                    { "type": "col", "name": "柱", "categories": ["A", "B"], "values": [1, 2] },
+                    {
+                        "type": "line",
+                        "name": "线",
+                        "categories": ["A", "B"],
+                        "values": [10, 20],
+                        "axis": "secondary"
+                    }
+                ]
+            },
+            {
+                "op": "insertChart",
+                "id": "para:AAAA0001",
+                "type": "stock",
+                "stockKind": "vhlc",
+                "series": [
+                    { "name": "成交量", "categories": ["甲", "乙", "丙"], "values": [100, 120, 90] },
+                    { "name": "高", "categories": ["甲", "乙", "丙"], "values": [30, 40, 50] },
+                    { "name": "低", "categories": ["甲", "乙", "丙"], "values": [10, 15, 20] },
+                    { "name": "收", "categories": ["甲", "乙", "丙"], "values": [20, 25, 35] }
+                ]
+            }
+        ]),
+    );
+    let tree = inspect(&out, json!({ "charts": true }));
+    let charts = tree["charts"].as_array().unwrap();
+    let combo = charts.iter().find(|c| c["type"] == "combo").unwrap();
+    assert_eq!(combo["series"][1]["axis"], "secondary");
+    let stock = charts.iter().find(|c| c["type"] == "stock").unwrap();
+    assert_eq!(stock["stockKind"], "vhlc");
+    assert_ne!(stock["type"], "combo");
+    let stock_xml = ["word/charts/chart2.xml", "word/charts/chart3.xml", "word/charts/chart4.xml"]
+        .iter()
+        .map(|p| part_text(&out, p))
+        .find(|x| x.contains("stockChart") && x.contains("barChart"))
+        .expect("volume stock xml");
+    assert!(stock_xml.contains("barChart") && stock_xml.contains("stockChart"));
+    let combo_xml = ["word/charts/chart2.xml", "word/charts/chart3.xml", "word/charts/chart4.xml"]
+        .iter()
+        .map(|p| part_text(&out, p))
+        .find(|x| x.contains("lineChart") && x.contains("barChart") && !x.contains("stockChart"))
+        .expect("combo xml");
+    assert!(combo_xml.contains(r#"<c:axId val="3"/>"#));
 }

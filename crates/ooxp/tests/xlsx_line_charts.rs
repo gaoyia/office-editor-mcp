@@ -273,7 +273,7 @@ fn read_existing_line_chart_part_exports_and_unsupported_details_stay_ni() {
 }
 
 #[test]
-fn chartsheet_stacked_line_stays_not_implemented_on_both_entries() {
+fn chartsheet_stacked_line_exports_on_both_entries() {
     let src = create_book("cs");
     let col = tmp("cs-col");
     apply(
@@ -308,19 +308,25 @@ fn chartsheet_stacked_line_stays_not_implemented_on_both_entries() {
     let stacked = xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#);
     let stacked_path = tmp("cs-stacked");
     rewrite_part(&lined, &stacked_path, &part, &stacked);
+    let mut pngs = Vec::new();
     for (action, id, tag) in [
         ("exportSheetImage", "sheet:Chart1", "cs-sheet"),
         ("exportChartImage", "sheet:Chart1/chart:2", "cs-chart"),
     ] {
-        let err = run(&json!({
+        let out = tmp(tag).with_extension("png");
+        run(&json!({
             "schemaVersion": 1,
             "action": action,
             "path": stacked_path.to_string_lossy(),
             "id": id,
-            "output": tmp(tag).with_extension("png").to_string_lossy()
+            "output": out.to_string_lossy()
         })
         .to_string())
-        .unwrap_err();
-        assert_eq!(err.code(), ErrorCode::NotImplemented, "{action}");
+        .unwrap_or_else(|e| panic!("{action} stacked line should export: {e}"));
+        pngs.push(std::fs::read(&out).unwrap());
     }
+    assert_eq!(pngs[0], pngs[1], "sheet and chart stacked line exports match");
+    let (_, _, rgb) = decode_rgb(&pngs[0]);
+    assert!(count_color(&rgb, ACCENT1, 18) >= 10);
+    assert!(count_color(&rgb, ACCENT2, 18) >= 10);
 }

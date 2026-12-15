@@ -1300,25 +1300,8 @@ fn series_json(chart_id: &str, space: &Element, embed: Option<&[u8]>) -> Result<
     })
 }
 
-fn inspect_type(space: &Element, _chartex: bool) -> String {
-    let Some(plot) = plot_area(space) else {
-        return "other".into();
-    };
-    let mut kinds = Vec::new();
-    for c in plot.element_children() {
-        if let Some(k) = wrapper_kind(c) {
-            if !kinds.contains(&k) {
-                kinds.push(k);
-            }
-        }
-    }
-    if kinds.len() > 1 {
-        return "combo".into();
-    }
-    match kinds.first() {
-        Some(k) => (*k).into(),
-        None => "other".into(),
-    }
+fn inspect_type(space: &Element, chartex: bool) -> String {
+    crate::chart::inspect_type(space, chartex)
 }
 
 fn wrapper_kind(el: &Element) -> Option<&'static str> {
@@ -2748,7 +2731,10 @@ fn add_series(
         vals,
         xy,
         size_pair_ref,
-        smooth,
+        crate::chart::SerStyleOpts {
+            smooth,
+            ..crate::chart::SerStyleOpts::default()
+        },
     );
     let wrapped = format!(r#"<c:root xmlns:c="{CHART_NS}">{xml}</c:root>"#);
     let doc = xml::parse(wrapped.as_bytes())?;
@@ -2856,7 +2842,7 @@ fn insert_ser(space: &mut Element, ser_el: Element, series_type: Option<ChartTyp
             })
             .unwrap_or_default();
         let mut w = Element::new(format!("c:{}", ty.wrapper()));
-        for p in crate::chart::wrapper_prefix_els(ty, "pie") {
+        for p in crate::chart::wrapper_prefix_els(ty, "pie", crate::chart::ChartGrouping::default_for(ty).unwrap_or(crate::chart::ChartGrouping::Clustered)) {
             w.push_element(p);
         }
         w.push_element(ser_el);

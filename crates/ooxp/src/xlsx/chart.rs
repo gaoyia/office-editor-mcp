@@ -65,6 +65,12 @@ pub struct ChartInfo {
     pub stock_kind: Option<String>,
     pub surface_kind: Option<String>,
     pub layout_id: Option<String>,
+    pub grouping: Option<String>,
+    pub is3d: Option<bool>,
+    pub marker: Option<bool>,
+    pub scatter_style: Option<String>,
+    pub radar_style: Option<String>,
+    pub bubble3d: Option<bool>,
 }
 
 pub fn parse_insert_sheet_id(id: &str, op_index: usize) -> Result<String, Error> {
@@ -279,6 +285,24 @@ fn chart_to_json(c: &ChartInfo) -> Value {
     if let Some(id) = &c.layout_id {
         m.insert("layoutId".into(), json!(id));
     }
+    if let Some(g) = &c.grouping {
+        m.insert("grouping".into(), json!(g));
+    }
+    if let Some(v) = c.is3d {
+        m.insert("is3D".into(), json!(v));
+    }
+    if let Some(v) = c.marker {
+        m.insert("marker".into(), json!(v));
+    }
+    if let Some(v) = &c.scatter_style {
+        m.insert("scatterStyle".into(), json!(v));
+    }
+    if let Some(v) = &c.radar_style {
+        m.insert("radarStyle".into(), json!(v));
+    }
+    if let Some(v) = c.bubble3d {
+        m.insert("bubble3D".into(), json!(v));
+    }
     m.insert("title".into(), c.title.clone());
     m.insert("catAxisTitle".into(), c.cat_axis_title.clone());
     m.insert("valAxisTitle".into(), c.val_axis_title.clone());
@@ -328,6 +352,12 @@ fn chart_info(
     let mut stock_kind = None;
     let mut surface_kind = None;
     let mut layout_id = None;
+    let mut grouping = None;
+    let mut is3d = None;
+    let mut marker = None;
+    let mut scatter_style = None;
+    let mut radar_style = None;
+    let mut bubble3d = None;
     if let Some(rid) = chart_rid(frame) {
         if let Ok(chart_part) = crate::opc::resolve_id(pkg, drawing_part, &rid) {
             if let Ok(bytes) = pkg.get(&chart_part) {
@@ -356,6 +386,24 @@ fn chart_info(
                     }
                     if ty == "chartex" {
                         layout_id = chart::inspect_layout_id(&doc.root);
+                    }
+                    if matches!(ty.as_str(), "bar" | "col" | "line" | "area" | "pie") {
+                        is3d = chart::inspect_is3d(&doc.root);
+                    }
+                    if matches!(ty.as_str(), "bar" | "col" | "line" | "area") {
+                        grouping = chart::inspect_grouping(&doc.root);
+                    }
+                    if ty == "line" {
+                        marker = chart::inspect_marker(&doc.root);
+                    }
+                    if ty == "scatter" {
+                        scatter_style = chart::inspect_scatter_style(&doc.root);
+                    }
+                    if ty == "radar" {
+                        radar_style = chart::inspect_radar_style(&doc.root);
+                    }
+                    if ty == "bubble" {
+                        bubble3d = chart::inspect_bubble3d(&doc.root);
                     }
                 }
             }
@@ -418,6 +466,12 @@ fn chart_info(
         stock_kind,
         surface_kind,
         layout_id,
+        grouping,
+        is3d,
+        marker,
+        scatter_style,
+        radar_style,
+        bubble3d,
     })
 }
 
@@ -966,7 +1020,10 @@ pub fn add_chart_series(
         &op.values,
         xy,
         None,
-        smooth,
+        chart::SerStyleOpts {
+            smooth,
+            ..chart::SerStyleOpts::default()
+        },
     );
     let ser_el = chart::parse_ser_xml(&xml)?;
     chart::insert_ser(&mut space.root, ser_el, op.series_type);
@@ -2105,6 +2162,14 @@ pub(crate) fn export_chart_image_at(
     let chart_part = crate::opc::resolve_id(&pkg, &drawing_part, &rid)?;
     let space = super::list_pin::parse_part(&pkg, &chart_part)?;
     let theme_xml = pkg.get("/xl/theme/theme1.xml").ok();
+    // ChartEx (cx:chartSpace) shares the slide funnel/waterfall/... painter.
+    if chart::chartex::is_space(&space.root) {
+        let png = super::render_chartex_at(&space.root, width, height, theme_xml, dpi)?;
+        return Ok(super::ExportedMedia {
+            bytes: png,
+            content_type: Some("image/png".to_string()),
+        });
+    }
     let accents = super::chart_paint::theme_accents(theme_xml);
     let cells = chart_cell_cache(&pkg)?;
     let blips = load_chart_blips(&pkg, &chart_part)?;
@@ -2143,6 +2208,9 @@ pub(crate) fn render_anchored_chart_png(
     let chart_part = crate::opc::resolve_id(pkg, drawing_part, &rid)?;
     let space = super::list_pin::parse_part(pkg, &chart_part)?;
     let theme_xml = pkg.get("/xl/theme/theme1.xml").ok();
+    if chart::chartex::is_space(&space.root) {
+        return super::render_chartex_at(&space.root, width, height, theme_xml, dpi);
+    }
     let accents = super::chart_paint::theme_accents(theme_xml);
     let cells = chart_cell_cache(pkg)?;
     let blips = load_chart_blips(pkg, &chart_part)?;

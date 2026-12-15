@@ -1793,6 +1793,11 @@ fn scale_blip_rgba(
 fn decode_blip_png(bytes: &[u8]) -> Result<BlipRgba, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        // Chart picture fills are often JPEG. Reuse the shared portable decoder
+        // instead of rejecting every non-PNG blip.
+        if let Some((w, h, px)) = crate::raster::decode_portable_rgba(bytes) {
+            return Ok(BlipRgba { w, h, px });
+        }
         return Err(unsupported());
     }
     let decoder = png::Decoder::new(Cursor::new(bytes));

@@ -1066,6 +1066,12 @@ pub(super) fn render(kind: &ErrorKind) -> String {
         ErrorKind::InvalidStockKind => {
             "stockKind 必须是 hlc、ohlc、vhlc 或 vohlc，且只对 type 为 stock 有意义；setChartType 不能用 vhlc 或 vohlc".into()
         }
+        ErrorKind::InvalidChartGrouping => "grouping 不合法：柱/条只用 clustered|stacked|percentStacked（三维柱形图 is3D+col 可用 standard），折线/面积只用 standard|stacked|percentStacked；其它类型不要带 grouping".into(),
+        ErrorKind::InvalidChartIs3D => "is3D 仅对 bar/col/line/area/pie 合法；其它类型不要带 is3D".into(),
+        ErrorKind::InvalidChartMarker => "marker 仅对 line 合法；其它类型不要带 marker".into(),
+        ErrorKind::InvalidScatterStyle => "scatterStyle 不合法或用在非 scatter 类型上".into(),
+        ErrorKind::InvalidRadarStyle => "radarStyle 不合法或用在非 radar 类型上".into(),
+        ErrorKind::InvalidBubble3D => "bubble3D 仅对 bubble 合法；其它类型不要带 bubble3D".into(),
         ErrorKind::InvalidSurfaceKind => {
             "surfaceKind 必须是 surface3d、wireframe、contour 或 contourWire，且只对 type 为 surface 有意义".into()
         }

@@ -1079,7 +1079,10 @@ fn add_series(
         vals,
         xy,
         size_pair_ref,
-        smooth,
+        chart::SerStyleOpts {
+            smooth,
+            ..chart::SerStyleOpts::default()
+        },
     );
     let ser_el = chart::parse_ser_xml(&xml)?;
     chart::insert_ser(space, ser_el, series_type);

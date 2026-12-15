@@ -13230,11 +13230,6 @@ fn unsupported_pie_inputs_stay_not_implemented() {
             "",
             "",
         ),
-        base.replacen(
-            r#"</c:pieChart>"#,
-            r#"<c:dLbls><c:showVal val="1"/></c:dLbls></c:pieChart>"#,
-            1,
-        ),
         pie_space(
             &format!(
                 r#"<c:pieChart><c:varyColors val="1"/>{ser}</c:pieChart>
@@ -13251,6 +13246,14 @@ fn unsupported_pie_inputs_stay_not_implemented() {
             "pie case {i} should stay NotImplemented"
         );
     }
+    // Item 7: Excel pie wrapper labels paint (omitted show* flags count as on,
+    // per official Chart.Export / COM DataLabels).
+    let labelled = base.replacen(
+        r#"</c:pieChart>"#,
+        r#"<c:dLbls><c:showVal val="1"/></c:dLbls></c:pieChart>"#,
+        1,
+    );
+    render_pie(&labelled).expect("Excel pie visible labels paint");
     // Omitted firstSliceAng and hidden labels stay supported; a column chart is unharmed.
     render_pie(
             &standard_pie_xml(&ser, r#"<c:dispBlanksAs val="gap"/>"#, "").replacen(
@@ -15797,10 +15800,20 @@ fn stacked_and_percent_stacked_bars_accumulate_in_series_order() {
     let labs =
         crate::xml::parse(stacked_xml("col", "stacked", &series, false, false, true).as_bytes())
             .unwrap();
-    assert!(
-        read_chart(&labs.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT).is_err(),
-        "value labels plus stacked stay NI"
-    );
+    let labs_chart = read_chart(&labs.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT)
+        .expect("official-like showVal on stacked columns paints on Excel host");
+    assert!(labs_chart.series.iter().any(|s| s.value_label.is_some()));
+    render_rgb_chart(
+        &labs.root,
+        424,
+        265,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .expect("stacked column with value labels must produce an image");
     let pct_mixed = crate::xml::parse(
         stacked_xml("col", "percentStacked", &mixed, false, false, false).as_bytes(),
     )
@@ -15822,16 +15835,24 @@ fn stacked_and_percent_stacked_bars_accumulate_in_series_order() {
         1,
     );
     let no_over_doc = crate::xml::parse(no_overlap.as_bytes()).unwrap();
+    let no_over = read_chart(
+        &no_over_doc.root,
+        FALLBACK_ACCENTS,
+        None,
+        "",
+        RenderDpi::DEFAULT,
+    )
+    .expect("grouping-only stacked col defaults overlap to 100");
+    assert!((no_over.overlap - 100.0).abs() < 1e-9);
+    let bad_overlap = stacked_xml("col", "stacked", &series, false, false, false).replacen(
+        r#"<c:overlap val="100"/>"#,
+        r#"<c:overlap val="50"/>"#,
+        1,
+    );
+    let bad_doc = crate::xml::parse(bad_overlap.as_bytes()).unwrap();
     assert!(
-        read_chart(
-            &no_over_doc.root,
-            FALLBACK_ACCENTS,
-            None,
-            "",
-            RenderDpi::DEFAULT
-        )
-        .is_err(),
-        "stacked without official overlap=100 stays NI"
+        read_chart(&bad_doc.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT).is_err(),
+        "stacked with non-100 overlap stays NI"
     );
 }
 
@@ -16526,17 +16547,25 @@ fn stacked_and_percent_stacked_lines_and_areas_use_algebraic_cumulative() {
         .as_bytes(),
     )
     .unwrap();
-    assert!(
-        read_chart(
-            &between_area.root,
-            FALLBACK_ACCENTS,
-            None,
-            "",
-            RenderDpi::DEFAULT
-        )
-        .is_err(),
-        "stacked area with crossBetween=between stays NI"
-    );
+    read_chart(
+        &between_area.root,
+        FALLBACK_ACCENTS,
+        None,
+        "",
+        RenderDpi::DEFAULT,
+    )
+    .expect("stacked area with crossBetween=between paints on Excel host");
+    render_rgb_chart(
+        &between_area.root,
+        424,
+        265,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .expect("stacked area between must produce an image");
     let marked = crate::xml::parse(
         line_area_stacked_xml(
             "lineChart",
@@ -16551,10 +16580,26 @@ fn stacked_and_percent_stacked_lines_and_areas_use_algebraic_cumulative() {
         .as_bytes(),
     )
     .unwrap();
+    let marked_chart = read_chart(&marked.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT)
+        .expect("stacked line with auto markers paints on Excel host");
     assert!(
-        read_chart(&marked.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT).is_err(),
-        "stacked line without official marker=none stays NI"
+        marked_chart
+            .series
+            .iter()
+            .any(|s| !matches!(s.marker, super::MarkerKind::None)),
+        "expected visible markers on stacked line without symbol=none"
     );
+    render_rgb_chart(
+        &marked.root,
+        424,
+        265,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .expect("marked stacked line must produce an image");
     let blank_s2 = [Some(20.0), None, Some(20.0), Some(10.0)];
     let blank: [&[Option<f64>]; 3] = [&s1, &blank_s2, &s3];
     let blank_doc = crate::xml::parse(
@@ -16607,6 +16652,49 @@ fn stacked_and_percent_stacked_lines_and_areas_use_algebraic_cumulative() {
         .is_err(),
         "percentStacked mixed signs on a line stay NI"
     );
+}
+
+#[test]
+fn percent_stacked_general_auto_axis_and_marked_line_paint_on_excel_host() {
+    let s1 = [Some(10.0), Some(20.0), Some(30.0), Some(40.0)];
+    let s2 = [Some(20.0), Some(10.0), Some(20.0), Some(10.0)];
+    let s3 = [Some(20.0), Some(30.0), Some(10.0), Some(20.0)];
+    let series: [&[Option<f64>]; 3] = [&s1, &s2, &s3];
+    // insertChart-like: percentStacked, General numFmt, omitted min/max, between.
+    let auto = line_area_stacked_xml(
+        "lineChart",
+        "percentStacked",
+        &series,
+        true,
+        "0",
+        "1",
+        false,
+        false,
+    );
+    let doc = crate::xml::parse(auto.as_bytes()).unwrap();
+    let chart = read_chart(&doc.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT)
+        .expect("percentStacked General auto axis on Excel host");
+    assert_eq!(chart.stacking, Stacking::PercentStacked);
+    assert_eq!(chart.axis.min, Some(0.0));
+    assert_eq!(chart.axis.max, Some(1.0));
+    assert_eq!(chart.axis.tick_format, super::axis::TickFormat::Percent);
+    assert!(
+        chart
+            .series
+            .iter()
+            .any(|s| !matches!(s.marker, super::MarkerKind::None))
+    );
+    render_rgb_chart(
+        &doc.root,
+        424,
+        265,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .expect("percentStacked marked line must produce an image");
 }
 
 fn titled_legend_xml(def_rpr: &str) -> String {
@@ -17805,18 +17893,40 @@ fn official_like_f25_other_types_export_and_paint_ink() {
 
 #[test]
 fn leftover_f25_variants_without_official_gold_stay_not_implemented() {
-    let cases = [
-        official_like_doughnut_xml().replace(r#"holeSize val="50""#, r#"holeSize val="5""#),
-        official_like_ofpie_xml().replace(r#"ofPieType val="pie""#, r#"ofPieType val="bar""#),
-        official_like_ofpie_xml().replace(
-            r#"<c:gapWidth val="150"/>"#,
-            r#"<c:splitType val="cust"/><c:gapWidth val="150"/>"#,
+    // Item 7 lifts Excel doughnut holeSize=5, ofPie bar, and explicit cust split;
+    // item 8 lifts Excel radar standard / filled and bubble3D. These now export.
+    let now_ok = [
+        ("doughnut hole=5", official_like_doughnut_xml().replace(r#"holeSize val="50""#, r#"holeSize val="5""#)),
+        ("ofPie bar", official_like_ofpie_xml().replace(r#"ofPieType val="pie""#, r#"ofPieType val="bar""#)),
+        (
+            "ofPie cust split",
+            official_like_ofpie_xml().replace(
+                r#"<c:gapWidth val="150"/>"#,
+                r#"<c:splitType val="cust"/><c:custSplit><c:secondPiePt val="3"/><c:secondPiePt val="4"/></c:custSplit><c:gapWidth val="150"/>"#,
+            ),
         ),
-        official_like_radar_xml()
-            .replace(r#"radarStyle val="marker""#, r#"radarStyle val="filled""#),
-        official_like_radar_xml()
-            .replace(r#"radarStyle val="marker""#, r#"radarStyle val="standard""#),
-        official_like_bubble_xml().replace(r#"bubble3D val="0""#, r#"bubble3D val="1""#),
+        // Item 8: Excel radar standard / filled and bubble3D paint (official
+        // Chart.Export comparison, residuals under review).
+        (
+            "radar filled",
+            official_like_radar_xml().replace(r#"radarStyle val="marker""#, r#"radarStyle val="filled""#),
+        ),
+        (
+            "radar standard",
+            official_like_radar_xml().replace(r#"radarStyle val="marker""#, r#"radarStyle val="standard""#),
+        ),
+        (
+            "bubble3D",
+            official_like_bubble_xml().replace(r#"bubble3D val="0""#, r#"bubble3D val="1""#),
+        ),
+    ];
+    for (name, xml) in now_ok {
+        let png = render_line(&xml).unwrap_or_else(|err| panic!("{name} must export; got {:?} {}", err.code(), err));
+        let (_w, _h, rgb) = png_rgb(&png);
+        let ink = count_nonwhite_rgb(&rgb);
+        assert!(ink >= 80, "{name} must paint ink, got {ink}");
+    }
+    let cases = [
         official_like_bubble_xml()
             .replace(r#"showNegBubbles val="0""#, r#"showNegBubbles val="1""#),
         official_like_stock_xml().replace(

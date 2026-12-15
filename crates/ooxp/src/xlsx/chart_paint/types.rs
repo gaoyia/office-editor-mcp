@@ -597,6 +597,10 @@ pub(super) struct ColumnChart {
     /// Slide-only valAx crosses=min/max. AutoZero is the default side.
     /// Excel leftover still rejects this encoding. crossesAt stays NI.
     pub(super) val_ax_crosses: axis::CatCrosses,
+    /// valAx majorTickMark / minorTickMark (scatter and bubble X and Y, radar
+    /// Y). An omitted element is the ECMA default cross, which official Excel
+    /// Chart.Export paints as cross.
+    pub(super) val_ticks: ValTicks,
     /// Slide-only official-like solid a:ln on valAx majorGridlines.
     /// Colors the existing 1px grid. Fancy dashes and width snapping are
     /// not invented. Excel leftover is unchanged.
@@ -702,9 +706,7 @@ pub(super) enum RadarStyle {
     Filled,
 }
 
-/// Close-enough 3D view parameters. Explicit XML values win; omitted
-/// children use ECMA-376 schema defaults and are not unique official
-/// render locks.
+/// 三维视图参数。高度缺省表示自动布局，不能与显式写入 100 混用。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct View3D {
     pub(super) rot_x: f64,
@@ -712,7 +714,8 @@ pub(super) struct View3D {
     pub(super) right_angle_axes: bool,
     pub(super) perspective: f64,
     pub(super) depth_percent: f64,
-    pub(super) h_percent: f64,
+    pub(super) h_percent: Option<f64>,
+    pub(super) gap_depth: f64,
 }
 
 impl Default for View3D {
@@ -723,16 +726,35 @@ impl Default for View3D {
             right_angle_axes: true,
             perspective: 30.0,
             depth_percent: 100.0,
-            h_percent: 100.0,
+            h_percent: None,
+            gap_depth: 150.0,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Chart3DKind {
+    /// bar3DChart barDir=col grouping=clustered: series side-by-side on X.
     ColumnClustered,
+    /// bar3DChart barDir=col grouping=stacked.
+    ColumnStacked,
+    /// bar3DChart barDir=col grouping=percentStacked.
+    ColumnPercent,
+    /// bar3DChart barDir=col grouping=standard: series along Z depth.
+    Column,
+    /// bar3DChart barDir=bar grouping=clustered.
+    BarClustered,
+    /// bar3DChart barDir=bar grouping=stacked.
+    BarStacked,
+    /// bar3DChart barDir=bar grouping=percentStacked.
+    BarPercent,
     Line,
+    /// area3DChart grouping=standard: series along Z.
     Area,
+    /// area3DChart grouping=stacked: cumulative Y, single depth slab.
+    AreaStacked,
+    /// area3DChart grouping=percentStacked: percent Y, single depth slab.
+    AreaPercent,
     Pie,
     Surface,
 }
@@ -929,4 +951,107 @@ pub(super) struct AreaSeriesStyle {
     /// Slide-only official-like area outline `a:prstDash`. Excel leftover
     /// still rejects a dashed area pen.
     pub(super) dash: Option<std::sync::Arc<stroke::DashPattern>>,
+}
+
+/// One axis tick-mark style (ECMA ST_TickMark).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TickMark {
+    None,
+    In,
+    Out,
+    Cross,
+}
+
+impl TickMark {
+    /// ECMA ST_TickMark; an omitted element (or unknown value) is cross.
+    pub(super) fn of(axis: Option<&crate::xml::Element>, name: &str) -> Self {
+        match axis
+            .and_then(|ax| ax.child_by_local(name))
+            .and_then(|el| el.attr_local("val"))
+            .unwrap_or("cross")
+        {
+            "none" => Self::None,
+            "in" => Self::In,
+            "out" => Self::Out,
+            _ => Self::Cross,
+        }
+    }
+
+    /// Outside (label side) and inside arm lengths for the given arm sizes.
+    pub(super) fn arms(self, out: i32, inside: i32) -> (i32, i32) {
+        match self {
+            Self::None => (0, 0),
+            Self::In => (0, inside),
+            Self::Out => (out, 0),
+            Self::Cross => (out, inside),
+        }
+    }
+}
+
+/// Major and minor tick marks of one value axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct AxisTicks {
+    pub(super) major: TickMark,
+    pub(super) minor: TickMark,
+}
+
+impl Default for AxisTicks {
+    fn default() -> Self {
+        Self {
+            major: TickMark::Cross,
+            minor: TickMark::Cross,
+        }
+    }
+}
+
+impl AxisTicks {
+    pub(super) fn of(axis: Option<&crate::xml::Element>) -> Self {
+        Self {
+            major: TickMark::of(axis, "majorTickMark"),
+            minor: TickMark::of(axis, "minorTickMark"),
+        }
+    }
+}
+
+/// Value-axis tick marks: x is the horizontal valAx (scatter / bubble), y
+/// the vertical (or radar radial) valAx.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ValTicks {
+    pub(super) x: AxisTicks,
+    pub(super) y: AxisTicks,
+}
+
+impl ValTicks {
+    pub(super) fn of_plot(plot: &crate::xml::Element) -> Self {
+        let mut horizontal = None;
+        let mut vertical = None;
+        for ax in plot
+            .element_children()
+            .filter(|el| el.local_name() == "valAx")
+        {
+            let pos = ax
+                .child_by_local("axPos")
+                .and_then(|p| p.attr_local("val"))
+                .unwrap_or("l");
+            if matches!(pos, "b" | "t") {
+                horizontal.get_or_insert(ax);
+            } else {
+                vertical.get_or_insert(ax);
+            }
+        }
+        // A lone valAx (radar) is the radial axis whatever its axPos.
+        if vertical.is_none()
+            && plot
+                .element_children()
+                .filter(|el| el.local_name() == "valAx")
+                .count()
+                == 1
+        {
+            vertical = horizontal.take();
+        }
+        Self {
+            x: AxisTicks::of(horizontal),
+            y: AxisTicks::of(vertical),
+        }
+    }
 }

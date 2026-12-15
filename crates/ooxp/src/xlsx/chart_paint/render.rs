@@ -156,6 +156,7 @@ pub(crate) fn render_chart_with_media(
         canvas.chart_line = frame.chart_line;
         canvas.plot_line = frame.plot_line;
         canvas.chart_shadow = frame.chart_shadow;
+        let chart_fill_is_blip = matches!(frame.fill, FrameFill::Blip(_));
         match frame.fill {
             FrameFill::NoFill => canvas.clear_to_transparent(),
             FrameFill::Default => canvas.fill_rect(0, 0, width as i32, height as i32, [255; 3]),
@@ -192,6 +193,9 @@ pub(crate) fn render_chart_with_media(
             (true, FrameFill::NoFill | FrameFill::Default) => None,
             (true, fill) => Some(plot_paint(fill)?),
             (false, FrameFill::NoFill) => None,
+            // Chart-area picture fill shows through an automatic plot area.
+            // A solid/default chart area still keeps the white Cartesian plot.
+            (false, FrameFill::Default) if chart_fill_is_blip => None,
             (false, FrameFill::Default) => Some(PlotPaint::Solid([255; 3], 255)),
             (false, fill) => Some(plot_paint(fill)?),
         };

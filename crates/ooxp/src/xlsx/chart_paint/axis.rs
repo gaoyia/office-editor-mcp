@@ -453,6 +453,17 @@ pub(super) fn interval_budget_dpi(height: u32, label_em: f64, dpi: RenderDpi) ->
     )
 }
 
+/// Horizontal value axes (bar charts) lay labels side by side, so the slot
+/// that limits the major count is the widest tick label plus a gap of 1.8
+/// label font sizes, not the label line box used by vertical axes. Checked
+/// against official Excel and PowerPoint exports of percent-stacked and
+/// stacked bars at several chart sizes: percent bars step 50% / 20% / 10%
+/// and stacked bars step 50 / 20 / 10 as the plot gets wider.
+pub(super) fn interval_budget_horizontal_labels(span: f64, widest_label: f64, label_px: f64) -> i32 {
+    let slot = widest_label.max(1.0) + 1.8 * label_px.max(1.0);
+    (span.max(1.0) / slot).floor().clamp(1.0, 10.0) as i32
+}
+
 pub(super) fn interval_budget_span(span: f64, label_em: f64, occupancy: f64) -> i32 {
     let room = span.max(1.0);
     (room / (label_em.max(1.0) * occupancy.max(1.0) + 1.0))
@@ -514,7 +525,7 @@ fn locked_hidden_secondary_cat(cat: &Element, val_id: &str, pos: &str) -> bool {
         && cat
             .child_by_local("scaling")
             .is_none_or(|s| s.child_by_local("logBase").is_none())
-        && cat.child_by_local("crosses").is_none()
+        && matches!(axis_crosses(cat), None | Some("autoZero"))
         && cat.child_by_local("crossesAt").is_none()
         && cat
             .child_by_local("crossAx")
@@ -683,6 +694,113 @@ pub(super) fn read_locked_secondary_axes(plot: &Element) -> Result<SecondaryAxes
         return Err(unsupported());
     }
     let secondary = read_secondary_val_axis(secondary_val, secondary_pos)?;
+    Ok(SecondaryAxes {
+        primary,
+        secondary,
+        primary_val_id,
+        secondary_val_id,
+        cats_from_bottom: true,
+        line_on_right: false,
+    })
+}
+
+/// Excel volume stock (VHLC/VOHLC): barChart on primary + stockChart on
+/// secondary. Axes are two dateAx (primary b + hidden secondary b) and two
+/// valAx (l + r/crosses=max). Same pairing as F21 catAx secondary, but the
+/// category axes are dateAx. Close-enough; categories stay evenly spaced
+/// date labels already accepted on primary dateAx charts.
+pub(super) fn read_locked_volume_stock_secondary(plot: &Element) -> Result<SecondaryAxes, Error> {
+    if plot
+        .element_children()
+        .any(|e| matches!(e.local_name(), "catAx" | "serAx"))
+    {
+        return Err(unsupported());
+    }
+    let vals: Vec<_> = plot
+        .element_children()
+        .filter(|e| e.local_name() == "valAx")
+        .collect();
+    let dates: Vec<_> = plot
+        .element_children()
+        .filter(|e| e.local_name() == "dateAx")
+        .collect();
+    if vals.len() != 2 || dates.len() != 2 {
+        return Err(unsupported());
+    }
+    if vals.iter().filter(|ax| ax_pos(ax) == "l").count() != 1
+        || vals.iter().filter(|ax| ax_pos(ax) == "r").count() != 1
+        || dates.iter().filter(|ax| ax_pos(ax) == "b").count() != 2
+    {
+        return Err(unsupported());
+    }
+    let primary_val = vals
+        .iter()
+        .find(|ax| ax_pos(ax) == "l")
+        .ok_or_else(unsupported)?;
+    let secondary_val = vals
+        .iter()
+        .find(|ax| ax_pos(ax) == "r")
+        .ok_or_else(unsupported)?;
+    let primary_val_id = ax_id(primary_val).ok_or_else(unsupported)?.to_string();
+    let secondary_val_id = ax_id(secondary_val).ok_or_else(unsupported)?.to_string();
+    let primary_cat = dates
+        .iter()
+        .find(|ax| {
+            !axis_deleted(ax)
+                && ax_id(ax).is_some_and(|id| {
+                    primary_val
+                        .child_by_local("crossAx")
+                        .and_then(|e| e.attr_local("val"))
+                        == Some(id)
+                })
+        })
+        .ok_or_else(unsupported)?;
+    let secondary_cat = dates
+        .iter()
+        .find(|ax| {
+            axis_deleted(ax)
+                && ax_id(ax).is_some_and(|id| {
+                    secondary_val
+                        .child_by_local("crossAx")
+                        .and_then(|e| e.attr_local("val"))
+                        == Some(id)
+                })
+        })
+        .ok_or_else(unsupported)?;
+    if std::ptr::eq(*primary_cat, *secondary_cat) {
+        return Err(unsupported());
+    }
+    let primary_cat_id = ax_id(primary_cat).ok_or_else(unsupported)?;
+    let secondary_cat_id = ax_id(secondary_cat).ok_or_else(unsupported)?;
+    if primary_val
+        .child_by_local("crossAx")
+        .and_then(|e| e.attr_local("val"))
+        != Some(primary_cat_id)
+        || secondary_val
+            .child_by_local("crossAx")
+            .and_then(|e| e.attr_local("val"))
+            != Some(secondary_cat_id)
+        || primary_cat
+            .child_by_local("crossAx")
+            .and_then(|e| e.attr_local("val"))
+            != Some(primary_val_id.as_str())
+        || secondary_cat
+            .child_by_local("crossAx")
+            .and_then(|e| e.attr_local("val"))
+            != Some(secondary_val_id.as_str())
+    {
+        return Err(unsupported());
+    }
+    let primary = Spec::read_axis(primary_val)?;
+    if primary.deleted
+        || primary.reversed
+        || primary.log_base.is_some()
+        || primary.crosses_at.is_some()
+        || !matches!(primary.cat_crosses, CatCrosses::AutoZero)
+    {
+        return Err(unsupported());
+    }
+    let secondary = read_secondary_val_axis(secondary_val, "r")?;
     Ok(SecondaryAxes {
         primary,
         secondary,
@@ -1131,15 +1249,15 @@ fn bar_axes_kind(
 }
 
 /// One 1-2-5 automatic-scale candidate after the already-locked 0.95 extra-major
-/// padding. t194u/t196u (user-authorized approximation, not a unique Office lock
-/// for every chart size): prefer 4..=8 intervals, or 10 only when padding fired
-/// at both ends (official signed +/-8 stays -10..10/2; signed +/-9 is -10..10/5).
-/// The preferred window was tightened from 5..=9 so official 9-interval leftovers
-/// (max 8/16/40, etc.) use a coarser 1-2-5 step. 8-interval official scales
-/// including protected max 14 (0-16/2) stay in the window. If that set is empty,
-/// drop 10-interval candidates that were not both-ends padded and again minimize
-/// padded range, then step. Last resort is the previous min-range-then-min-step
-/// search over every budget-valid candidate.
+/// padding. Prefer 5..=10 intervals when the interval budget allows (2026-12-15
+/// official Excel Chart.Export / Axes.MajorUnit matrix across column/bar/line/area/
+/// scatter/radar sizes). This restores fine majors that the earlier t194u/t196u
+/// 4..=8 approximation coarsened (e.g. data max 9 → 0..10/1 not /2; max 95 →
+/// 0..100/10 not /20). chart_axis_oracle.json old-95 expected major 20 conflicts
+/// with today's official major 10 — trust today's exports. If the preferred set
+/// is empty, drop unpadded unlocked 10-interval candidates and again minimize
+/// padded range, then step. Last resort is min-range-then-min-step over every
+/// budget-valid candidate.
 #[derive(Clone, Copy)]
 struct AutoCand {
     min: f64,
@@ -1151,8 +1269,12 @@ struct AutoCand {
 }
 
 impl AutoCand {
-    fn preferred(self) -> bool {
-        (4..=8).contains(&self.intervals) || (self.intervals == 10 && self.pad_lo && self.pad_hi)
+    fn preferred(self, _ends_locked: bool) -> bool {
+        // Prefer 5..=10 from 2026-12-15 official Excel variants (column/line/area
+        // std size: max8→0..9/1, max9→0..10/1, max95→0..100/10, +/-9→-10..10/2).
+        // Explicit percent 0..1 → major 0.1 is 10 intervals and stays preferred.
+        // Both-ends-padded +/-8 (10 intervals) is already inside 5..=10.
+        (5..=10).contains(&self.intervals)
     }
 }
 
@@ -1164,15 +1286,19 @@ fn min_range_then_min_step(pool: &[AutoCand]) -> Option<AutoCand> {
     })
 }
 
-fn pick_auto_major(cands: &[AutoCand]) -> Option<(f64, f64, f64)> {
+fn pick_auto_major(cands: &[AutoCand], ends_locked: bool) -> Option<(f64, f64, f64)> {
     if cands.is_empty() {
         return None;
     }
-    let preferred: Vec<AutoCand> = cands.iter().copied().filter(|c| c.preferred()).collect();
+    let preferred: Vec<AutoCand> = cands
+        .iter()
+        .copied()
+        .filter(|c| c.preferred(ends_locked))
+        .collect();
     let fallback: Vec<AutoCand> = cands
         .iter()
         .copied()
-        .filter(|c| c.intervals != 10 || (c.pad_lo && c.pad_hi))
+        .filter(|c| c.intervals != 10 || (c.pad_lo && c.pad_hi) || ends_locked)
         .collect();
     let best = if !preferred.is_empty() {
         min_range_then_min_step(&preferred)
@@ -1196,6 +1322,23 @@ pub(super) fn scale_values(
     values: impl Iterator<Item = Option<f64>>,
     spec: Spec,
     budget: i32,
+) -> Result<Scale, Error> {
+    scale_with_linear_headroom(values, spec, budget, true)
+}
+
+pub(super) fn scale_values_3d(
+    values: impl Iterator<Item = Option<f64>>,
+    spec: Spec,
+    budget: i32,
+) -> Result<Scale, Error> {
+    scale_with_linear_headroom(values, spec, budget, false)
+}
+
+fn scale_with_linear_headroom(
+    values: impl Iterator<Item = Option<f64>>,
+    spec: Spec,
+    budget: i32,
+    pad_ends: bool,
 ) -> Result<Scale, Error> {
     let mut raw_min = f64::INFINITY;
     let mut raw_max = f64::NEG_INFINITY;
@@ -1255,8 +1398,10 @@ pub(super) fn scale_values(
     let ends = |step: f64| {
         let mut a = spec.min.unwrap_or_else(|| (lo / step).floor() * step);
         let mut b = spec.max.unwrap_or_else(|| (hi / step).ceil() * step);
-        let pad_hi = spec.max.is_none() && hi > 1e-12 && hi > b * 0.95 + b.abs() * 1e-9;
-        let pad_lo = spec.min.is_none() && lo < -1e-12 && lo < a * 0.95 - a.abs() * 1e-9;
+        // 三维数值轴只取包住数据的刻度，不再为贴近端点的数据加一格。
+        let pad_hi = pad_ends && spec.max.is_none() && hi > 1e-12 && hi > b * 0.95 + b.abs() * 1e-9;
+        let pad_lo =
+            pad_ends && spec.min.is_none() && lo < -1e-12 && lo < a * 0.95 - a.abs() * 1e-9;
         if pad_hi {
             b += step;
         }
@@ -1298,7 +1443,16 @@ pub(super) fn scale_values(
                 });
             }
         }
-        pick_auto_major(&cands).ok_or_else(unsupported)?
+        pick_auto_major(
+            &cands,
+            spec.min.is_some()
+                && spec.max.is_some()
+                && matches!(
+                    spec.tick_format,
+                    TickFormat::Percent | TickFormat::PercentFixed2
+                ),
+        )
+        .ok_or_else(unsupported)?
     };
     let (min, max, major) = result;
     let minor = spec.minor.unwrap_or(major / 5.0);
@@ -1443,30 +1597,29 @@ mod tests {
 
     #[test]
     fn auto_scale_t191_official_gold_discriminants_budget_ten() {
-        // t194u/t196u approximation vs t191 official Chart.Export gold (uniform
-        // 288x180, explicit title sz=1100). Budget 10 matches that canvas.
-        // t196u loosens official 9-interval leftovers (max 8/16/40) toward
-        // fewer majors; protected official matches (max 9/14/18/45/90, +/-9)
-        // and both-ends-padded +/-8 stay. Not a unique lock; do not auto-pass.
+        // 2026-12-15 official Excel Axes.MajorUnit/Min/Max at budget 10.
+        // Shared prefer-5..=10 rule; not a per-chart hardcode. Do not auto-pass.
+        // 2026-12-15 official Excel Axes scalars at budget 10 (std chart sizes).
         let cases: &[(&str, &[f64], (f64, f64, f64))] = &[
-            ("max8-loosen", &[0.0, 8.0], (0.0, 10.0, 2.0)),
+            ("max8", &[0.0, 8.0], (0.0, 9.0, 1.0)),
             (
-                "max9-t166",
+                "max9",
                 &[4.0, 6.0, 9.0, 7.0, 5.0, 8.0],
-                (0.0, 10.0, 2.0),
+                (0.0, 10.0, 1.0),
             ),
             ("max14", &[0.0, 14.0], (0.0, 16.0, 2.0)),
-            ("max16-loosen", &[0.0, 16.0], (0.0, 20.0, 5.0)),
-            ("max18", &[0.0, 18.0], (0.0, 20.0, 5.0)),
+            ("max16", &[0.0, 16.0], (0.0, 18.0, 2.0)),
+            ("max18", &[0.0, 18.0], (0.0, 20.0, 2.0)),
             (
-                "max40-t171-loosen",
+                "max40",
                 &[10.0, 20.0, 30.0, 40.0, 15.0, 25.0],
-                (0.0, 50.0, 10.0),
+                (0.0, 45.0, 5.0),
             ),
-            ("max45", &[0.0, 45.0], (0.0, 50.0, 10.0)),
-            ("max90", &[0.0, 90.0], (0.0, 100.0, 20.0)),
-            ("signed-m8-p8-keep", &[-8.0, 8.0], (-10.0, 10.0, 2.0)),
-            ("signed-m9-p9", &[-9.0, 9.0], (-10.0, 10.0, 5.0)),
+            ("max45", &[0.0, 45.0], (0.0, 50.0, 5.0)),
+            ("max90", &[0.0, 90.0], (0.0, 100.0, 10.0)),
+            ("max95", &[0.0, 95.0], (0.0, 100.0, 10.0)),
+            ("signed-m8-p8", &[-8.0, 8.0], (-10.0, 10.0, 2.0)),
+            ("signed-m9-p9", &[-9.0, 9.0], (-10.0, 10.0, 2.0)),
         ];
         for (name, values, want) in cases {
             let got = scale_values(values.iter().copied().map(Some), Spec::default(), 10).unwrap();
@@ -1489,6 +1642,34 @@ mod tests {
             interval_budget_span(537.0, em, 3.0) < 10,
             "occupancy 3 is what used to reject major=2 on this width"
         );
+    }
+
+    #[test]
+    fn horizontal_percent_label_budget_prefers_width_not_line_box() {
+        // Official Excel def percent bar (~487px plot) uses 20% majors (5
+        // intervals). Line-box occupancy 1 still budgets 10; label-width
+        // budgeting must drop below 10 so 0.1 is rejected and 0.2 wins.
+        let label_px = 13.333_333;
+        let widest = 28.0; // measured "100%" at 10pt
+        assert!(
+            interval_budget_horizontal_labels(487.0, widest, label_px) < 10,
+            "def percent-bar width must not prefer 10 intervals"
+        );
+        assert_eq!(
+            interval_budget_horizontal_labels(871.0, widest, label_px),
+            10,
+            "wide/big percent bars still allow 10% majors"
+        );
+        // Explicit percent min/max may prefer 10 only when the budget allows.
+        let values = [Some(0.2), Some(0.4), Some(0.5)];
+        let mut spec = Spec::default();
+        spec.min = Some(0.0);
+        spec.max = Some(1.0);
+        spec.tick_format = TickFormat::Percent;
+        let fine = scale_values(values.into_iter(), spec, 10).unwrap();
+        assert_eq!((fine.min, fine.max, fine.major), (0.0, 1.0, 0.1));
+        let coarse = scale_values(values.into_iter(), spec, 8).unwrap();
+        assert_eq!((coarse.min, coarse.max, coarse.major), (0.0, 1.0, 0.2));
     }
     #[test]
     fn explicit_xml_is_not_silently_ignored() {

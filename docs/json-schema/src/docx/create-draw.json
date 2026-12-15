@@ -99,6 +99,30 @@
         "layoutId": {
           "$ref": "#/$defs/chartexLayoutId"
         },
+                "grouping": {
+          "$ref": "#/$defs/chartGrouping"
+        },
+        "is3D": {
+          "type": "boolean",
+          "description": "true 时写三维包裹（bar3DChart/line3DChart/area3DChart/pie3DChart）并带 view3D。仅 bar/col/line/area/pie 合法。",
+          "descriptionEn": "When true, write a 3D wrapper (bar3DChart/line3DChart/area3DChart/pie3DChart) with view3D. Only valid for bar/col/line/area/pie."
+        },
+        "marker": {
+          "type": "boolean",
+          "description": "折线是否带数据标记。false 写 symbol=none（无标记折线）；true 或不写则带默认标记。散点/雷达的标记由 scatterStyle/radarStyle 决定，不要再单独传 marker。",
+          "descriptionEn": "Whether a line chart shows markers. false writes symbol=none; true or omitted keeps default markers. For scatter/radar use scatterStyle/radarStyle instead."
+        },
+        "scatterStyle": {
+          "$ref": "#/$defs/scatterStyle"
+        },
+        "radarStyle": {
+          "$ref": "#/$defs/radarStyle"
+        },
+        "bubble3D": {
+          "type": "boolean",
+          "description": "气泡是否三维。仅 bubble 合法。省略为 false。",
+          "descriptionEn": "Whether bubbles are 3D. Only valid for bubble. Default false."
+        },
         "title": {
           "type": "string"
         },

@@ -35,6 +35,30 @@ fn paint_chartex(
     let _ = paint_image(rgb, width, height, x, y, w as u32, h as u32, &image, None);
 }
 
+
+fn load_slide_chart_blips(
+    pkg: &Package,
+    chart_part: &str,
+) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut blips = std::collections::BTreeMap::new();
+    let Ok(rels) = opc::Relationships::from_package(pkg, chart_part) else {
+        return blips;
+    };
+    for rel in &rels.rels {
+        if rel.is_external() || !rel.rel_type.ends_with("/image") {
+            continue;
+        }
+        let Ok(media) = opc::resolve_id(pkg, chart_part, &rel.id) else {
+            continue;
+        };
+        let Ok(bytes) = pkg.get(&media) else {
+            continue;
+        };
+        blips.insert(rel.id.clone(), bytes.to_vec());
+    }
+    blips
+}
+
 fn paint_chart(
     pkg: &Package,
     slide_part: &str,
@@ -56,11 +80,19 @@ fn paint_chart(
     let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
     let theme = pkg.get("/ppt/theme/theme1.xml").ok();
     // 还不能画的不完整或未列出图表变体：跳过该图表，继续画其余页面。不改 Excel 合同。
-    let png =
-        match crate::xlsx::render_clustered_chart_at(&doc.root, w as u32, h as u32, theme, dpi) {
-            Ok(png) => png,
-            Err(_) => return Ok(()),
-        };
+    let blips = load_slide_chart_blips(pkg, &part);
+    // Incomplete / not-yet-supported chart variants: skip this chart, keep painting the slide.
+    let png = match crate::xlsx::render_chart_with_blips_at(
+        &doc.root,
+        w as u32,
+        h as u32,
+        theme,
+        dpi,
+        &blips,
+    ) {
+        Ok(png) => png,
+        Err(_) => return Ok(()),
+    };
     let image = decode_png(&png)?;
     paint_image(rgb, width, height, x, y, w as u32, h as u32, &image, None)?;
     Ok(())

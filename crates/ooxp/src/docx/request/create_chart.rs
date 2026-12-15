@@ -48,6 +48,12 @@ pub(crate) fn parse_one_chart(v: &Value, path: &str) -> Result<CreateChart, Erro
                 | "stockKind"
                 | "surfaceKind"
                 | "layoutId"
+        | "grouping"
+                | "is3D"
+                | "marker"
+                | "scatterStyle"
+                | "radarStyle"
+                | "bubble3D"
                 | "title"
                 | "series"
                 | "kind"
@@ -239,7 +245,7 @@ pub(crate) fn parse_create_series(v: Option<&Value>, path: &str) -> Result<Vec<N
         for k in obj.keys() {
             if !matches!(
                 k.as_str(),
-                "name" | "categories" | "values" | "sizes" | "type"
+                "name" | "categories" | "values" | "sizes" | "type" | "axis" | "grouping"
             ) {
                 return Err(Error::with_path(
                     ErrorKind::UnknownField { field: k.clone() },
@@ -297,12 +303,22 @@ pub(crate) fn parse_create_series(v: Option<&Value>, path: &str) -> Result<Vec<N
                 ));
             }
         };
+        let secondary = crate::chart::fields::parse_series_axis_field(
+            obj.get("axis"),
+            &format!("{item_path}.axis"),
+        )?;
+        let grouping = crate::chart::fields::parse_series_grouping_field(
+            obj.get("grouping"),
+            &format!("{item_path}.grouping"),
+        )?;
         out.push(NewSeries {
             name,
             categories,
             values,
             sizes,
             series_type,
+            secondary,
+            grouping,
         });
     }
     Ok(out)
