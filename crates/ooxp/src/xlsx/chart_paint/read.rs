@@ -1408,7 +1408,7 @@ pub(super) fn read_chart_hosted(
     let view3d = if chart3d.is_some()
         || matches!(other.as_ref().map(|o| o.kind), Some(OtherKind::SurfaceTop))
     {
-        Some(read_view3d(chart))
+        Some(read_view3d(chart, wrapper))
     } else {
         None
     };
@@ -3063,28 +3063,39 @@ fn read_disp_unit(plot: &Element, kind: PlotKind) -> Option<f64> {
         .filter(|n| n.is_finite() && *n > 0.0)
 }
 
-fn read_view3d(chart: &Element) -> View3D {
-    // ECMA-376 schema defaults, used only as close-enough fallbacks when
-    // a child is omitted. Not unique official render locks.
+fn read_view3d(chart: &Element, wrapper: &Element) -> View3D {
+    let percent = |el: &Element, name: &str, default: f64| {
+        let value = el.child_by_local(name)?.attr_local("val").unwrap_or("");
+        if value.is_empty() {
+            return Some(default);
+        }
+        value
+            .strip_suffix('%')
+            .unwrap_or(value)
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+    };
     let mut view = View3D::default();
+    if let Some(gap) = percent(wrapper, "gapDepth", 150.0) {
+        view.gap_depth = gap.clamp(0.0, 500.0);
+    }
     let Some(node) = chart.child_by_local("view3D") else {
         return view;
     };
-    if let Some(v) = number_val(node, "rotX") {
+    if let Some(v) = number_val(node, "rotX").filter(|v| v.is_finite()) {
         view.rot_x = v;
     }
-    if let Some(v) = number_val(node, "rotY") {
+    if let Some(v) = number_val(node, "rotY").filter(|v| v.is_finite()) {
         view.rot_y = v;
     }
-    if let Some(v) = number_val(node, "perspective") {
+    if let Some(v) = number_val(node, "perspective").filter(|v| v.is_finite()) {
         view.perspective = v;
     }
-    if let Some(v) = number_val(node, "depthPercent") {
+    if let Some(v) = percent(node, "depthPercent", 100.0) {
         view.depth_percent = v;
     }
-    if let Some(v) = number_val(node, "hPercent") {
-        view.h_percent = v;
-    }
+    view.h_percent = percent(node, "hPercent", 100.0);
     if let Some(el) = node.child_by_local("rAngAx") {
         let flag = el
             .attr_local("val")

@@ -1,4 +1,4 @@
-//! 第 2 项：三维包裹增改查（is3D）。不把出图算作本项通过。
+//! 三维包裹增改查及三种宿主的出图烟测。出图烟测不等于像素验收。
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -337,5 +337,67 @@ fn docx_pptx_insert_3d_col_and_pie() {
         let charts = inspect_pptx_charts(&out);
         assert_eq!(charts[0]["type"], "pie");
         assert_eq!(charts[0]["is3D"], true);
+    }
+}
+
+#[test]
+fn docx_and_pptx_3d_line_render_series_ink() {
+    let docx = tmp("line3d-page").with_extension("docx");
+    let pptx = tmp("line3d-slide").with_extension("pptx");
+    let data = series();
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": docx.to_string_lossy(),
+        "document": {
+            "paragraphs": [{
+                "charts": [{ "type": "line", "is3D": true, "series": data }]
+            }]
+        }
+    })
+    .to_string()).unwrap();
+
+    let src = create_pptx("line3d-slide-base");
+    apply(&src, &pptx, json!([{
+        "op": "insertChart",
+        "id": "slide:1",
+        "type": "line",
+        "is3D": true,
+        "series": data,
+        "x": 914400,
+        "y": 1371600,
+        "cx": 5486400,
+        "cy": 3200400
+    }]));
+
+    for (source, action, id) in [
+        (docx, "exportPageImage", "page:1"),
+        (pptx, "exportSlideImage", "slide:1"),
+    ] {
+        let output = tmp("line3d-image").with_extension("png");
+        run(&json!({
+            "schemaVersion": 1, "action": action,
+            "path": source.to_string_lossy(), "id": id, "output": output.to_string_lossy()
+        }).to_string()).unwrap();
+        let decoder = png::Decoder::new(std::fs::File::open(output).unwrap());
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let channels = match info.color_type {
+            png::ColorType::Rgb => 3,
+            png::ColorType::Rgba => 4,
+            color => panic!("{action} 输出了非 RGB 图像：{color:?}"),
+        };
+        let colored = buf[..info.buffer_size()]
+            .chunks_exact(channels)
+            .filter(|p| {
+                let [r, g, b] = [p[0], p[1], p[2]];
+                r.max(g).max(b) - r.min(g).min(b) > 40
+            })
+            .count();
+        assert!(
+            colored > 180,
+            "{action} 应绘制三维折线色带，得到 {colored} 个彩色像素"
+        );
     }
 }

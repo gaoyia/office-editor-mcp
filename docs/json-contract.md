@@ -3046,6 +3046,8 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - 成功时 `contentType` 为 `image/png`。源包不写回
 - 像素差在绘制引擎里修。对照只标红区，不靠放宽容差过关
 
+三维图表的轴长、相机和系列几何见[三维图表出图几何](chart-rendering-3d.md)。本动作的入参和出参不变。
+
 ## exportSparklineImage
 
 按迷你图组 id 把这一组里的一条折线、非负柱形或盈亏（`stacked`）画成 PNG，写到本地。只读。不改源包，不把像素放进 inspect。图里只有这条线或这些柱，没有格子的文字、填充和边框。

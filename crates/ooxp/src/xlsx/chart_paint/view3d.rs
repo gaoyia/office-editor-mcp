@@ -1,24 +1,16 @@
-//! Close-enough 3D chart export so Office-exportable F24 charts produce an image.
-//!
-//! Official Excel 16 Chart.Export gold exists for bar3DChart (col/bar ×
-//! clustered/stacked/percentStacked/standard, shape=box), line3DChart,
-//! area3DChart (standard/stacked/percentStacked), pie3DChart, and
-//! surface3DChart (wireframe=0). NotImplemented is not acceptable for those
-//! cases.
-//!
-//! Projection uses explicit `c:view3D` `rotX` / `rotY` / `rAngAx` when present.
-//! Omitted `perspective`, `depthPercent`, and `hPercent`, and omitted view3D
-//! children, use ECMA-376 schema defaults (perspective 30, depth/h 100,
-//! rotX/rotY 0, rAngAx true). Those defaults, the perspective division,
-//! box/ribbon/pie thickness, wall layout, face shading, and surface value
-//! bands are close-enough approximations, not unique official-matrix locks.
-//! Residual pixels stay on the review page. Do not auto-mark pass.
+//! 共用的三维图表出图。柱、条、折线和面积图共用相机和深度缓冲；
+//! 曲面和饼图保留各自的旧路径，像素差仍需对照。
 
 use fontdue::Font;
 
 use crate::error::Error;
 
 use super::*;
+
+mod camera;
+use camera::{Camera, Mesh, Point};
+#[cfg(test)]
+mod tests;
 
 const WALL_EDGE: [u8; 3] = [137, 137, 137];
 const LABEL_RGB: [u8; 3] = [0, 0, 0];
@@ -65,7 +57,7 @@ pub(super) fn paint_3d(
             stacked_extent_values(&chart.series)
         };
         let mut stacked_axis = chart.axis;
-        if stacked_axis.min.is_none() {
+        if stacked_axis.min.is_none() && extents.iter().flatten().all(|v| *v >= 0.0) {
             stacked_axis.min = Some(0.0);
         }
         axis::scale_values(extents.into_iter(), stacked_axis, budget)?
@@ -101,7 +93,13 @@ pub(super) fn paint_3d(
     };
     let mut plot_x = canvas.dpi.scale_px(12);
     let mut plot_r = canvas.w as i32 - inset_right;
-    let mut plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_BOTTOM);
+    // 笛卡尔相机的绘图区会预留分类标签，基础画布只扣外框内边距。
+    let bottom_inset = if matches!(kind, Chart3DKind::Pie | Chart3DKind::Surface) {
+        INSET_BOTTOM
+    } else {
+        INSET_TOP
+    };
+    let mut plot_b = canvas.h as i32 - canvas.plot_trailing(bottom_inset);
     if !chart.legend_spec.legacy {
         let reserve = legend_layout.reserve();
         plot_x += reserve[0];
@@ -202,91 +200,63 @@ fn draw_cartesian_3d(
         )
         .max(1);
     let n_ser = chart.series.len().max(1);
-    let x_max = n_cat as f64;
     let y_min = scale.min;
     let y_max = scale.max;
-    let z_max = (x_max * (view.depth_percent / 100.0)).max(1.0);
     let y_span = (y_max - y_min).abs().max(1e-9);
-    // hPercent close-enough: stretch the world Y relative to X.
-    let y_world_h = x_max * (view.h_percent / 100.0).clamp(0.2, 4.0);
-    let proj = Projector::fit(
-        view,
-        WorldBox {
-            x0: 0.0,
-            x1: x_max,
-            y0: 0.0,
-            y1: y_world_h,
-            z0: 0.0,
-            z1: z_max,
-        },
-        viewport,
-    );
-    let map_y = |v: f64| -> f64 { (v - y_min) / y_span * y_world_h };
-
-    draw_walls(canvas, &proj, x_max, y_world_h, z_max, scale, map_y);
+    if matches!(kind, Chart3DKind::Surface) {
+        let x_max = n_cat as f64;
+        let y_h = x_max * (view.h_percent.unwrap_or(100.0) / 100.0).clamp(0.2, 4.0);
+        let z_max = (x_max * (view.depth_percent / 100.0)).max(1.0);
+        let proj = Projector::fit(
+            view,
+            WorldBox {
+                x0: 0.0,
+                x1: x_max,
+                y0: 0.0,
+                y1: y_h,
+                z0: 0.0,
+                z1: z_max,
+            },
+            viewport,
+        );
+        let map_y = |v| (v - y_min) / y_span * y_h;
+        draw_walls(canvas, &proj, x_max, y_h, z_max, scale, map_y);
+        draw_surface_mesh(
+            canvas, chart, &proj, x_max, z_max, n_cat, n_ser, map_y, scale,
+        );
+        draw_3d_labels(
+            canvas, chart, kind, &proj, x_max, y_h, z_max, n_cat, n_ser, scale, map_y, font, gdi,
+            label_px,
+        );
+        return Ok(());
+    }
+    let plot = cartesian_viewport(viewport, chart, kind, scale, font, gdi, label_px);
+    let model = Model::new(view, chart.gap_width, kind, &plot, n_cat, n_ser);
+    let y_world_h = model.size[1];
+    let camera = Camera::fit(view, model.size, &plot);
+    let map_y = |v: f64| map_value(scale, v, y_world_h);
+    let mut mesh = Mesh::new(&camera, &plot, canvas);
+    let edges = draw_cartesian_frame(canvas, &camera, &model, chart, scale);
 
     match kind {
-        Chart3DKind::ColumnClustered => draw_column_boxes(
-            canvas, chart, &proj, x_max, z_max, n_cat, n_ser, map_y, y_min,
-        ),
-        Chart3DKind::ColumnStacked | Chart3DKind::ColumnPercent => draw_column_stacked(
-            canvas,
-            chart,
-            &proj,
-            x_max,
-            z_max,
-            n_cat,
-            n_ser,
-            &map_y,
-            matches!(kind, Chart3DKind::ColumnPercent),
-        ),
-        Chart3DKind::Column => draw_column_standard(
-            canvas, chart, &proj, x_max, z_max, n_cat, n_ser, &map_y, y_min,
-        ),
-        Chart3DKind::BarClustered | Chart3DKind::BarStacked | Chart3DKind::BarPercent => {
-            draw_bar_boxes(
-                canvas,
-                chart,
-                view,
-                kind,
-                viewport,
-                scale,
-                font,
-                gdi,
-                label_px,
-            )?;
-            return Ok(());
+        Chart3DKind::ColumnClustered
+        | Chart3DKind::ColumnStacked
+        | Chart3DKind::ColumnPercent
+        | Chart3DKind::Column
+        | Chart3DKind::BarClustered
+        | Chart3DKind::BarStacked
+        | Chart3DKind::BarPercent => draw_boxes(canvas, chart, &mut mesh, &model, scale),
+        Chart3DKind::Line => draw_line_ribbons(canvas, chart, &mut mesh, &model, map_y),
+        Chart3DKind::Area | Chart3DKind::AreaStacked | Chart3DKind::AreaPercent => {
+            draw_area_prisms(canvas, chart, &mut mesh, &model, map_y, scale.crossing())
         }
-        Chart3DKind::Line => {
-            draw_line_ribbons(canvas, chart, &proj, x_max, z_max, n_cat, n_ser, map_y)
-        }
-        Chart3DKind::Area => {
-            draw_area_prisms(canvas, chart, &proj, x_max, z_max, n_cat, n_ser, map_y)
-        }
-        Chart3DKind::AreaStacked | Chart3DKind::AreaPercent => draw_area_stacked(
-            canvas,
-            chart,
-            &proj,
-            x_max,
-            z_max,
-            n_cat,
-            n_ser,
-            &map_y,
-            matches!(kind, Chart3DKind::AreaPercent),
-        ),
-        Chart3DKind::Surface => draw_surface_mesh(
-            canvas, chart, &proj, x_max, z_max, n_cat, n_ser, map_y, scale,
-        ),
-        Chart3DKind::Pie => {}
+        _ => unreachable!("三维饼图和曲面使用各自的入口"),
     }
 
-    draw_3d_labels(
-        canvas, chart, kind, &proj, x_max, y_world_h, z_max, n_cat, n_ser, scale, map_y, font, gdi,
-        label_px,
+    draw_cartesian_labels(
+        canvas, chart, &camera, &model, &edges, scale, font, gdi, label_px,
     );
-    draw_3d_value_labels(
-        canvas, chart, kind, &proj, x_max, z_max, n_cat, n_ser, map_y, y_min, font, gdi, label_px,
-    );
+    draw_3d_value_labels(canvas, chart, &camera, &model, map_y, font, gdi, label_px);
     Ok(())
 }
 
@@ -379,7 +349,7 @@ impl Projector {
             right_angle_axes: self.perspective.is_none(),
             perspective: self.perspective.unwrap_or(0.0),
             depth_percent: 100.0,
-            h_percent: 100.0,
+            ..View3D::default()
         };
         let (px, py, _) = Self::raw(&view, x, y, z);
         (self.ox + self.scale * px, self.oy - self.scale * py)
@@ -392,7 +362,7 @@ impl Projector {
             right_angle_axes: self.perspective.is_none(),
             perspective: self.perspective.unwrap_or(0.0),
             depth_percent: 100.0,
-            h_percent: 100.0,
+            ..View3D::default()
         };
         Self::raw(&view, x, y, z).2
     }
@@ -467,118 +437,438 @@ fn series_color(chart: &ColumnChart, si: usize) -> [u8; 3] {
         .unwrap_or(chart.accents[si % 6])
 }
 
-fn draw_box(
-    canvas: &mut Canvas,
-    proj: &Projector,
-    x0: f64,
-    x1: f64,
-    y0: f64,
-    y1: f64,
-    z0: f64,
-    z1: f64,
-    rgb: [u8; 3],
-) {
-    let faces = [
-        // front z=z0
-        (
-            [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)],
-            1.0,
-        ),
-        // back z=z1
-        (
-            [(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)],
-            0.7,
-        ),
-        // top y=y1
-        (
-            [(x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1)],
-            1.12,
-        ),
-        // right x=x1
-        (
-            [(x1, y0, z0), (x1, y0, z1), (x1, y1, z1), (x1, y1, z0)],
-            0.75,
-        ),
-        // left x=x0
-        (
-            [(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)],
-            0.82,
-        ),
-    ];
-    let mut ordered: Vec<(f64, [(f64, f64, f64); 4], f64)> = faces
-        .iter()
-        .map(|&(pts, k)| {
-            let mid = (
-                (pts[0].0 + pts[2].0) * 0.5,
-                (pts[0].1 + pts[2].1) * 0.5,
-                (pts[0].2 + pts[2].2) * 0.5,
-            );
-            (proj.depth(mid.0, mid.1, mid.2), pts, k)
-        })
-        .collect();
-    ordered.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    for (_, pts, k) in ordered {
-        let poly: Vec<(f64, f64)> = pts.iter().map(|&(x, y, z)| proj.project(x, y, z)).collect();
-        canvas.fill_polygon(&poly, shade(rgb, k));
-        stroke_loop(canvas, &poly);
+struct Model {
+    size: Point,
+    kind: Chart3DKind,
+    categories: usize,
+    series: usize,
+    band: f64,
+    depth_slots: usize,
+    depth_gap: f64,
+}
+
+impl Model {
+    fn new(
+        view: &View3D,
+        gap_width: f64,
+        kind: Chart3DKind,
+        rect: &Rect,
+        categories: usize,
+        series: usize,
+    ) -> Self {
+        let w = rect.w;
+        let h = view
+            .h_percent
+            .map_or(rect.h, |p| w * p.clamp(5.0, 500.0) / 100.0);
+        let grouped = matches!(
+            kind,
+            Chart3DKind::ColumnClustered | Chart3DKind::BarClustered
+        );
+        let depth_slots = if matches!(
+            kind,
+            Chart3DKind::Column | Chart3DKind::Line | Chart3DKind::Area
+        ) {
+            series
+        } else {
+            1
+        };
+        let category_pitch = if Self::is_bar(kind) { h } else { w } / categories as f64;
+        let bands = if grouped { series } else { 1 };
+        let gap_width = if gap_width.is_finite() {
+            gap_width.clamp(0.0, 500.0)
+        } else {
+            150.0
+        };
+        let band = category_pitch / (bands as f64 + gap_width / 100.0);
+        let depth_gap = view.gap_depth / 100.0;
+        let d = band
+            * (1.0 + depth_gap)
+            * depth_slots as f64
+            * (view.depth_percent.clamp(20.0, 2000.0) / 100.0);
+        Self {
+            size: [w, h, d],
+            kind,
+            categories,
+            series,
+            band,
+            depth_slots,
+            depth_gap,
+        }
+    }
+
+    fn is_bar(kind: Chart3DKind) -> bool {
+        matches!(
+            kind,
+            Chart3DKind::BarClustered | Chart3DKind::BarStacked | Chart3DKind::BarPercent
+        )
+    }
+
+    fn grouped(&self) -> bool {
+        matches!(
+            self.kind,
+            Chart3DKind::ColumnClustered | Chart3DKind::BarClustered
+        )
+    }
+
+    fn band_at(&self, series: usize, center: f64, reverse: bool) -> (f64, f64) {
+        let bands = if self.grouped() { self.series } else { 1 };
+        let index = if !self.grouped() {
+            0
+        } else if reverse {
+            self.series - 1 - series
+        } else {
+            series
+        };
+        let a = center + (index as f64 - bands as f64 * 0.5) * self.band;
+        let limit = self.size[usize::from(Self::is_bar(self.kind))];
+        (a.max(0.0), (a + self.band).min(limit))
+    }
+
+    fn depth_at(&self, series: usize) -> (f64, f64) {
+        let pitch = self.size[2] / self.depth_slots as f64;
+        let index = if self.depth_slots == 1 { 0 } else { series };
+        let half = pitch / (1.0 + self.depth_gap) * 0.5;
+        let mid = (index as f64 + 0.5) * pitch;
+        (mid - half, mid + half)
+    }
+
+    fn category(&self, chart: &ColumnChart, index: usize) -> f64 {
+        let bar = Self::is_bar(self.kind);
+        let reverse = if bar {
+            !chart.cats_from_bottom
+        } else {
+            chart.cat_reversed
+        };
+        let i = if reverse {
+            self.categories - 1 - index
+        } else {
+            index
+        };
+        let midcat = if bar {
+            chart.bar_midcat
+        } else {
+            chart.area_midcat || chart.col_midcat
+        };
+        cat_x(i, self.categories, self.size[usize::from(bar)], midcat)
     }
 }
 
-fn draw_column_boxes(
-    canvas: &mut Canvas,
+fn map_value(scale: &axis::Scale, value: f64, extent: f64) -> f64 {
+    let v = (value.clamp(scale.min, scale.max) - scale.min) / (scale.max - scale.min);
+    if scale.reversed {
+        (1.0 - v) * extent
+    } else {
+        v * extent
+    }
+}
+
+fn cartesian_viewport(
+    viewport: &Rect,
     chart: &ColumnChart,
-    proj: &Projector,
-    x_max: f64,
-    z_max: f64,
-    n_cat: usize,
-    n_ser: usize,
-    map_y: impl Fn(f64) -> f64,
-    y_min: f64,
-) {
-    let gap = (chart.gap_width / 100.0).clamp(0.0, 5.0);
-    let slot = x_max / n_cat as f64;
-    let inner = slot / (1.0 + gap / 1.5);
-    let bar_w = inner / n_ser as f64;
-    let pad = (slot - inner) * 0.5;
-    // Close-enough box depth: a large fraction of floor depth, not a unique lock.
-    let z0 = z_max * 0.18;
-    let z1 = z_max * 0.82;
-    let mut items: Vec<(f64, usize, usize)> = Vec::new();
-    for ci in 0..n_cat {
-        for si in 0..n_ser {
-            let x_mid = ci as f64 * slot + pad + (si as f64 + 0.5) * bar_w;
-            items.push((proj.depth(x_mid, map_y(y_min), (z0 + z1) * 0.5), ci, si));
+    kind: Chart3DKind,
+    scale: &axis::Scale,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    label_px: f32,
+) -> Rect {
+    let em = f64::from(label_px);
+    let cat_width = |text: &str| text_width(font, gdi, text, label_px);
+    let cats = chart
+        .categories
+        .iter()
+        .map(|name| cat_width(name))
+        .fold(0.0, f64::max);
+    let ticks = tick_values(scale.min, scale.max, scale.major)
+        .iter()
+        .map(|&v| cat_width(&fmt_tick_with(v, scale.tick_format)))
+        .fold(0.0, f64::max);
+    let depth_width = if matches!(
+        kind,
+        Chart3DKind::Column | Chart3DKind::Line | Chart3DKind::Area
+    ) {
+        chart
+            .series
+            .iter()
+            .map(|s| cat_width(&s.name))
+            .fold(0.0, f64::max)
+    } else {
+        0.0
+    };
+    let (left, top, right, bottom) = if Model::is_bar(kind) {
+        (
+            cats.max(ticks * 0.5) + em,
+            em * 1.6,
+            ticks * 0.5 + em,
+            em * 0.6,
+        )
+    } else {
+        (
+            ticks.max(cats * 0.5) + em,
+            em * 0.5,
+            depth_width.max(cats * 0.5) + em,
+            em * 1.55,
+        )
+    };
+    // 极小画布也应保留绘图区；文字预留最多占各边的四分之一。
+    let left = left.min(viewport.w * 0.25);
+    let right = right.min(viewport.w * 0.25);
+    let top = top.min(viewport.h * 0.25);
+    let bottom = bottom.min(viewport.h * 0.25);
+    Rect {
+        x: viewport.x + left,
+        y: viewport.y + top,
+        w: viewport.w - left - right,
+        h: viewport.h - top - bottom,
+    }
+}
+
+struct PlotEdges {
+    side_x: f64,
+    front_z: f64,
+    back_z: f64,
+    value_y: f64,
+}
+
+fn draw_cartesian_frame(
+    canvas: &mut Canvas,
+    camera: &Camera,
+    model: &Model,
+    chart: &ColumnChart,
+    scale: &axis::Scale,
+) -> PlotEdges {
+    let [w, h, d] = model.size;
+    let side_x = camera.far_side(0, w);
+    let back_z = camera.far_side(2, d);
+    let front_z = d - back_z;
+    let floor_y = camera.far_side(1, h);
+    let bar = Model::is_bar(model.kind);
+    let value_y = if bar && !chart.cats_from_bottom {
+        h
+    } else {
+        floor_y
+    };
+    let p = |x, y, z| camera.project([x, y, z]);
+    let axis_ink = [42, 42, 42];
+    let mut edge = |a: (f64, f64), b: (f64, f64), rgb| {
+        canvas.stroke_segment(a.0, a.1, b.0, b.1, 1.0, rgb);
+    };
+    // 墙面由网格线勾出；不在背墙转角补一条竖线，也不把三面都封起来。
+    if bar {
+        let x = map_value(scale, scale.crossing(), w);
+        edge(p(x, 0.0, front_z), p(x, h, front_z), axis_ink);
+        edge(p(x, value_y, front_z), p(x, value_y, back_z), axis_ink);
+        edge(p(0.0, value_y, back_z), p(w, value_y, back_z), axis_ink);
+    } else {
+        let y = map_value(scale, scale.crossing(), h);
+        edge(p(side_x, 0.0, front_z), p(side_x, h, front_z), axis_ink);
+        edge(p(0.0, y, front_z), p(w, y, front_z), axis_ink);
+        edge(
+            p(w - side_x, y, front_z),
+            p(w - side_x, y, back_z),
+            axis_ink,
+        );
+    }
+    if chart.grid {
+        let grid_ink = chart
+            .val_grid_line
+            .as_ref()
+            .map_or(WALL_EDGE, |line| line.color);
+        for value in tick_values(scale.min, scale.max, scale.major) {
+            let (a, b, c) = if bar {
+                let x = map_value(scale, value, w);
+                (
+                    p(x, value_y, back_z),
+                    p(x, h - value_y, back_z),
+                    p(x, h - value_y, front_z),
+                )
+            } else {
+                let y = map_value(scale, value, h);
+                (
+                    p(side_x, y, front_z),
+                    p(side_x, y, back_z),
+                    p(w - side_x, y, back_z),
+                )
+            };
+            edge(a, b, grid_ink);
+            edge(b, c, grid_ink);
         }
     }
-    items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    for (_, ci, si) in items {
-        let Some(ser) = chart.series.get(si) else {
-            continue;
-        };
-        let Some(Some(v)) = ser.values.get(ci).copied() else {
-            continue;
-        };
-        if !v.is_finite() || v == 0.0 {
-            continue;
-        }
-        let (y0, y1) = if v >= 0.0 {
-            (map_y(y_min.max(0.0)), map_y(v))
+    PlotEdges {
+        side_x,
+        back_z,
+        front_z,
+        value_y,
+    }
+}
+
+fn draw_cartesian_labels(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    camera: &Camera,
+    model: &Model,
+    edges: &PlotEdges,
+    scale: &axis::Scale,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    label_px: f32,
+) {
+    let [w, h, _] = model.size;
+    let bar = Model::is_bar(model.kind);
+    let em = f64::from(label_px);
+    let align_left = |x, width| {
+        if edges.side_x == 0.0 {
+            x - width - 3.0
         } else {
-            (map_y(v), map_y(y_min.min(0.0)))
+            x + 3.0
+        }
+    };
+    for v in tick_values(scale.min, scale.max, scale.major) {
+        if scale.deleted || scale.hide_tick_labels {
+            break;
+        }
+        let s = fmt_tick_with(v, scale.tick_format);
+        let width = text_width(font, gdi, &s, label_px);
+        let p = if bar {
+            [map_value(scale, v, w), edges.value_y, edges.back_z]
+        } else {
+            [edges.side_x, map_value(scale, v, h), edges.front_z]
         };
-        let x0 = ci as f64 * slot + pad + si as f64 * bar_w;
-        let x1 = x0 + bar_w * 0.92;
-        draw_box(
+        let (x, y) = camera.project(p);
+        let (x, y) = if bar {
+            (
+                x - width * 0.5,
+                if edges.value_y == 0.0 {
+                    y + 3.0
+                } else {
+                    y - em - 3.0
+                },
+            )
+        } else {
+            (align_left(x, width), y - em * 0.5)
+        };
+        draw_text(canvas, font, gdi, &s, x, y, label_px, LABEL_RGB);
+    }
+    if !chart.hide_cat_tick_labels && !chart.cat_ax_deleted {
+        for (i, name) in chart.categories.iter().enumerate() {
+            let cat = model.category(chart, i);
+            let p = if bar {
+                [map_value(scale, scale.crossing(), w), cat, edges.front_z]
+            } else {
+                [cat, map_value(scale, scale.crossing(), h), edges.front_z]
+            };
+            let (x, y) = camera.project(p);
+            let width = text_width(font, gdi, name, label_px);
+            let (x, y) = if bar {
+                (x - width - 3.0, y - em * 0.5)
+            } else {
+                (x - width * 0.5, y + 3.0)
+            };
+            draw_text(canvas, font, gdi, name, x, y, label_px, LABEL_RGB);
+        }
+    }
+    if matches!(
+        model.kind,
+        Chart3DKind::Column | Chart3DKind::Line | Chart3DKind::Area
+    ) {
+        for (i, ser) in chart.series.iter().enumerate() {
+            let (a, b) = model.depth_at(i);
+            let edge_x = w - edges.side_x;
+            let (x, y) = camera.project([edge_x, 0.0, (a + b) * 0.5]);
+            let x = if edge_x == 0.0 {
+                x - text_width(font, gdi, &ser.name, label_px) - 3.0
+            } else {
+                x + 3.0
+            };
+            draw_text(
+                canvas,
+                font,
+                gdi,
+                &ser.name,
+                x,
+                y - em * 0.4,
+                label_px,
+                LABEL_RGB,
+            );
+        }
+    }
+}
+
+fn draw_extrusion(
+    canvas: &mut Canvas,
+    mesh: &mut Mesh<'_>,
+    outline: [[f64; 2]; 4],
+    depth: (f64, f64),
+    rgb: [u8; 3],
+) {
+    let front = outline.map(|[x, y]| [x, y, depth.0]);
+    let back = outline.map(|[x, y]| [x, y, depth.1]);
+    mesh.quad(canvas, front, rgb, false);
+    mesh.quad(canvas, [back[3], back[2], back[1], back[0]], rgb, false);
+    for (i, factor) in [0.66, 0.75, 0.88, 0.75].into_iter().enumerate() {
+        let j = (i + 1) % 4;
+        mesh.quad(
             canvas,
-            proj,
-            x0,
-            x1,
-            y0.min(y1),
-            y0.max(y1),
-            z0,
-            z1,
-            series_color(chart, si),
+            [front[j], front[i], back[i], back[j]],
+            shade(rgb, factor),
+            false,
         );
+    }
+}
+
+fn draw_boxes(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    mesh: &mut Mesh<'_>,
+    model: &Model,
+    scale: &axis::Scale,
+) {
+    let bar = Model::is_bar(model.kind);
+    let group: Vec<_> = chart.series.iter().collect();
+    let percent = matches!(
+        model.kind,
+        Chart3DKind::BarPercent | Chart3DKind::ColumnPercent
+    );
+    let stacked = percent
+        || matches!(
+            model.kind,
+            Chart3DKind::BarStacked | Chart3DKind::ColumnStacked
+        );
+    let extent = model.size[usize::from(!bar)];
+    for (si, ser) in chart.series.iter().enumerate() {
+        let depth = model.depth_at(si);
+        for (ci, value) in ser.values.iter().enumerate() {
+            let Some((base, end)) = (if stacked {
+                stack_segment(&group, ci, si, percent)
+            } else {
+                value
+                    .filter(|v| v.is_finite())
+                    .map(|v| (scale.crossing(), v))
+            }) else {
+                continue;
+            };
+            let a = map_value(scale, base, extent);
+            let b = map_value(scale, end, extent);
+            let (lo, hi) = (a.min(b), a.max(b));
+            let (cat0, cat1) = model.band_at(
+                si,
+                model.category(chart, ci),
+                bar && !chart.cats_from_bottom,
+            );
+            let (x0, x1, y0, y1) = if bar {
+                (lo, hi, cat0, cat1)
+            } else {
+                (cat0, cat1, lo, hi)
+            };
+            if x1 > x0 && y1 > y0 {
+                draw_extrusion(
+                    canvas,
+                    mesh,
+                    [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                    depth,
+                    series_color(chart, si),
+                );
+            }
+        }
     }
 }
 
@@ -600,528 +890,109 @@ fn cat_x(ci: usize, n_cat: usize, x_max: f64, midcat: bool) -> f64 {
     }
 }
 
-fn draw_column_stacked(
+fn draw_area_section(
     canvas: &mut Canvas,
-    chart: &ColumnChart,
-    proj: &Projector,
-    x_max: f64,
-    z_max: f64,
-    n_cat: usize,
-    n_ser: usize,
-    map_y: &impl Fn(f64) -> f64,
-    percent: bool,
+    mesh: &mut Mesh<'_>,
+    mut a: [f64; 3],
+    mut b: [f64; 3],
+    depth: (f64, f64),
+    color: [u8; 3],
 ) {
-    let gap = (chart.gap_width / 100.0).clamp(0.0, 5.0);
-    let slot = x_max / n_cat as f64;
-    let inner = slot / (1.0 + gap / 1.5);
-    let pad = (slot - inner) * 0.5;
-    let z0 = z_max * 0.18;
-    let z1 = z_max * 0.82;
-    let group: Vec<&Series> = chart.series.iter().collect();
-    let mut items: Vec<(f64, usize, usize)> = Vec::new();
-    for ci in 0..n_cat {
-        for si in 0..n_ser {
-            let x_mid = ci as f64 * slot + pad + inner * 0.5;
-            items.push((proj.depth(x_mid, map_y(0.0), (z0 + z1) * 0.5), ci, si));
-        }
+    if b[0] < a[0] {
+        std::mem::swap(&mut a, &mut b);
     }
-    items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    for (_, ci, si) in items {
-        let Some((y0v, y1v)) = stack_segment(&group, ci, si, percent) else {
-            continue;
-        };
-        let y0 = map_y(y0v);
-        let y1 = map_y(y1v);
-        if (y1 - y0).abs() < 1e-9 {
-            continue;
-        }
-        let x0 = ci as f64 * slot + pad;
-        let x1 = x0 + inner * 0.92;
-        draw_box(
+    let da = a[2] - a[1];
+    let db = b[2] - b[1];
+    if (da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0) {
+        let t = da / (da - db);
+        let x = a[0] + (b[0] - a[0]) * t;
+        let y = a[1] + (b[1] - a[1]) * t;
+        draw_area_section(canvas, mesh, a, [x, y, y], depth, color);
+        draw_area_section(canvas, mesh, [x, y, y], b, depth, color);
+    } else if da != 0.0 || db != 0.0 {
+        draw_extrusion(
             canvas,
-            proj,
-            x0,
-            x1,
-            y0.min(y1),
-            y0.max(y1),
-            z0,
-            z1,
-            series_color(chart, si),
+            mesh,
+            [
+                [a[0], a[1].min(a[2])],
+                [b[0], b[1].min(b[2])],
+                [b[0], b[1].max(b[2])],
+                [a[0], a[1].max(a[2])],
+            ],
+            depth,
+            color,
         );
     }
-}
-
-fn draw_column_standard(
-    canvas: &mut Canvas,
-    chart: &ColumnChart,
-    proj: &Projector,
-    x_max: f64,
-    z_max: f64,
-    n_cat: usize,
-    n_ser: usize,
-    map_y: &impl Fn(f64) -> f64,
-    y_min: f64,
-) {
-    let gap = (chart.gap_width / 100.0).clamp(0.0, 5.0);
-    let slot = x_max / n_cat as f64;
-    let inner = slot / (1.0 + gap / 1.5);
-    let pad = (slot - inner) * 0.5;
-    let mut items: Vec<(f64, usize, usize)> = Vec::new();
-    for ci in 0..n_cat {
-        for si in 0..n_ser {
-            let (z0, z1) = series_z(si, n_ser, z_max);
-            let x_mid = ci as f64 * slot + pad + inner * 0.5;
-            items.push((
-                proj.depth(x_mid, map_y(y_min), (z0 + z1) * 0.5),
-                ci,
-                si,
-            ));
-        }
-    }
-    items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    for (_, ci, si) in items {
-        let Some(ser) = chart.series.get(si) else {
-            continue;
-        };
-        let Some(Some(v)) = ser.values.get(ci).copied() else {
-            continue;
-        };
-        if !v.is_finite() || v == 0.0 {
-            continue;
-        }
-        let (y0, y1) = if v >= 0.0 {
-            (map_y(y_min.max(0.0)), map_y(v))
-        } else {
-            (map_y(v), map_y(y_min.min(0.0)))
-        };
-        let (z0, z1) = series_z(si, n_ser, z_max);
-        let x0 = ci as f64 * slot + pad;
-        let x1 = x0 + inner * 0.92;
-        draw_box(
-            canvas,
-            proj,
-            x0,
-            x1,
-            y0.min(y1),
-            y0.max(y1),
-            z0,
-            z1,
-            series_color(chart, si),
-        );
-    }
-}
-
-fn draw_area_stacked(
-    canvas: &mut Canvas,
-    chart: &ColumnChart,
-    proj: &Projector,
-    x_max: f64,
-    z_max: f64,
-    n_cat: usize,
-    n_ser: usize,
-    map_y: &impl Fn(f64) -> f64,
-    percent: bool,
-) {
-    let midcat = true;
-    let z0 = z_max * 0.18;
-    let z1 = z_max * 0.82;
-    let group: Vec<&Series> = chart.series.iter().collect();
-    // Paint back-to-front by series index so lower stacks sit under upper ones
-    // when overlapping in depth; official uses a single depth slab.
-    for si in 0..n_ser {
-        let rgb = series_color(chart, si);
-        for ci in 0..n_cat.saturating_sub(1) {
-            let Some((b0, e0)) = stack_cumulative(&group, ci, si, percent) else {
-                continue;
-            };
-            let Some((b1, e1)) = stack_cumulative(&group, ci + 1, si, percent) else {
-                continue;
-            };
-            let x0 = cat_x(ci, n_cat, x_max, midcat);
-            let x1 = cat_x(ci + 1, n_cat, x_max, midcat);
-            let yb0 = map_y(b0);
-            let ye0 = map_y(e0);
-            let yb1 = map_y(b1);
-            let ye1 = map_y(e1);
-            let front = [
-                proj.project(x0, yb0, z0),
-                proj.project(x1, yb1, z0),
-                proj.project(x1, ye1, z0),
-                proj.project(x0, ye0, z0),
-            ];
-            let top = [
-                proj.project(x0, ye0, z0),
-                proj.project(x1, ye1, z0),
-                proj.project(x1, ye1, z1),
-                proj.project(x0, ye0, z1),
-            ];
-            let side = [
-                proj.project(x1, yb1, z0),
-                proj.project(x1, yb1, z1),
-                proj.project(x1, ye1, z1),
-                proj.project(x1, ye1, z0),
-            ];
-            let mut faces = vec![
-                (
-                    proj.depth((x0 + x1) * 0.5, (ye0 + ye1) * 0.25, z0),
-                    front,
-                    1.0,
-                ),
-                (
-                    proj.depth((x0 + x1) * 0.5, (ye0 + ye1) * 0.5, (z0 + z1) * 0.5),
-                    top,
-                    1.1,
-                ),
-                (
-                    proj.depth(x1, (yb1 + ye1) * 0.5, (z0 + z1) * 0.5),
-                    side,
-                    0.75,
-                ),
-            ];
-            faces.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-            for (_, poly, k) in faces {
-                canvas.fill_polygon(&poly, shade(rgb, k));
-                stroke_loop(canvas, &poly);
-            }
-        }
-    }
-}
-
-/// Official Excel 3D bar: values along world X, categories along world Y
-/// (first category near the top), shared Z thickness. Clustered series offset
-/// on Y; stacked/percent extend along X via stack_segment.
-fn draw_bar_boxes(
-    canvas: &mut Canvas,
-    chart: &ColumnChart,
-    view: &View3D,
-    kind: Chart3DKind,
-    viewport: &Rect,
-    scale: &axis::Scale,
-    font: Option<&Font>,
-    gdi: Option<&super::super::chart_gdi::Face>,
-    label_px: f32,
-) -> Result<(), Error> {
-    let n_cat = chart
-        .categories
-        .len()
-        .max(
-            chart
-                .series
-                .iter()
-                .map(|s| s.values.len())
-                .max()
-                .unwrap_or(0),
-        )
-        .max(1);
-    let n_ser = chart.series.len().max(1);
-    let x_min = scale.min;
-    let x_max_v = scale.max;
-    let x_span = (x_max_v - x_min).abs().max(1e-9);
-    // World: X = value, Y = category slots, Z = depth.
-    let x_world = n_cat as f64 * (view.h_percent / 100.0).clamp(0.2, 4.0);
-    let y_world = n_cat as f64;
-    let z_max = (y_world * (view.depth_percent / 100.0)).max(1.0);
-    let proj = Projector::fit(
-        view,
-        WorldBox {
-            x0: 0.0,
-            x1: x_world,
-            y0: 0.0,
-            y1: y_world,
-            z0: 0.0,
-            z1: z_max,
-        },
-        viewport,
-    );
-    let map_x = |v: f64| -> f64 { (v - x_min) / x_span * x_world };
-    // Walls: floor, back (high Y), side (x=0).
-    let floor = [
-        proj.project(0.0, 0.0, 0.0),
-        proj.project(x_world, 0.0, 0.0),
-        proj.project(x_world, 0.0, z_max),
-        proj.project(0.0, 0.0, z_max),
-    ];
-    let back = [
-        proj.project(0.0, y_world, 0.0),
-        proj.project(x_world, y_world, 0.0),
-        proj.project(x_world, y_world, z_max),
-        proj.project(0.0, y_world, z_max),
-    ];
-    let side = [
-        proj.project(0.0, 0.0, 0.0),
-        proj.project(0.0, 0.0, z_max),
-        proj.project(0.0, y_world, z_max),
-        proj.project(0.0, y_world, 0.0),
-    ];
-    canvas.fill_polygon(&back, [228, 240, 240]);
-    canvas.fill_polygon(&side, [222, 234, 234]);
-    canvas.fill_polygon(&floor, [216, 228, 228]);
-    stroke_loop(canvas, &back);
-    stroke_loop(canvas, &side);
-    stroke_loop(canvas, &floor);
-    let ticks = tick_values(scale.min, scale.max, scale.major);
-    for v in &ticks {
-        let x = map_x(*v);
-        let a = proj.project(x, y_world, 0.0);
-        let b = proj.project(x, y_world, z_max);
-        let c = proj.project(x, 0.0, z_max);
-        canvas.stroke_segment(a.0, a.1, b.0, b.1, 1.0, WALL_EDGE);
-        canvas.stroke_segment(b.0, b.1, c.0, c.1, 1.0, WALL_EDGE);
-    }
-    // Value labels along the top (high Y, front Z).
-    for v in &ticks {
-        let (sx, sy) = proj.project(map_x(*v), y_world + y_world * 0.04, 0.0);
-        let label = fmt_tick_with(*v, scale.tick_format);
-        let w = text_width(font, gdi, &label, label_px);
-        draw_text(
-            canvas,
-            font,
-            gdi,
-            &label,
-            sx - w * 0.5,
-            sy - f64::from(label_px) - 1.0,
-            label_px,
-            LABEL_RGB,
-        );
-    }
-    // Category labels on the left (x=0). First category at the top.
-    for (ci, name) in chart.categories.iter().enumerate() {
-        if ci >= n_cat {
-            break;
-        }
-        let y_mid = (n_cat - 1 - ci) as f64 + 0.5;
-        let (sx, sy) = proj.project(-x_world * 0.06, y_mid, 0.0);
-        let w = text_width(font, gdi, name, label_px);
-        draw_text(
-            canvas,
-            font,
-            gdi,
-            name,
-            sx - w - 2.0,
-            sy - f64::from(label_px) * 0.5,
-            label_px,
-            LABEL_RGB,
-        );
-    }
-
-    let percent = matches!(kind, Chart3DKind::BarPercent);
-    let stacked = matches!(kind, Chart3DKind::BarStacked | Chart3DKind::BarPercent);
-    let group: Vec<&Series> = chart.series.iter().collect();
-    let z0 = z_max * 0.18;
-    let z1 = z_max * 0.82;
-    let gap = (chart.gap_width / 100.0).clamp(0.0, 5.0);
-
-    let mut items: Vec<(f64, usize, usize)> = Vec::new();
-    for ci in 0..n_cat {
-        for si in 0..n_ser {
-            let y_base = (n_cat - 1 - ci) as f64;
-            items.push((proj.depth(0.0, y_base + 0.5, (z0 + z1) * 0.5), ci, si));
-        }
-    }
-    items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-
-    for (_, ci, si) in items {
-        let y_slot = (n_cat - 1 - ci) as f64;
-        if stacked {
-            let Some((x0v, x1v)) = stack_segment(&group, ci, si, percent) else {
-                continue;
-            };
-            let x0 = map_x(x0v);
-            let x1 = map_x(x1v);
-            if (x1 - x0).abs() < 1e-9 {
-                continue;
-            }
-            let inner = 1.0 / (1.0 + gap / 1.5);
-            let pad = (1.0 - inner) * 0.5;
-            let y0 = y_slot + pad;
-            let y1 = y0 + inner * 0.92;
-            draw_box(
-                canvas,
-                &proj,
-                x0.min(x1),
-                x0.max(x1),
-                y0,
-                y1,
-                z0,
-                z1,
-                series_color(chart, si),
-            );
-        } else {
-            let Some(ser) = chart.series.get(si) else {
-                continue;
-            };
-            let Some(Some(v)) = ser.values.get(ci).copied() else {
-                continue;
-            };
-            if !v.is_finite() || v == 0.0 {
-                continue;
-            }
-            let inner = 1.0 / (1.0 + gap / 1.5);
-            let band = inner / n_ser as f64;
-            let pad = (1.0 - inner) * 0.5;
-            let y0 = y_slot + pad + si as f64 * band;
-            let y1 = y0 + band * 0.92;
-            let (x0, x1) = if v >= 0.0 {
-                (map_x(x_min.max(0.0)), map_x(v))
-            } else {
-                (map_x(v), map_x(x_min.min(0.0)))
-            };
-            draw_box(
-                canvas,
-                &proj,
-                x0.min(x1),
-                x0.max(x1),
-                y0,
-                y1,
-                z0,
-                z1,
-                series_color(chart, si),
-            );
-        }
-    }
-    Ok(())
 }
 
 fn draw_line_ribbons(
     canvas: &mut Canvas,
     chart: &ColumnChart,
-    proj: &Projector,
-    x_max: f64,
-    z_max: f64,
-    n_cat: usize,
-    n_ser: usize,
+    mesh: &mut Mesh<'_>,
+    model: &Model,
     map_y: impl Fn(f64) -> f64,
 ) {
-    let midcat = false;
-    let mut order: Vec<usize> = (0..n_ser).collect();
-    order.sort_by(|a, b| {
-        let za = series_z(*a, n_ser, z_max);
-        let zb = series_z(*b, n_ser, z_max);
-        proj.depth(x_max * 0.5, 0.0, (za.0 + za.1) * 0.5)
-            .partial_cmp(&proj.depth(x_max * 0.5, 0.0, (zb.0 + zb.1) * 0.5))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    for si in order {
-        let Some(ser) = chart.series.get(si) else {
-            continue;
-        };
-        let (z0, z1) = series_z(si, n_ser, z_max);
+    for (si, ser) in chart.series.iter().enumerate() {
+        let depth = model.depth_at(si);
         let rgb = series_color(chart, si);
-        for ci in 0..n_cat.saturating_sub(1) {
-            let Some(Some(v0)) = ser.values.get(ci).copied() else {
-                continue;
-            };
-            let Some(Some(v1)) = ser.values.get(ci + 1).copied() else {
-                continue;
-            };
-            if !v0.is_finite() || !v1.is_finite() {
-                continue;
-            }
-            let x0 = cat_x(ci, n_cat, x_max, midcat);
-            let x1 = cat_x(ci + 1, n_cat, x_max, midcat);
-            let y0 = map_y(v0);
-            let y1 = map_y(v1);
-            draw_box(
-                canvas,
-                proj,
-                x0,
-                x1,
-                y0.min(y1),
-                y0.max(y1).max(y0.min(y1) + 1e-3),
-                z0,
-                z1,
-                rgb,
-            );
-            // Ribbon along the line (top face already from box is axis-aligned;
-            // also fill the slanted top).
-            let top = [
-                proj.project(x0, y0, z0),
-                proj.project(x1, y1, z0),
-                proj.project(x1, y1, z1),
-                proj.project(x0, y0, z1),
-            ];
-            canvas.fill_polygon(&top, shade(rgb, 1.1));
-            stroke_loop(canvas, &top);
+        for points in ribbon_segments(&ser.values, depth, |ci, v| {
+            [model.category(chart, ci), map_y(v)]
+        }) {
+            mesh.quad(canvas, points, rgb, true);
         }
     }
+}
+
+fn ribbon_segments<'a>(
+    values: &'a [Option<f64>],
+    (z0, z1): (f64, f64),
+    point: impl Fn(usize, f64) -> [f64; 2] + 'a,
+) -> impl Iterator<Item = [Point; 4]> + 'a {
+    values.windows(2).enumerate().filter_map(move |(i, pair)| {
+        let a = pair[0].filter(|v| v.is_finite())?;
+        let b = pair[1].filter(|v| v.is_finite())?;
+        let [x0, y0] = point(i, a);
+        let [x1, y1] = point(i + 1, b);
+        Some([[x0, y0, z0], [x1, y1, z0], [x1, y1, z1], [x0, y0, z1]])
+    })
 }
 
 fn draw_area_prisms(
     canvas: &mut Canvas,
     chart: &ColumnChart,
-    proj: &Projector,
-    x_max: f64,
-    z_max: f64,
-    n_cat: usize,
-    n_ser: usize,
+    mesh: &mut Mesh<'_>,
+    model: &Model,
     map_y: impl Fn(f64) -> f64,
+    crossing: f64,
 ) {
-    let midcat = chart.area_midcat;
-    let mut order: Vec<usize> = (0..n_ser).collect();
-    order.sort_by(|a, b| {
-        let za = series_z(*a, n_ser, z_max);
-        let zb = series_z(*b, n_ser, z_max);
-        proj.depth(x_max * 0.5, 0.0, (za.0 + za.1) * 0.5)
-            .partial_cmp(&proj.depth(x_max * 0.5, 0.0, (zb.0 + zb.1) * 0.5))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    for si in order {
-        let Some(ser) = chart.series.get(si) else {
-            continue;
-        };
-        let (z0, z1) = series_z(si, n_ser, z_max);
+    let percent = matches!(model.kind, Chart3DKind::AreaPercent);
+    let stacked = percent || matches!(model.kind, Chart3DKind::AreaStacked);
+    let group: Vec<_> = chart.series.iter().collect();
+    for (si, ser) in chart.series.iter().enumerate() {
+        let depth = model.depth_at(si);
         let rgb = series_color(chart, si);
-        for ci in 0..n_cat.saturating_sub(1) {
-            let Some(Some(v0)) = ser.values.get(ci).copied() else {
-                continue;
+        let vertex = |ci| {
+            let (base, end) = if stacked {
+                stack_cumulative(&group, ci, si, percent)?
+            } else {
+                let value = ser
+                    .values
+                    .get(ci)
+                    .copied()
+                    .flatten()
+                    .or_else(|| chart.area_missing_as_zero.then_some(0.0))?;
+                (crossing, value)
             };
-            let Some(Some(v1)) = ser.values.get(ci + 1).copied() else {
-                continue;
-            };
-            if !v0.is_finite() || !v1.is_finite() {
-                continue;
+            (base.is_finite() && end.is_finite())
+                .then(|| [model.category(chart, ci), map_y(base), map_y(end)])
+        };
+        let mut previous = None;
+        for ci in 0..model.categories {
+            let next = vertex(ci);
+            if let (Some(a), Some(b)) = (previous, next) {
+                draw_area_section(canvas, mesh, a, b, depth, rgb);
             }
-            let x0 = cat_x(ci, n_cat, x_max, midcat);
-            let x1 = cat_x(ci + 1, n_cat, x_max, midcat);
-            let y0 = map_y(v0);
-            let y1 = map_y(v1);
-            let yb = map_y(0.0);
-            let front = [
-                proj.project(x0, yb, z0),
-                proj.project(x1, yb, z0),
-                proj.project(x1, y1, z0),
-                proj.project(x0, y0, z0),
-            ];
-            let top = [
-                proj.project(x0, y0, z0),
-                proj.project(x1, y1, z0),
-                proj.project(x1, y1, z1),
-                proj.project(x0, y0, z1),
-            ];
-            let side = [
-                proj.project(x1, yb, z0),
-                proj.project(x1, yb, z1),
-                proj.project(x1, y1, z1),
-                proj.project(x1, y1, z0),
-            ];
-            let mut faces = vec![
-                (
-                    proj.depth((x0 + x1) * 0.5, (y0 + y1) * 0.25, z0),
-                    front,
-                    1.0,
-                ),
-                (
-                    proj.depth((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5),
-                    top,
-                    1.1,
-                ),
-                (proj.depth(x1, (yb + y1) * 0.5, (z0 + z1) * 0.5), side, 0.75),
-            ];
-            faces.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-            for (_, poly, k) in faces {
-                canvas.fill_polygon(&poly, shade(rgb, k));
-                stroke_loop(canvas, &poly);
-            }
+            previous = next;
         }
     }
 }
@@ -1555,28 +1426,17 @@ fn draw_pie_3d(
 fn draw_3d_value_labels(
     canvas: &mut Canvas,
     chart: &ColumnChart,
-    kind: Chart3DKind,
-    proj: &Projector,
-    x_max: f64,
-    z_max: f64,
-    n_cat: usize,
-    n_ser: usize,
+    camera: &Camera,
+    model: &Model,
     map_y: impl Fn(f64) -> f64,
-    y_min: f64,
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
     label_px: f32,
 ) {
-    if !chart.series.iter().any(|ser| ser.value_label.is_some()) {
+    if Model::is_bar(model.kind) || !chart.series.iter().any(|ser| ser.value_label.is_some()) {
         return;
     }
-    let gap = (chart.gap_width / 100.0).clamp(0.0, 5.0);
-    let slot = x_max / n_cat as f64;
-    let inner = slot / (1.0 + gap / 1.5);
-    let bar_w = inner / n_ser as f64;
-    let pad = (slot - inner) * 0.5;
-    let z0 = z_max * 0.18;
-    let z1 = z_max * 0.82;
+    let group: Vec<_> = chart.series.iter().collect();
     for (si, ser) in chart.series.iter().enumerate() {
         if ser.value_label.is_none() {
             continue;
@@ -1591,59 +1451,27 @@ fn draw_3d_value_labels(
             let Some(text) = point_label_text(chart, ser, ci, value, None) else {
                 continue;
             };
-            let (wx, wy, wz) = match kind {
-                Chart3DKind::ColumnClustered => {
-                    let x0 = ci as f64 * slot + pad + si as f64 * bar_w;
-                    let x1 = x0 + bar_w * 0.92;
-                    let y_top = map_y(value);
-                    let _ = y_min;
-                    ((x0 + x1) * 0.5, y_top, (z0 + z1) * 0.5)
-                }
+            let cat = model.category(chart, ci);
+            let (a, b) = model.depth_at(si);
+            let (wx, end) = match model.kind {
                 Chart3DKind::ColumnStacked | Chart3DKind::ColumnPercent => {
-                    let group: Vec<&Series> = chart.series.iter().collect();
-                    let percent = matches!(kind, Chart3DKind::ColumnPercent);
+                    let percent = matches!(model.kind, Chart3DKind::ColumnPercent);
                     let Some((_, end)) = stack_segment(&group, ci, si, percent) else {
                         continue;
                     };
-                    let gap = (chart.gap_width / 100.0).clamp(0.0, 5.0);
-                    let slot = x_max / n_cat as f64;
-                    let inner = slot / (1.0 + gap / 1.5);
-                    let pad = (slot - inner) * 0.5;
-                    let x0 = ci as f64 * slot + pad;
-                    let x1 = x0 + inner * 0.92;
-                    ((x0 + x1) * 0.5, map_y(end), (z0 + z1) * 0.5)
+                    (cat, end)
                 }
-                Chart3DKind::Column => {
-                    let (sz0, sz1) = series_z(si, n_ser, z_max);
-                    let gap = (chart.gap_width / 100.0).clamp(0.0, 5.0);
-                    let slot = x_max / n_cat as f64;
-                    let inner = slot / (1.0 + gap / 1.5);
-                    let pad = (slot - inner) * 0.5;
-                    let x0 = ci as f64 * slot + pad;
-                    let x1 = x0 + inner * 0.92;
-                    ((x0 + x1) * 0.5, map_y(value), (sz0 + sz1) * 0.5)
+                Chart3DKind::ColumnClustered | Chart3DKind::Column => {
+                    let (x0, x1) = model.band_at(si, cat, false);
+                    ((x0 + x1) * 0.5, value)
                 }
-                Chart3DKind::Line | Chart3DKind::Area => {
-                    let (sz0, sz1) = series_z(si, n_ser, z_max);
-                    (
-                        cat_x(ci, n_cat, x_max, matches!(kind, Chart3DKind::Area)),
-                        map_y(value),
-                        (sz0 + sz1) * 0.5,
-                    )
-                }
+                Chart3DKind::Line | Chart3DKind::Area => (cat, value),
                 Chart3DKind::AreaStacked | Chart3DKind::AreaPercent => {
-                    let group: Vec<&Series> = chart.series.iter().collect();
-                    let percent = matches!(kind, Chart3DKind::AreaPercent);
+                    let percent = matches!(model.kind, Chart3DKind::AreaPercent);
                     let Some((_, end)) = stack_cumulative(&group, ci, si, percent) else {
                         continue;
                     };
-                    let z0s = z_max * 0.18;
-                    let z1s = z_max * 0.82;
-                    (
-                        cat_x(ci, n_cat, x_max, true),
-                        map_y(end),
-                        (z0s + z1s) * 0.5,
-                    )
+                    (cat, end)
                 }
                 Chart3DKind::BarClustered
                 | Chart3DKind::BarStacked
@@ -1651,7 +1479,7 @@ fn draw_3d_value_labels(
                 | Chart3DKind::Surface
                 | Chart3DKind::Pie => continue,
             };
-            let (x, y) = proj.project(wx, wy, wz);
+            let (x, y) = camera.project([wx, map_y(end), (a + b) * 0.5]);
             let w = text_width(font, gdi, &text, label_px);
             let h = value_label_height(font, gdi, label_px);
             draw_text(

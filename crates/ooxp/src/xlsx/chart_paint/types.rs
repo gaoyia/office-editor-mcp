@@ -706,9 +706,7 @@ pub(super) enum RadarStyle {
     Filled,
 }
 
-/// Close-enough 3D view parameters. Explicit XML values win; omitted
-/// children use ECMA-376 schema defaults and are not unique official
-/// render locks.
+/// 三维视图参数。高度缺省表示自动布局，不能与显式写入 100 混用。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct View3D {
     pub(super) rot_x: f64,
@@ -716,7 +714,8 @@ pub(super) struct View3D {
     pub(super) right_angle_axes: bool,
     pub(super) perspective: f64,
     pub(super) depth_percent: f64,
-    pub(super) h_percent: f64,
+    pub(super) h_percent: Option<f64>,
+    pub(super) gap_depth: f64,
 }
 
 impl Default for View3D {
@@ -727,7 +726,8 @@ impl Default for View3D {
             right_angle_axes: true,
             perspective: 30.0,
             depth_percent: 100.0,
-            h_percent: 100.0,
+            h_percent: None,
+            gap_depth: 150.0,
         }
     }
 }
