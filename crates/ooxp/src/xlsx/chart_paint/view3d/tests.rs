@@ -105,3 +105,111 @@ fn surface_diagonal_follows_the_shallower_ridge() {
         [[0, 1, 2], [0, 2, 3]]
     );
 }
+
+#[test]
+fn automatic_3d_axis_rounds_outward_without_an_extra_interval() {
+    let calc = |peak: f64, spec| {
+        axis::scale_values_3d([Some(peak / 3.0), Some(peak)].into_iter(), spec, 10).unwrap()
+    };
+    for (peak, end, step) in [
+        (8.0, 8.0, 1.0),
+        (20.0, 20.0, 2.0),
+        (24.0, 25.0, 5.0),
+        (25.0, 25.0, 5.0),
+        (29.0, 30.0, 5.0),
+        (30.0, 30.0, 5.0),
+        (31.0, 35.0, 5.0),
+        (35.0, 35.0, 5.0),
+        (40.0, 40.0, 5.0),
+        (60.0, 60.0, 10.0),
+        (95.0, 100.0, 10.0),
+    ] {
+        let s = calc(peak, axis::Spec::default());
+        assert_eq!((s.min, s.max, s.major), (0.0, end, step), "{peak}");
+    }
+    let spec = axis::Spec {
+        min: Some(5.0),
+        max: Some(45.0),
+        major: Some(10.0),
+        ..axis::Spec::default()
+    };
+    let s = calc(30.0, spec);
+    assert_eq!((s.min, s.max, s.major), (5.0, 45.0, 10.0));
+    let s = axis::scale_values_3d(
+        [Some(-30.0), Some(-10.0)].into_iter(),
+        axis::Spec::default(),
+        10,
+    )
+    .unwrap();
+    assert_eq!((s.min, s.max, s.major), (-30.0, 0.0, 5.0));
+    let s = axis::scale_values(
+        [Some(10.0), Some(30.0)].into_iter(),
+        axis::Spec::default(),
+        10,
+    )
+    .unwrap();
+    assert_eq!((s.max, s.major), (35.0, 5.0));
+}
+
+#[test]
+fn face_lighting_follows_orientation_not_winding_or_band() {
+    let light = [-0.6, 0.8, 0.0];
+    let facing = [[0.0; 3], [1.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let away = [[0.0; 3], [1.0, -1.0, 0.0], [0.0, 0.0, 1.0]];
+    let bright = surface_light(facing, light);
+    assert!(bright > surface_light(away, light) + 0.5);
+    assert_eq!(
+        bright,
+        surface_light([facing[0], facing[2], facing[1]], light)
+    );
+    let (sin, cos) = pie_elevation(15.0);
+    assert!(pie_light(sin, cos, Some((-0.6, 0.8))) > pie_light(sin, cos, Some((0.6, 0.8))));
+    let (higher_sin, higher_cos) = pie_elevation(60.0);
+    assert!(
+        pie_light(sin, cos, Some((0.0, 1.0))) > pie_light(higher_sin, higher_cos, Some((0.0, 1.0)))
+    );
+    assert!(pie_light(1.0, 0.0, None) < pie_light(sin, cos, None));
+}
+
+#[test]
+fn surface_key_light_turns_with_the_camera() {
+    let viewport = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 360.0,
+        h: 220.0,
+    };
+    let view = View3D {
+        rot_x: 15.0,
+        rot_y: 20.0,
+        right_angle_axes: false,
+        ..View3D::default()
+    };
+    let opposite = View3D {
+        rot_y: view.rot_y + 180.0,
+        ..view
+    };
+    let a = Camera::fit(&view, [4.0, 2.0, 4.0], &viewport).surface_key_light();
+    let b = Camera::fit(&opposite, [4.0, 2.0, 4.0], &viewport).surface_key_light();
+    let left = [[0.0; 3], [1.0, 0.5, 0.0], [0.0, 0.0, 1.0]];
+    let right = [[0.0; 3], [1.0, -0.5, 0.0], [0.0, 0.0, 1.0]];
+    assert!(surface_light(right, a) > surface_light(left, a));
+    assert!(surface_light(right, b) < surface_light(left, b));
+}
+
+#[test]
+fn surface_legend_centers_and_compacts_to_available_height() {
+    assert_eq!(
+        surface_legend_rows(10, 4, 396, 8, 14, 24),
+        Some((88, 24, 10))
+    );
+    assert_eq!(
+        surface_legend_rows(5, 4, 396, 8, 14, 24),
+        Some((148, 24, 5))
+    );
+    assert_eq!(
+        surface_legend_rows(10, 10, 70, 8, 12, 24),
+        Some((10, 13, 5))
+    );
+    assert_eq!(surface_legend_rows(10, 10, 15, 8, 12, 24), None);
+}

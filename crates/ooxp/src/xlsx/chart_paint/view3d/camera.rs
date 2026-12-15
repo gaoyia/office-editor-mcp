@@ -86,6 +86,15 @@ impl Camera {
         (v.x, v.y)
     }
 
+    pub(super) fn surface_key_light(&self) -> Point {
+        // 曲面右上方的主光源随观察方向变换，不随高度分带重新计算。
+        let basis = std::array::from_fn::<_, 3, _>(|i| {
+            0.65 * self.right[i] + 0.74 * self.up[i] - 0.33 * self.away[i]
+        });
+        let length = basis[0].hypot(basis[1]).hypot(basis[2]);
+        basis.map(|v| v / length)
+    }
+
     pub(super) fn far_side(&self, dimension: usize, length: f64) -> f64 {
         if self.away[dimension] > 1e-12 {
             length

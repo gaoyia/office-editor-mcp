@@ -48,26 +48,7 @@ pub(super) fn paint_3d(
     );
     let em = text_height(font, label_px).max(gdi.as_ref().map_or(0.0, |f| f.em_box()));
     let budget = axis::interval_budget_dpi(canvas.h, em, canvas.dpi);
-    let scale = if matches!(chart.stacking, Stacking::Stacked) {
-        let extents = if matches!(
-            kind,
-            Chart3DKind::AreaStacked | Chart3DKind::AreaPercent | Chart3DKind::Area
-        ) {
-            cumulative_extent_values(&chart.series)
-        } else {
-            stacked_extent_values(&chart.series)
-        };
-        let mut stacked_axis = chart.axis;
-        if stacked_axis.min.is_none() && extents.iter().flatten().all(|v| *v >= 0.0) {
-            stacked_axis.min = Some(0.0);
-        }
-        axis::scale_values(extents.into_iter(), stacked_axis, budget)?
-    } else if matches!(chart.stacking, Stacking::PercentStacked) {
-        // Axis min/max already pinned to 0..1 with percent tick format in read.
-        axis::scale(&chart.series, chart.axis, budget)?
-    } else {
-        axis::scale(&chart.series, chart.axis, budget)?
-    };
+    let scale = chart_scale_3d(chart, kind, budget)?;
 
     let title_top = canvas.dpi.scale_f(4.0);
     let mut plot_y = if chart.title.is_some() {
@@ -83,16 +64,23 @@ pub(super) fn paint_3d(
     } else {
         canvas.plot_leading(INSET_TOP)
     };
+    let surface_legend = if matches!(kind, Chart3DKind::Surface) {
+        SurfaceLegend::new(canvas, chart, font, gdi.as_ref(), label_px, &scale)
+    } else {
+        None
+    };
+    let pie_legend_x = (matches!(kind, Chart3DKind::Pie)
+        && chart.legend_spec.default_right_geometry())
+    .then(|| {
+        let names = pie_legend_items(chart).into_iter().map(|(name, _)| name);
+        right_legend_x(canvas, font, gdi.as_ref(), label_px, names)
+    });
+    let mut plot_x = canvas.dpi.scale_px(12);
     let inset_right = if matches!(kind, Chart3DKind::Pie) {
         pie_legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi)
-    } else if matches!(kind, Chart3DKind::Surface) {
-        legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi).max(
-            (text_width(font, gdi.as_ref(), "60-80", label_px) as i32) + canvas.dpi.scale_px(28),
-        )
     } else {
         legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi)
     };
-    let mut plot_x = canvas.dpi.scale_px(12);
     let mut plot_r = canvas.w as i32 - inset_right;
     // 笛卡尔相机的绘图区会预留分类标签，基础画布只扣外框内边距。
     let bottom_inset = if matches!(kind, Chart3DKind::Pie) {
@@ -107,6 +95,9 @@ pub(super) fn paint_3d(
         plot_y += reserve[1];
         plot_r = canvas.w as i32 - 1 - canvas.plot_leading(INSET_TOP) - reserve[2];
         plot_b -= reserve[3];
+    }
+    if let Some(legend) = &surface_legend {
+        plot_r = plot_r.min((legend.x - canvas.dpi.scale_px(8)).max(plot_x + 16));
     }
     if plot_r - plot_x < 16 || plot_b - plot_y < 16 {
         return Ok(());
@@ -157,24 +148,46 @@ pub(super) fn paint_3d(
         let face = title_face.as_ref().or(gdi.as_ref());
         draw_chart_title(canvas, font, face, &title_lines, title_px, title_top);
     }
-    let legend_plot_r = plot_r;
-    if matches!(kind, Chart3DKind::Surface) {
-        draw_surface_legend(
-            canvas,
-            chart,
-            font,
-            gdi.as_ref(),
-            label_px,
-            &scale,
-            legend_plot_r,
-        );
+    if let Some(legend) = surface_legend {
+        legend.draw(canvas, font, gdi.as_ref(), label_px);
     } else if matches!(kind, Chart3DKind::Pie) {
-        draw_pie_legend(canvas, chart, font, gdi.as_ref(), label_px, legend_plot_r);
-    } else if chart.legend.is_some() {
-        draw_legend(canvas, chart, font, gdi.as_ref(), label_px, legend_plot_r)?;
+        if let Some(x) = pie_legend_x {
+            draw_pie_legend_at(canvas, chart, font, gdi.as_ref(), label_px, x);
+        } else {
+            draw_pie_legend(canvas, chart, font, gdi.as_ref(), label_px, plot_r);
+        }
+    } else if !matches!(kind, Chart3DKind::Surface) && chart.legend.is_some() {
+        draw_legend(canvas, chart, font, gdi.as_ref(), label_px, plot_r)?;
     }
     let _ = em;
     Ok(())
+}
+
+fn chart_scale_3d(
+    chart: &ColumnChart,
+    kind: Chart3DKind,
+    budget: i32,
+) -> Result<axis::Scale, Error> {
+    let mut spec = chart.axis;
+    if matches!(chart.stacking, Stacking::Stacked) {
+        let extents = if matches!(kind, Chart3DKind::AreaStacked | Chart3DKind::Area) {
+            cumulative_extent_values(&chart.series)
+        } else {
+            stacked_extent_values(&chart.series)
+        };
+        if spec.min.is_none() && extents.iter().flatten().all(|v| *v >= 0.0) {
+            spec.min = Some(0.0);
+        }
+        return axis::scale_values_3d(extents.into_iter(), spec, budget);
+    }
+    if matches!(chart.stacking, Stacking::PercentStacked)
+        && spec.min == Some(0.0)
+        && spec.max == Some(1.0)
+    {
+        spec.major.get_or_insert(0.2);
+    }
+    let values = chart.series.iter().flat_map(|s| s.values.iter().copied());
+    axis::scale_values_3d(values, spec, budget)
 }
 
 fn draw_cartesian_3d(
@@ -814,6 +827,7 @@ fn draw_surface_mesh(
     scale: &axis::Scale,
 ) {
     let mut edges = std::collections::BTreeSet::new();
+    let light = mesh.camera.surface_key_light();
     for si in 0..model.series.saturating_sub(1) {
         for ci in 0..model.categories.saturating_sub(1) {
             let indices = [(ci, si), (ci + 1, si), (ci + 1, si + 1), (ci, si + 1)];
@@ -845,7 +859,7 @@ fn draw_surface_mesh(
                         }
                     }
                 } else {
-                    fill_surface_iso_tri(mesh, triangle.map(|i| vertices[i]), chart, scale);
+                    fill_surface_iso_tri(mesh, triangle.map(|i| vertices[i]), chart, scale, light);
                 }
             }
         }
@@ -914,17 +928,35 @@ fn fill_surface_iso_tri(
     verts: [(Point, f64); 3],
     chart: &ColumnChart,
     scale: &axis::Scale,
+    light: Point,
 ) {
     let vals = verts.map(|p| p.1);
     let low = vals[0].min(vals[1]).min(vals[2]);
     let high = vals[0].max(vals[1]).max(vals[2]);
+    let light = surface_light(verts.map(|p| p.0), light);
     for (lo, hi) in surface_spans(scale, low, high) {
         let poly = clip_tri3_band(verts, lo, hi);
-        let color = surface_color(chart, scale, lo.midpoint(hi));
+        let color = shade(surface_color(chart, scale, lo.midpoint(hi)), light);
         for i in 1..poly.len().saturating_sub(1) {
             mesh.filled_tri([poly[0].0, poly[i].0, poly[i + 1].0], color);
         }
     }
+}
+
+fn surface_light([a, b, c]: [Point; 3], light: Point) -> f64 {
+    let [x, y, z] = std::array::from_fn(|i| b[i] - a[i]);
+    let [u, v, w] = std::array::from_fn(|i| c[i] - a[i]);
+    let mut n = [y * w - z * v, z * u - x * w, x * v - y * u];
+    let length = n[0].hypot(n[1]).hypot(n[2]);
+    if length <= f64::EPSILON {
+        return 1.0;
+    }
+    // 分类轴反向时三角形的绕序也会反转，光照仍应使用朝上的法线。
+    if n[1] < 0.0 {
+        n = n.map(|v| -v);
+    }
+    let diffuse = n.into_iter().zip(light).map(|(a, b)| a * b).sum::<f64>() / length;
+    0.44 + 0.84 * diffuse.max(0.0)
 }
 
 fn clip_tri3_band(verts: [(Point, f64); 3], lo: f64, hi: f64) -> Vec<(Point, f64)> {
@@ -1013,6 +1045,7 @@ fn draw_pie_3d(
         return Ok(());
     }
     let [cx, cy, rx, ry, thick] = pie_projection(view.rot_x, viewport);
+    let (sin, cos) = pie_elevation(view.rot_x);
     let bounds = Rect {
         x: cx - rx,
         y: cy - ry,
@@ -1040,18 +1073,28 @@ fn draw_pie_3d(
             .partition_point(|(end, _)| *end <= value)
             .min(slices.len() - 1);
         let color = slices[i].1;
-        Some(if side {
-            shade(color, 0.62 - 0.18 * u)
-        } else {
-            color
-        })
+        Some(shade(color, pie_light(sin, cos, side.then_some((u, rim)))))
     });
     draw_pie_3d_value_labels(canvas, chart, cx, cy, rx, ry, font, gdi, label_px);
     Ok(())
 }
 
+fn pie_elevation(rot_x: f64) -> (f64, f64) {
+    rot_x.abs().min(90.0).to_radians().sin_cos()
+}
+
+fn pie_light(sin: f64, cos: f64, side: Option<(f64, f64)>) -> f64 {
+    if let Some((x, front)) = side {
+        // 面向观察者的径向法线随仰角向屏幕下方倾斜。
+        let diffuse = -0.45 * x + front * (0.60 * cos - 0.65 * sin);
+        0.40 + 0.86 * diffuse.max(0.0)
+    } else {
+        0.55 + 0.45 * (0.74 * cos + 0.65 * sin)
+    }
+}
+
 fn pie_projection(rot_x: f64, viewport: &Rect) -> [f64; 5] {
-    let (sine, cosine) = rot_x.abs().min(90.0).to_radians().sin_cos();
+    let (sine, cosine) = pie_elevation(rot_x);
     let top = sine.max(0.02);
     let side = 0.37 * cosine;
     let rx = (viewport.w * 0.44).min(viewport.h * 0.88 / (2.0 * top + side));
@@ -1203,54 +1246,119 @@ fn pie_ellipse(cx: f64, cy: f64, rx: f64, ry: f64, deg_cw_from_up: f64) -> (f64,
     (cx + rx * a.cos(), cy - ry * a.sin())
 }
 
-pub(super) fn draw_surface_legend(
-    canvas: &mut Canvas,
-    chart: &ColumnChart,
+fn right_legend_x(
+    canvas: &Canvas,
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
-    label_px: f32,
-    scale: &axis::Scale,
-    plot_r: i32,
-) {
-    let step = surface_step(scale);
-    let bands: Vec<_> = surface_spans(scale, scale.min, scale.max).collect();
-    let box_s = canvas.dpi.scale_px(10) as f64;
-    let x = f64::from(plot_r) + canvas.dpi.scale_f(8.0);
-    let mut y = canvas.dpi.scale_f(36.0);
-    for (lo, hi) in bands.iter().rev() {
-        let mean = (*lo + *hi) * 0.5;
-        let color = surface_color(chart, scale, mean);
-        canvas.fill_rect(
-            x as i32,
-            y as i32,
-            (x + box_s) as i32,
-            (y + box_s) as i32,
-            color,
-        );
-        let label = format!(
-            "{}-{}",
-            fmt_tick_with(*lo, scale.tick_format),
-            fmt_tick_with(*hi, scale.tick_format)
-        );
-        let label =
-            if step >= 1.0 && (*lo - lo.floor()).abs() < 1e-9 && (*hi - hi.floor()).abs() < 1e-9 {
-                format!("{}-{}", *lo as i64, *hi as i64)
-            } else {
-                label
-            };
-        draw_text(
-            canvas,
-            font,
-            gdi,
-            &label,
-            x + box_s + 4.0,
-            y - 1.0,
-            label_px,
-            LABEL_RGB,
-        );
-        y += box_s + 6.0;
-        if y >= f64::from(canvas.h) {
-            break;
+    px: f32,
+    labels: impl Iterator<Item = impl AsRef<str>>,
+) -> i32 {
+    let width = labels
+        .map(|s| {
+            let s = s.as_ref();
+            gdi.map_or_else(|| text_width(font, None, s, px), |f| f.layout_width(s))
+        })
+        .fold(0.0, f64::max)
+        .ceil() as i32;
+    let right = canvas.w as i32 - canvas.dpi.scale_px(LEGEND_PAD + 3);
+    (right - canvas.dpi.scale_px(LEGEND_SWATCH) - canvas.filled_key_gap() - width).max(0)
+}
+
+pub(super) struct SurfaceLegend {
+    pub(super) x: i32,
+    entries: Vec<(String, [u8; 3])>,
+    swatch: i32,
+    top: i32,
+    pitch: i32,
+}
+
+impl SurfaceLegend {
+    pub(super) fn new(
+        canvas: &Canvas,
+        chart: &ColumnChart,
+        font: Option<&Font>,
+        gdi: Option<&super::super::chart_gdi::Face>,
+        px: f32,
+        scale: &axis::Scale,
+    ) -> Option<Self> {
+        chart.legend?;
+        let mut entries: Vec<_> = surface_spans(scale, scale.min, scale.max)
+            .map(|(lo, hi)| {
+                let label = format!(
+                    "{}-{}",
+                    fmt_tick_with(lo, scale.tick_format),
+                    fmt_tick_with(hi, scale.tick_format),
+                );
+                (label, surface_color(chart, scale, lo.midpoint(hi)))
+            })
+            .collect();
+        entries.reverse();
+        let dpi = canvas.dpi;
+        let title = if chart.title.is_some() {
+            dpi.scale_px(LEGEND_TITLE_BAND)
+        } else {
+            0
+        };
+        let pad = dpi.scale_px(LEGEND_PAD);
+        let swatch = dpi.scale_px(LEGEND_SWATCH);
+        let min_pitch = dpi.scale_px(12).max(px.ceil() as i32 + dpi.scale_px(2));
+        let (top, pitch, count) = surface_legend_rows(
+            entries.len(),
+            title + pad,
+            canvas.h as i32 - pad,
+            swatch,
+            min_pitch,
+            dpi.scale_px(24),
+        )?;
+        entries.truncate(count);
+        let x = right_legend_x(canvas, font, gdi, px, entries.iter().map(|(s, _)| s));
+        Some(Self {
+            x,
+            entries,
+            swatch,
+            top,
+            pitch,
+        })
+    }
+
+    pub(super) fn draw(
+        self,
+        canvas: &mut Canvas,
+        font: Option<&Font>,
+        gdi: Option<&super::super::chart_gdi::Face>,
+        px: f32,
+    ) {
+        for (i, (name, color)) in self.entries.into_iter().enumerate() {
+            let y = self.top + i as i32 * self.pitch;
+            canvas.fill_rect(self.x, y, self.x + self.swatch, y + self.swatch, color);
+            draw_text(
+                canvas,
+                font,
+                gdi,
+                &name,
+                f64::from(self.x + self.swatch + canvas.filled_key_gap()),
+                legend_filled_label_top(y, self.swatch, gdi, font, px),
+                px,
+                LABEL_RGB,
+            );
         }
     }
+}
+
+fn surface_legend_rows(
+    count: usize,
+    top: i32,
+    bottom: i32,
+    swatch: i32,
+    min_pitch: i32,
+    ideal_pitch: i32,
+) -> Option<(i32, i32, usize)> {
+    let available = bottom - top - swatch;
+    if count == 0 || available < 0 {
+        return None;
+    }
+    let count = count.min(1 + (available / min_pitch) as usize);
+    let gaps = count as i32 - 1;
+    let pitch = ideal_pitch.min(available / gaps.max(1));
+    Some((top + (available - pitch * gaps) / 2, pitch, count))
 }

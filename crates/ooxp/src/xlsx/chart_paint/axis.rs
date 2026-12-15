@@ -1323,6 +1323,23 @@ pub(super) fn scale_values(
     spec: Spec,
     budget: i32,
 ) -> Result<Scale, Error> {
+    scale_with_linear_headroom(values, spec, budget, true)
+}
+
+pub(super) fn scale_values_3d(
+    values: impl Iterator<Item = Option<f64>>,
+    spec: Spec,
+    budget: i32,
+) -> Result<Scale, Error> {
+    scale_with_linear_headroom(values, spec, budget, false)
+}
+
+fn scale_with_linear_headroom(
+    values: impl Iterator<Item = Option<f64>>,
+    spec: Spec,
+    budget: i32,
+    pad_ends: bool,
+) -> Result<Scale, Error> {
     let mut raw_min = f64::INFINITY;
     let mut raw_max = f64::NEG_INFINITY;
     for v in values.flatten().filter(|v| v.is_finite()) {
@@ -1381,8 +1398,10 @@ pub(super) fn scale_values(
     let ends = |step: f64| {
         let mut a = spec.min.unwrap_or_else(|| (lo / step).floor() * step);
         let mut b = spec.max.unwrap_or_else(|| (hi / step).ceil() * step);
-        let pad_hi = spec.max.is_none() && hi > 1e-12 && hi > b * 0.95 + b.abs() * 1e-9;
-        let pad_lo = spec.min.is_none() && lo < -1e-12 && lo < a * 0.95 - a.abs() * 1e-9;
+        // 三维数值轴只取包住数据的刻度，不再为贴近端点的数据加一格。
+        let pad_hi = pad_ends && spec.max.is_none() && hi > 1e-12 && hi > b * 0.95 + b.abs() * 1e-9;
+        let pad_lo =
+            pad_ends && spec.min.is_none() && lo < -1e-12 && lo < a * 0.95 - a.abs() * 1e-9;
         if pad_hi {
             b += step;
         }

@@ -1793,6 +1793,18 @@ pub(super) fn draw_pie_legend(
     px: f32,
     plot_r: i32,
 ) {
+    let x = plot_r + canvas.dpi.scale_px(LEGEND_PLOT_GAP);
+    draw_pie_legend_at(canvas, chart, font, gdi, px, x);
+}
+
+pub(super) fn draw_pie_legend_at(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    px: f32,
+    x: i32,
+) {
     let items = pie_legend_items(chart);
     let n = items.len() as i32;
     if n == 0 {
@@ -1806,7 +1818,6 @@ pub(super) fn draw_pie_legend(
         0
     };
     let mut y = (title_band + canvas.h as i32 - block) / 2;
-    let x = plot_r + canvas.dpi.scale_px(LEGEND_PLOT_GAP);
     for (name, fill) in items {
         if let Some(grad) = fill.linear.as_ref() {
             // Close-enough key: the swatch's own rectangle, not the pie

@@ -1105,10 +1105,16 @@ pub(super) fn paint_surface_top(
     font: Option<&Font>,
     host: ChartHost,
 ) -> Result<(), Error> {
-    let (plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
+    let (mut plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
     let (font, gdi, label_px, title_lines, title_px, title_top, title_face) = font_bits;
     let budget = axis::interval_budget_dpi(canvas.h, 12.0, canvas.dpi);
     let scale = axis::scale(&chart.series, chart.axis, budget)?;
+    let legend =
+        super::view3d::SurfaceLegend::new(canvas, chart, font, gdi.as_ref(), label_px, &scale);
+    if let Some(legend) = &legend {
+        let right = f64::from(legend.x - canvas.dpi.scale_px(8));
+        plot.w = plot.w.min((right - plot.x).max(16.0));
+    }
     let n_cat = chart
         .categories
         .len()
@@ -1263,15 +1269,9 @@ pub(super) fn paint_surface_top(
             [0, 0, 0],
         );
     }
-    super::view3d::draw_surface_legend(
-        canvas,
-        chart,
-        font,
-        gdi.as_ref(),
-        label_px,
-        &scale,
-        (plot.x + plot.w + gutter) as i32,
-    );
+    if let Some(legend) = legend {
+        legend.draw(canvas, font, gdi.as_ref(), label_px);
+    }
     finish_frame(
         canvas,
         chart,
