@@ -4360,6 +4360,93 @@ fn wave_anchor_px(
     (x, dpi.twip_to_px_f(top_twip))
 }
 
+/// 半波横向：`x(t) / half = 1.5t - 1.5t² + t³`。
+fn wave_x_unit(t: f64) -> f64 {
+    t * (1.5 + t * (t - 1.5))
+}
+
+/// 截取头尾时，由单调的横坐标反查贝塞尔参数。
+fn wave_t_at_unit_x(frac: f64) -> f64 {
+    if frac <= 0.0 {
+        return 0.0;
+    }
+    if frac >= 1.0 {
+        return 1.0;
+    }
+    let mut lo = 0.0;
+    let mut hi = 1.0;
+    for _ in 0..32 {
+        let mid = 0.5 * (lo + hi);
+        if wave_x_unit(mid) < frac {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+fn wave_y_on_half(t: f64, y_a: f64, y_b: f64) -> f64 {
+    y_a + (y_b - y_a) * (t * t * (3.0 - 2.0 * t))
+}
+
+/// 低点落在页面坐标 `n * period`，文字起止位置只负责截取曲线。
+fn wave_periodic_points(x0: f64, x1: f64, y_low: f64, y_high: f64, period: f64) -> Vec<(f64, f64)> {
+    if ![x0, x1, y_low, y_high, period]
+        .into_iter()
+        .all(f64::is_finite)
+        || x1 <= x0
+        || period <= 0.0
+    {
+        return Vec::new();
+    }
+    let half = period * 0.5;
+    let first = (x0 / half).floor();
+    let last = (x1 / half).ceil();
+    // 正常页面的范围远小于这些界限。拦下异常坐标后，半波序号可安全递增。
+    if !first.is_finite()
+        || !last.is_finite()
+        || first.abs().max(last.abs()) >= f64::from(i32::MAX)
+        || last - first > 1_000_000.0
+    {
+        return Vec::new();
+    }
+    let mut points = Vec::new();
+    // 各多检查一个边缘半波，避免除法舍入把紧贴网格的片段漏掉。
+    for k in first as i32 - 1..=last as i32 {
+        let grid = f64::from(k) * half;
+        let next = (f64::from(k) + 1.0) * half;
+        let left = x0.max(grid);
+        let right = x1.min(next);
+        if right <= left {
+            continue;
+        }
+        let (y_a, y_b) = if k.rem_euclid(2) == 0 {
+            (y_low, y_high)
+        } else {
+            (y_high, y_low)
+        };
+        if points.is_empty() {
+            let t = wave_t_at_unit_x((left - grid) / half);
+            points.push((left, wave_y_on_half(t, y_a, y_b)));
+        }
+        for step in 1..8 {
+            let t = f64::from(step) / 8.0;
+            let x = grid + half * wave_x_unit(t);
+            if x > left && x < right {
+                points.push((x, wave_y_on_half(t, y_a, y_b)));
+            }
+        }
+        let t = if right == next {
+            1.0
+        } else {
+            wave_t_at_unit_x((right - grid) / half)
+        };
+        points.push((right, wave_y_on_half(t, y_a, y_b)));
+    }
+    points
+}
+
 pub(super) fn paint_wave_underline(
     rgb: &mut [u8],
     width: u32,
@@ -4412,7 +4499,6 @@ pub(super) fn paint_wave_underline(
     let baseline = top + ascent_face.typo_ascent_px();
     let dpi_f = dpi.get();
     let period = 2.4 * dpi_f / 72.0;
-    let half = period / 2.0;
     let x1 = x0 + tw;
     let stroke_pt = if line.underline == UnderlineKind::WavyHeavy {
         // Official ExportAsFixedFormat: wavyHeavy matches wave path, stroke 0.96 pt.
@@ -4432,44 +4518,8 @@ pub(super) fn paint_wave_underline(
         let amp = amp_pt * dpi_f / 72.0;
         let y_low = baseline + mid - amp / 2.0;
         let y_high = baseline + mid + amp / 2.0;
-        let mut x = x0;
-        let mut low_to_high = true;
-        let mut points: Vec<(f64, f64)> = Vec::new();
-        points.push((x, y_low));
-        while x + 0.25 < x1 {
-            let dest = (x + half).min(x1);
-            let tspan = half.max(1e-6);
-            let (y_a, y_b) = if low_to_high {
-                (y_low, y_high)
-            } else {
-                (y_high, y_low)
-            };
-            let samples = 8;
-            for i in 1..=samples {
-                let t = f64::from(i) / f64::from(samples) * ((dest - x) / tspan);
-                // Cubic: p0=x,y_a; c1=x+half/2,y_a; c2=x+half/2,y_b; p3=x+half,y_b
-                let p0x = x;
-                let p0y = y_a;
-                let p1x = x + half / 2.0;
-                let p1y = y_a;
-                let p2x = x + half / 2.0;
-                let p2y = y_b;
-                let p3x = x + half;
-                let p3y = y_b;
-                let u = 1.0 - t;
-                let px = u * u * u * p0x
-                    + 3.0 * u * u * t * p1x
-                    + 3.0 * u * t * t * p2x
-                    + t * t * t * p3x;
-                let py = u * u * u * p0y
-                    + 3.0 * u * u * t * p1y
-                    + 3.0 * u * t * t * p2y
-                    + t * t * t * p3y;
-                points.push((px.min(x1), py));
-            }
-            x = dest;
-            low_to_high = !low_to_high;
-        }
+        // 相位对齐页面周期，覆盖范围仍是文字 [x0, x1]。
+        let points = wave_periodic_points(x0, x1, y_low, y_high, period);
         stroke_poly_aa(
             rgb,
             width,
@@ -5357,7 +5407,7 @@ fn pix_bound(v: f64, limit: i32, floor_edge: bool) -> i32 {
 
 #[cfg(test)]
 mod wave_stroke_tests {
-    use super::{stroke_poly_aa, wave_anchor_px};
+    use super::{stroke_poly_aa, wave_anchor_px, wave_periodic_points};
     use crate::render_dpi::RenderDpi;
 
     #[test]
@@ -5507,6 +5557,182 @@ mod wave_stroke_tests {
         assert_eq!(super::wave_sub_span(8, -1e20, 1e20, 32), (0, 32));
         assert_eq!(super::wave_sub_span(8, -1e20, -1e19, 32), (0, 0));
         assert_eq!(super::wave_sub_span(8, 1e19, 1e20, 32), (32, 32));
+    }
+
+    fn dpi96_period() -> (f64, f64) {
+        let period = 2.4 * 96.0 / 72.0;
+        (period, period * 0.5)
+    }
+
+    fn assert_strictly_increasing_x(pts: &[(f64, f64)]) {
+        for w in pts.windows(2) {
+            assert!(
+                w[1].0 > w[0].0,
+                "x 应严格递增，接头不重采：{} 之后是 {}",
+                w[0].0,
+                w[1].0
+            );
+        }
+    }
+
+    #[test]
+    fn periodic_wave_shares_internal_extrema_across_starts() {
+        let (period, half) = dpi96_period();
+        let y_low = 100.0;
+        let y_high = 130.0;
+        let end = 80.0;
+        // 不同行内起点：零点、半波内、奇数网格、以及几组错开的缩进。
+        let starts = [0.15, 1.05, half, 4.4, 9.9, 15.2, 22.8, 41.0];
+        let overlap_lo = 41.0;
+        let mut expected = Vec::new();
+        let mut k = (overlap_lo / half).floor() as i64 + 1;
+        loop {
+            let x = (k as f64) * half;
+            if x >= end {
+                break;
+            }
+            if x > overlap_lo {
+                let y = if k.rem_euclid(2) == 0 { y_low } else { y_high };
+                expected.push((x, y));
+            }
+            k += 1;
+        }
+        assert!(expected.len() >= 8, "重叠区里应有多个网格极值");
+        for start in starts {
+            let pts = wave_periodic_points(start, end, y_low, y_high, period);
+            assert_eq!(pts[0].0, start, "起点 x 应精确等于文字 x0");
+            assert_eq!(pts.last().unwrap().0, end);
+            assert_strictly_increasing_x(&pts);
+            for &(x, y) in &expected {
+                assert!(
+                    pts.iter().any(|&p| p.0 == x && p.1 == y),
+                    "start {start} 缺少内部极值 ({x}, {y})"
+                );
+            }
+        }
+        // 奇数网格是高点，不从 y_low 重起。
+        let odd = wave_periodic_points(half, half + period, y_low, y_high, period);
+        assert_eq!(odd[0], (half, y_high));
+        let even = wave_periodic_points(0.0, period, y_low, y_high, period);
+        assert_eq!(even[0], (0.0, y_low));
+        assert_eq!(even.last().copied(), Some((period, y_low)));
+    }
+
+    #[test]
+    fn periodic_wave_clips_inside_half_and_keeps_short_tail() {
+        let (period, half) = dpi96_period();
+        let y_low = 4.0;
+        let y_high = 10.0;
+
+        // 头尾都在半波内部。
+        let x0 = half * 0.35;
+        let x1 = half * 2.45;
+        let pts = wave_periodic_points(x0, x1, y_low, y_high, period);
+        assert!(pts.len() >= 2);
+        assert_eq!(pts[0].0, x0);
+        assert_eq!(pts.last().unwrap().0, x1);
+        assert!(pts[0].1 > y_low && pts[0].1 < y_high);
+        assert!(pts.last().unwrap().1 > y_low && pts.last().unwrap().1 < y_high);
+        assert!(pts
+            .iter()
+            .all(|&(x, y)| (y_low..=y_high).contains(&y) && (x0..=x1).contains(&x)));
+        assert!(pts.iter().any(|&(x, y)| x == half && y == y_high));
+        assert!(pts.iter().any(|&(x, y)| x == half * 2.0 && y == y_low));
+        assert!(pts.iter().all(|&(x, _)| x != 0.0));
+        assert_strictly_increasing_x(&pts);
+        // t = 1/4 的 x 在起点之前，不能采进来；t = 1/2 落在截取区间内，要保留。
+        let before = half * (1.5 * 0.25 - 1.5 * 0.0625 + 0.015625);
+        assert!(before < x0);
+        assert!(pts.iter().all(|&(x, _)| x != before));
+        let mid_x = half * 0.5;
+        assert!(mid_x > x0 && mid_x < x1);
+        assert!(pts
+            .iter()
+            .any(|&(x, y)| x == mid_x && (y - (y_low + y_high) * 0.5).abs() < 1e-9));
+
+        // 整波结束后不足 0.25px 的末段必须留下。
+        let tail_end = half + 0.2;
+        assert!(tail_end - half < 0.25);
+        let tail = wave_periodic_points(0.0, tail_end, y_low, y_high, period);
+        assert_eq!(tail[0], (0.0, y_low));
+        assert_eq!(tail[tail.len() - 2], (half, y_high));
+        assert_eq!(tail.last().unwrap().0, tail_end);
+        assert!(tail.last().unwrap().1 < y_high);
+        assert!(tail.last().unwrap().1 > y_low);
+
+        // 整段短于 0.25px，两端都在半波内部。
+        let short0 = half * 0.42;
+        let short1 = short0 + 0.15;
+        assert!(short1 - short0 < 0.25);
+        assert!(short1 < half);
+        let short = wave_periodic_points(short0, short1, y_low, y_high, period);
+        assert!(short.len() >= 2);
+        assert_eq!(short[0].0, short0);
+        assert_eq!(short.last().unwrap().0, short1);
+        assert!(short[0].1 > y_low && short[0].1 < y_high);
+        assert!(short.last().unwrap().1 > short[0].1);
+        assert_strictly_increasing_x(&short);
+
+        // 半波末尾不足 0.25px 的头段也要保留，不能直接从下一个网格起笔。
+        let head0 = half - 0.12;
+        assert!(half - head0 < 0.25);
+        let head = wave_periodic_points(head0, half + period, y_low, y_high, period);
+        assert_eq!(head[0].0, head0);
+        assert!(head[0].1 > y_low && head[0].1 < y_high);
+        assert_eq!(head[1], (half, y_high));
+        assert_eq!(head.last().unwrap().0, half + period);
+    }
+
+    #[test]
+    fn periodic_wave_keeps_full_period_trajectory() {
+        let (period, half) = dpi96_period();
+        let y_low = 20.0;
+        let y_high = 28.0;
+        let x1 = 4.0 * half;
+        let pts = wave_periodic_points(0.0, x1, y_low, y_high, period);
+        assert_eq!(pts.len(), 1 + 8 * 4);
+        // 贝塞尔两个控制点仍在半波横向中点，纵向分别贴住两端。
+        assert_eq!(pts[2], (half * 0.296875, 21.25));
+        assert_eq!(pts[4], (half * 0.5, 24.0));
+        assert_eq!(pts[0], (0.0, y_low));
+        assert!(pts.iter().any(|&(x, y)| x == half && y == y_high));
+        assert!(pts.iter().any(|&(x, y)| x == 2.0 * half && y == y_low));
+        assert!(pts.iter().any(|&(x, y)| x == 3.0 * half && y == y_high));
+        assert_eq!(pts.last().copied(), Some((x1, y_low)));
+        assert_strictly_increasing_x(&pts);
+
+        // 从后面的整周期起点走，形状与从 0 开始的两波相同，只是平移。
+        let origin = (6_i64 as f64) * half;
+        let base = wave_periodic_points(0.0, (4_i64 as f64) * half, y_low, y_high, period);
+        let shifted = wave_periodic_points(origin, (10_i64 as f64) * half, y_low, y_high, period);
+        assert_eq!(base.len(), shifted.len());
+        for (a, b) in base.iter().zip(&shifted) {
+            let dx = b.0 - a.0 - origin;
+            let dy = b.1 - a.1;
+            assert!(
+                dx.abs() < 1e-6 && dy.abs() < 1e-6,
+                "平移后的整周期走势不一致，dx {dx} dy {dy}"
+            );
+        }
+
+        let neg = wave_periodic_points(-2.0 * half, 0.0, y_low, y_high, period);
+        assert_eq!(neg[0], (-2.0 * half, y_low));
+        assert!(neg.iter().any(|&(x, y)| x == -half && y == y_high));
+        assert_eq!(neg.last().copied(), Some((0.0, y_low)));
+    }
+
+    #[test]
+    fn periodic_wave_rejects_empty_and_non_finite() {
+        let period = 2.4 * 96.0 / 72.0;
+        assert!(wave_periodic_points(1.0, 1.0, 0.0, 1.0, period).is_empty());
+        assert!(wave_periodic_points(2.0, 1.0, 0.0, 1.0, period).is_empty());
+        assert!(wave_periodic_points(f64::NAN, 2.0, 0.0, 1.0, period).is_empty());
+        assert!(wave_periodic_points(0.0, f64::INFINITY, 0.0, 1.0, period).is_empty());
+        assert!(wave_periodic_points(0.0, 2.0, f64::NAN, 1.0, period).is_empty());
+        assert!(wave_periodic_points(0.0, 2.0, 0.0, f64::NAN, period).is_empty());
+        assert!(wave_periodic_points(0.0, 2.0, 0.0, 1.0, 0.0).is_empty());
+        assert!(wave_periodic_points(0.0, 2.0, 0.0, 1.0, -period).is_empty());
+        assert!(wave_periodic_points(0.0, 2.0, 0.0, 1.0, f64::NAN).is_empty());
     }
 }
 
