@@ -1106,8 +1106,7 @@ pub(super) fn paint_surface_top(
 ) -> Result<(), Error> {
     let (mut plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
     let (font, gdi, label_px, title_lines, title_px, title_top, title_face) = font_bits;
-    let budget = axis::interval_budget_dpi(canvas.h, 12.0, canvas.dpi);
-    let scale = axis::scale(&chart.series, chart.axis, budget)?;
+    let scale = axis::scale_contour(&chart.series, chart.axis)?;
     let legend =
         super::view3d::SurfaceLegend::new(canvas, chart, font, gdi.as_ref(), label_px, &scale);
     if let Some(legend) = &legend {
