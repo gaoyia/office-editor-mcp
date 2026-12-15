@@ -1440,11 +1440,21 @@ fn draw_3d_labels(
     }
     if matches!(
         kind,
-        Chart3DKind::Line | Chart3DKind::Area | Chart3DKind::Column
+        Chart3DKind::Line | Chart3DKind::Area | Chart3DKind::Column | Chart3DKind::Surface
     ) {
         for (si, ser) in chart.series.iter().enumerate() {
-            let (z0, z1) = series_z(si, n_ser, z_max);
-            let z = (z0 + z1) * 0.5;
+            // Surface depth labels sit on the series axis (z), same slot rule
+            // as 3D line/area/column series names.
+            let z = if matches!(kind, Chart3DKind::Surface) {
+                if n_ser <= 1 {
+                    z_max * 0.5
+                } else {
+                    si as f64 / (n_ser as f64 - 1.0) * z_max
+                }
+            } else {
+                let (z0, z1) = series_z(si, n_ser, z_max);
+                (z0 + z1) * 0.5
+            };
             let (x, y) = proj.project(x_max + x_max * 0.04, 0.0, z);
             draw_text(
                 canvas,

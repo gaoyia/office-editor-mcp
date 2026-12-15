@@ -1024,21 +1024,16 @@ pub(super) fn paint_stock(
                     scale.log_base,
                     scale.reversed,
                 );
-                let color = close.color.unwrap_or(chart.accents[close.slot % 6]);
-                paint_marker(
-                    canvas,
-                    if matches!(close.marker, MarkerKind::None) {
-                        MarkerKind::Shaped {
-                            symbol: MarkerSymbol::Circle,
-                            size: canvas.dpi.pt_to_px_font(5.0),
-                        }
-                    } else {
-                        close.marker
-                    },
-                    x,
-                    y_c,
-                    close.marker_color.unwrap_or(color),
+                // Close tick: short horizontal bar centered on the hi-low stem.
+                let tick = (slot * 0.22).clamp(
+                    canvas.dpi.pt_to_px_font(3.0),
+                    canvas.dpi.pt_to_px_font(7.0),
                 );
+                let color = close
+                    .marker_color
+                    .or(close.color)
+                    .unwrap_or(chart.accents[close.slot % 6]);
+                canvas.stroke_segment(x - tick, y_c, x + tick, y_c, 1.5, color);
             }
         }
     }
@@ -1160,17 +1155,28 @@ pub(super) fn paint_surface_top(
                 let b = (vx[i + 1], vy[j], val(j, i + 1));
                 let c = (vx[i + 1], vy[j + 1], val(j + 1, i + 1));
                 let d = (vx[i], vy[j + 1], val(j + 1, i));
-                // Official contour splits each cell on the diagonal a→c
-                // (same triangulation Excel uses for band facets).
+                // Cell split: pick the diagonal whose endpoint values are
+                // closer (flatter ridge), so iso-bands form diamond facets
+                // when a peak sits near a cell corner.
+                let diag_ac = (a.2 - c.2).abs();
+                let diag_bd = (b.2 - d.2).abs();
+                let use_ac = diag_ac <= diag_bd;
                 if chart.wireframe {
                     stroke_band_seg(canvas, a, b, &scale);
                     stroke_band_seg(canvas, b, c, &scale);
                     stroke_band_seg(canvas, c, d, &scale);
                     stroke_band_seg(canvas, d, a, &scale);
-                    stroke_band_seg(canvas, a, c, &scale);
-                } else {
+                    if use_ac {
+                        stroke_band_seg(canvas, a, c, &scale);
+                    } else {
+                        stroke_band_seg(canvas, b, d, &scale);
+                    }
+                } else if use_ac {
                     fill_iso_tri(canvas, a, b, c, &scale);
                     fill_iso_tri(canvas, a, c, d, &scale);
+                } else {
+                    fill_iso_tri(canvas, a, b, d, &scale);
+                    fill_iso_tri(canvas, b, c, d, &scale);
                 }
             }
         }

@@ -5069,9 +5069,9 @@ pub(super) fn paint_marker_styled(
                 );
             }
             MarkerSymbol::Dot => {
-                let h = canvas.dpi.pt_to_px_font(2.0);
+                let h = canvas.dpi.pt_to_px_font(2.0).max(size * 0.35);
                 let hh = h / 2.0;
-                let hw = size / 4.0;
+                let hw = (size * 0.55).max(canvas.dpi.pt_to_px_font(3.0));
                 stroke_closed_poly(
                     canvas,
                     &[
@@ -5137,9 +5137,10 @@ pub(super) fn paint_marker_styled(
             );
         }
         MarkerSymbol::Dot => {
-            let h = canvas.dpi.pt_to_px_font(2.0);
+            // Horizontal close tick: wider than tall so it reads on a stem.
+            let h = canvas.dpi.pt_to_px_font(2.0).max(size * 0.35);
             let hh = h / 2.0;
-            let hw = size / 4.0;
+            let hw = (size * 0.55).max(canvas.dpi.pt_to_px_font(3.0));
             canvas.fill_polygon(
                 &[
                     (x - hw, y - hh),
@@ -7017,7 +7018,25 @@ pub(super) fn draw_right_tick_labels(
     }
 }
 
+fn legend_is_stock(chart: &ColumnChart) -> bool {
+    matches!(chart.other.as_ref().map(|o| o.kind), Some(OtherKind::Stock))
+}
+
+fn legend_volume_stock(chart: &ColumnChart) -> bool {
+    // Volume stock: clustered column (volume) plus line-kind price series.
+    chart.hi_low_lines
+        && chart
+            .series
+            .iter()
+            .any(|s| matches!(s.plot_kind, PlotKind::ClusteredColumn))
+        && chart
+            .series
+            .iter()
+            .any(|s| matches!(s.plot_kind, PlotKind::StandardLine))
+}
+
 pub(super) fn draw_legend(
+
     canvas: &mut Canvas,
     chart: &ColumnChart,
     font: Option<&Font>,
@@ -7069,6 +7088,25 @@ pub(super) fn draw_legend(
     let legend_series = legend::series_paint_order(chart);
     for (index, ser) in legend_series {
         let color = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
+        // Stock OHLC/HLC legend: series names only (no accent line keys).
+        // Volume stock keeps a filled key for the volume column series.
+        let stock_plain = legend_is_stock(chart)
+            || (legend_volume_stock(chart)
+                && matches!(ser.plot_kind, PlotKind::StandardLine));
+        if stock_plain {
+            draw_text(
+                canvas,
+                font,
+                gdi,
+                &ser.name,
+                f64::from(x),
+                legend_filled_label_top(y, canvas.dpi.scale_px(LEGEND_SWATCH), gdi, font, px),
+                px,
+                chart.legend_spec.entry_text_color(index),
+            );
+            y += pitch;
+            continue;
+        }
         if marker_only && !bubble {
             // Marker-only scatter: the key is the series marker alone.
             let swatch = canvas.dpi.scale_px(LEGEND_SWATCH);
