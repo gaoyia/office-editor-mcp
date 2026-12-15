@@ -18,8 +18,8 @@ use fontdue::{Font, FontSettings};
 
 mod axis;
 mod canvas;
-mod coverage;
 mod color;
+mod coverage;
 mod funnel;
 mod gradient;
 mod layout;
