@@ -69,3 +69,39 @@ fn chart_height_and_depth_are_independent_and_use_slots() {
         series.band_at(2, 60.0, false)
     );
 }
+
+#[test]
+fn pie_ellipse_ratio_follows_sin_of_elevation() {
+    for (w, h) in [(450.0, 240.0), (150.0, 360.0)] {
+        let viewport = Rect {
+            x: 8.0,
+            y: 30.0,
+            w,
+            h,
+        };
+        for (deg, expected, side) in [
+            (0.0, 0.02, 0.37),
+            (15.0, 0.2588, 0.3574),
+            (30.0, 0.5, 0.3204),
+            (90.0, 1.0, 0.0),
+        ] {
+            let [cx, cy, rx, ry, thick] = pie_projection(deg, &viewport);
+            assert!((ry / rx - expected).abs() < 0.001);
+            assert!((thick / rx - side).abs() < 0.001);
+            assert!(cx - rx > viewport.x && cx + rx < viewport.x + w);
+            assert!(cy - ry > viewport.y && cy + ry + thick < viewport.y + h);
+        }
+    }
+}
+
+#[test]
+fn surface_diagonal_follows_the_shallower_ridge() {
+    assert_eq!(
+        surface_triangles([1.0, 2.0, 3.0, 2.0]),
+        [[0, 1, 3], [1, 2, 3]]
+    );
+    assert_eq!(
+        surface_triangles([3.0, 2.0, 3.0, 4.0]),
+        [[0, 1, 2], [0, 2, 3]]
+    );
+}

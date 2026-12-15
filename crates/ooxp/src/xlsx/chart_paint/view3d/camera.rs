@@ -1,13 +1,7 @@
+use super::raster::{edge, Raster, Vertex};
 use super::{Canvas, Rect, View3D};
 
 pub(super) type Point = [f64; 3];
-
-#[derive(Clone, Copy)]
-struct Vertex {
-    x: f64,
-    y: f64,
-    near: f64,
-}
 
 pub(super) struct Camera {
     center: Point,
@@ -107,112 +101,42 @@ fn dot(a: Point, b: Point) -> f64 {
 
 pub(super) struct Mesh<'a> {
     pub(super) camera: &'a Camera,
-    left: usize,
-    top: usize,
-    right: usize,
-    bottom: usize,
-    near: Vec<f32>,
+    raster: Raster,
 }
 
 impl<'a> Mesh<'a> {
     pub(super) fn new(camera: &'a Camera, rect: &Rect, canvas: &Canvas) -> Self {
-        let left = (rect.x.floor() as usize).min(canvas.w as usize);
-        let top = (rect.y.floor() as usize).min(canvas.h as usize);
-        let right = ((rect.x + rect.w).ceil() as usize).clamp(left, canvas.w as usize);
-        let bottom = ((rect.y + rect.h).ceil() as usize).clamp(top, canvas.h as usize);
         Self {
             camera,
-            left,
-            top,
-            right,
-            bottom,
-            near: vec![f32::NEG_INFINITY; (right - left) * (bottom - top)],
+            raster: Raster::new(rect, canvas),
         }
     }
 
-    pub(super) fn quad(
-        &mut self,
-        canvas: &mut Canvas,
-        points: [Point; 4],
-        color: [u8; 3],
-        two_sided: bool,
-    ) {
+    pub(super) fn filled_tri(&mut self, points: [Point; 3], color: [u8; 3]) {
+        self.raster
+            .triangle(points.map(|p| self.camera.vertex(p)), color, true);
+    }
+
+    pub(super) fn line(&mut self, a: Point, b: Point, width: f64, color: [u8; 3]) {
+        self.raster
+            .line(self.camera.vertex(a), self.camera.vertex(b), width, color);
+    }
+
+    pub(super) fn quad(&mut self, points: [Point; 4], color: [u8; 3], two_sided: bool) {
         let [a, b, c, d] = points.map(|p| self.camera.vertex(p));
         if two_sided && edge(a, b, c.x, c.y).abs() + edge(a, c, d.x, d.y).abs() < 1e-8 {
             // 色带侧对相机时仍保留细线，并参与同一深度测试。
-            self.segment(canvas, a, b, color);
-            self.segment(canvas, d, c, color);
+            self.raster.line(a, b, 1.0, color);
+            self.raster.line(d, c, 1.0, color);
             return;
         }
-        self.triangle(canvas, [a, b, c], color, two_sided);
-        self.triangle(canvas, [a, c, d], color, two_sided);
+        self.raster.triangle([a, b, c], color, two_sided);
+        self.raster.triangle([a, c, d], color, two_sided);
     }
 
-    fn segment(&mut self, canvas: &mut Canvas, a: Vertex, b: Vertex, color: [u8; 3]) {
-        let dx = b.x - a.x;
-        let dy = b.y - a.y;
-        let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as usize;
-        for i in 0..=steps {
-            let t = i as f64 / steps as f64;
-            let x = (a.x + t * dx).floor() as isize;
-            let y = (a.y + t * dy).floor() as isize;
-            if x >= self.left as isize
-                && x < self.right as isize
-                && y >= self.top as isize
-                && y < self.bottom as isize
-            {
-                self.pixel(
-                    canvas,
-                    x as usize,
-                    y as usize,
-                    (a.near + t * (b.near - a.near)) as f32,
-                    color,
-                );
-            }
-        }
+    pub(super) fn resolve(self, canvas: &mut Canvas) {
+        self.raster.resolve(canvas);
     }
-
-    fn triangle(
-        &mut self,
-        canvas: &mut Canvas,
-        [a, b, c]: [Vertex; 3],
-        color: [u8; 3],
-        two_sided: bool,
-    ) {
-        let area = edge(a, b, c.x, c.y);
-        if area.abs() < 1e-9 || (!two_sided && area > 0.0) {
-            return;
-        }
-        let x0 = (a.x.min(b.x).min(c.x).floor() as usize).clamp(self.left, self.right);
-        let x1 = (a.x.max(b.x).max(c.x).ceil() as usize).clamp(self.left, self.right);
-        let y0 = (a.y.min(b.y).min(c.y).floor() as usize).clamp(self.top, self.bottom);
-        let y1 = (a.y.max(b.y).max(c.y).ceil() as usize).clamp(self.top, self.bottom);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let px = x as f64 + 0.5;
-                let py = y as f64 + 0.5;
-                let u = edge(b, c, px, py) / area;
-                let v = edge(c, a, px, py) / area;
-                let w = 1.0 - u - v;
-                if u >= -1e-9 && v >= -1e-9 && w >= -1e-9 {
-                    let near = (u * a.near + v * b.near + w * c.near) as f32;
-                    self.pixel(canvas, x, y, near, color);
-                }
-            }
-        }
-    }
-
-    fn pixel(&mut self, canvas: &mut Canvas, x: usize, y: usize, near: f32, color: [u8; 3]) {
-        let i = (y - self.top) * (self.right - self.left) + x - self.left;
-        if near > self.near[i] {
-            self.near[i] = near;
-            canvas.blend(x as i32, y as i32, color, 255);
-        }
-    }
-}
-
-fn edge(a: Vertex, b: Vertex, x: f64, y: f64) -> f64 {
-    (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
 }
 
 #[cfg(test)]
@@ -336,26 +260,27 @@ mod tests {
         let frame = |reverse| {
             let mut canvas = Canvas::new(64, 64);
             let mut mesh = Mesh::new(&camera, &rect, &canvas);
-            let draw = |mesh: &mut Mesh<'_>, canvas: &mut Canvas, z, color| {
+            let draw = |mesh: &mut Mesh<'_>, z, color| {
                 mesh.quad(
-                    canvas,
                     [[1.0, 1.0, z], [9.0, 1.0, z], [9.0, 9.0, z], [1.0, 9.0, z]],
                     color,
                     false,
                 );
             };
             if reverse {
-                draw(&mut mesh, &mut canvas, 1.0, [255, 0, 0]);
-                draw(&mut mesh, &mut canvas, 8.0, [0, 0, 255]);
+                draw(&mut mesh, 1.0, [255, 0, 0]);
+                draw(&mut mesh, 8.0, [0, 0, 255]);
             } else {
-                draw(&mut mesh, &mut canvas, 8.0, [0, 0, 255]);
-                draw(&mut mesh, &mut canvas, 1.0, [255, 0, 0]);
+                draw(&mut mesh, 8.0, [0, 0, 255]);
+                draw(&mut mesh, 1.0, [255, 0, 0]);
             }
+            mesh.resolve(&mut canvas);
             canvas.px
         };
         let a = frame(false);
-        assert_eq!(a, frame(true));
-        assert_eq!(&a[(32 * 64 + 32) * 3..][..3], &[255, 0, 0]);
+        assert!(a == frame(true), "遮挡和抗锯齿结果应与提交顺序无关");
+        let center = (32 * 64 + 32) * 3;
+        assert_eq!(&a[center..][..3], &[255, 0, 0]);
     }
 
     #[test]
@@ -371,7 +296,6 @@ mod tests {
         let mut mesh = Mesh::new(&camera, &rect, &canvas);
         let red = [255, 0, 0];
         mesh.quad(
-            &mut canvas,
             [
                 [1.0, 5.0, 1.0],
                 [9.0, 5.0, 1.0],
@@ -381,11 +305,12 @@ mod tests {
             red,
             true,
         );
+        mesh.resolve(&mut canvas);
         let colored = canvas
             .px
             .chunks_exact(3)
-            .filter(|pixel| *pixel == red)
+            .filter(|pixel| pixel[0] == 255 && pixel[1] < 255 && pixel[2] < 255)
             .count();
-        assert!((45..=55).contains(&colored));
+        assert!((90..=110).contains(&colored));
     }
 }

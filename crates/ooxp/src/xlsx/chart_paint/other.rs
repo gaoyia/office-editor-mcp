@@ -1122,63 +1122,101 @@ pub(super) fn paint_surface_top(
         )
         .max(1);
     let n_ser = chart.series.len().max(1);
-    // Vertex grid: categories along X, series along Y (series 0 at the bottom).
-    let vx: Vec<f64> = (0..n_cat)
-        .map(|i| {
-            if n_cat == 1 {
-                plot.x + plot.w / 2.0
-            } else {
-                plot.x + plot.w * (i as f64) / (n_cat as f64 - 1.0)
-            }
-        })
-        .collect();
-    let vy: Vec<f64> = (0..n_ser)
-        .map(|j| {
-            if n_ser == 1 {
-                plot.y + plot.h / 2.0
-            } else {
-                plot.y + plot.h - plot.h * (j as f64) / (n_ser as f64 - 1.0)
-            }
-        })
-        .collect();
-    let val = |j: usize, i: usize| -> f64 {
-        chart
-            .series
-            .get(j)
-            .and_then(|s| s.values.get(i).copied().flatten())
-            .unwrap_or(scale.min)
+    // 俯视时分类轴横向排列，第一条系列在下；按网格平面的比例等比拟合。
+    let names = chart
+        .series
+        .iter()
+        .map(|ser| text_width(font, gdi.as_ref(), &ser.name, label_px))
+        .fold(0.0, f64::max);
+    let gutter = canvas.dpi.scale_f(8.0) + names;
+    let depth = chart
+        .view3d
+        .as_ref()
+        .map_or(1.0, |v| v.depth_percent / 100.0)
+        .clamp(0.2, 20.0);
+    let width = (plot.w - gutter.min(plot.w * 0.25)).min(plot.h / depth);
+    let plot = Rect {
+        x: plot.x + (plot.w - gutter.min(plot.w * 0.25) - width) / 2.0,
+        y: plot.y + (plot.h - width * depth) / 2.0,
+        w: width,
+        h: width * depth,
+    };
+    let position = |c: f64, s: f64| {
+        let frac = if n_cat > 1 {
+            c / (n_cat - 1) as f64
+        } else {
+            0.5
+        };
+        let frac = if chart.cat_reversed { 1.0 - frac } else { frac };
+        let row = if n_ser > 1 {
+            s / (n_ser - 1) as f64
+        } else {
+            0.5
+        };
+        (plot.x + plot.w * frac, plot.y + plot.h * (1.0 - row))
+    };
+    let cell = |i, j| {
+        use super::view3d::surface_value;
+        let [a, b, c, d] = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+            .map(|(c, s)| surface_value(chart, c, s));
+        Some([a?, b?, c?, d?])
     };
     if n_cat >= 2 && n_ser >= 2 {
-        for j in 0..n_ser - 1 {
-            for i in 0..n_cat - 1 {
-                let a = (vx[i], vy[j], val(j, i));
-                let b = (vx[i + 1], vy[j], val(j, i + 1));
-                let c = (vx[i + 1], vy[j + 1], val(j + 1, i + 1));
-                let d = (vx[i], vy[j + 1], val(j + 1, i));
-                // Cell split: pick the diagonal whose endpoint values are
-                // closer (flatter ridge), so iso-bands form diamond facets
-                // when a peak sits near a cell corner.
-                let diag_ac = (a.2 - c.2).abs();
-                let diag_bd = (b.2 - d.2).abs();
-                let use_ac = diag_ac <= diag_bd;
-                if chart.wireframe {
-                    stroke_band_seg(canvas, a, b, &scale);
-                    stroke_band_seg(canvas, b, c, &scale);
-                    stroke_band_seg(canvas, c, d, &scale);
-                    stroke_band_seg(canvas, d, a, &scale);
-                    if use_ac {
-                        stroke_band_seg(canvas, a, c, &scale);
-                    } else {
-                        stroke_band_seg(canvas, b, d, &scale);
+        if chart.wireframe {
+            use super::view3d::{surface_color, surface_spans, surface_triangles};
+            let mut edges = std::collections::BTreeSet::new();
+            for j in 0..n_ser - 1 {
+                for i in 0..n_cat - 1 {
+                    let Some(values) = cell(i, j) else { continue };
+                    let indices = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+                    for [a, b, c] in surface_triangles(values) {
+                        for (a, b) in [(a, b), (b, c), (c, a)] {
+                            let (m, n) = (indices[a], indices[b]);
+                            if !edges.insert((m.min(n), m.max(n))) {
+                                continue;
+                            }
+                            let p = position(m.0 as f64, m.1 as f64);
+                            let q = position(n.0 as f64, n.1 as f64);
+                            let va = values[a].clamp(scale.min, scale.max);
+                            let vb = values[b].clamp(scale.min, scale.max);
+                            for (lo, hi) in surface_spans(&scale, va.min(vb), va.max(vb)) {
+                                let point = |v| {
+                                    let t = (v - va) / (vb - va);
+                                    (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t)
+                                };
+                                let ((x0, y0), (x1, y1)) = if va == vb {
+                                    (p, q)
+                                } else {
+                                    (point(lo), point(hi))
+                                };
+                                canvas.stroke_segment(
+                                    x0,
+                                    y0,
+                                    x1,
+                                    y1,
+                                    1.25,
+                                    surface_color(chart, &scale, lo.midpoint(hi)),
+                                );
+                            }
+                        }
                     }
-                } else if use_ac {
-                    fill_iso_tri(canvas, a, b, c, &scale);
-                    fill_iso_tri(canvas, a, c, d, &scale);
-                } else {
-                    fill_iso_tri(canvas, a, b, d, &scale);
-                    fill_iso_tri(canvas, b, c, d, &scale);
                 }
             }
+        } else {
+            super::coverage::paint(canvas, &plot, |x, y| {
+                let u = (x - plot.x) / plot.w;
+                let v = 1.0 - (y - plot.y) / plot.h;
+                if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+                    return None;
+                }
+                let u = if chart.cat_reversed { 1.0 - u } else { u } * (n_cat - 1) as f64;
+                let v = v * (n_ser - 1) as f64;
+                let i = (u as usize).min(n_cat - 2);
+                let j = (v as usize).min(n_ser - 2);
+                let heights = cell(i, j)?;
+                let value = contour_value(heights, u - i as f64, v - j as f64);
+                Some(super::view3d::surface_color(chart, &scale, value))
+            });
         }
     }
     // Outline.
@@ -1207,7 +1245,7 @@ pub(super) fn paint_surface_top(
             font,
             gdi.as_ref(),
             name,
-            vx[i] - w / 2.0,
+            position(i as f64, 0.0).0 - w / 2.0,
             plot.y + plot.h + canvas.dpi.scale_f(4.0),
             label_px,
             [0, 0, 0],
@@ -1220,12 +1258,20 @@ pub(super) fn paint_surface_top(
             gdi.as_ref(),
             &ser.name,
             plot.x + plot.w + canvas.dpi.scale_f(4.0),
-            vy[j] - text_height(font, label_px) / 2.0,
+            position(0.0, j as f64).1 - text_height(font, label_px) / 2.0,
             label_px,
             [0, 0, 0],
         );
     }
-    draw_surface_band_legend(canvas, chart, font, gdi.as_ref(), label_px, &scale);
+    super::view3d::draw_surface_legend(
+        canvas,
+        chart,
+        font,
+        gdi.as_ref(),
+        label_px,
+        &scale,
+        (plot.x + plot.w + gutter) as i32,
+    );
     finish_frame(
         canvas,
         chart,
@@ -1243,232 +1289,19 @@ pub(super) fn paint_surface_top(
     Ok(())
 }
 
-fn fmt_band_edge(v: f64, step: f64) -> String {
-    if (step - step.round()).abs() < 1e-9 && step.abs() >= 1.0 - 1e-9 {
-        format!("{:.0}", v)
-    } else if (step * 2.0 - (step * 2.0).round()).abs() < 1e-9 {
-        format!("{:.1}", v)
-    } else {
-        format!("{:.2}", v)
-    }
-}
-
-fn surface_step(scale: &axis::Scale) -> f64 {
-    if scale.major.abs() > 1e-12 {
-        scale.major.abs()
-    } else {
-        ((scale.max - scale.min).abs() / 4.0).max(1.0)
-    }
-}
-
-fn band_color(v: f64, scale: &axis::Scale) -> [u8; 3] {
-    // Close-enough Excel accent-order bands (high band first in legend).
-    let step = surface_step(scale);
-    let n = ((scale.max - scale.min) / step).round().max(1.0) as i32;
-    let idx = ((v - scale.min) / step).floor() as i32;
-    let from_top = (n - 1 - idx).clamp(0, 5) as usize;
-    // Theme accents approximate official contour legend order.
-    const BANDS: [[u8; 3]; 6] = [
-        [91, 155, 213],
-        [237, 125, 49],
-        [165, 165, 165],
-        [255, 192, 0],
-        [68, 114, 196],
-        [112, 173, 71],
-    ];
-    BANDS[from_top]
-}
-
-fn lerp2(a: (f64, f64, f64), b: (f64, f64, f64), t: f64) -> (f64, f64, f64) {
-    (
-        a.0 + (b.0 - a.0) * t,
-        a.1 + (b.1 - a.1) * t,
-        a.2 + (b.2 - a.2) * t,
-    )
-}
-
-fn edge_cross(a: (f64, f64, f64), b: (f64, f64, f64), level: f64) -> Option<(f64, f64, f64)> {
-    let da = a.2 - level;
-    let db = b.2 - level;
-    if da.abs() < 1e-12 {
-        return Some(a);
-    }
-    if db.abs() < 1e-12 {
-        return None; // endpoint claimed by next edge
-    }
-    if da * db > 0.0 {
-        return None;
-    }
-    let t = da / (da - db);
-    Some(lerp2(a, b, t))
-}
-
-/// Clip triangle to the closed-open band [lo, hi) and fill. Close-enough
-/// Excel contour: iso-lines at major-unit thresholds split each facet.
-fn fill_iso_tri(
-    canvas: &mut Canvas,
-    a: (f64, f64, f64),
-    b: (f64, f64, f64),
-    c: (f64, f64, f64),
-    scale: &axis::Scale,
-) {
-    let step = surface_step(scale);
-    let vmin = a.2.min(b.2).min(c.2);
-    let vmax = a.2.max(b.2).max(c.2);
-    if !vmin.is_finite() || !vmax.is_finite() {
-        return;
-    }
-    let mut lo = (vmin / step).floor() * step;
-    // Include a band below vmin when vmin sits on a threshold.
-    if (vmin - lo).abs() < 1e-12 {
-        lo -= step;
-    }
-    while lo < vmax - 1e-12 {
-        let hi = lo + step;
-        let poly = clip_tri_band(a, b, c, lo, hi);
-        if poly.len() >= 3 {
-            let mid = (lo.max(scale.min) + hi.min(scale.max)) * 0.5;
-            canvas.fill_polygon(&poly, band_color(mid, scale));
-        }
-        lo = hi;
-        if lo > scale.max + step {
-            break;
-        }
-    }
-}
-
-fn clip_tri_band(
-    a: (f64, f64, f64),
-    b: (f64, f64, f64),
-    c: (f64, f64, f64),
-    lo: f64,
-    hi: f64,
-) -> Vec<(f64, f64)> {
-    // Keep the portion where lo <= v <= hi (inclusive both for flat facets).
-    let mut pts = vec![a, b, c];
-    pts = clip_poly_half(pts, lo, true);
-    pts = clip_poly_half(pts, hi, false);
-    pts.into_iter().map(|p| (p.0, p.1)).collect()
-}
-
-fn clip_poly_half(pts: Vec<(f64, f64, f64)>, level: f64, keep_above: bool) -> Vec<(f64, f64, f64)> {
-    if pts.is_empty() {
-        return pts;
-    }
-    let inside = |v: f64| {
-        if keep_above {
-            v + 1e-12 >= level
+fn contour_value(heights: [f64; 4], u: f64, v: f64) -> f64 {
+    let [a, b, c, d] = heights;
+    if super::view3d::surface_triangles(heights)[0] == [0, 1, 2] {
+        if u >= v {
+            a * (1.0 - u) + b * (u - v) + c * v
         } else {
-            v - 1e-12 <= level
+            a * (1.0 - v) + c * u + d * (v - u)
         }
-    };
-    let mut out = Vec::new();
-    for i in 0..pts.len() {
-        let cur = pts[i];
-        let prev = pts[if i == 0 { pts.len() - 1 } else { i - 1 }];
-        let cin = inside(cur.2);
-        let pin = inside(prev.2);
-        if cin {
-            if !pin {
-                if let Some(x) = edge_cross(prev, cur, level) {
-                    out.push(x);
-                }
-            }
-            out.push(cur);
-        } else if pin {
-            if let Some(x) = edge_cross(prev, cur, level) {
-                out.push(x);
-            }
-        }
-    }
-    out
-}
-
-fn stroke_band_seg(
-    canvas: &mut Canvas,
-    a: (f64, f64, f64),
-    b: (f64, f64, f64),
-    scale: &axis::Scale,
-) {
-    let step = surface_step(scale);
-    let vmin = a.2.min(b.2);
-    let vmax = a.2.max(b.2);
-    if (vmax - vmin).abs() < 1e-12 {
-        canvas.stroke_segment(a.0, a.1, b.0, b.1, 1.25, band_color(a.2, scale));
-        return;
-    }
-    // Split the segment at major thresholds so colors follow elevation.
-    let mut levels = vec![vmin, vmax];
-    let mut t = (vmin / step).ceil() * step;
-    while t < vmax - 1e-12 {
-        levels.push(t);
-        t += step;
-    }
-    levels.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
-    levels.dedup_by(|x, y| (*x - *y).abs() < 1e-12);
-    for w in levels.windows(2) {
-        let (lo, hi) = (w[0], w[1]);
-        if (hi - lo).abs() < 1e-12 {
-            continue;
-        }
-        let ta = (lo - a.2) / (b.2 - a.2);
-        let tb = (hi - a.2) / (b.2 - a.2);
-        let pa = lerp2(a, b, ta.clamp(0.0, 1.0));
-        let pb = lerp2(a, b, tb.clamp(0.0, 1.0));
-        let mid = (lo + hi) * 0.5;
-        canvas.stroke_segment(pa.0, pa.1, pb.0, pb.1, 1.25, band_color(mid, scale));
-    }
-}
-
-fn draw_surface_band_legend(
-    canvas: &mut Canvas,
-    chart: &ColumnChart,
-    font: Option<&Font>,
-    gdi: Option<&super::super::chart_gdi::Face>,
-    label_px: f32,
-    scale: &axis::Scale,
-) {
-    let step = if scale.major.abs() > 1e-12 {
-        scale.major.abs()
+    } else if u + v <= 1.0 {
+        a * (1.0 - u - v) + b * u + d * v
     } else {
-        ((scale.max - scale.min).abs() / 4.0).max(1.0)
-    };
-    let mut bands = Vec::new();
-    let mut v = scale.max;
-    while v - step > scale.min - 1e-9 && bands.len() < 8 {
-        let lo = (v - step).max(scale.min);
-        bands.push((lo, v));
-        v -= step;
+        b * (1.0 - v) + c * (u + v - 1.0) + d * (1.0 - u)
     }
-    if bands.is_empty() {
-        bands.push((scale.min, scale.max));
-    }
-    let x = canvas.w as f64 - canvas.dpi.scale_f(70.0);
-    let mut y = canvas.dpi.scale_f(36.0);
-    let sw = canvas.dpi.scale_f(10.0);
-    for (lo, hi) in bands {
-        let mid = (lo + hi) * 0.5;
-        canvas.fill_rect(
-            x as i32,
-            y as i32,
-            (x + sw) as i32,
-            (y + sw) as i32,
-            band_color(mid, scale),
-        );
-        let label = format!("{}-{}", fmt_band_edge(lo, step), fmt_band_edge(hi, step));
-        draw_text(
-            canvas,
-            font,
-            gdi,
-            &label,
-            x + sw + canvas.dpi.scale_f(4.0),
-            y,
-            label_px,
-            [0, 0, 0],
-        );
-        y += canvas.dpi.scale_f(18.0);
-    }
-    let _ = chart;
 }
 
 type FontBits<'a> = (
