@@ -2924,6 +2924,7 @@ pub(super) fn read_chart_hosted(
             plot.child_by_local("catAx")
                 .or_else(|| plot.child_by_local("dateAx")),
         ),
+        series_axis: plot.child_by_local("serAx").and_then(SeriesAxis::read),
         val_grid_line,
         cat_grid,
         cat_grid_line,

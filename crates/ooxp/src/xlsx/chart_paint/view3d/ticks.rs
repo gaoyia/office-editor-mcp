@@ -34,6 +34,7 @@ fn stroke(
     [nx, ny]: [f64; 2],
     mark: TickMark,
     minor: bool,
+    color: [u8; 3],
 ) {
     if mark == TickMark::None {
         return;
@@ -44,8 +45,8 @@ fn stroke(
         y - ny * inside,
         x + nx * out,
         y + ny * out,
-        1.0,
-        [42, 42, 42],
+        canvas.dpi.scale_f(1.0),
+        color,
     );
 }
 
@@ -104,6 +105,10 @@ pub(super) fn draw(
             [if edges.side_x == 0.0 { -1.0 } else { 1.0 }, 0.0]
         };
         let marks = chart.val_ticks.y;
+        let color = chart
+            .val_axis_line
+            .as_ref()
+            .map_or(AXIS_INK, |line| line.color);
         if let Some(normal) = outward(point(0.0), point(extent), side) {
             if marks.minor != TickMark::None {
                 for v in minor_values(scale) {
@@ -113,6 +118,7 @@ pub(super) fn draw(
                         normal,
                         marks.minor,
                         true,
+                        color,
                     );
                 }
             }
@@ -124,6 +130,7 @@ pub(super) fn draw(
                         normal,
                         marks.major,
                         false,
+                        color,
                     );
                 }
             }
@@ -140,6 +147,10 @@ pub(super) fn draw(
             }
         };
         let side = if bar { [-1.0, 0.0] } else { [0.0, 1.0] };
+        let color = chart
+            .cat_axis_line
+            .as_ref()
+            .map_or(AXIS_INK, |line| line.color);
         if let Some(normal) = outward(point(0.0), point(extent), side) {
             for (minor, mark) in [
                 (true, chart.cat_ticks.minor),
@@ -147,7 +158,23 @@ pub(super) fn draw(
             ] {
                 if mark != TickMark::None {
                     for p in category_marks(model.categories, extent, at_ends, minor) {
-                        stroke(canvas, point(p), normal, mark, minor);
+                        stroke(canvas, point(p), normal, mark, minor, color);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(axis) = model.series_axis(chart) {
+        let d = model.size[2];
+        let point = |z| camera.project(edges.series_point(w, z));
+        let side = [if edges.side_x == 0.0 { 1.0 } else { -1.0 }, 0.0];
+        if let Some(normal) = outward(point(0.0), point(d), side) {
+            for (minor, mark) in [(true, axis.ticks.minor), (false, axis.ticks.major)] {
+                if mark != TickMark::None {
+                    for z in
+                        category_marks(model.series, d, model.kind == Chart3DKind::Surface, minor)
+                    {
+                        stroke(canvas, point(z), normal, mark, minor, AXIS_INK);
                     }
                 }
             }

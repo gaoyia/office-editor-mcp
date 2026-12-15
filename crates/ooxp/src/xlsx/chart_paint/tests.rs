@@ -17605,6 +17605,59 @@ fn official_like_3d_charts_export_and_paint_ink() {
 }
 
 #[test]
+fn three_dimensional_series_axis_ticks_follow_the_package() {
+    let markup = |kind, marks: &str| {
+        let xml = official_like_3d_xml(kind, "", "");
+        let (_, series_axis) = xml.split_once("<c:serAx>").unwrap();
+        let with_axis = xml.replace(
+            series_axis,
+            &series_axis
+                .replacen(r#"<c:majorTickMark val="out"/>"#, marks, 1)
+                .replacen(
+                    r#"<c:tickLblPos val="nextTo"/>"#,
+                    r#"<c:tickLblPos val="none"/>"#,
+                    1,
+                ),
+        );
+        assert!(with_axis != xml);
+        with_axis
+    };
+    for kind in ["line3DChart", "area3DChart", "surface3DChart"] {
+        let none = markup(
+            kind,
+            r#"<c:majorTickMark val="none"/><c:minorTickMark val="none"/>"#,
+        );
+        let out = markup(
+            kind,
+            r#"<c:majorTickMark val="out"/><c:minorTickMark val="none"/>"#,
+        );
+        let cross = markup(
+            kind,
+            r#"<c:majorTickMark val="out"/><c:minorTickMark val="cross"/>"#,
+        );
+        let ink = |xml: &str| count_nonwhite_rgb(&png_rgb(&render_line(xml).unwrap()).2);
+        assert!(ink(&cross) > ink(&out) && ink(&out) > ink(&none), "{kind}");
+    }
+}
+
+#[test]
+fn three_dimensional_line_legend_uses_filled_square_keys() {
+    let xml = official_like_3d_xml("line3DChart", "", "");
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    let chart = read_chart(&doc.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT).unwrap();
+    assert!(matches!(
+        legend_series_key_kind(&chart),
+        PlotKind::ClusteredColumn
+    ));
+    assert_eq!(chart_legend_key_width(&chart, 7, RenderDpi::DEFAULT), 7);
+    let without_legend = xml.replace(r#"<c:legend><c:legendPos val="r"/></c:legend>"#, "");
+    assert_ne!(
+        render_line(&xml).unwrap(),
+        render_line(&without_legend).unwrap()
+    );
+}
+
+#[test]
 fn leftover_3d_variants_without_official_gold_stay_not_implemented() {
     let cases = [
         official_like_3d_xml("bar3DChart", "", "")

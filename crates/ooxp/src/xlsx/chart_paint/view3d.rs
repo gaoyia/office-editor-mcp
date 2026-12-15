@@ -14,7 +14,8 @@ use camera::{Camera, Mesh, Point};
 #[cfg(test)]
 mod tests;
 
-const WALL_EDGE: [u8; 3] = [137, 137, 137];
+const AXIS_INK: [u8; 3] = [0, 0, 0];
+const SURFACE_GRID_INK: [u8; 3] = [137, 137, 137];
 const LABEL_RGB: [u8; 3] = [0, 0, 0];
 
 pub(super) fn paint_3d(
@@ -399,6 +400,24 @@ impl Model {
             self.kind == Chart3DKind::Surface || chart.area_midcat || chart.col_midcat
         }
     }
+
+    fn series_axis(&self, chart: &ColumnChart) -> Option<SeriesAxis> {
+        matches!(
+            self.kind,
+            Chart3DKind::Column | Chart3DKind::Line | Chart3DKind::Area | Chart3DKind::Surface
+        )
+        .then_some(chart.series_axis)
+        .flatten()
+    }
+
+    fn series_position(&self, index: usize) -> f64 {
+        if self.kind == Chart3DKind::Surface {
+            cat_x(index, self.series, self.size[2], true)
+        } else {
+            let (a, b) = self.depth_at(index);
+            a.midpoint(b)
+        }
+    }
 }
 
 fn map_value(scale: &axis::Scale, value: f64, extent: f64) -> f64 {
@@ -433,7 +452,8 @@ fn cartesian_viewport(
     let depth_width = if matches!(
         kind,
         Chart3DKind::Column | Chart3DKind::Line | Chart3DKind::Area | Chart3DKind::Surface
-    ) {
+    ) && chart.series_axis.is_some_and(|axis| !axis.hide_labels)
+    {
         chart
             .series
             .iter()
@@ -477,6 +497,12 @@ struct PlotEdges {
     value_y: f64,
 }
 
+impl PlotEdges {
+    fn series_point(&self, width: f64, z: f64) -> Point {
+        [width - self.side_x, self.value_y, z]
+    }
+}
+
 fn draw_cartesian_frame(
     canvas: &mut Canvas,
     camera: &Camera,
@@ -496,31 +522,58 @@ fn draw_cartesian_frame(
         floor_y
     };
     let p = |x, y, z| camera.project([x, y, z]);
-    let axis_ink = [42, 42, 42];
+    let value_ink = chart
+        .val_axis_line
+        .as_ref()
+        .map_or(AXIS_INK, |line| line.color);
+    let category_ink = chart
+        .cat_axis_line
+        .as_ref()
+        .map_or(AXIS_INK, |line| line.color);
+    let stroke_width = canvas.dpi.scale_f(1.0);
     let mut edge = |a: (f64, f64), b: (f64, f64), rgb| {
-        canvas.stroke_segment(a.0, a.1, b.0, b.1, 1.0, rgb);
+        canvas.stroke_segment(a.0, a.1, b.0, b.1, stroke_width, rgb);
+    };
+    let edges = PlotEdges {
+        side_x,
+        back_z,
+        front_z,
+        value_y,
     };
     // 墙面由网格线勾出；不在背墙转角补一条竖线，也不把三面都封起来。
     if bar {
         let x = map_value(scale, scale.crossing(), w);
-        edge(p(x, 0.0, front_z), p(x, h, front_z), axis_ink);
-        edge(p(x, value_y, front_z), p(x, value_y, back_z), axis_ink);
-        edge(p(0.0, value_y, back_z), p(w, value_y, back_z), axis_ink);
+        edge(p(x, 0.0, front_z), p(x, h, front_z), category_ink);
+        edge(p(x, value_y, front_z), p(x, value_y, back_z), AXIS_INK);
+        edge(p(0.0, value_y, back_z), p(w, value_y, back_z), value_ink);
     } else {
         let y = map_value(scale, scale.crossing(), h);
-        edge(p(side_x, 0.0, front_z), p(side_x, h, front_z), axis_ink);
-        edge(p(0.0, y, front_z), p(w, y, front_z), axis_ink);
-        edge(
-            p(w - side_x, y, front_z),
-            p(w - side_x, y, back_z),
-            axis_ink,
-        );
+        edge(p(side_x, 0.0, front_z), p(side_x, h, front_z), value_ink);
+        edge(p(0.0, y, front_z), p(w, y, front_z), category_ink);
+        if model.series_axis(chart).is_some() {
+            edge(
+                camera.project(edges.series_point(w, front_z)),
+                camera.project(edges.series_point(w, back_z)),
+                AXIS_INK,
+            );
+        } else {
+            edge(
+                p(w - side_x, y, front_z),
+                p(w - side_x, y, back_z),
+                AXIS_INK,
+            );
+        }
     }
     if chart.grid {
+        let default_grid = if model.kind == Chart3DKind::Surface {
+            SURFACE_GRID_INK
+        } else {
+            AXIS_INK
+        };
         let grid_ink = chart
             .val_grid_line
             .as_ref()
-            .map_or(WALL_EDGE, |line| line.color);
+            .map_or(default_grid, |line| line.color);
         for value in tick_values(scale.min, scale.max, scale.major) {
             let (a, b, c) = if bar {
                 let x = map_value(scale, value, w);
@@ -541,12 +594,7 @@ fn draw_cartesian_frame(
             edge(b, c, grid_ink);
         }
     }
-    PlotEdges {
-        side_x,
-        back_z,
-        front_z,
-        value_y,
-    }
+    edges
 }
 
 fn draw_cartesian_labels(
@@ -616,27 +664,15 @@ fn draw_cartesian_labels(
             draw_text(canvas, font, gdi, name, x, y, label_px, LABEL_RGB);
         }
     }
-    if matches!(
-        model.kind,
-        Chart3DKind::Column | Chart3DKind::Line | Chart3DKind::Area | Chart3DKind::Surface
-    ) {
+    if let Some(axis) = model.series_axis(chart).filter(|axis| !axis.hide_labels) {
+        let gap = ticks::label_gap(canvas.dpi, axis.ticks);
         for (i, ser) in chart.series.iter().enumerate() {
-            let z = if matches!(model.kind, Chart3DKind::Surface) {
-                if model.series <= 1 {
-                    model.size[2] * 0.5
-                } else {
-                    i as f64 / (model.series as f64 - 1.0) * model.size[2]
-                }
-            } else {
-                let (a, b) = model.depth_at(i);
-                (a + b) * 0.5
-            };
             let edge_x = w - edges.side_x;
-            let (x, y) = camera.project([edge_x, 0.0, z]);
+            let (x, y) = camera.project(edges.series_point(w, model.series_position(i)));
             let x = if edge_x == 0.0 {
-                x - text_width(font, gdi, &ser.name, label_px) - 3.0
+                x - text_width(font, gdi, &ser.name, label_px) - gap
             } else {
-                x + 3.0
+                x + gap
             };
             draw_text(
                 canvas,
@@ -1091,7 +1127,7 @@ fn draw_pie_3d(
     if !total.is_finite() || total <= 0.0 {
         return Ok(());
     }
-    let [cx, cy, rx, ry, thick] = pie_projection(view.rot_x, viewport);
+    let [cx, cy, rx, ry, thick] = pie_projection(view, viewport);
     let (sin, cos) = pie_elevation(view.rot_x);
     let bounds = Rect {
         x: cx - rx,
@@ -1140,11 +1176,23 @@ fn pie_light(sin: f64, cos: f64, side: Option<(f64, f64)>) -> f64 {
     }
 }
 
-fn pie_projection(rot_x: f64, viewport: &Rect) -> [f64; 5] {
-    let (sine, cosine) = pie_elevation(rot_x);
-    let top = sine.max(0.02);
-    let side = 0.37 * cosine;
-    let rx = (viewport.w * 0.44).min(viewport.h * 0.88 / (2.0 * top + side));
+fn pie_projection(view: &View3D, viewport: &Rect) -> [f64; 5] {
+    let (sin, cos) = pie_elevation(view.rot_x);
+    // 圆盘及侧壁共用同一个透视投影。计算时将半径设为 1，拟合后再还原为像素。
+    const HEIGHT: f64 = 0.24;
+    let k = if view.right_angle_axes {
+        0.0
+    } else {
+        (view.perspective.clamp(0.0, 120.0) * 0.5)
+            .to_radians()
+            .sin()
+    };
+    let depth = k * cos;
+    let top_depth = 1.0 - k * HEIGHT * sin;
+    let inv_rx = (top_depth.powi(2) - depth.powi(2)).sqrt();
+    let top = ((sin - k * HEIGHT) / inv_rx).clamp(0.002, 1.0);
+    let side = (HEIGHT * (cos - k) * inv_rx / ((top_depth - depth) * (1.0 - depth))).max(0.0);
+    let rx = (viewport.w * 0.425).min(viewport.h * 0.88 / (2.0 * top + side));
     let thick = rx * side;
     [
         viewport.x + viewport.w * 0.5,

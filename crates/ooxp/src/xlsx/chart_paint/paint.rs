@@ -5201,10 +5201,17 @@ pub(super) fn paint_marker_styled(
 // Public 10/14/20pt legend-font probes at 432/600pt chart widths keep the
 // same 32px ink span at 106dpi (20pt centreline plus the 2.25pt round caps).
 // LegendKey.Width reports the marker box and is not the segment extent.
-/// Right-legend key width for a whole chart. Official Excel: a scatter whose
-/// series draw no line (marker-only scatter, bubble) keeps a marker-sized key
-/// (the plot is 13 pt wider than with the 20 pt line key), and filled radar
-/// uses the filled square key.
+/// 三维折线的图例表示色带，不使用二维折线的线段和标记。
+pub(super) fn legend_series_key_kind(chart: &ColumnChart) -> PlotKind {
+    if chart.chart3d == Some(Chart3DKind::Line) {
+        PlotKind::ClusteredColumn
+    } else {
+        chart.kind
+    }
+}
+
+/// Right-legend key width for a whole chart. Marker-only scatter and bubble
+/// keep marker-sized keys; filled radar uses the filled square key.
 pub(super) fn chart_legend_key_width(chart: &ColumnChart, square: i32, dpi: RenderDpi) -> i32 {
     if legend_filled_radar(chart) {
         return square;
@@ -5212,7 +5219,7 @@ pub(super) fn chart_legend_key_width(chart: &ColumnChart, square: i32, dpi: Rend
     if legend_marker_only(chart) {
         return dpi.pt_to_px_font(7.0).round() as i32;
     }
-    legend_key_width(chart.kind, square, dpi)
+    legend_key_width(legend_series_key_kind(chart), square, dpi)
 }
 
 pub(super) fn legend_is_bubble(chart: &ColumnChart) -> bool {
@@ -7102,7 +7109,6 @@ fn legend_volume_stock(chart: &ColumnChart) -> bool {
 }
 
 pub(super) fn draw_legend(
-
     canvas: &mut Canvas,
     chart: &ColumnChart,
     font: Option<&Font>,
@@ -7117,15 +7123,13 @@ pub(super) fn draw_legend(
     let filled_radar = legend_filled_radar(chart);
     let bubble = legend_is_bubble(chart);
     let marker_only = legend_marker_only(chart);
-    let key_gap = if matches!(
-        chart.kind,
-        PlotKind::StandardLine | PlotKind::Scatter { .. }
-    ) && !filled_radar
-    {
-        legend_key_gap(chart.kind, canvas.dpi)
-    } else {
-        canvas.filled_key_gap()
-    };
+    let key_kind = legend_series_key_kind(chart);
+    let key_gap =
+        if matches!(key_kind, PlotKind::StandardLine | PlotKind::Scatter { .. }) && !filled_radar {
+            legend_key_gap(key_kind, canvas.dpi)
+        } else {
+            canvas.filled_key_gap()
+        };
     let pitch = canvas.dpi.scale_px(24);
     let named_trends = named_trendline_legend_names(chart);
     let n = (chart.series.len() + named_trends.len()) as i32;
@@ -7212,7 +7216,7 @@ pub(super) fn draw_legend(
                 } else if mixed_combo {
                     ser.plot_kind
                 } else {
-                    chart.kind
+                    key_kind
                 },
                 x,
                 y,
@@ -7318,12 +7322,11 @@ pub(super) fn legend_right_inset(
     // Reservation keeps the 96-dpi-scaled filled-key gap so the plot edge
     // (and therefore the swatch) does not shift at 106 dpi. Drawn text uses
     // the tighter t200u `legend_key_gap` and sits closer to the swatch.
-    let reserved_gap = if matches!(
-        chart.kind,
-        PlotKind::StandardLine | PlotKind::Scatter { .. }
-    ) && !legend_filled_radar(chart)
+    let key_kind = legend_series_key_kind(chart);
+    let reserved_gap = if matches!(key_kind, PlotKind::StandardLine | PlotKind::Scatter { .. })
+        && !legend_filled_radar(chart)
     {
-        legend_key_gap(chart.kind, dpi)
+        legend_key_gap(key_kind, dpi)
     } else {
         legend_filled_key_reserve_gap(dpi)
     };

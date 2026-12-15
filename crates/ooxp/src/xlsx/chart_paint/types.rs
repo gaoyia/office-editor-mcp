@@ -603,6 +603,8 @@ pub(super) struct ColumnChart {
     pub(super) val_ticks: ValTicks,
     /// 主分类轴的刻线样式，供三维绘图使用。
     pub(super) cat_ticks: AxisTicks,
+    /// 三维系列轴的刻线及标签可见性。缺少系列轴或轴被删除时为空。
+    pub(super) series_axis: Option<SeriesAxis>,
     /// Slide-only official-like solid a:ln on valAx majorGridlines.
     /// Colors the existing 1px grid. Fancy dashes and width snapping are
     /// not invented. Excel leftover is unchanged.
@@ -1012,6 +1014,28 @@ impl AxisTicks {
             major: TickMark::of(axis, "majorTickMark"),
             minor: TickMark::of(axis, "minorTickMark"),
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SeriesAxis {
+    pub ticks: AxisTicks,
+    pub hide_labels: bool,
+}
+
+impl SeriesAxis {
+    pub(super) fn read(axis: &crate::xml::Element) -> Option<Self> {
+        let attr = |name| {
+            axis.child_by_local(name)
+                .and_then(|el| el.attr_local("val"))
+        };
+        if attr("delete").is_some_and(|v| matches!(v, "1" | "true" | "on")) {
+            return None;
+        }
+        Some(Self {
+            ticks: AxisTicks::of(Some(axis)),
+            hide_labels: attr("tickLblPos") == Some("none"),
+        })
     }
 }
 

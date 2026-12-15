@@ -71,7 +71,7 @@ fn chart_height_and_depth_are_independent_and_use_slots() {
 }
 
 #[test]
-fn pie_ellipse_ratio_follows_sin_of_elevation() {
+fn pie_ellipse_and_wall_use_the_same_perspective() {
     for (w, h) in [(450.0, 240.0), (150.0, 360.0)] {
         let viewport = Rect {
             x: 8.0,
@@ -79,17 +79,36 @@ fn pie_ellipse_ratio_follows_sin_of_elevation() {
             w,
             h,
         };
-        for (deg, expected, side) in [
-            (0.0, 0.02, 0.37),
-            (15.0, 0.2588, 0.3574),
-            (30.0, 0.5, 0.3204),
-            (90.0, 1.0, 0.0),
+        for (deg, perspective, expected, side) in [
+            (0.0, 0.0, 0.002, 0.240),
+            (15.0, 0.0, 0.259, 0.232),
+            (15.0, 30.0, 0.207, 0.293),
+            (30.0, 30.0, 0.465, 0.238),
+            (45.0, 30.0, 0.687, 0.160),
+            (90.0, 30.0, 1.0, 0.0),
         ] {
-            let [cx, cy, rx, ry, thick] = pie_projection(deg, &viewport);
+            let view = View3D {
+                rot_x: deg,
+                right_angle_axes: false,
+                perspective,
+                ..View3D::default()
+            };
+            let [cx, cy, rx, ry, thick] = pie_projection(&view, &viewport);
             assert!((ry / rx - expected).abs() < 0.001);
             assert!((thick / rx - side).abs() < 0.001);
             assert!(cx - rx > viewport.x && cx + rx < viewport.x + w);
             assert!(cy - ry > viewport.y && cy + ry + thick < viewport.y + h);
+        }
+        for angle in [0.0_f64, 15.0, 60.0, 90.0] {
+            let view = View3D {
+                rot_x: angle,
+                right_angle_axes: false,
+                perspective: 240.0,
+                ..View3D::default()
+            };
+            assert!(pie_projection(&view, &viewport)
+                .iter()
+                .all(|v| v.is_finite()));
         }
     }
 }
