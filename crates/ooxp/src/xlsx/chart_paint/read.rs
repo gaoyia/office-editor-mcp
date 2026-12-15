@@ -593,9 +593,17 @@ pub(super) fn read_chart_hosted(
         .element_children()
         .filter(|e| e.local_name() == "catAx")
         .count();
+    let n_date = plot
+        .element_children()
+        .filter(|e| e.local_name() == "dateAx")
+        .count();
     let two_or_three = wrappers.len() == 2 || (slide && wrappers.len() == 3);
     let locked_secondary = if wrappers.len() >= 2 {
-        if n_val == 2 && n_cat == 2 && two_or_three {
+        if n_val == 2 && n_cat == 0 && n_date == 2 && official_like_volume_stock_combo(&wrappers)
+        {
+            // Excel VHLC/VOHLC: dateAx secondary pairing (primary + hidden).
+            Some(axis::read_locked_volume_stock_secondary(plot)?)
+        } else if n_val == 2 && n_cat == 2 && two_or_three {
             // Official F26-5 bar+line auto-secondary uses a mixed layout
             // (bar valAx at the bottom, line valAx on the right). Other
             // two-wrapper secondary encodings keep the F21 pairing.
@@ -1178,18 +1186,18 @@ pub(super) fn read_chart_hosted(
                 .element_children()
                 .filter(|el| el.local_name() == "ser")
                 .count();
-            // Official F25 gold is HLC (exactly 3 series) with hiLowLines and
-            // no upDownBars. OHLC / volume / upDownBars stay NI on Excel.
-            // A slide may also paint official-like upDownBars on HLC or OHLC.
+            // HLC (3 series) or OHLC (4 series) with hiLowLines. Official Excel
+            // Chart.Export of OHLC writes upDownBars; require that gap encoding
+            // when present (same official_like_up_down_bars lock slides used).
             if wrapper.child_by_local("hiLowLines").is_none() {
                 return Err(unsupported());
             }
             let up_down = wrapper.child_by_local("upDownBars");
-            let slide_up_down = slide && up_down.and_then(official_like_up_down_bars).is_some();
-            if up_down.is_some() && !slide_up_down {
+            let up_down_ok = up_down.and_then(official_like_up_down_bars).is_some();
+            if up_down.is_some() && !up_down_ok {
                 return Err(unsupported());
             }
-            if nser != 3 && !(slide_up_down && nser == 4) {
+            if !(nser == 3 || (nser == 4 && up_down_ok)) {
                 return Err(unsupported());
             }
             // Excel leftover stays hidden-only. A slide may paint official-like
@@ -1205,11 +1213,8 @@ pub(super) fn read_chart_hosted(
         }
         "surfaceChart" => {
             let wf = flag(wrapper, "wireframe").unwrap_or(false);
-            // Official F25 surfaceChart gold is wireframe=0. A slide may also
-            // paint the same top-down contour as a close-enough wireframe mesh.
-            if wf && !slide {
-                return Err(unsupported());
-            }
+            // Contour (wireframe=0) and wireframe contour both export from
+            // official Excel; paint_surface_top draws filled bands or a mesh.
             wireframe = wf;
             // Excel leftover stays hidden-only. Official contour showVal is
             // inert (no cell labels). A slide still accepts the chart.
@@ -1335,11 +1340,8 @@ pub(super) fn read_chart_hosted(
         }
         "surface3DChart" => {
             let wf = flag(wrapper, "wireframe").unwrap_or(false);
-            // Official F24 gold is surface3DChart with wireframe=0. A slide
-            // may also paint the same projection as a close-enough wire mesh.
-            if wf && !slide {
-                return Err(unsupported());
-            }
+            // 3D surface and 3D wireframe both export from official Excel;
+            // draw_surface_mesh fills bands or strokes the mesh.
             wireframe = wf;
             data_labels_hidden(wrapper.child_by_local("dLbls"))?;
             PlotKind::StandardArea
@@ -1354,7 +1356,9 @@ pub(super) fn read_chart_hosted(
     // A slide volume stock is barChart + stockChart sharing the primary
     // axis pair. Read hiLow / upDown from the stock wrapper after the
     // F31 combo-decor gate so Excel leftovers stay NI.
-    if slide && official_like_volume_stock_combo(&wrappers) {
+    if official_like_volume_stock_combo(&wrappers) {
+        // Volume stock paints as clustered columns (volume) plus hiLow/upDown
+        // from the stockChart wrapper — not OtherKind::Stock / paint_stock.
         let stock = wrappers[1];
         hi_low_lines = stock.child_by_local("hiLowLines").is_some();
         if let Some(ud) = stock.child_by_local("upDownBars") {
@@ -1488,6 +1492,7 @@ pub(super) fn read_chart_hosted(
             && !official_line_bar_combo
             && !official_area_bar_combo
             && !official_col_bar_combo
+            && !official_like_volume_stock_combo(&wrappers)
         {
             return Err(unsupported());
         }
@@ -1591,12 +1596,21 @@ pub(super) fn read_chart_hosted(
                 return Err(unsupported());
             }
         }
+        let volume_stock_sec = official_like_volume_stock_combo(&wrappers);
         for wrap in &wrappers {
             let nser = wrap
                 .element_children()
                 .filter(|el| el.local_name() == "ser")
                 .count();
-            if nser != 1 {
+            // Volume stock: barChart has 1 series; stockChart has 3 (HLC) or 4 (OHLC).
+            if volume_stock_sec {
+                if wrap.local_name() == "barChart" && nser != 1 {
+                    return Err(unsupported());
+                }
+                if wrap.local_name() == "stockChart" && nser != 3 && nser != 4 {
+                    return Err(unsupported());
+                }
+            } else if nser != 1 {
                 return Err(unsupported());
             }
             let ids: Vec<_> = wrap
@@ -1859,6 +1873,13 @@ pub(super) fn read_chart_hosted(
                 },
                 PlotKind::StandardLine => {
                     let mut style = read_line_series(ser, accents, dpi, order, true, slide)?;
+                    // Volume stock price series: official Excel shows hiLow /
+                    // upDown / close markers only — no connecting polyline.
+                    if official_like_volume_stock_combo(&wrappers)
+                        && wrap.local_name() == "stockChart"
+                    {
+                        style.visible = false;
+                    }
                     // Official F28 gold is a single standard lineChart
                     // (wrapper smooth=0) with per-series c:smooth. Combo,
                     // radar, stacked, 3D, and dashed pens stay NI on Excel.
@@ -4288,7 +4309,7 @@ fn official_like_shared_primary_combo(wrappers: &[&Element], slide: bool) -> Res
         && clustered_bar_wrapper(wrappers[1])
         && n0 == 1
         && n1 == 1;
-    let volume_stock = slide && official_like_volume_stock_combo(wrappers);
+    let volume_stock = official_like_volume_stock_combo(wrappers);
     let col_scatter = official_like_col_scatter_combo(wrappers, slide);
     if col_line
         || area_col

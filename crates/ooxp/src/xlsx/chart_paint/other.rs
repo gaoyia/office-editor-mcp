@@ -1160,17 +1160,17 @@ pub(super) fn paint_surface_top(
                 let b = (vx[i + 1], vy[j], val(j, i + 1));
                 let c = (vx[i + 1], vy[j + 1], val(j + 1, i + 1));
                 let d = (vx[i], vy[j + 1], val(j + 1, i));
+                // Official contour splits each cell on the diagonal a→c
+                // (same triangulation Excel uses for band facets).
                 if chart.wireframe {
-                    let ink = [80, 80, 80];
-                    canvas.stroke_segment(a.0, a.1, b.0, b.1, 1.0, ink);
-                    canvas.stroke_segment(b.0, b.1, c.0, c.1, 1.0, ink);
-                    canvas.stroke_segment(c.0, c.1, d.0, d.1, 1.0, ink);
-                    canvas.stroke_segment(d.0, d.1, a.0, a.1, 1.0, ink);
+                    stroke_band_seg(canvas, a, b, &scale);
+                    stroke_band_seg(canvas, b, c, &scale);
+                    stroke_band_seg(canvas, c, d, &scale);
+                    stroke_band_seg(canvas, d, a, &scale);
+                    stroke_band_seg(canvas, a, c, &scale);
                 } else {
-                    // Close-enough: two triangles, each a solid major-unit band
-                    // of the average of its vertices.
-                    fill_band_tri(canvas, a, b, c, &scale);
-                    fill_band_tri(canvas, a, c, d, &scale);
+                    fill_iso_tri(canvas, a, b, c, &scale);
+                    fill_iso_tri(canvas, a, c, d, &scale);
                 }
             }
         }
@@ -1237,30 +1237,181 @@ pub(super) fn paint_surface_top(
     Ok(())
 }
 
-fn fill_band_tri(
+fn fmt_band_edge(v: f64, step: f64) -> String {
+    if (step - step.round()).abs() < 1e-9 && step.abs() >= 1.0 - 1e-9 {
+        format!("{:.0}", v)
+    } else if (step * 2.0 - (step * 2.0).round()).abs() < 1e-9 {
+        format!("{:.1}", v)
+    } else {
+        format!("{:.2}", v)
+    }
+}
+
+fn surface_step(scale: &axis::Scale) -> f64 {
+    if scale.major.abs() > 1e-12 {
+        scale.major.abs()
+    } else {
+        ((scale.max - scale.min).abs() / 4.0).max(1.0)
+    }
+}
+
+fn band_color(v: f64, scale: &axis::Scale) -> [u8; 3] {
+    // Close-enough Excel accent-order bands (high band first in legend).
+    let step = surface_step(scale);
+    let n = ((scale.max - scale.min) / step).round().max(1.0) as i32;
+    let idx = ((v - scale.min) / step).floor() as i32;
+    let from_top = (n - 1 - idx).clamp(0, 5) as usize;
+    // Theme accents approximate official contour legend order.
+    const BANDS: [[u8; 3]; 6] = [
+        [91, 155, 213],
+        [237, 125, 49],
+        [165, 165, 165],
+        [255, 192, 0],
+        [68, 114, 196],
+        [112, 173, 71],
+    ];
+    BANDS[from_top]
+}
+
+fn lerp2(a: (f64, f64, f64), b: (f64, f64, f64), t: f64) -> (f64, f64, f64) {
+    (
+        a.0 + (b.0 - a.0) * t,
+        a.1 + (b.1 - a.1) * t,
+        a.2 + (b.2 - a.2) * t,
+    )
+}
+
+fn edge_cross(a: (f64, f64, f64), b: (f64, f64, f64), level: f64) -> Option<(f64, f64, f64)> {
+    let da = a.2 - level;
+    let db = b.2 - level;
+    if da.abs() < 1e-12 {
+        return Some(a);
+    }
+    if db.abs() < 1e-12 {
+        return None; // endpoint claimed by next edge
+    }
+    if da * db > 0.0 {
+        return None;
+    }
+    let t = da / (da - db);
+    Some(lerp2(a, b, t))
+}
+
+/// Clip triangle to the closed-open band [lo, hi) and fill. Close-enough
+/// Excel contour: iso-lines at major-unit thresholds split each facet.
+fn fill_iso_tri(
     canvas: &mut Canvas,
     a: (f64, f64, f64),
     b: (f64, f64, f64),
     c: (f64, f64, f64),
     scale: &axis::Scale,
 ) {
-    let avg = (a.2 + b.2 + c.2) / 3.0;
-    canvas.fill_polygon(
-        &[(a.0, a.1), (b.0, b.1), (c.0, c.1)],
-        band_color(avg, scale),
-    );
+    let step = surface_step(scale);
+    let vmin = a.2.min(b.2).min(c.2);
+    let vmax = a.2.max(b.2).max(c.2);
+    if !vmin.is_finite() || !vmax.is_finite() {
+        return;
+    }
+    let mut lo = (vmin / step).floor() * step;
+    // Include a band below vmin when vmin sits on a threshold.
+    if (vmin - lo).abs() < 1e-12 {
+        lo -= step;
+    }
+    while lo < vmax - 1e-12 {
+        let hi = lo + step;
+        let poly = clip_tri_band(a, b, c, lo, hi);
+        if poly.len() >= 3 {
+            let mid = (lo.max(scale.min) + hi.min(scale.max)) * 0.5;
+            canvas.fill_polygon(&poly, band_color(mid, scale));
+        }
+        lo = hi;
+        if lo > scale.max + step {
+            break;
+        }
+    }
 }
 
-fn band_color(v: f64, scale: &axis::Scale) -> [u8; 3] {
-    // Close-enough Excel-like surface bands; not a unique official palette.
-    let step = if scale.major.abs() > 1e-12 {
-        scale.major.abs()
-    } else {
-        ((scale.max - scale.min).abs() / 4.0).max(1.0)
+fn clip_tri_band(
+    a: (f64, f64, f64),
+    b: (f64, f64, f64),
+    c: (f64, f64, f64),
+    lo: f64,
+    hi: f64,
+) -> Vec<(f64, f64)> {
+    // Keep the portion where lo <= v <= hi (inclusive both for flat facets).
+    let mut pts = vec![a, b, c];
+    pts = clip_poly_half(pts, lo, true);
+    pts = clip_poly_half(pts, hi, false);
+    pts.into_iter().map(|p| (p.0, p.1)).collect()
+}
+
+fn clip_poly_half(pts: Vec<(f64, f64, f64)>, level: f64, keep_above: bool) -> Vec<(f64, f64, f64)> {
+    if pts.is_empty() {
+        return pts;
+    }
+    let inside = |v: f64| {
+        if keep_above {
+            v + 1e-12 >= level
+        } else {
+            v - 1e-12 <= level
+        }
     };
-    let idx = ((v - scale.min) / step).floor().max(0.0) as usize;
-    const BANDS: [[u8; 3]; 4] = [[47, 84, 150], [237, 125, 49], [84, 130, 53], [68, 158, 191]];
-    BANDS[idx.min(BANDS.len() - 1)]
+    let mut out = Vec::new();
+    for i in 0..pts.len() {
+        let cur = pts[i];
+        let prev = pts[if i == 0 { pts.len() - 1 } else { i - 1 }];
+        let cin = inside(cur.2);
+        let pin = inside(prev.2);
+        if cin {
+            if !pin {
+                if let Some(x) = edge_cross(prev, cur, level) {
+                    out.push(x);
+                }
+            }
+            out.push(cur);
+        } else if pin {
+            if let Some(x) = edge_cross(prev, cur, level) {
+                out.push(x);
+            }
+        }
+    }
+    out
+}
+
+fn stroke_band_seg(
+    canvas: &mut Canvas,
+    a: (f64, f64, f64),
+    b: (f64, f64, f64),
+    scale: &axis::Scale,
+) {
+    let step = surface_step(scale);
+    let vmin = a.2.min(b.2);
+    let vmax = a.2.max(b.2);
+    if (vmax - vmin).abs() < 1e-12 {
+        canvas.stroke_segment(a.0, a.1, b.0, b.1, 1.25, band_color(a.2, scale));
+        return;
+    }
+    // Split the segment at major thresholds so colors follow elevation.
+    let mut levels = vec![vmin, vmax];
+    let mut t = (vmin / step).ceil() * step;
+    while t < vmax - 1e-12 {
+        levels.push(t);
+        t += step;
+    }
+    levels.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
+    levels.dedup_by(|x, y| (*x - *y).abs() < 1e-12);
+    for w in levels.windows(2) {
+        let (lo, hi) = (w[0], w[1]);
+        if (hi - lo).abs() < 1e-12 {
+            continue;
+        }
+        let ta = (lo - a.2) / (b.2 - a.2);
+        let tb = (hi - a.2) / (b.2 - a.2);
+        let pa = lerp2(a, b, ta.clamp(0.0, 1.0));
+        let pb = lerp2(a, b, tb.clamp(0.0, 1.0));
+        let mid = (lo + hi) * 0.5;
+        canvas.stroke_segment(pa.0, pa.1, pb.0, pb.1, 1.25, band_color(mid, scale));
+    }
 }
 
 fn draw_surface_band_legend(
@@ -1298,7 +1449,7 @@ fn draw_surface_band_legend(
             (y + sw) as i32,
             band_color(mid, scale),
         );
-        let label = format!("{:.0}-{:.0}", lo, hi);
+        let label = format!("{}-{}", fmt_band_edge(lo, step), fmt_band_edge(hi, step));
         draw_text(
             canvas,
             font,

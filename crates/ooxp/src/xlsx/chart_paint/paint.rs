@@ -2394,6 +2394,21 @@ pub(super) fn paint(
                     .iter()
                     .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::StandardLine)
                 {
+                    // Volume stock (barChart + stockChart on secondary): paint
+                    // hiLow / upDown on the price scale, then markers/lines.
+                    // Stock series usually keep line_visible=false so only
+                    // stems + close markers show (official VHLC/VOHLC).
+                    draw_official_like_drop_hi_low_up_down(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.log_base,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
                     draw_lines(
                         canvas,
                         chart,

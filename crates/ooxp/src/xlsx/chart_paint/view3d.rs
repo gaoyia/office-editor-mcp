@@ -1138,7 +1138,9 @@ fn draw_surface_mesh(
     scale: &axis::Scale,
 ) {
     let midcat = true;
-    let mut quads = Vec::new();
+    // Each cell → two triangles (diag 0→2). Sort by depth for painter's algorithm.
+    let mut tris: Vec<(f64, [(f64, f64, f64); 3], [f64; 3])> = Vec::new();
+    let mut edges: Vec<(f64, (f64, f64, f64), (f64, f64, f64), f64, f64)> = Vec::new();
     for si in 0..n_ser.saturating_sub(1) {
         for ci in 0..n_cat.saturating_sub(1) {
             let pts = [(ci, si), (ci + 1, si), (ci + 1, si + 1), (ci, si + 1)];
@@ -1170,25 +1172,194 @@ fn draw_surface_mesh(
             if !ok {
                 continue;
             }
-            let mid = (
-                (world[0].0 + world[2].0) * 0.5,
-                (world[0].1 + world[2].1) * 0.5,
-                (world[0].2 + world[2].2) * 0.5,
-            );
-            let mean = (vals[0] + vals[1] + vals[2] + vals[3]) * 0.25;
-            quads.push((proj.depth(mid.0, mid.1, mid.2), world, mean));
+            // Triangles (0,1,2) and (0,2,3) — official-like diagonal.
+            for (ia, ib, ic) in [(0usize, 1, 2), (0, 2, 3)] {
+                let tw = [world[ia], world[ib], world[ic]];
+                let tv = [vals[ia], vals[ib], vals[ic]];
+                let mid = (
+                    (tw[0].0 + tw[1].0 + tw[2].0) / 3.0,
+                    (tw[0].1 + tw[1].1 + tw[2].1) / 3.0,
+                    (tw[0].2 + tw[1].2 + tw[2].2) / 3.0,
+                );
+                tris.push((proj.depth(mid.0, mid.1, mid.2), tw, tv));
+            }
+            // Wireframe edges: cell border + diagonal (dedupe later via depth sort).
+            let edge_pairs = [(0usize, 1), (1, 2), (2, 3), (3, 0), (0, 2)];
+            for (ia, ib) in edge_pairs {
+                let mid = (
+                    (world[ia].0 + world[ib].0) * 0.5,
+                    (world[ia].1 + world[ib].1) * 0.5,
+                    (world[ia].2 + world[ib].2) * 0.5,
+                );
+                edges.push((
+                    proj.depth(mid.0, mid.1, mid.2),
+                    world[ia],
+                    world[ib],
+                    vals[ia],
+                    vals[ib],
+                ));
+            }
         }
     }
-    quads.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    for (_, world, mean) in quads {
-        let poly: Vec<(f64, f64)> = world
-            .iter()
-            .map(|&(x, y, z)| proj.project(x, y, z))
-            .collect();
-        if !chart.wireframe {
-            canvas.fill_polygon(&poly, band_color(chart, scale, mean));
+    tris.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    if chart.wireframe {
+        edges.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        for (_, wa, wb, va, vb) in edges {
+            stroke_surface_edge(canvas, proj, wa, wb, va, vb, chart, scale);
         }
-        stroke_loop(canvas, &poly);
+    } else {
+        for (_, world, vals) in tris {
+            fill_surface_iso_tri(canvas, proj, world, vals, chart, scale);
+        }
+    }
+}
+
+fn surface_step3(scale: &axis::Scale) -> f64 {
+    if scale.major.abs() > 1e-12 {
+        scale.major.abs()
+    } else {
+        ((scale.max - scale.min).abs() / 4.0).max(1.0)
+    }
+}
+
+fn lerp3(a: (f64, f64, f64), b: (f64, f64, f64), t: f64) -> (f64, f64, f64) {
+    (
+        a.0 + (b.0 - a.0) * t,
+        a.1 + (b.1 - a.1) * t,
+        a.2 + (b.2 - a.2) * t,
+    )
+}
+
+fn fill_surface_iso_tri(
+    canvas: &mut Canvas,
+    proj: &Projector,
+    world: [(f64, f64, f64); 3],
+    vals: [f64; 3],
+    chart: &ColumnChart,
+    scale: &axis::Scale,
+) {
+    let step = surface_step3(scale);
+    let vmin = vals[0].min(vals[1]).min(vals[2]);
+    let vmax = vals[0].max(vals[1]).max(vals[2]);
+    let mut lo = (vmin / step).floor() * step;
+    if (vmin - lo).abs() < 1e-12 {
+        lo -= step;
+    }
+    let verts = [
+        (world[0], vals[0]),
+        (world[1], vals[1]),
+        (world[2], vals[2]),
+    ];
+    while lo < vmax - 1e-12 {
+        let hi = lo + step;
+        let poly = clip_tri3_band(verts, lo, hi);
+        if poly.len() >= 3 {
+            let screen: Vec<(f64, f64)> = poly
+                .iter()
+                .map(|&(w, _)| proj.project(w.0, w.1, w.2))
+                .collect();
+            let mid = (lo.max(scale.min) + hi.min(scale.max)) * 0.5;
+            canvas.fill_polygon(&screen, band_color(chart, scale, mid));
+        }
+        lo = hi;
+        if lo > scale.max + step {
+            break;
+        }
+    }
+}
+
+fn clip_tri3_band(
+    verts: [((f64, f64, f64), f64); 3],
+    lo: f64,
+    hi: f64,
+) -> Vec<((f64, f64, f64), f64)> {
+    let mut pts = verts.to_vec();
+    pts = clip_poly3_half(pts, lo, true);
+    pts = clip_poly3_half(pts, hi, false);
+    pts
+}
+
+fn clip_poly3_half(
+    pts: Vec<((f64, f64, f64), f64)>,
+    level: f64,
+    keep_above: bool,
+) -> Vec<((f64, f64, f64), f64)> {
+    if pts.is_empty() {
+        return pts;
+    }
+    let inside = |v: f64| {
+        if keep_above {
+            v + 1e-12 >= level
+        } else {
+            v - 1e-12 <= level
+        }
+    };
+    let mut out = Vec::new();
+    for i in 0..pts.len() {
+        let cur = pts[i];
+        let prev = pts[if i == 0 { pts.len() - 1 } else { i - 1 }];
+        let cin = inside(cur.1);
+        let pin = inside(prev.1);
+        if cin {
+            if !pin {
+                let dv = cur.1 - prev.1;
+                if dv.abs() > 1e-12 {
+                    let t = (level - prev.1) / dv;
+                    out.push((lerp3(prev.0, cur.0, t), level));
+                }
+            }
+            out.push(cur);
+        } else if pin {
+            let dv = cur.1 - prev.1;
+            if dv.abs() > 1e-12 {
+                let t = (level - prev.1) / dv;
+                out.push((lerp3(prev.0, cur.0, t), level));
+            }
+        }
+    }
+    out
+}
+
+fn stroke_surface_edge(
+    canvas: &mut Canvas,
+    proj: &Projector,
+    wa: (f64, f64, f64),
+    wb: (f64, f64, f64),
+    va: f64,
+    vb: f64,
+    chart: &ColumnChart,
+    scale: &axis::Scale,
+) {
+    let step = surface_step3(scale);
+    let vmin = va.min(vb);
+    let vmax = va.max(vb);
+    if (vmax - vmin).abs() < 1e-12 {
+        let (x0, y0) = proj.project(wa.0, wa.1, wa.2);
+        let (x1, y1) = proj.project(wb.0, wb.1, wb.2);
+        canvas.stroke_segment(x0, y0, x1, y1, 1.25, band_color(chart, scale, va));
+        return;
+    }
+    let mut levels = vec![vmin, vmax];
+    let mut t = (vmin / step).ceil() * step;
+    while t < vmax - 1e-12 {
+        levels.push(t);
+        t += step;
+    }
+    levels.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
+    levels.dedup_by(|x, y| (*x - *y).abs() < 1e-12);
+    for w in levels.windows(2) {
+        let (lo, hi) = (w[0], w[1]);
+        if (hi - lo).abs() < 1e-12 {
+            continue;
+        }
+        let ta = ((lo - va) / (vb - va)).clamp(0.0, 1.0);
+        let tb = ((hi - va) / (vb - va)).clamp(0.0, 1.0);
+        let pa = lerp3(wa, wb, ta);
+        let pb = lerp3(wa, wb, tb);
+        let (x0, y0) = proj.project(pa.0, pa.1, pa.2);
+        let (x1, y1) = proj.project(pb.0, pb.1, pb.2);
+        let mid = (lo + hi) * 0.5;
+        canvas.stroke_segment(x0, y0, x1, y1, 1.25, band_color(chart, scale, mid));
     }
 }
 

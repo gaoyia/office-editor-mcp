@@ -704,6 +704,113 @@ pub(super) fn read_locked_secondary_axes(plot: &Element) -> Result<SecondaryAxes
     })
 }
 
+/// Excel volume stock (VHLC/VOHLC): barChart on primary + stockChart on
+/// secondary. Axes are two dateAx (primary b + hidden secondary b) and two
+/// valAx (l + r/crosses=max). Same pairing as F21 catAx secondary, but the
+/// category axes are dateAx. Close-enough; categories stay evenly spaced
+/// date labels already accepted on primary dateAx charts.
+pub(super) fn read_locked_volume_stock_secondary(plot: &Element) -> Result<SecondaryAxes, Error> {
+    if plot
+        .element_children()
+        .any(|e| matches!(e.local_name(), "catAx" | "serAx"))
+    {
+        return Err(unsupported());
+    }
+    let vals: Vec<_> = plot
+        .element_children()
+        .filter(|e| e.local_name() == "valAx")
+        .collect();
+    let dates: Vec<_> = plot
+        .element_children()
+        .filter(|e| e.local_name() == "dateAx")
+        .collect();
+    if vals.len() != 2 || dates.len() != 2 {
+        return Err(unsupported());
+    }
+    if vals.iter().filter(|ax| ax_pos(ax) == "l").count() != 1
+        || vals.iter().filter(|ax| ax_pos(ax) == "r").count() != 1
+        || dates.iter().filter(|ax| ax_pos(ax) == "b").count() != 2
+    {
+        return Err(unsupported());
+    }
+    let primary_val = vals
+        .iter()
+        .find(|ax| ax_pos(ax) == "l")
+        .ok_or_else(unsupported)?;
+    let secondary_val = vals
+        .iter()
+        .find(|ax| ax_pos(ax) == "r")
+        .ok_or_else(unsupported)?;
+    let primary_val_id = ax_id(primary_val).ok_or_else(unsupported)?.to_string();
+    let secondary_val_id = ax_id(secondary_val).ok_or_else(unsupported)?.to_string();
+    let primary_cat = dates
+        .iter()
+        .find(|ax| {
+            !axis_deleted(ax)
+                && ax_id(ax).is_some_and(|id| {
+                    primary_val
+                        .child_by_local("crossAx")
+                        .and_then(|e| e.attr_local("val"))
+                        == Some(id)
+                })
+        })
+        .ok_or_else(unsupported)?;
+    let secondary_cat = dates
+        .iter()
+        .find(|ax| {
+            axis_deleted(ax)
+                && ax_id(ax).is_some_and(|id| {
+                    secondary_val
+                        .child_by_local("crossAx")
+                        .and_then(|e| e.attr_local("val"))
+                        == Some(id)
+                })
+        })
+        .ok_or_else(unsupported)?;
+    if std::ptr::eq(*primary_cat, *secondary_cat) {
+        return Err(unsupported());
+    }
+    let primary_cat_id = ax_id(primary_cat).ok_or_else(unsupported)?;
+    let secondary_cat_id = ax_id(secondary_cat).ok_or_else(unsupported)?;
+    if primary_val
+        .child_by_local("crossAx")
+        .and_then(|e| e.attr_local("val"))
+        != Some(primary_cat_id)
+        || secondary_val
+            .child_by_local("crossAx")
+            .and_then(|e| e.attr_local("val"))
+            != Some(secondary_cat_id)
+        || primary_cat
+            .child_by_local("crossAx")
+            .and_then(|e| e.attr_local("val"))
+            != Some(primary_val_id.as_str())
+        || secondary_cat
+            .child_by_local("crossAx")
+            .and_then(|e| e.attr_local("val"))
+            != Some(secondary_val_id.as_str())
+    {
+        return Err(unsupported());
+    }
+    let primary = Spec::read_axis(primary_val)?;
+    if primary.deleted
+        || primary.reversed
+        || primary.log_base.is_some()
+        || primary.crosses_at.is_some()
+        || !matches!(primary.cat_crosses, CatCrosses::AutoZero)
+    {
+        return Err(unsupported());
+    }
+    let secondary = read_secondary_val_axis(secondary_val, "r")?;
+    Ok(SecondaryAxes {
+        primary,
+        secondary,
+        primary_val_id,
+        secondary_val_id,
+        cats_from_bottom: true,
+        line_on_right: false,
+    })
+}
+
 /// Official F26-5: clustered bar primary (catAx l, valAx b) plus a standard
 /// line on a secondary valAx r / hidden catAx b. Close-enough composition of
 /// already-locked bar geometry and line-on-right pairing; not a general F26 lock.
