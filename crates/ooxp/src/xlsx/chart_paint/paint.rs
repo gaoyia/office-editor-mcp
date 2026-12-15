@@ -2054,7 +2054,13 @@ pub(super) fn paint(
     host: ChartHost,
 ) -> Result<(), Error> {
     if chart.chart3d.is_some() {
-        return paint_3d(canvas, chart, font, host);
+        paint_3d(canvas, chart, font, host)?;
+        // 只收尾图表区域外框，不把三维相机视口当作矩形绘图区。
+        match host {
+            ChartHost::Excel => canvas.finish_excel_frame(None),
+            ChartHost::Slide => canvas.finish_slide_frame_lines(None),
+        }
+        return Ok(());
     }
     if let Some(spec) = chart.other.as_ref() {
         return match spec.kind {

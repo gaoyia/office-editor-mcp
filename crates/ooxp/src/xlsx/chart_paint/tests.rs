@@ -17573,6 +17573,74 @@ fn official_like_3d_xml(kind: &str, extra_wrapper: &str, extra_chart: &str) -> S
     )
 }
 
+#[test]
+fn three_d_chart_area_frame_follows_host_rules() {
+    let sharp = "<c:roundedCorners val='0'/>";
+    let no_line = "<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>";
+    let red_line = "<c:spPr><a:ln w='25400'><a:solidFill><a:srgbClr val='FF0000'/></a:solidFill></a:ln></c:spPr>";
+    let gray = [137, 137, 137, 255];
+    let red = [255, 0, 0, 255];
+    let white = [255; 4];
+    let clear = [0; 4];
+    let cases = [
+        (ChartHost::Excel, "", "", gray, Some(clear)),
+        (ChartHost::Excel, sharp, "", gray, Some(gray)),
+        (ChartHost::Excel, "", no_line, white, Some(clear)),
+        (ChartHost::Excel, sharp, red_line, red, None),
+        (ChartHost::Slide, "", "", clear, Some(clear)),
+        (ChartHost::Slide, "", red_line, red, None),
+    ];
+
+    for (kind, width, height) in [
+        ("pie3DChart", 160, 128),
+        ("surface3DChart", 160, 128),
+        ("pie3DChart", 20, 96),
+    ] {
+        let xml = official_like_3d_xml(kind, "", "");
+        let small = width == 20;
+        let xml = if small {
+            xml.replace(r#"<c:legend><c:legendPos val="r"/></c:legend>"#, "")
+        } else {
+            xml
+        };
+        for (host, corners, line, edge, corner) in cases {
+            // 极窄画布只检查直角框，不锁定圆角相交时的覆盖率。
+            if small && corners != sharp {
+                continue;
+            }
+            let xml = xml
+                .replace("<c:chart>", &format!("{corners}<c:chart>"))
+                .replace("</c:chartSpace>", &format!("{line}</c:chartSpace>"));
+            let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+            let png = render_chart(
+                &doc.root,
+                width,
+                height,
+                FALLBACK_ACCENTS,
+                None,
+                host,
+                None,
+                "",
+            )
+            .unwrap_or_else(|err| panic!("{kind} {width}×{height} {corners}{line} {edge:?}: {err}"));
+            let (w, h, stride, buf) = decode_rgba(&png);
+            let pixel = |x, y| {
+                let i = (y * w + x) * stride;
+                let alpha = if stride == 4 { buf[i + 3] } else { 255 };
+                [buf[i], buf[i + 1], buf[i + 2], alpha]
+            };
+            for (x, y) in [(w / 2, 0), (w / 2, h - 1), (0, h / 2), (w - 1, h / 2)] {
+                assert_eq!(pixel(x, y), edge, "{kind} ({x}, {y}) {corners}{line}");
+            }
+            if let Some(corner) = corner {
+                for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
+                    assert_eq!(pixel(x, y), corner, "{kind} ({x}, {y}) {corners}{line}");
+                }
+            }
+        }
+    }
+}
+
 fn count_nonwhite_rgb(rgb: &[u8]) -> usize {
     rgb.chunks_exact(3)
         .filter(|p| *p != [255, 255, 255])
