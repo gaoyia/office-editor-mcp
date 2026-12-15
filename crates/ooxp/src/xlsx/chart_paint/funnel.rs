@@ -1,8 +1,10 @@
 //! Close-enough ChartEx layouts for slide and Excel/Word export. Funnel, waterfall, treemap,
 //! sunburst, clusteredColumn, pareto, and boxWhisker (as insertChart encodes
-//! short value marks, not statistical quartile boxes) may paint. Other
-//! layouts stay skipped. Residuals stay under review and are not auto-marked
-//! pass. Empty titles are not invented.
+//! short value marks with cross ticks, not statistical quartile boxes) may
+//! paint. Shared chrome keeps the default opaque chart background and draws
+//! package titles, axes, gridlines, and legends. Other layouts stay skipped.
+//! Residuals stay under review and are not auto-marked pass. Empty titles are
+//! not invented.
 
 use fontdue::Font;
 
@@ -168,14 +170,28 @@ fn render_funnel(
     let accents = theme_accents(theme_xml);
     let fill = accents[0];
     let mut canvas = Canvas::with_dpi(width, height, dpi);
-    canvas.clear_to_transparent();
+    let title = read_title(root);
+    let title_px = dpi.pt_to_px_font(TITLE_PT) as f32;
     let label_px = dpi.pt_to_px_font(LABEL_PT) as f32;
     let gdi = super::super::chart_gdi::Face::open(label_px, false);
     let font: Option<Font> = None;
+    if !title.is_empty() {
+        let tw = text_width(font.as_ref(), gdi.as_ref(), &title, title_px);
+        draw_text(
+            &mut canvas,
+            font.as_ref(),
+            gdi.as_ref(),
+            &title,
+            (f64::from(width) - tw) * 0.5,
+            dpi.scale_f(8.0),
+            title_px,
+            [0x5B, 0x5B, 0x5B],
+        );
+    }
     let n = ser.cats.len().max(1) as f64;
     let left = dpi.scale_f(48.0);
     let right = f64::from(width) - dpi.scale_f(16.0);
-    let top = dpi.scale_f(16.0);
+    let top = dpi.scale_f(36.0);
     let bottom = f64::from(height) - dpi.scale_f(12.0);
     let plot_w = (right - left).max(8.0);
     let plot_h = (bottom - top).max(8.0);
@@ -237,21 +253,72 @@ struct Frame {
     font: Option<Font>,
     gdi: Option<super::super::chart_gdi::Face>,
     label_px: f32,
+    title_px: f32,
     plot_x: f64,
     plot_y: f64,
     plot_w: f64,
     plot_h: f64,
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
+    title: String,
+    show_legend: bool,
+    gridlines: bool,
 }
 
-fn open_frame(width: u32, height: u32, theme_xml: Option<&[u8]>, dpi: RenderDpi) -> Frame {
-    let mut canvas = Canvas::with_dpi(width, height, dpi);
-    canvas.clear_to_transparent();
+const GRID: [u8; 3] = [0xD9, 0xD9, 0xD9];
+const CONNECTOR: [u8; 3] = [0xA6, 0xA6, 0xA6];
+const TITLE_PT: f64 = 14.0;
+
+fn read_title(root: &Element) -> String {
+    root.child_by_local("chart")
+        .and_then(|c| c.child_by_local("title"))
+        .and_then(|t| t.child_by_local("tx"))
+        .and_then(|tx| tx.child_by_local("txData"))
+        .and_then(|td| td.child_by_local("v"))
+        .map(|v| v.text_content().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_default()
+}
+
+fn chart_has_legend(root: &Element) -> bool {
+    root.child_by_local("chart")
+        .and_then(|c| c.child_by_local("legend"))
+        .is_some()
+}
+
+fn chart_has_gridlines(root: &Element) -> bool {
+    let Some(plot) = root
+        .child_by_local("chart")
+        .and_then(|c| c.child_by_local("plotArea"))
+    else {
+        return false;
+    };
+    plot.element_children().any(|ax| {
+        ax.local_name() == "axis" && ax.child_by_local("majorGridlines").is_some()
+    })
+}
+
+fn open_frame(
+    root: &Element,
+    width: u32,
+    height: u32,
+    theme_xml: Option<&[u8]>,
+    dpi: RenderDpi,
+) -> Frame {
+    let canvas = Canvas::with_dpi(width, height, dpi);
     let label_px = dpi.pt_to_px_font(LABEL_PT) as f32;
+    let title_px = dpi.pt_to_px_font(TITLE_PT) as f32;
     let gdi = super::super::chart_gdi::Face::open(label_px, false);
-    let left = dpi.scale_f(36.0);
-    let top = dpi.scale_f(28.0);
+    let title = read_title(root);
+    let show_legend = chart_has_legend(root);
+    let gridlines = chart_has_gridlines(root);
+    let top_pad = if title.is_empty() {
+        dpi.scale_f(28.0)
+    } else {
+        dpi.scale_f(46.0)
+    };
+    let left = dpi.scale_f(40.0);
+    let top = top_pad;
     let right = f64::from(width) - dpi.scale_f(20.0);
     let bottom = f64::from(height) - dpi.scale_f(28.0);
     Frame {
@@ -259,35 +326,59 @@ fn open_frame(width: u32, height: u32, theme_xml: Option<&[u8]>, dpi: RenderDpi)
         font: None,
         gdi,
         label_px,
+        title_px,
         plot_x: left,
         plot_y: top,
         plot_w: (right - left).max(8.0),
         plot_h: (bottom - top).max(8.0),
         accents: theme_accents(theme_xml),
         dpi,
+        title,
+        show_legend,
+        gridlines,
     }
+}
+
+fn nice_step(rough: f64) -> f64 {
+    if !(rough.is_finite()) || rough <= 0.0 {
+        return 1.0;
+    }
+    let exp = rough.log10().floor();
+    let base = 10.0_f64.powf(exp);
+    let f = rough / base;
+    let nf = if f <= 1.0 {
+        1.0
+    } else if f <= 2.0 {
+        2.0
+    } else if f <= 5.0 {
+        5.0
+    } else {
+        10.0
+    };
+    nf * base
+}
+
+/// Value-axis top from ChartEx insertChart exports: pick a major step so the
+/// peak spans about eight steps, snap the top to that step, and when the peak
+/// lands exactly on a tick add one more step. Do not apply a flat percentage
+/// bump — official tops differ by series shape (8→9, 40→45, 10→12, 50→60).
+fn axis_top_and_step(peak: f64) -> (f64, f64) {
+    if !(peak.is_finite()) || peak <= 0.0 {
+        return (1.0, 1.0);
+    }
+    let step = nice_step(peak / 8.0);
+    let mut top = (peak / step).ceil() * step;
+    if (top - peak).abs() < 1e-9 {
+        top += step;
+    }
+    (top, step)
 }
 
 fn nice_max(values: impl Iterator<Item = f64>) -> f64 {
     let m = values
         .filter(|v| v.is_finite())
         .fold(0.0_f64, |a, v| a.max(v));
-    if m <= 0.0 {
-        return 1.0;
-    }
-    let exp = m.log10().floor();
-    let base = 10.0_f64.powf(exp);
-    let n = m / base;
-    let nice = if n <= 1.0 {
-        1.0
-    } else if n <= 2.0 {
-        2.0
-    } else if n <= 5.0 {
-        5.0
-    } else {
-        10.0
-    };
-    nice * base
+    axis_top_and_step(m).0
 }
 
 fn y_at(frame: &Frame, value: f64, min: f64, max: f64) -> f64 {
@@ -295,11 +386,57 @@ fn y_at(frame: &Frame, value: f64, min: f64, max: f64) -> f64 {
     frame.plot_y + frame.plot_h * (1.0 - (value - min) / span)
 }
 
-fn draw_value_axis(frame: &mut Frame, min: f64, max: f64, ticks: usize) {
-    let ticks = ticks.max(2);
+fn draw_title(frame: &mut Frame) {
+    if frame.title.is_empty() {
+        return;
+    }
+    let tw = text_width(
+        frame.font.as_ref(),
+        frame.gdi.as_ref(),
+        &frame.title,
+        frame.title_px,
+    );
+    let x = (f64::from(frame.canvas.w) - tw) * 0.5;
+    let y = frame.dpi.scale_f(8.0);
+    draw_text(
+        &mut frame.canvas,
+        frame.font.as_ref(),
+        frame.gdi.as_ref(),
+        &frame.title,
+        x,
+        y,
+        frame.title_px,
+        [0x5B, 0x5B, 0x5B],
+    );
+}
+
+fn draw_value_axis(frame: &mut Frame, min: f64, max: f64, step: f64) {
+    let step = if step.is_finite() && step > 0.0 {
+        step
+    } else {
+        ((max - min) / 5.0).abs().max(1e-9)
+    };
     let axis_x = frame.plot_x;
     let top = frame.plot_y;
     let bot = frame.plot_y + frame.plot_h;
+    let mut vals = Vec::new();
+    let mut v = min;
+    // Inclusive top with a small epsilon so floating snap does not drop the last tick.
+    while v <= max + step * 1e-9 {
+        vals.push(v);
+        v += step;
+    }
+    if frame.gridlines {
+        for &v in &vals {
+            let y = y_at(frame, v, min, max);
+            frame.canvas.hline_i(
+                axis_x.round() as i32,
+                (axis_x + frame.plot_w).round() as i32,
+                y.round() as i32,
+                GRID,
+            );
+        }
+    }
     frame.canvas.vline_i(
         axis_x.round() as i32,
         top.round() as i32,
@@ -312,8 +449,7 @@ fn draw_value_axis(frame: &mut Frame, min: f64, max: f64, ticks: usize) {
         bot.round() as i32,
         INK,
     );
-    for i in 0..=ticks {
-        let v = min + (max - min) * i as f64 / ticks as f64;
+    for &v in &vals {
         let y = y_at(frame, v, min, max);
         frame.canvas.hline_i(
             (axis_x - frame.dpi.scale_f(3.0)).round() as i32,
@@ -347,7 +483,6 @@ fn draw_cats(frame: &mut Frame, cats: &[String]) {
     let n = cats.len().max(1) as f64;
     let slot = frame.plot_w / n;
     let bot = frame.plot_y + frame.plot_h;
-    let th = value_label_height(frame.font.as_ref(), frame.gdi.as_ref(), frame.label_px);
     for (i, cat) in cats.iter().enumerate() {
         let tw = text_width(frame.font.as_ref(), frame.gdi.as_ref(), cat, frame.label_px);
         let x = frame.plot_x + slot * (i as f64 + 0.5) - tw * 0.5;
@@ -361,20 +496,41 @@ fn draw_cats(frame: &mut Frame, cats: &[String]) {
             frame.label_px,
             INK,
         );
-        let _ = th;
     }
 }
 
 fn draw_legend(frame: &mut Frame, items: &[(String, [u8; 3])]) {
-    if items.is_empty() {
+    if !frame.show_legend || items.is_empty() {
         return;
     }
     let sw = frame.dpi.scale_f(8.0);
-    let gap = frame.dpi.scale_f(6.0);
-    let mut x = frame.plot_x;
-    let y = (frame.plot_y - frame.dpi.scale_f(18.0)).max(2.0);
+    let gap = frame.dpi.scale_f(10.0);
     let th = value_label_height(frame.font.as_ref(), frame.gdi.as_ref(), frame.label_px);
-    for (name, color) in items {
+    let mut total = 0.0;
+    let mut widths = Vec::new();
+    for (name, _) in items {
+        if name.is_empty() {
+            widths.push(0.0);
+            continue;
+        }
+        let tw = text_width(
+            frame.font.as_ref(),
+            frame.gdi.as_ref(),
+            name,
+            frame.label_px,
+        );
+        let w = sw + gap * 0.4 + tw;
+        widths.push(w);
+        total += w + gap;
+    }
+    total = (total - gap).max(0.0);
+    let mut x = (f64::from(frame.canvas.w) - total) * 0.5;
+    let y = if frame.title.is_empty() {
+        frame.dpi.scale_f(8.0)
+    } else {
+        frame.dpi.scale_f(28.0)
+    };
+    for ((name, color), w) in items.iter().zip(widths.iter()) {
         if name.is_empty() {
             continue;
         }
@@ -386,12 +542,6 @@ fn draw_legend(frame: &mut Frame, items: &[(String, [u8; 3])]) {
             *color,
             255,
         );
-        let tw = text_width(
-            frame.font.as_ref(),
-            frame.gdi.as_ref(),
-            name,
-            frame.label_px,
-        );
         draw_text(
             &mut frame.canvas,
             frame.font.as_ref(),
@@ -402,7 +552,7 @@ fn draw_legend(frame: &mut Frame, items: &[(String, [u8; 3])]) {
             frame.label_px,
             INK,
         );
-        x += sw + gap * 0.4 + tw + gap;
+        x += *w + gap;
     }
 }
 
@@ -419,10 +569,11 @@ fn render_waterfall(
         return Err(unsupported());
     }
     let ser = &series[0];
-    let mut frame = open_frame(width, height, theme_xml, dpi);
+    let mut frame = open_frame(root, width, height, theme_xml, dpi);
+    draw_title(&mut frame);
     let up = frame.accents[0];
-    let down = [0xC0, 0x39, 0x2B];
-    let total_c = [0x89, 0x89, 0x89];
+    let down = frame.accents[1];
+    let total_c = frame.accents[2];
     let mut running = 0.0_f64;
     let mut ends = Vec::new();
     for v in &ser.values {
@@ -430,13 +581,14 @@ fn render_waterfall(
         running += value;
         ends.push(running);
     }
-    let max_v = nice_max(
-        ends.iter()
-            .copied()
-            .chain(std::iter::once(0.0))
-            .map(|v| v.max(0.0)),
-    );
-    draw_value_axis(&mut frame, 0.0, max_v, 5);
+    let peak = ends
+        .iter()
+        .copied()
+        .chain(std::iter::once(0.0))
+        .map(|v| v.max(0.0))
+        .fold(0.0_f64, f64::max);
+    let (max_v, step) = axis_top_and_step(peak);
+    draw_value_axis(&mut frame, 0.0, max_v, step);
     draw_cats(&mut frame, &ser.cats);
     draw_legend(
         &mut frame,
@@ -450,6 +602,7 @@ fn render_waterfall(
     let slot = frame.plot_w / n;
     let bar_w = (slot * 0.62).max(4.0);
     let mut base = 0.0_f64;
+    let mut prev_end: Option<f64> = None;
     let ch = value_label_height(frame.font.as_ref(), frame.gdi.as_ref(), frame.label_px);
     for (i, value) in ser.values.iter().enumerate() {
         let Some(value) = *value else {
@@ -473,6 +626,17 @@ fn render_waterfall(
             color,
             255,
         );
+        if let Some(pe) = prev_end {
+            let y_conn = y_at(&frame, pe, 0.0, max_v);
+            let x0 = frame.plot_x + slot * (i as f64 - 1.0) + (slot - bar_w) * 0.5 + bar_w;
+            frame.canvas.hline_i(
+                x0.round() as i32,
+                x.round() as i32,
+                y_conn.round() as i32,
+                CONNECTOR,
+            );
+        }
+        prev_end = Some(end);
         if ser.show_val {
             if let Some(text) = value_label_text(value) {
                 let tw = text_width(
@@ -526,7 +690,15 @@ fn render_treemap(
     if items.is_empty() {
         return Err(unsupported());
     }
-    let mut frame = open_frame(width, height, theme_xml, dpi);
+    let mut frame = open_frame(root, width, height, theme_xml, dpi);
+    draw_title(&mut frame);
+    let legend: Vec<(String, [u8; 3])> = ser
+        .cats
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.clone(), frame.accents[i % 6]))
+        .collect();
+    draw_legend(&mut frame, &legend);
     let rects = squarify(
         &items,
         frame.plot_x,
@@ -537,11 +709,12 @@ fn render_treemap(
     let ch = value_label_height(frame.font.as_ref(), frame.gdi.as_ref(), frame.label_px);
     for (idx, x, y, w, h) in rects {
         let color = frame.accents[idx % 6];
+        let gap = frame.dpi.scale_f(1.0).max(1.0);
         frame.canvas.fill_rect_cov(
-            x.round() as i32,
-            y.round() as i32,
-            (x + w).round() as i32,
-            (y + h).round() as i32,
+            (x + gap * 0.5).round() as i32,
+            (y + gap * 0.5).round() as i32,
+            (x + w - gap * 0.5).round() as i32,
+            (y + h - gap * 0.5).round() as i32,
             color,
             255,
         );
@@ -568,11 +741,12 @@ fn render_treemap(
                 frame.font.as_ref(),
                 frame.gdi.as_ref(),
                 &label,
-                x + (w - tw) * 0.5,
-                y + (h - ch) * 0.5,
+                x + frame.dpi.scale_f(4.0),
+                y + h - ch - frame.dpi.scale_f(4.0),
                 frame.label_px,
-                [255, 255, 255],
+                INK,
             );
+            let _ = tw;
         }
     }
     frame.canvas.encode_png()
@@ -585,6 +759,8 @@ fn squarify(
     w: f64,
     h: f64,
 ) -> Vec<(usize, f64, f64, f64, f64)> {
+    // Strip layout: in a wide plot, place largest remaining items as
+    // full-height columns until the leftover block is better stacked.
     let total: f64 = items.iter().map(|(_, v)| *v).sum();
     if items.is_empty() || !(total > 0.0) || w <= 1.0 || h <= 1.0 {
         return Vec::new();
@@ -592,58 +768,103 @@ fn squarify(
     if items.len() == 1 {
         return vec![(items[0].0, x, y, w, h)];
     }
-    // Close-enough squarify: grow a row along the shorter side until aspect worsens.
     let vertical = w >= h;
-    let mut row_area = 0.0;
-    let mut take = 1;
-    let short = if vertical { h } else { w };
-    let mut best = f64::INFINITY;
-    for i in 1..=items.len() {
-        row_area += items[i - 1].1;
-        let row_thick = if vertical {
-            w * (row_area / total)
-        } else {
-            h * (row_area / total)
-        };
-        let mut worst = 0.0_f64;
-        for j in 0..i {
-            let side = short * (items[j].1 / row_area);
-            let aspect = (side / row_thick).max(row_thick / side);
-            worst = worst.max(aspect);
-        }
-        if worst <= best {
-            best = worst;
-            take = i;
-        } else {
-            break;
-        }
-    }
-    let row = &items[..take];
-    let rest = &items[take..];
-    let frac = row.iter().map(|(_, v)| *v).sum::<f64>() / total;
-    let mut out = Vec::new();
     if vertical {
-        let rw = w * frac;
-        let mut yy = y;
-        let row_sum: f64 = row.iter().map(|(_, v)| *v).sum();
-        for (idx, val) in row {
-            let rh = h * (*val / row_sum);
-            out.push((*idx, x, yy, rw, rh));
-            yy += rh;
-        }
-        out.extend(squarify(rest, x + rw, y, w - rw, h));
-    } else {
-        let rh = h * frac;
+        let mut out = Vec::new();
         let mut xx = x;
-        let row_sum: f64 = row.iter().map(|(_, v)| *v).sum();
-        for (idx, val) in row {
-            let rw = w * (*val / row_sum);
-            out.push((*idx, xx, y, rw, rh));
-            xx += rw;
+        let mut remain_w = w;
+        let mut remain_sum = total;
+        let mut i = 0;
+        while i < items.len() {
+            let left_n = items.len() - i;
+            if left_n == 1 {
+                out.push((items[i].0, xx, y, remain_w, h));
+                break;
+            }
+            let val = items[i].1;
+            let col_w = remain_w * (val / remain_sum);
+            // Keep stacking the leftover when two-or-more remain and the
+            // leftover block is taller than it is wide after taking this column.
+            let next_sum = remain_sum - val;
+            let next_w = remain_w - col_w;
+            let stack_rest = left_n >= 2 && next_w < h && left_n <= 3;
+            if stack_rest && left_n == 2 {
+                // Current item as column, last two would be only one left after —
+                // handled below. If exactly 2 remain, stack both in leftover.
+            }
+            if left_n == 2 {
+                // Stack the final pair in the remaining rectangle (including current).
+                let a = items[i];
+                let b = items[i + 1];
+                let pair = a.1 + b.1;
+                let ha = h * (a.1 / pair);
+                out.push((a.0, xx, y, remain_w, ha));
+                out.push((b.0, xx, y + ha, remain_w, h - ha));
+                break;
+            }
+            // Place current as full-height column when enough remain after it.
+            out.push((items[i].0, xx, y, col_w, h));
+            xx += col_w;
+            remain_w = next_w;
+            remain_sum = next_sum;
+            i += 1;
+            if remain_w < h && items.len() - i >= 2 {
+                // Stack all leftover in the remaining block.
+                let rest = &items[i..];
+                let rest_sum: f64 = rest.iter().map(|(_, v)| *v).sum();
+                let mut yy = y;
+                for (idx, val) in rest {
+                    let rh = h * (*val / rest_sum);
+                    out.push((*idx, xx, yy, remain_w, rh));
+                    yy += rh;
+                }
+                break;
+            }
         }
-        out.extend(squarify(rest, x, y + rh, w, h - rh));
+        out
+    } else {
+        // Tall plot: full-width rows, then split leftover horizontally.
+        let mut out = Vec::new();
+        let mut yy = y;
+        let mut remain_h = h;
+        let mut remain_sum = total;
+        let mut i = 0;
+        while i < items.len() {
+            let left_n = items.len() - i;
+            if left_n == 1 {
+                out.push((items[i].0, x, yy, w, remain_h));
+                break;
+            }
+            if left_n == 2 {
+                let a = items[i];
+                let b = items[i + 1];
+                let pair = a.1 + b.1;
+                let wa = w * (a.1 / pair);
+                out.push((a.0, x, yy, wa, remain_h));
+                out.push((b.0, x + wa, yy, w - wa, remain_h));
+                break;
+            }
+            let val = items[i].1;
+            let row_h = remain_h * (val / remain_sum);
+            out.push((items[i].0, x, yy, w, row_h));
+            yy += row_h;
+            remain_h -= row_h;
+            remain_sum -= val;
+            i += 1;
+            if remain_h < w && items.len() - i >= 2 {
+                let rest = &items[i..];
+                let rest_sum: f64 = rest.iter().map(|(_, v)| *v).sum();
+                let mut xx = x;
+                for (idx, val) in rest {
+                    let rw = w * (*val / rest_sum);
+                    out.push((*idx, xx, yy, rw, remain_h));
+                    xx += rw;
+                }
+                break;
+            }
+        }
+        out
     }
-    out
 }
 
 fn render_sunburst(
@@ -669,7 +890,8 @@ fn render_sunburst(
     if !(sum > 0.0) {
         return Err(unsupported());
     }
-    let mut frame = open_frame(width, height, theme_xml, dpi);
+    let mut frame = open_frame(root, width, height, theme_xml, dpi);
+    draw_title(&mut frame);
     let cx = frame.plot_x + frame.plot_w * 0.5;
     let cy = frame.plot_y + frame.plot_h * 0.5;
     let outer = frame.plot_w.min(frame.plot_h) * 0.46;
@@ -744,28 +966,25 @@ fn render_cx_columns(
         // insertChart layoutId=pareto always writes a line series in official packages.
         // If it is missing, still paint the columns.
     }
-    let mut frame = open_frame(width, height, theme_xml, dpi);
+    let mut frame = open_frame(root, width, height, theme_xml, dpi);
+    draw_title(&mut frame);
     if pareto {
         frame.plot_w = (frame.plot_w - frame.dpi.scale_f(28.0)).max(8.0);
     }
-    let col_max = nice_max(
-        cols.values
-            .iter()
-            .copied()
-            .flatten()
-            .filter(|v| v.is_finite())
-            .map(|v| v.max(0.0)),
-    );
-    draw_value_axis(&mut frame, 0.0, col_max, 5);
+    let peak = cols
+        .values
+        .iter()
+        .copied()
+        .flatten()
+        .filter(|v| v.is_finite())
+        .map(|v| v.max(0.0))
+        .fold(0.0_f64, f64::max);
+    let (col_max, step) = axis_top_and_step(peak);
+    draw_value_axis(&mut frame, 0.0, col_max, step);
     draw_cats(&mut frame, &cols.cats);
     let mut legend: Vec<(String, [u8; 3])> = Vec::new();
     if !cols.name.is_empty() {
         legend.push((cols.name.clone(), frame.accents[0]));
-    }
-    if let Some(line) = line {
-        if !line.name.is_empty() {
-            legend.push((line.name.clone(), frame.accents[1]));
-        }
     }
     draw_legend(&mut frame, &legend);
     let n = cols.cats.len().max(1) as f64;
@@ -812,23 +1031,9 @@ fn render_cx_columns(
         }
     }
     if let Some(line) = line {
-        let line_max = nice_max(
-            line.values
-                .iter()
-                .copied()
-                .flatten()
-                .filter(|v| v.is_finite())
-                .map(|v| v.max(0.0)),
-        );
-        // Right-hand cumulative scale; close-enough, not a unique lock.
-        let rx = frame.plot_x + frame.plot_w;
-        frame.canvas.vline_i(
-            rx.round() as i32,
-            frame.plot_y.round() as i32,
-            (frame.plot_y + frame.plot_h).round() as i32,
-            INK,
-        );
-        let mut pts: Vec<(f64, f64)> = Vec::new();
+        // ChartEx paretoLine stores percent points 0..100; without a separate
+        // percent axis they paint as fractions on the primary value scale.
+let mut pts: Vec<(f64, f64)> = Vec::new();
         for (i, value) in line.values.iter().enumerate() {
             let Some(value) = *value else {
                 continue;
@@ -837,58 +1042,19 @@ fn render_cx_columns(
                 continue;
             }
             let x = frame.plot_x + slot * (i as f64 + 0.5);
-            let y = y_at(&frame, value, 0.0, line_max);
+            let y = y_at(&frame, value / 100.0, 0.0, col_max);
             pts.push((x, y));
-            if line.show_val {
-                if let Some(text) = value_label_text(value) {
-                    let tw = text_width(
-                        frame.font.as_ref(),
-                        frame.gdi.as_ref(),
-                        &text,
-                        frame.label_px,
-                    );
-                    draw_text(
-                        &mut frame.canvas,
-                        frame.font.as_ref(),
-                        frame.gdi.as_ref(),
-                        &text,
-                        x + 4.0,
-                        y - ch * 0.5,
-                        frame.label_px,
-                        INK,
-                    );
-                    let _ = tw;
-                }
-            }
+            // Percent-on-primary line labels stay off; official insertChart
+            // exports leave the cumulative line unlabeled.
+            let _ = (line.show_val, ch);
         }
         for w in pts.windows(2) {
             frame
                 .canvas
                 .stroke_segment(w[0].0, w[0].1, w[1].0, w[1].1, 1.5, frame.accents[1]);
         }
-        for (x, y) in &pts {
-            frame.canvas.fill_circle(*x, *y, 3.0, frame.accents[1]);
-        }
-        if let Some(text) = value_label_text(line_max) {
-            let tw = text_width(
-                frame.font.as_ref(),
-                frame.gdi.as_ref(),
-                &text,
-                frame.label_px,
-            );
-            draw_text(
-                &mut frame.canvas,
-                frame.font.as_ref(),
-                frame.gdi.as_ref(),
-                &text,
-                rx + frame.dpi.scale_f(4.0),
-                frame.plot_y - ch * 0.5,
-                frame.label_px,
-                INK,
-            );
-            let _ = tw;
-        }
-    }
+        // No markers on the cumulative line for these ChartEx packages.
+}
     frame.canvas.encode_png()
 }
 
@@ -905,14 +1071,15 @@ fn render_box_whisker(
         return Err(unsupported());
     }
     let cats = series[0].cats.clone();
-    let mut frame = open_frame(width, height, theme_xml, dpi);
-    let max_v = nice_max(
-        series
-            .iter()
-            .flat_map(|s| s.values.iter().copied().flatten())
-            .map(|v| v.max(0.0)),
-    );
-    draw_value_axis(&mut frame, 0.0, max_v, 5);
+    let mut frame = open_frame(root, width, height, theme_xml, dpi);
+    draw_title(&mut frame);
+    let peak = series
+        .iter()
+        .flat_map(|s| s.values.iter().copied().flatten())
+        .map(|v| v.max(0.0))
+        .fold(0.0_f64, f64::max);
+    let (max_v, step) = axis_top_and_step(peak);
+    draw_value_axis(&mut frame, 0.0, max_v, step);
     draw_cats(&mut frame, &cats);
     let legend: Vec<(String, [u8; 3])> = series
         .iter()
@@ -942,6 +1109,13 @@ fn render_box_whisker(
             frame
                 .canvas
                 .stroke_segment(cx - mark_w * 0.5, y, cx + mark_w * 0.5, y, 2.0, color);
+            let arm = (mark_w * 0.12).max(1.8);
+            frame
+                .canvas
+                .stroke_segment(cx - arm, y - arm, cx + arm, y + arm, 1.5, color);
+            frame
+                .canvas
+                .stroke_segment(cx - arm, y + arm, cx + arm, y - arm, 1.5, color);
             if ser.show_val {
                 if let Some(text) = value_label_text(value) {
                     let tw = text_width(
