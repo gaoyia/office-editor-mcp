@@ -599,8 +599,7 @@ pub(super) fn read_chart_hosted(
         .count();
     let two_or_three = wrappers.len() == 2 || (slide && wrappers.len() == 3);
     let locked_secondary = if wrappers.len() >= 2 {
-        if n_val == 2 && n_cat == 0 && n_date == 2 && official_like_volume_stock_combo(&wrappers)
-        {
+        if n_val == 2 && n_cat == 0 && n_date == 2 && official_like_volume_stock_combo(&wrappers) {
             // Excel VHLC/VOHLC: dateAx secondary pairing (primary + hidden).
             Some(axis::read_locked_volume_stock_secondary(plot)?)
         } else if n_val == 2 && n_cat == 2 && two_or_three {
@@ -2882,6 +2881,8 @@ pub(super) fn read_chart_hosted(
         cats_from_bottom,
         title: title_text(chart),
         title_typo: title_typography(chart)?,
+        cat_label_pt: primary_category_axis(plot).and_then(axis_tick_label_pt),
+        val_label_pt: sole_plot_axis(plot, "valAx").and_then(axis_tick_label_pt),
         cat_axis_title: axis_titles_of_plot(plot).0,
         val_axis_title: axis_titles_of_plot(plot).1,
         accents,
@@ -2920,6 +2921,11 @@ pub(super) fn read_chart_hosted(
         cat_axis_line,
         val_ax_crosses,
         val_ticks: ValTicks::of_plot(plot),
+        cat_ticks: AxisTicks::of(
+            plot.child_by_local("catAx")
+                .or_else(|| plot.child_by_local("dateAx")),
+        ),
+        series_axis: plot.child_by_local("serAx").and_then(SeriesAxis::read),
         val_grid_line,
         cat_grid,
         cat_grid_line,
@@ -2928,6 +2934,39 @@ pub(super) fn read_chart_hosted(
         col_midcat,
         bar_midcat,
     })
+}
+
+fn sole_plot_axis<'a>(plot: &'a Element, name: &str) -> Option<&'a Element> {
+    let mut found = None;
+    for el in plot.element_children() {
+        if el.local_name() != name {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(el);
+    }
+    found
+}
+
+/// 分类轴和日期轴合计恰好一条，才当作主分类轴。
+/// 两条分类轴再加一条日期轴时，不能改选那条日期轴。
+pub(super) fn primary_category_axis<'a>(plot: &'a Element) -> Option<&'a Element> {
+    let mut found = None;
+    let mut count = 0usize;
+    for el in plot.element_children() {
+        let name = el.local_name();
+        if name != "catAx" && name != "dateAx" {
+            continue;
+        }
+        count += 1;
+        if count > 1 {
+            return None;
+        }
+        found = Some(el);
+    }
+    found
 }
 
 fn read_slide_axis_view(

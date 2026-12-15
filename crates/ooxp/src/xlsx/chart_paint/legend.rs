@@ -802,9 +802,13 @@ impl<'a> Layout<'a> {
                 row_px + canvas.dpi.pt_to_px_font(8.0),
             )
         };
+        let key_width = super::legend_key_width(
+            super::legend_series_key_kind(chart),
+            key.round() as i32,
+            canvas.dpi,
+        );
         for item in &mut items {
-            item.width +=
-                super::legend_key_width(chart.kind, key.round() as i32, canvas.dpi) as f64;
+            item.width += f64::from(key_width);
         }
         let line = items.iter().map(|i| i.line).fold(line, f64::max);
         let space = items.iter().map(|i| i.space).fold(space, f64::max);
@@ -1061,6 +1065,8 @@ impl<'a> Layout<'a> {
         }
         let height = self.rows.len() as f64 * self.line
             + self.rows.len().saturating_sub(1) as f64 * (self.pitch - self.line).max(0.0);
+        let key_kind = super::legend_series_key_kind(chart);
+        let key_width = super::legend_key_width(key_kind, self.key.round() as i32, canvas.dpi);
         let mut y = self.frame.y + (self.frame.h - height) / 2.0;
         for row in &self.rows {
             let items_width = row.iter().map(|i| self.items[*i].width).sum::<f64>();
@@ -1084,11 +1090,10 @@ impl<'a> Layout<'a> {
                 let ky = y + (self.line - self.key) / 2.0;
                 super::draw_plot_key_styled(
                     canvas,
-                    chart.kind,
+                    key_kind,
                     x.round() as i32,
                     ky.round() as i32,
-                    x.round() as i32
-                        + super::legend_key_width(chart.kind, self.key.round() as i32, canvas.dpi),
+                    x.round() as i32 + key_width,
                     (ky + self.key).round() as i32,
                     ser.color.unwrap_or(chart.accents[ser.slot % 6]),
                     ser.marker,
@@ -1099,12 +1104,9 @@ impl<'a> Layout<'a> {
                     },
                     ser.line_dash.as_deref(),
                 )?;
-                let text_x =
-                    x + f64::from(super::legend_key_width(
-                        chart.kind,
-                        self.key.round() as i32,
-                        canvas.dpi,
-                    )) + if self.horizontal {
+                let text_x = x
+                    + f64::from(key_width)
+                    + if self.horizontal {
                         item.space
                     } else {
                         self.space

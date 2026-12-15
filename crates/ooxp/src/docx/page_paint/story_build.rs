@@ -466,6 +466,7 @@ pub(super) fn clone_mixed_with_parts(mixed: &PendingMixed, parts: Vec<InlinePart
         auto_space: mixed.auto_space,
         contextual_spacing: mixed.contextual_spacing,
         shd_fill: mixed.shd_fill,
+        para_style: mixed.para_style.clone(),
     }
 }
 
@@ -554,6 +555,83 @@ pub(super) fn resolve_para(para: &StoryPara, ctx: &FieldCtx) -> Result<Option<St
     }
 }
 
+/// 构建故事时决定 DATE 的排版字符串。分页里的 `resolve_field_instr` 只复用它。
+fn date_layout_cache<'a>(
+    instr: &str,
+    cached: &'a str,
+    fld_lock: Option<&str>,
+) -> Result<std::borrow::Cow<'a, str>, Error> {
+    if !instr_is_date(instr) {
+        return Ok(cached.into());
+    }
+    let paint = date_paint(instr)?;
+    let locked = match fld_lock {
+        Some(raw) => on_off_token(raw)?,
+        None => false,
+    };
+    if locked || paint == DatePaint::Cache {
+        return Ok(cached.into());
+    }
+    #[cfg(windows)]
+    {
+        let (year, month, day, _) = local_ymd_wday()?;
+        format_date_mdyyyy(year, month, day).map(Into::into)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(cached.into())
+    }
+}
+
+fn instr_is_date(instr: &str) -> bool {
+    field_instr_parts(instr).0.eq_ignore_ascii_case("DATE")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DatePaint {
+    /// 未锁定时在 Windows 上画本地 `M/d/yyyy`。
+    Local,
+    /// 显式格式或其他原先就接受的写法，沿用包内结果。
+    Cache,
+}
+
+/// 裸 `DATE`，或只带 `\* MERGEFORMAT`（空格可有可无）时画本地默认日期。
+/// `\@` 与粘连的 `\*ARABIC` 保留缓存。其余不支持的开关仍报未实现。
+fn date_paint(instr: &str) -> Result<DatePaint, Error> {
+    field_instr_name(instr)?;
+    if date_instr_is_live_default(instr) {
+        return Ok(DatePaint::Local);
+    }
+    Ok(DatePaint::Cache)
+}
+
+fn date_instr_is_live_default(instr: &str) -> bool {
+    let (_, rest) = field_instr_parts(instr);
+    let rest = rest.trim();
+    rest.is_empty()
+        || rest
+            .strip_prefix('\\')
+            .and_then(|tail| tail.trim_start().strip_prefix('*'))
+            .is_some_and(|arg| arg.trim().eq_ignore_ascii_case("MERGEFORMAT"))
+}
+
+/// 月、日不补零。预设日期和 Windows 本地日期都走这里。
+#[cfg(any(windows, test))]
+fn format_date_mdyyyy(year: i32, month: u32, day: u32) -> Result<String, Error> {
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return Err(unsupported());
+    }
+    Ok(format!("{month}/{day}/{year:04}"))
+}
+
+fn on_off_token(raw: &str) -> Result<bool, Error> {
+    match raw {
+        "1" | "true" | "on" => Ok(true),
+        "0" | "false" | "off" => Ok(false),
+        _ => Err(unsupported()),
+    }
+}
+
 pub(super) fn resolve_field_instr(
     instr: &str,
     cached: &str,
@@ -578,9 +656,10 @@ pub(super) fn resolve_field_instr(
             }
             time_field_text()
         }
-        "DATE" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TITLE" | "AUTHOR"
-        | "LASTSAVEDBY" | "FILENAME" | "SUBJECT" | "KEYWORDS" | "COMMENTS" | "COMPANY"
-        | "MANAGER" | "DOCPROPERTY" => Ok(cached.to_string()),
+        // DATE 的本地日期已在构建故事时写入排版字符串，分页不再读系统时间。
+        "DATE" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TITLE" | "AUTHOR" | "LASTSAVEDBY"
+        | "FILENAME" | "SUBJECT" | "KEYWORDS" | "COMMENTS" | "COMPANY" | "MANAGER"
+        | "DOCPROPERTY" => Ok(cached.to_string()),
         // Official typo of a short unwrapped TOC field paints the cached
         // result only. Word ExportAsFixedFormat did not rebuild the TOC
         // from headings, even when the field was dirty. Do not invent
@@ -615,26 +694,24 @@ pub(super) fn resolve_field_instr(
     }
 }
 
-pub(super) fn field_instr_name(instr: &str) -> Result<String, Error> {
+fn field_instr_parts(instr: &str) -> (&str, &str) {
     let s = instr.trim();
-    let mut chars = s.chars().peekable();
-    let mut name = String::new();
-    while let Some(&ch) = chars.peek() {
-        if ch.is_ascii_alphabetic() {
-            name.push(ch.to_ascii_uppercase());
-            chars.next();
-        } else {
-            break;
-        }
-    }
+    let split = s
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(s.len());
+    s.split_at(split)
+}
+
+pub(super) fn field_instr_name(instr: &str) -> Result<String, Error> {
+    let (name, rest) = field_instr_parts(instr);
     if name.is_empty() {
         return Err(unsupported());
     }
-    let rest: String = chars.collect();
-    let mut pending = rest.as_str();
+    let name = name.to_ascii_uppercase();
+    let mut pending = rest;
     while let Some(idx) = pending.find('\\') {
         let after = pending[idx + 1..].trim_start();
-        let (switch, leftover) = after.split_at(
+        let (switch, mut leftover) = after.split_at(
             after
                 .find(|c: char| c.is_whitespace())
                 .unwrap_or(after.len()),
@@ -647,8 +724,18 @@ pub(super) fn field_instr_name(instr: &str) -> Result<String, Error> {
         let arg = switch[1..].trim();
         match flag {
             '*' => {
-                let kind = arg.trim_matches('"').to_ascii_uppercase();
-                if kind != "MERGEFORMAT" && kind != "ARABIC" {
+                if name == "DATE" && arg.is_empty() {
+                    // DATE 也接受开关和 MERGEFORMAT 分写，不改其他域的解析。
+                    let tail = leftover.trim_start();
+                    let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
+                    let (kind, next) = tail.split_at(end);
+                    if !kind.eq_ignore_ascii_case("MERGEFORMAT") {
+                        return Err(unsupported());
+                    }
+                    leftover = next;
+                } else if !arg.trim_matches('"').eq_ignore_ascii_case("MERGEFORMAT")
+                    && !arg.trim_matches('"').eq_ignore_ascii_case("ARABIC")
+                {
                     return Err(unsupported());
                 }
             }
@@ -713,6 +800,23 @@ pub(super) fn field_instr_name(instr: &str) -> Result<String, Error> {
 
 pub(super) fn fld_simple_cached(el: &Element) -> String {
     element_text(el)
+}
+
+/// 简单 DATE 的已存结果写在内部 `w:t`。其他域仍用 `fld_simple_cached` 的直接文本。
+fn simple_date_result(el: &Element) -> String {
+    let mut out = String::new();
+    append_result_t(el, &mut out);
+    out
+}
+
+fn append_result_t(el: &Element, out: &mut String) {
+    for child in el.element_children() {
+        match child.local_name() {
+            "t" => out.push_str(&element_text(child)),
+            "instrText" => {}
+            _ => append_result_t(child, out),
+        }
+    }
 }
 
 pub(super) fn field_bookmark_name(instr: &str) -> Result<String, Error> {
@@ -1504,7 +1608,10 @@ pub(super) fn emit_field_part(
     italic_set: bool,
     sz_set: bool,
     fonts_set: bool,
+    fld_lock: Option<&str>,
 ) -> Result<(), Error> {
+    let cached_layout = date_layout_cache(instr, cached, fld_lock)?;
+    let cached = cached_layout.as_ref();
     if let Some(ctx) = ctx {
         let text = resolve_field_instr(instr, cached, ctx)?;
         push_resolved_text(
@@ -1593,6 +1700,14 @@ pub(super) fn emit_field_part(
     }
 }
 
+struct OpenFieldBuild {
+    instr: String,
+    in_result: bool,
+    cached: String,
+    /// begin 上的 `w:fldLock` 原文。缺省表示未锁定。
+    fld_lock: Option<String>,
+}
+
 pub(super) fn push_para_parts_with_fields(
     pkg: &Package,
     doc_part: &str,
@@ -1609,7 +1724,7 @@ pub(super) fn push_para_parts_with_fields(
     mid_ptab_leader: &mut PtabLeader,
     omath_jc: &mut Option<AlignPara>,
 ) -> Result<(), Error> {
-    let mut open: Option<(String, bool, String)> = None;
+    let mut open: Option<OpenFieldBuild> = None;
     let mut pending: Vec<&Element> = p.element_children().collect();
     let mut i = 0;
     let mut reverse_next_run = false;
@@ -1769,7 +1884,11 @@ pub(super) fn push_para_parts_with_fields(
                     return Err(unsupported());
                 }
                 let instr = child.attr_local("instr").ok_or_else(unsupported)?;
-                let cached = fld_simple_cached(child);
+                let cached = if instr_is_date(instr) {
+                    simple_date_result(child)
+                } else {
+                    fld_simple_cached(child)
+                };
                 emit_field_part(
                     parts,
                     instr,
@@ -1785,6 +1904,7 @@ pub(super) fn push_para_parts_with_fields(
                     false,
                     false,
                     false,
+                    child.attr_local("fldLock"),
                 )?;
             }
             "r" => {
@@ -1946,7 +2066,14 @@ pub(super) fn push_para_parts_with_fields(
                                     if open.is_some() {
                                         return Err(unsupported());
                                     }
-                                    open = Some((String::new(), false, String::new()));
+                                    open = Some(OpenFieldBuild {
+                                        instr: String::new(),
+                                        in_result: false,
+                                        cached: String::new(),
+                                        fld_lock: grandchild
+                                            .attr_local("fldLock")
+                                            .map(str::to_string),
+                                    });
                                 }
                                 "separate" => {
                                     // Official (t492): separate with no open field ≡ omitted.
@@ -1954,14 +2081,13 @@ pub(super) fn push_para_parts_with_fields(
                                         accept_fld_char_orphan(grandchild)?;
                                     } else {
                                         handled_field = true;
-                                        let Some((instr, in_result, cached)) = open.as_mut() else {
+                                        let Some(field) = open.as_mut() else {
                                             return Err(unsupported());
                                         };
-                                        if *in_result {
+                                        if field.in_result {
                                             return Err(unsupported());
                                         }
-                                        let _ = (instr, cached);
-                                        *in_result = true;
+                                        field.in_result = true;
                                     }
                                 }
                                 "end" => {
@@ -1971,18 +2097,30 @@ pub(super) fn push_para_parts_with_fields(
                                     if open.is_none() {
                                         accept_fld_char_orphan(grandchild)?;
                                     } else {
-                                        let Some((instr, _in_result, cached)) = open.take() else {
+                                        let Some(field) = open.take() else {
                                             return Err(unsupported());
                                         };
-                                        if instr.is_empty() && cached.is_empty() {
+                                        if field.instr.is_empty() && field.cached.is_empty() {
                                             accept_fld_char_orphan(grandchild)?;
                                             handled_field = false;
                                         } else {
                                             handled_field = true;
                                             emit_field_part(
-                                                parts, &instr, &cached, ctx, sz, &fonts, color,
-                                                color_set, bold, bold_set, italic, italic_set,
-                                                sz_set, fonts_set,
+                                                parts,
+                                                &field.instr,
+                                                &field.cached,
+                                                ctx,
+                                                sz,
+                                                &fonts,
+                                                color,
+                                                color_set,
+                                                bold,
+                                                bold_set,
+                                                italic,
+                                                italic_set,
+                                                sz_set,
+                                                fonts_set,
+                                                field.fld_lock.as_deref(),
                                             )?;
                                         }
                                     }
@@ -2001,34 +2139,36 @@ pub(super) fn push_para_parts_with_fields(
                                 }
                             } else {
                                 handled_field = true;
-                                let Some((instr, in_result, _)) = open.as_mut() else {
+                                let Some(field) = open.as_mut() else {
                                     return Err(unsupported());
                                 };
-                                if *in_result {
+                                if field.in_result {
                                     return Err(unsupported());
                                 }
-                                instr.push_str(&element_text(grandchild));
+                                field.instr.push_str(&element_text(grandchild));
                             }
                         }
                         "t" => {
-                            if let Some((instr, in_result, cached)) = open.as_mut() {
-                                if !*in_result {
-                                    // Official (t493): fldChar begin with no instrText
-                                    // before body text is ignored — Hello paints as plain.
-                                    if instr.is_empty() {
-                                        open = None;
-                                        handled_field = false;
-                                        saw_text = true;
-                                        if in_perm {
-                                            perm_brackets = true;
-                                        }
-                                        pending_text.push_str(&element_text(grandchild));
-                                    } else {
+                            if open.is_some() {
+                                // Official (t493): fldChar begin with no instrText
+                                // before body text is ignored — Hello paints as plain.
+                                let abandon = open.as_ref().is_some_and(|field| {
+                                    !field.in_result && field.instr.is_empty()
+                                });
+                                if abandon {
+                                    open = None;
+                                    handled_field = false;
+                                    saw_text = true;
+                                    if in_perm {
+                                        perm_brackets = true;
+                                    }
+                                    pending_text.push_str(&element_text(grandchild));
+                                } else if let Some(field) = open.as_mut() {
+                                    if !field.in_result {
                                         return Err(unsupported());
                                     }
-                                } else {
                                     handled_field = true;
-                                    cached.push_str(&element_text(grandchild));
+                                    field.cached.push_str(&element_text(grandchild));
                                 }
                             } else {
                                 saw_text = true;
@@ -2779,7 +2919,7 @@ pub(super) fn push_para_parts_with_fields(
                             }
                             emit_field_part(
                                 parts, "PAGE", "", ctx, sz, &fonts, color, color_set, bold,
-                                bold_set, italic, italic_set, sz_set, fonts_set,
+                                bold_set, italic, italic_set, sz_set, fonts_set, None,
                             )?;
                             if !trailing.is_empty() {
                                 pending_text.push_str(&trailing);
@@ -3955,11 +4095,7 @@ pub(super) fn parse_on_off(el: &Element, default_when_absent_val: bool) -> Resul
             return Err(unsupported());
         }
         seen_val = true;
-        result = match value.as_str() {
-            "1" | "true" | "on" => true,
-            "0" | "false" | "off" => false,
-            _ => return Err(unsupported()),
-        };
+        result = on_off_token(value.as_str())?;
     }
     Ok(result)
 }
@@ -4066,6 +4202,88 @@ pub(super) fn trailing_two_body_text_spacing(
         }
     }
     line.after_twip.max(0)
+}
+
+fn text_embeds_flow_break(line: &PendingText) -> bool {
+    line.trailing_column_empty_adv.is_some()
+        || line.text.contains('\u{0c}')
+        || line.text.contains('\u{0e}')
+}
+
+/// 段内换页或分栏会打断相邻正文，估算和摆放都不按取大扣。
+pub(super) fn para_embeds_flow_break(para: &StoryPara) -> bool {
+    match para {
+        StoryPara::Text(line) => text_embeds_flow_break(line),
+        StoryPara::Mixed(mixed) => mixed.parts.iter().any(|part| {
+            matches!(
+                part,
+                InlinePart::Text { text, .. }
+                    if text.contains('\u{0c}') || text.contains('\u{0e}')
+            )
+        }),
+        _ => false,
+    }
+}
+
+/// 普通正文才参与同页段距取大。边框、浮动、编号框、非 Normal、contextualSpacing、换页或分栏都不参与。
+pub(super) fn text_body_gap_eligible(line: &PendingText, floats_empty: bool) -> bool {
+    floats_empty
+        && !text_embeds_flow_break(line)
+        && line.pbdr.is_none()
+        && line.frame.is_none()
+        && line.list_marker.is_none()
+        && !line.contextual_spacing
+        && para_style_key(&line.para_style) == "Normal"
+}
+
+/// 混排只有普通文字 run 时才与纯文本共用段距。拼音、图、公式等不参与。
+pub(super) fn mixed_body_gap_eligible(mixed: &PendingMixed, floats_empty: bool) -> bool {
+    floats_empty
+        && !mixed.contextual_spacing
+        && para_style_key(&mixed.para_style) == "Normal"
+        && !mixed.parts.is_empty()
+        && mixed.parts.iter().all(|part| {
+            matches!(part, InlinePart::Text { text, .. }
+                if !text.contains('\u{0c}') && !text.contains('\u{0e}'))
+        })
+}
+
+pub(super) fn story_body_gap_eligible(para: &StoryPara, floats_empty: bool) -> bool {
+    match para {
+        StoryPara::Text(line) => text_body_gap_eligible(line, floats_empty),
+        StoryPara::Mixed(mixed) => mixed_body_gap_eligible(mixed, floats_empty),
+        _ => false,
+    }
+}
+
+pub(super) fn story_spacing_pair(para: &StoryPara) -> Option<(i64, i64)> {
+    match para {
+        StoryPara::Text(line) => Some((line.before_twip, line.after_twip)),
+        StoryPara::Mixed(mixed) => Some((mixed.before_twip, mixed.after_twip)),
+        _ => None,
+    }
+}
+
+/// 同页且前段已经按普通正文落下时，段前只补超出前段 after 的部分。
+/// 页顶、不能抵扣或本段不参与时，返回完整段前。
+pub(super) fn same_page_body_before(
+    before_twip: i64,
+    at_page_top: bool,
+    eligible: bool,
+    prev_after: Option<i64>,
+) -> i64 {
+    let before = before_twip.max(0);
+    if at_page_top || !eligible {
+        return before;
+    }
+    before - body_gap_overlap(before, prev_after.unwrap_or(0))
+}
+
+/// 已计入前段段后、无需再计入本段段前的距离。
+pub(super) fn body_gap_overlap(before_twip: i64, prev_after: i64) -> i64 {
+    let before = before_twip.max(0);
+    let prev = prev_after.max(0);
+    before.min(prev)
 }
 
 pub(super) fn reject_unmeasured_body_contextual(
@@ -5405,6 +5623,124 @@ pub(super) fn accept_background_auto(el: &Element) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod date_field_tests {
+    use super::{
+        date_layout_cache, date_paint, format_date_mdyyyy, on_off_token, resolve_field_instr,
+        DatePaint, FieldCtx,
+    };
+
+    fn ctx() -> FieldCtx {
+        FieldCtx {
+            page_no: 1,
+            num_pages: 1,
+            section_pages: 1,
+            page_num_fmt: "decimal".into(),
+            bookmark_pages: std::collections::HashMap::new(),
+            bookmark_texts: std::collections::HashMap::new(),
+            bookmarks_ready: false,
+        }
+    }
+
+    #[test]
+    fn preset_month_day_are_not_zero_padded() {
+        assert_eq!(format_date_mdyyyy(2026, 1, 2).unwrap(), "1/2/2026");
+        assert_eq!(format_date_mdyyyy(2026, 12, 14).unwrap(), "12/14/2026");
+        assert!(format_date_mdyyyy(2026, 0, 1).is_err());
+        assert!(format_date_mdyyyy(2026, 1, 0).is_err());
+        assert!(format_date_mdyyyy(2026, 13, 1).is_err());
+        assert!(format_date_mdyyyy(2026, 1, 32).is_err());
+    }
+
+    #[test]
+    fn fld_lock_uses_existing_on_off_tokens() {
+        for token in ["1", "on", "true"] {
+            assert!(on_off_token(token).unwrap());
+        }
+        for token in ["0", "off", "false"] {
+            assert!(!on_off_token(token).unwrap());
+        }
+        assert!(on_off_token("yes").is_err());
+        assert!(on_off_token("ON").is_err());
+    }
+
+    #[test]
+    fn explicit_format_and_lock_keep_cache_without_rereading_clock() {
+        let cache = "2026-11-10";
+        assert_eq!(
+            date_layout_cache(" DATE ", cache, Some("1")).unwrap(),
+            cache
+        );
+        assert_eq!(
+            date_layout_cache(" DATE ", cache, Some("on")).unwrap(),
+            cache
+        );
+        assert_eq!(
+            date_layout_cache(r#" DATE \@ "yyyy-MM-dd" "#, cache, None).unwrap(),
+            cache
+        );
+        assert_eq!(
+            date_layout_cache(r#" DATE \@ "yyyy-MM-dd" \* MERGEFORMAT "#, cache, None).unwrap(),
+            cache
+        );
+        assert!(date_layout_cache(r" DATE \* ARABIC ", cache, None).is_err());
+        assert!(date_layout_cache(r" DATE \h ", cache, None).is_err());
+        assert!(date_layout_cache(r" DATE \s ", cache, None).is_err());
+        assert!(date_layout_cache(r" DATE \l ", cache, None).is_err());
+        assert!(date_layout_cache(" DATE ", cache, Some("yes")).is_err());
+        assert_eq!(
+            date_layout_cache(" CREATEDATE ", cache, None).unwrap(),
+            cache
+        );
+        assert_eq!(
+            date_paint(r" DATE \* MERGEFORMAT ").unwrap(),
+            DatePaint::Local
+        );
+        assert_eq!(
+            date_paint(r#" DATE \@ "M/d/yyyy" "#).unwrap(),
+            DatePaint::Cache
+        );
+        // 分页入口不再把裸 DATE 算成新日期，只交回已经定下的字符串。
+        assert_eq!(resolve_field_instr(" DATE ", cache, &ctx()).unwrap(), cache);
+        assert_eq!(
+            resolve_field_instr(r" DATE \* MERGEFORMAT ", cache, &ctx()).unwrap(),
+            cache
+        );
+        assert!(resolve_field_instr(r" DATE \h ", cache, &ctx()).is_err());
+        assert_eq!(
+            resolve_field_instr(" CREATEDATE ", "KEEP", &ctx()).unwrap(),
+            "KEEP"
+        );
+    }
+
+    #[test]
+    fn unlocked_bare_date_is_local_on_windows_and_cache_elsewhere() {
+        let cache = "2026-11-10";
+        let bare = date_layout_cache(" DATE ", cache, None).unwrap();
+        let merged = date_layout_cache(r" DATE \* MERGEFORMAT ", cache, Some("off")).unwrap();
+        #[cfg(windows)]
+        {
+            assert_eq!(bare, merged);
+            assert_ne!(bare, cache);
+            let mut parts = bare.split('/');
+            let month = parts.next().unwrap();
+            let day = parts.next().unwrap();
+            let year = parts.next().unwrap();
+            assert!(parts.next().is_none());
+            assert!(month.len() == 1 || (month.len() == 2 && !month.starts_with('0')));
+            assert!(day.len() == 1 || (day.len() == 2 && !day.starts_with('0')));
+            assert_eq!(year.len(), 4);
+            assert!(month.chars().all(|c| c.is_ascii_digit()));
+            assert!(day.chars().all(|c| c.is_ascii_digit()));
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(bare, cache);
+            assert_eq!(merged, cache);
+        }
+    }
 }
 
 #[cfg(test)]

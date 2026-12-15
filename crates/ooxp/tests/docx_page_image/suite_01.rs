@@ -1800,16 +1800,29 @@ pub(super) fn header_numpages_field_is_drawn() {
 
 #[cfg(windows)]
 #[test]
-pub(super) fn header_date_field_uses_cached_result() {
-    let src = create_hf("hdr-date-src", 1, "", &[("default", "")], &[]);
-    let doc = insert_hf_field(&src, "default", "header", " DATE ", Some("XYZ"));
-    let (_, _, rgb) = export_rgb(&doc, "page:1");
-    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
-    assert_eq!(y, 52, "x={x} y={y} w={w} h={h}");
-    assert!(
-        w >= 20,
-        "cached DATE result XYZ should be wider than one letter, w={w}"
+pub(super) fn header_and_footer_date_fields_render_current_date() {
+    let src = create_hf(
+        "hf-date-src",
+        52,
+        "",
+        &[("default", "")],
+        &[("default", "")],
     );
+    let with_header = insert_hf_field(&src, "default", "header", " DATE ", Some("XYZ"));
+    let doc = insert_hf_field(&with_header, "default", "footer", " DATE ", Some("XYZ"));
+    let today = super::suite_02::local_date_mdyyyy();
+    let expected = create_hf(
+        "hf-date-expected",
+        52,
+        "",
+        &[("default", &today)],
+        &[("default", &today)],
+    );
+    for id in ["page:1", "page:2"] {
+        let (_, _, got) = export_rgb(&doc, id);
+        let (_, _, want) = export_rgb(&expected, id);
+        assert_eq!(got, want, "{id} 的页眉和页脚应显示当天日期");
+    }
 }
 
 #[test]

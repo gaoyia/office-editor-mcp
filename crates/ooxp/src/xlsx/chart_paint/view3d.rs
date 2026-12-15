@@ -9,11 +9,13 @@ use super::*;
 
 mod camera;
 mod raster;
+mod ticks;
 use camera::{Camera, Mesh, Point};
 #[cfg(test)]
 mod tests;
 
-const WALL_EDGE: [u8; 3] = [137, 137, 137];
+const AXIS_INK: [u8; 3] = [0, 0, 0];
+const SURFACE_GRID_INK: [u8; 3] = [137, 137, 137];
 const LABEL_RGB: [u8; 3] = [0, 0, 0];
 
 pub(super) fn paint_3d(
@@ -33,6 +35,26 @@ pub(super) fn paint_3d(
     let legend_layout = legend::Layout::new(canvas, chart, font)?;
     let label_px = canvas.dpi.pt_to_px_font(LABEL_PT) as f32;
     let gdi = super::super::chart_gdi::Face::open(label_px, false);
+    let column_ticks = chart.axis_secondary.is_none()
+        && matches!(
+            kind,
+            Chart3DKind::ColumnClustered
+                | Chart3DKind::ColumnStacked
+                | Chart3DKind::ColumnPercent
+                | Chart3DKind::Column
+        );
+    let cat_tick = if column_ticks {
+        open_explicit_tick(canvas.dpi, chart.cat_label_pt)
+    } else {
+        None
+    };
+    let val_tick = if column_ticks {
+        open_explicit_tick(canvas.dpi, chart.val_label_pt)
+    } else {
+        None
+    };
+    let (cat_px, cat_gdi) = resolve_tick_face(&cat_tick, label_px, gdi.as_ref());
+    let (val_px, val_gdi) = resolve_tick_face(&val_tick, label_px, gdi.as_ref());
     let title_px = title_face_px(chart.title_typo.as_ref(), canvas.dpi, label_px);
     let title_face = chart
         .title
@@ -46,7 +68,11 @@ pub(super) fn paint_3d(
         title_px,
         canvas,
     );
-    let em = text_height(font, label_px).max(gdi.as_ref().map_or(0.0, |f| f.em_box()));
+    let em = if val_tick.is_some() {
+        text_height(font, val_px).max(val_gdi.map_or(0.0, |face| face.em_box()))
+    } else {
+        text_height(font, label_px).max(gdi.as_ref().map_or(0.0, |f| f.em_box()))
+    };
     let budget = axis::interval_budget_dpi(canvas.h, em, canvas.dpi);
     let scale = chart_scale_3d(chart, kind, budget)?;
 
@@ -130,6 +156,10 @@ pub(super) fn paint_3d(
             font,
             gdi.as_ref(),
             label_px,
+            cat_gdi,
+            cat_px,
+            val_gdi,
+            val_px,
         )?,
         _ => draw_cartesian_3d(
             canvas,
@@ -141,6 +171,10 @@ pub(super) fn paint_3d(
             font,
             gdi.as_ref(),
             label_px,
+            cat_gdi,
+            cat_px,
+            val_gdi,
+            val_px,
         )?,
     }
 
@@ -159,7 +193,6 @@ pub(super) fn paint_3d(
     } else if !matches!(kind, Chart3DKind::Surface) && chart.legend.is_some() {
         draw_legend(canvas, chart, font, gdi.as_ref(), label_px, plot_r)?;
     }
-    let _ = em;
     Ok(())
 }
 
@@ -200,6 +233,10 @@ fn draw_cartesian_3d(
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
     label_px: f32,
+    cat_gdi: Option<&super::super::chart_gdi::Face>,
+    cat_px: f32,
+    val_gdi: Option<&super::super::chart_gdi::Face>,
+    val_px: f32,
 ) -> Result<(), Error> {
     let n_cat = chart
         .categories
@@ -214,13 +251,16 @@ fn draw_cartesian_3d(
         )
         .max(1);
     let n_ser = chart.series.len().max(1);
-    let plot = cartesian_viewport(viewport, chart, kind, scale, font, gdi, label_px);
+    let plot = cartesian_viewport(
+        viewport, chart, kind, scale, font, gdi, label_px, cat_gdi, cat_px, val_gdi, val_px,
+    );
     let model = Model::new(view, chart.gap_width, kind, &plot, n_cat, n_ser);
     let y_world_h = model.size[1];
     let camera = Camera::fit(view, model.size, &plot);
     let map_y = |v: f64| map_value(scale, v, y_world_h);
     let mut mesh = Mesh::new(&camera, &plot, canvas);
     let edges = draw_cartesian_frame(canvas, &camera, &model, chart, scale);
+    ticks::draw(canvas, &camera, &model, &edges, chart, scale);
 
     match kind {
         Chart3DKind::ColumnClustered
@@ -240,13 +280,14 @@ fn draw_cartesian_3d(
 
     mesh.resolve(canvas);
     draw_cartesian_labels(
-        canvas, chart, &camera, &model, &edges, scale, font, gdi, label_px,
+        canvas, chart, &camera, &model, &edges, scale, font, gdi, label_px, cat_gdi, cat_px,
+        val_gdi, val_px,
     );
     draw_3d_value_labels(canvas, chart, &camera, &model, map_y, font, gdi, label_px);
     Ok(())
 }
 
-fn shade(rgb: [u8; 3], k: f64) -> [u8; 3] {
+pub(super) fn shade(rgb: [u8; 3], k: f64) -> [u8; 3] {
     let t = |c: u8| -> u8 {
         let v = f64::from(c) * k;
         v.round().clamp(0.0, 255.0) as u8
@@ -382,12 +423,38 @@ impl Model {
         } else {
             index
         };
-        let midcat = if bar {
+        cat_x(
+            i,
+            self.categories,
+            self.size[usize::from(bar)],
+            self.categories_at_ends(chart),
+        )
+    }
+
+    fn categories_at_ends(&self, chart: &ColumnChart) -> bool {
+        if Self::is_bar(self.kind) {
             chart.bar_midcat
         } else {
             self.kind == Chart3DKind::Surface || chart.area_midcat || chart.col_midcat
-        };
-        cat_x(i, self.categories, self.size[usize::from(bar)], midcat)
+        }
+    }
+
+    fn series_axis(&self, chart: &ColumnChart) -> Option<SeriesAxis> {
+        matches!(
+            self.kind,
+            Chart3DKind::Column | Chart3DKind::Line | Chart3DKind::Area | Chart3DKind::Surface
+        )
+        .then_some(chart.series_axis)
+        .flatten()
+    }
+
+    fn series_position(&self, index: usize) -> f64 {
+        if self.kind == Chart3DKind::Surface {
+            cat_x(index, self.series, self.size[2], true)
+        } else {
+            let (a, b) = self.depth_at(index);
+            a.midpoint(b)
+        }
     }
 }
 
@@ -408,31 +475,24 @@ fn cartesian_viewport(
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
     label_px: f32,
+    cat_gdi: Option<&super::super::chart_gdi::Face>,
+    cat_px: f32,
+    val_gdi: Option<&super::super::chart_gdi::Face>,
+    val_px: f32,
 ) -> Rect {
-    let em = f64::from(label_px);
-    let cat_width = |text: &str| text_width(font, gdi, text, label_px);
-    let cats = chart
-        .categories
-        .iter()
-        .map(|name| cat_width(name))
-        .fold(0.0, f64::max);
-    let ticks = tick_values(scale.min, scale.max, scale.major)
-        .iter()
-        .map(|&v| cat_width(&fmt_tick_with(v, scale.tick_format)))
-        .fold(0.0, f64::max);
-    let depth_width = if matches!(
-        kind,
-        Chart3DKind::Column | Chart3DKind::Line | Chart3DKind::Area | Chart3DKind::Surface
-    ) {
-        chart
-            .series
-            .iter()
-            .map(|s| cat_width(&s.name))
-            .fold(0.0, f64::max)
-    } else {
-        0.0
-    };
     let (left, top, right, bottom) = if Model::is_bar(kind) {
+        // 三维条形不读轴字号，预留仍按 10 磅。
+        let em = f64::from(label_px);
+        let width = |text: &str| text_width(font, gdi, text, label_px);
+        let cats = chart
+            .categories
+            .iter()
+            .map(|name| width(name))
+            .fold(0.0, f64::max);
+        let ticks = tick_values(scale.min, scale.max, scale.major)
+            .iter()
+            .map(|&v| width(&fmt_tick_with(v, scale.tick_format)))
+            .fold(0.0, f64::max);
         (
             cats.max(ticks * 0.5) + em,
             em * 1.6,
@@ -440,11 +500,39 @@ fn cartesian_viewport(
             em * 0.6,
         )
     } else {
+        let legacy_em = f64::from(label_px);
+        let val_em = f64::from(val_px);
+        let cat_em = f64::from(cat_px);
+        let cat_width = |text: &str| text_width(font, cat_gdi, text, cat_px);
+        let val_width = |text: &str| text_width(font, val_gdi, text, val_px);
+        let cats = chart
+            .categories
+            .iter()
+            .map(|name| cat_width(name))
+            .fold(0.0, f64::max);
+        let ticks = tick_values(scale.min, scale.max, scale.major)
+            .iter()
+            .map(|&v| val_width(&fmt_tick_with(v, scale.tick_format)))
+            .fold(0.0, f64::max);
+        // 系列名仍用缺省字号，不把分类轴字号套到深度轴。
+        let depth_width = if matches!(
+            kind,
+            Chart3DKind::Column | Chart3DKind::Line | Chart3DKind::Area | Chart3DKind::Surface
+        ) && chart.series_axis.is_some_and(|axis| !axis.hide_labels)
+        {
+            chart
+                .series
+                .iter()
+                .map(|s| text_width(font, gdi, &s.name, label_px))
+                .fold(0.0, f64::max)
+        } else {
+            0.0
+        };
         (
-            ticks.max(cats * 0.5) + em,
-            em * 0.5,
-            depth_width.max(cats * 0.5) + em,
-            em * 1.55,
+            ticks.max(cats * 0.5) + val_em,
+            val_em * 0.5,
+            depth_width.max(cats * 0.5) + legacy_em,
+            cat_em * 1.55,
         )
     };
     // 极小画布也应保留绘图区；文字预留最多占各边的四分之一。
@@ -467,6 +555,12 @@ struct PlotEdges {
     value_y: f64,
 }
 
+impl PlotEdges {
+    fn series_point(&self, width: f64, z: f64) -> Point {
+        [width - self.side_x, self.value_y, z]
+    }
+}
+
 fn draw_cartesian_frame(
     canvas: &mut Canvas,
     camera: &Camera,
@@ -486,31 +580,58 @@ fn draw_cartesian_frame(
         floor_y
     };
     let p = |x, y, z| camera.project([x, y, z]);
-    let axis_ink = [42, 42, 42];
+    let value_ink = chart
+        .val_axis_line
+        .as_ref()
+        .map_or(AXIS_INK, |line| line.color);
+    let category_ink = chart
+        .cat_axis_line
+        .as_ref()
+        .map_or(AXIS_INK, |line| line.color);
+    let stroke_width = canvas.dpi.scale_f(1.0);
     let mut edge = |a: (f64, f64), b: (f64, f64), rgb| {
-        canvas.stroke_segment(a.0, a.1, b.0, b.1, 1.0, rgb);
+        canvas.stroke_segment(a.0, a.1, b.0, b.1, stroke_width, rgb);
+    };
+    let edges = PlotEdges {
+        side_x,
+        back_z,
+        front_z,
+        value_y,
     };
     // 墙面由网格线勾出；不在背墙转角补一条竖线，也不把三面都封起来。
     if bar {
         let x = map_value(scale, scale.crossing(), w);
-        edge(p(x, 0.0, front_z), p(x, h, front_z), axis_ink);
-        edge(p(x, value_y, front_z), p(x, value_y, back_z), axis_ink);
-        edge(p(0.0, value_y, back_z), p(w, value_y, back_z), axis_ink);
+        edge(p(x, 0.0, front_z), p(x, h, front_z), category_ink);
+        edge(p(x, value_y, front_z), p(x, value_y, back_z), AXIS_INK);
+        edge(p(0.0, value_y, back_z), p(w, value_y, back_z), value_ink);
     } else {
         let y = map_value(scale, scale.crossing(), h);
-        edge(p(side_x, 0.0, front_z), p(side_x, h, front_z), axis_ink);
-        edge(p(0.0, y, front_z), p(w, y, front_z), axis_ink);
-        edge(
-            p(w - side_x, y, front_z),
-            p(w - side_x, y, back_z),
-            axis_ink,
-        );
+        edge(p(side_x, 0.0, front_z), p(side_x, h, front_z), value_ink);
+        edge(p(0.0, y, front_z), p(w, y, front_z), category_ink);
+        if model.series_axis(chart).is_some() {
+            edge(
+                camera.project(edges.series_point(w, front_z)),
+                camera.project(edges.series_point(w, back_z)),
+                AXIS_INK,
+            );
+        } else {
+            edge(
+                p(w - side_x, y, front_z),
+                p(w - side_x, y, back_z),
+                AXIS_INK,
+            );
+        }
     }
     if chart.grid {
+        let default_grid = if model.kind == Chart3DKind::Surface {
+            SURFACE_GRID_INK
+        } else {
+            AXIS_INK
+        };
         let grid_ink = chart
             .val_grid_line
             .as_ref()
-            .map_or(WALL_EDGE, |line| line.color);
+            .map_or(default_grid, |line| line.color);
         for value in tick_values(scale.min, scale.max, scale.major) {
             let (a, b, c) = if bar {
                 let x = map_value(scale, value, w);
@@ -531,12 +652,7 @@ fn draw_cartesian_frame(
             edge(b, c, grid_ink);
         }
     }
-    PlotEdges {
-        side_x,
-        back_z,
-        front_z,
-        value_y,
-    }
+    edges
 }
 
 fn draw_cartesian_labels(
@@ -549,15 +665,29 @@ fn draw_cartesian_labels(
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
     label_px: f32,
+    cat_gdi: Option<&super::super::chart_gdi::Face>,
+    cat_px: f32,
+    val_gdi: Option<&super::super::chart_gdi::Face>,
+    val_px: f32,
 ) {
     let [w, h, _] = model.size;
     let bar = Model::is_bar(model.kind);
-    let em = f64::from(label_px);
+    // 三维条形继续用缺省字号。柱图的分类轴和数值轴可以分开。
+    let (v_gdi, v_px, c_gdi, c_px) = if bar {
+        (gdi, label_px, gdi, label_px)
+    } else {
+        (val_gdi, val_px, cat_gdi, cat_px)
+    };
+    let v_em = f64::from(v_px);
+    let c_em = f64::from(c_px);
+    let series_em = f64::from(label_px);
+    let val_gap = ticks::label_gap(canvas.dpi, chart.val_ticks.y);
+    let cat_gap = ticks::label_gap(canvas.dpi, chart.cat_ticks);
     let align_left = |x, width| {
         if edges.side_x == 0.0 {
-            x - width - 3.0
+            x - width - val_gap
         } else {
-            x + 3.0
+            x + val_gap
         }
     };
     for v in tick_values(scale.min, scale.max, scale.major) {
@@ -565,7 +695,7 @@ fn draw_cartesian_labels(
             break;
         }
         let s = fmt_tick_with(v, scale.tick_format);
-        let width = text_width(font, gdi, &s, label_px);
+        let width = text_width(font, v_gdi, &s, v_px);
         let p = if bar {
             [map_value(scale, v, w), edges.value_y, edges.back_z]
         } else {
@@ -576,15 +706,15 @@ fn draw_cartesian_labels(
             (
                 x - width * 0.5,
                 if edges.value_y == 0.0 {
-                    y + 3.0
+                    y + val_gap
                 } else {
-                    y - em - 3.0
+                    y - v_em - val_gap
                 },
             )
         } else {
-            (align_left(x, width), y - em * 0.5)
+            (align_left(x, width), y - v_em * 0.5)
         };
-        draw_text(canvas, font, gdi, &s, x, y, label_px, LABEL_RGB);
+        draw_text(canvas, font, v_gdi, &s, x, y, v_px, LABEL_RGB);
     }
     if !chart.hide_cat_tick_labels && !chart.cat_ax_deleted {
         for (i, name) in chart.categories.iter().enumerate() {
@@ -595,36 +725,24 @@ fn draw_cartesian_labels(
                 [cat, map_value(scale, scale.crossing(), h), edges.front_z]
             };
             let (x, y) = camera.project(p);
-            let width = text_width(font, gdi, name, label_px);
+            let width = text_width(font, c_gdi, name, c_px);
             let (x, y) = if bar {
-                (x - width - 3.0, y - em * 0.5)
+                (x - width - cat_gap, y - c_em * 0.5)
             } else {
-                (x - width * 0.5, y + 3.0)
+                (x - width * 0.5, y + cat_gap)
             };
-            draw_text(canvas, font, gdi, name, x, y, label_px, LABEL_RGB);
+            draw_text(canvas, font, c_gdi, name, x, y, c_px, LABEL_RGB);
         }
     }
-    if matches!(
-        model.kind,
-        Chart3DKind::Column | Chart3DKind::Line | Chart3DKind::Area | Chart3DKind::Surface
-    ) {
+    if let Some(axis) = model.series_axis(chart).filter(|axis| !axis.hide_labels) {
+        let gap = ticks::label_gap(canvas.dpi, axis.ticks);
         for (i, ser) in chart.series.iter().enumerate() {
-            let z = if matches!(model.kind, Chart3DKind::Surface) {
-                if model.series <= 1 {
-                    model.size[2] * 0.5
-                } else {
-                    i as f64 / (model.series as f64 - 1.0) * model.size[2]
-                }
-            } else {
-                let (a, b) = model.depth_at(i);
-                (a + b) * 0.5
-            };
             let edge_x = w - edges.side_x;
-            let (x, y) = camera.project([edge_x, 0.0, z]);
+            let (x, y) = camera.project(edges.series_point(w, model.series_position(i)));
             let x = if edge_x == 0.0 {
-                x - text_width(font, gdi, &ser.name, label_px) - 3.0
+                x - text_width(font, gdi, &ser.name, label_px) - gap
             } else {
-                x + 3.0
+                x + gap
             };
             draw_text(
                 canvas,
@@ -632,7 +750,7 @@ fn draw_cartesian_labels(
                 gdi,
                 &ser.name,
                 x,
-                y - em * 0.4,
+                y - series_em * 0.4,
                 label_px,
                 LABEL_RGB,
             );
@@ -959,6 +1077,41 @@ fn surface_light([a, b, c]: [Point; 3], light: Point) -> f64 {
     0.44 + 0.84 * diffuse.max(0.0)
 }
 
+pub(super) struct ContourLight {
+    step: Point,
+    direction: Point,
+}
+
+impl ContourLight {
+    pub(super) fn new(
+        view: &View3D,
+        plot: &Rect,
+        scale: &axis::Scale,
+        categories: usize,
+        series: usize,
+        reversed: bool,
+    ) -> Self {
+        let height = plot.w * view.h_percent.unwrap_or(100.0).clamp(5.0, 500.0) / 100.0;
+        let direction = Camera::fit(view, [plot.w, height, plot.h], plot).surface_key_light();
+        let sign = if reversed { -1.0 } else { 1.0 };
+        Self {
+            step: [
+                sign * plot.w / (categories - 1) as f64,
+                height / (scale.max - scale.min),
+                plot.h / (series - 1) as f64,
+            ],
+            direction,
+        }
+    }
+
+    pub(super) fn shades(&self, heights: [f64; 4], triangles: [[usize; 3]; 2]) -> [f64; 2] {
+        let [dx, dy, dz] = self.step;
+        let [a, b, c, d] = heights.map(|v| (v - heights[0]) * dy);
+        let corners = [[0.0, a, 0.0], [dx, b, 0.0], [dx, c, dz], [0.0, d, dz]];
+        triangles.map(|face| surface_light(face.map(|i| corners[i]), self.direction))
+    }
+}
+
 fn clip_tri3_band(verts: [(Point, f64); 3], lo: f64, hi: f64) -> Vec<(Point, f64)> {
     let mut pts = verts.to_vec();
     pts = clip_poly3_half(pts, lo, true);
@@ -1044,7 +1197,7 @@ fn draw_pie_3d(
     if !total.is_finite() || total <= 0.0 {
         return Ok(());
     }
-    let [cx, cy, rx, ry, thick] = pie_projection(view.rot_x, viewport);
+    let [cx, cy, rx, ry, thick] = pie_projection(view, viewport);
     let (sin, cos) = pie_elevation(view.rot_x);
     let bounds = Rect {
         x: cx - rx,
@@ -1093,11 +1246,23 @@ fn pie_light(sin: f64, cos: f64, side: Option<(f64, f64)>) -> f64 {
     }
 }
 
-fn pie_projection(rot_x: f64, viewport: &Rect) -> [f64; 5] {
-    let (sine, cosine) = pie_elevation(rot_x);
-    let top = sine.max(0.02);
-    let side = 0.37 * cosine;
-    let rx = (viewport.w * 0.44).min(viewport.h * 0.88 / (2.0 * top + side));
+fn pie_projection(view: &View3D, viewport: &Rect) -> [f64; 5] {
+    let (sin, cos) = pie_elevation(view.rot_x);
+    // 圆盘及侧壁共用同一个透视投影。计算时将半径设为 1，拟合后再还原为像素。
+    const HEIGHT: f64 = 0.24;
+    let k = if view.right_angle_axes {
+        0.0
+    } else {
+        (view.perspective.clamp(0.0, 120.0) * 0.5)
+            .to_radians()
+            .sin()
+    };
+    let depth = k * cos;
+    let top_depth = 1.0 - k * HEIGHT * sin;
+    let inv_rx = (top_depth.powi(2) - depth.powi(2)).sqrt();
+    let top = ((sin - k * HEIGHT) / inv_rx).clamp(0.002, 1.0);
+    let side = (HEIGHT * (cos - k) * inv_rx / ((top_depth - depth) * (1.0 - depth))).max(0.0);
+    let rx = (viewport.w * 0.425).min(viewport.h * 0.88 / (2.0 * top + side));
     let thick = rx * side;
     [
         viewport.x + viewport.w * 0.5,

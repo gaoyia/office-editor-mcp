@@ -1228,6 +1228,8 @@ pub(super) struct PendingMixed {
     pub(super) auto_space: AutoSpace,
     pub(super) contextual_spacing: bool,
     pub(super) shd_fill: Option<ShdPaint>,
+    /// 省略或 Normal 都按 Normal。同页段距取大只认 Normal。
+    pub(super) para_style: Option<String>,
 }
 
 #[derive(Clone)]
@@ -2144,6 +2146,7 @@ pub(super) fn paragraph_kind(
                 auto_space: flow.auto_space,
                 contextual_spacing: flow.contextual_spacing,
                 shd_fill: flow.shd_fill,
+                para_style,
             }),
             floats,
             bookmark_names: Vec::new(),

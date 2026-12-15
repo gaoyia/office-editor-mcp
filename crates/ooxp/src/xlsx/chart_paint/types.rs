@@ -6,6 +6,8 @@ use super::stroke;
 pub(super) const MAX_PX: u32 = 4096;
 
 /// 图里没写字号时，标题、轴、类目、图例都是 10 磅。标题另用粗体。
+/// 主分类轴和主数值轴若写出可解析的 defRPr sz，刻度标签改用该磅值。
+/// 标题、图例、数据标签，以及没有这条 sz 的轴，仍用 10 磅。
 pub(super) const LABEL_PT: f64 = 10.0;
 
 pub(super) const INK: [u8; 3] = [0, 0, 0];
@@ -510,6 +512,11 @@ pub(super) struct ColumnChart {
     /// None means omitted defRPr/rPr, which stays on the legacy 10pt Face::open path
     /// because Excel Font.Size for that pattern is not a unique constant (10 vs 18).
     pub(super) title_typo: Option<TitleTypo>,
+    /// 主分类轴或主日期轴刻度标签的显式字号（磅）。
+    /// None 表示没有可解析的 defRPr sz，出图仍用 LABEL_PT。
+    pub(super) cat_label_pt: Option<f64>,
+    /// 唯一主数值轴刻度标签的显式字号（磅）。None 同上。
+    pub(super) val_label_pt: Option<f64>,
     /// Close-enough category-axis title. Painted on a slide only.
     pub(super) cat_axis_title: Option<String>,
     /// Close-enough value-axis title. Painted on a slide only; the column-style
@@ -601,6 +608,10 @@ pub(super) struct ColumnChart {
     /// Y). An omitted element is the ECMA default cross, which official Excel
     /// Chart.Export paints as cross.
     pub(super) val_ticks: ValTicks,
+    /// 主分类轴的刻线样式，供三维绘图使用。
+    pub(super) cat_ticks: AxisTicks,
+    /// 三维系列轴的刻线及标签可见性。缺少系列轴或轴被删除时为空。
+    pub(super) series_axis: Option<SeriesAxis>,
     /// Slide-only official-like solid a:ln on valAx majorGridlines.
     /// Colors the existing 1px grid. Fancy dashes and width snapping are
     /// not invented. Excel leftover is unchanged.
@@ -1010,6 +1021,28 @@ impl AxisTicks {
             major: TickMark::of(axis, "majorTickMark"),
             minor: TickMark::of(axis, "minorTickMark"),
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SeriesAxis {
+    pub ticks: AxisTicks,
+    pub hide_labels: bool,
+}
+
+impl SeriesAxis {
+    pub(super) fn read(axis: &crate::xml::Element) -> Option<Self> {
+        let attr = |name| {
+            axis.child_by_local(name)
+                .and_then(|el| el.attr_local("val"))
+        };
+        if attr("delete").is_some_and(|v| matches!(v, "1" | "true" | "on")) {
+            return None;
+        }
+        Some(Self {
+            ticks: AxisTicks::of(Some(axis)),
+            hide_labels: attr("tickLblPos") == Some("none"),
+        })
     }
 }
 

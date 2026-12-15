@@ -2703,38 +2703,19 @@ pub(super) fn parse_run_bdr(
         }
     }
     let val = val.ok_or_else(unsupported)?;
-    // Official (t585): run bdr val=nil with sz/space/color (black or red)
-    // ≡ omitted Hello (0-px). theme* on nil unmeasured → stay NI.
-    // Official (t591): val=none bare ≡ omitted (0-px). none+sz and/or color
-    // (no space) also ≡ omitted (0-px). none+space shifts text (~space_pt
-    // at 96dpi) without a stroke → stay NI until that offset is locked.
-    // theme* on none unmeasured → stay NI.
+    // nil 不绘制边线，也不保留内距。
     if val == "nil" {
         if theme_color.is_some() || theme_tint.is_some() || theme_shade.is_some() {
             return Err(unsupported());
         }
         return Ok(None);
     }
-    // Official (t429u ExportAsFixedFormat): run bdr val=dash == omitted Hello
-    // (0-px vs plain) at 11/14/16/28 pt with sz=4 space=1 color=auto. Distinct
-    // from val=dashed which paints the measured dash cycle. theme* unmeasured.
-    if val == "dash" {
+    // none、wavy 和 dash 不绘制边线，但仍保留以磅为单位的 space。
+    // dashed 和 wave 是单独的边线样式。
+    if val == "none" || val == "wavy" || val == "dash" {
         if theme_color.is_some() || theme_tint.is_some() || theme_shade.is_some() {
             return Err(unsupported());
         }
-        return Ok(None);
-    }
-    // Official (t599): run bdr val=wavy is not ST_Border; ExportAsFixedFormat
-    // paints no stroke and matches none+space (NonePad when space>0). Distinct
-    // from val=wave which draws a wave box. Same theme*/shadow gates as none.
-    if val == "none" || val == "wavy" {
-        if theme_color.is_some() || theme_tint.is_some() || theme_shade.is_some() {
-            return Err(unsupported());
-        }
-        // Official (t591/t594): none bare / none+sz / none+color / none+space=0
-        // ≡ omitted (0-px). none+space>0 shifts typo +(space,space) twip with
-        // no stroke (sz/color ignored); plain shifted by space is 0-px at
-        // 96dpi for space 3/6/12/15. wavy follows the same space rule (t599).
         let space_pt: i64 = match space {
             Some(raw) => raw.parse().map_err(|_| unsupported())?,
             None => 0,
@@ -4362,6 +4343,110 @@ pub(super) fn paint_text(
     Ok(())
 }
 
+/// 波浪线锚点保持 twip 的分数像素，不先收成整像素。
+/// 横向优先沿用文字 `paint_origin_x`，否则 `left_twip * dpi / 1440`。
+/// 纵向是 `top_twip * dpi / 1440`，调用方再加现有字体升部。
+fn wave_anchor_px(
+    left_twip: i64,
+    top_twip: i64,
+    paint_origin_x: f64,
+    dpi: RenderDpi,
+) -> (f64, f64) {
+    let x = if paint_origin_x >= 0.0 {
+        paint_origin_x
+    } else {
+        dpi.twip_to_px_f(left_twip)
+    };
+    (x, dpi.twip_to_px_f(top_twip))
+}
+
+/// 半波横向：`x(t) / half = 1.5t - 1.5t² + t³`。
+fn wave_x_unit(t: f64) -> f64 {
+    t * (1.5 + t * (t - 1.5))
+}
+
+/// 截取头尾时，由单调的横坐标反查贝塞尔参数。
+fn wave_t_at_unit_x(frac: f64) -> f64 {
+    if frac <= 0.0 {
+        return 0.0;
+    }
+    if frac >= 1.0 {
+        return 1.0;
+    }
+    let mut lo = 0.0;
+    let mut hi = 1.0;
+    for _ in 0..32 {
+        let mid = 0.5 * (lo + hi);
+        if wave_x_unit(mid) < frac {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+fn wave_y_on_half(t: f64, y_a: f64, y_b: f64) -> f64 {
+    y_a + (y_b - y_a) * (t * t * (3.0 - 2.0 * t))
+}
+
+/// 低点落在页面坐标 `n * period`，文字起止位置只负责截取曲线。
+fn wave_periodic_points(x0: f64, x1: f64, y_low: f64, y_high: f64, period: f64) -> Vec<(f64, f64)> {
+    if ![x0, x1, y_low, y_high, period]
+        .into_iter()
+        .all(f64::is_finite)
+        || x1 <= x0
+        || period <= 0.0
+    {
+        return Vec::new();
+    }
+    let half = period * 0.5;
+    let first = (x0 / half).floor();
+    let last = (x1 / half).ceil();
+    // 正常页面的范围远小于这些界限。拦下异常坐标后，半波序号可安全递增。
+    if !first.is_finite()
+        || !last.is_finite()
+        || first.abs().max(last.abs()) >= f64::from(i32::MAX)
+        || last - first > 1_000_000.0
+    {
+        return Vec::new();
+    }
+    let mut points = Vec::new();
+    // 各多检查一个边缘半波，避免除法舍入把紧贴网格的片段漏掉。
+    for k in first as i32 - 1..=last as i32 {
+        let grid = f64::from(k) * half;
+        let next = (f64::from(k) + 1.0) * half;
+        let left = x0.max(grid);
+        let right = x1.min(next);
+        if right <= left {
+            continue;
+        }
+        let (y_a, y_b) = if k.rem_euclid(2) == 0 {
+            (y_low, y_high)
+        } else {
+            (y_high, y_low)
+        };
+        if points.is_empty() {
+            let t = wave_t_at_unit_x((left - grid) / half);
+            points.push((left, wave_y_on_half(t, y_a, y_b)));
+        }
+        for step in 1..8 {
+            let t = f64::from(step) / 8.0;
+            let x = grid + half * wave_x_unit(t);
+            if x > left && x < right {
+                points.push((x, wave_y_on_half(t, y_a, y_b)));
+            }
+        }
+        let t = if right == next {
+            1.0
+        } else {
+            wave_t_at_unit_x((right - grid) / half)
+        };
+        points.push((right, wave_y_on_half(t, y_a, y_b)));
+    }
+    points
+}
+
 pub(super) fn paint_wave_underline(
     rgb: &mut [u8],
     width: u32,
@@ -4402,8 +4487,7 @@ pub(super) fn paint_wave_underline(
     if tw <= 0.0 {
         return Ok(());
     }
-    let x0 = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
-    let top = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
+    let (x0, top) = wave_anchor_px(line.left_twip, line.top_twip, line.paint_origin_x, dpi);
     // Wave baseline follows the face that paints the glyphs. ASCII Calibri ascent
     // under an EA-heavy run (宋体/微软雅黑) sits the wave too high through stems;
     // official ExportAsFixedFormat tracks the EA face metrics for that run.
@@ -4415,7 +4499,6 @@ pub(super) fn paint_wave_underline(
     let baseline = top + ascent_face.typo_ascent_px();
     let dpi_f = dpi.get();
     let period = 2.4 * dpi_f / 72.0;
-    let half = period / 2.0;
     let x1 = x0 + tw;
     let stroke_pt = if line.underline == UnderlineKind::WavyHeavy {
         // Official ExportAsFixedFormat: wavyHeavy matches wave path, stroke 0.96 pt.
@@ -4435,44 +4518,8 @@ pub(super) fn paint_wave_underline(
         let amp = amp_pt * dpi_f / 72.0;
         let y_low = baseline + mid - amp / 2.0;
         let y_high = baseline + mid + amp / 2.0;
-        let mut x = x0;
-        let mut low_to_high = true;
-        let mut points: Vec<(f64, f64)> = Vec::new();
-        points.push((x, y_low));
-        while x + 0.25 < x1 {
-            let dest = (x + half).min(x1);
-            let tspan = half.max(1e-6);
-            let (y_a, y_b) = if low_to_high {
-                (y_low, y_high)
-            } else {
-                (y_high, y_low)
-            };
-            let samples = 8;
-            for i in 1..=samples {
-                let t = f64::from(i) / f64::from(samples) * ((dest - x) / tspan);
-                // Cubic: p0=x,y_a; c1=x+half/2,y_a; c2=x+half/2,y_b; p3=x+half,y_b
-                let p0x = x;
-                let p0y = y_a;
-                let p1x = x + half / 2.0;
-                let p1y = y_a;
-                let p2x = x + half / 2.0;
-                let p2y = y_b;
-                let p3x = x + half;
-                let p3y = y_b;
-                let u = 1.0 - t;
-                let px = u * u * u * p0x
-                    + 3.0 * u * u * t * p1x
-                    + 3.0 * u * t * t * p2x
-                    + t * t * t * p3x;
-                let py = u * u * u * p0y
-                    + 3.0 * u * u * t * p1y
-                    + 3.0 * u * t * t * p2y
-                    + t * t * t * p3y;
-                points.push((px.min(x1), py));
-            }
-            x = dest;
-            low_to_high = !low_to_high;
-        }
+        // 相位对齐页面周期，覆盖范围仍是文字 [x0, x1]。
+        let points = wave_periodic_points(x0, x1, y_low, y_high, period);
         stroke_poly_aa(
             rgb,
             width,
@@ -5129,6 +5176,17 @@ pub(super) fn wave_double_slots_pt(sz: u32) -> Result<((f64, f64), (f64, f64)), 
     }
 }
 
+struct WaveSeg {
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+}
+
+/// 波浪线专用描边。同一条路径先在子像素掩码上按位或，再每个像素只合成一次。
+/// 线宽不足 1 像素用 32×32，否则用 8×8。采样位置、端点裁切和覆盖舍入共用一套。
+/// 半笔宽用传入的实际像素，不抬到最小半径。中间接头用线段胶囊补齐；
+/// 路径两端按切线裁成平头。只有一段时两端都是平头，短段不会伸出圆帽。
 pub(super) fn stroke_poly_aa(
     rgb: &mut [u8],
     width: u32,
@@ -5137,51 +5195,544 @@ pub(super) fn stroke_poly_aa(
     color: [u8; 3],
     stroke_px: f64,
 ) {
-    if points.len() < 2 {
+    if stroke_px >= 1.0 {
+        stroke_wave::<8>(rgb, width, height, points, color, stroke_px);
+    } else {
+        stroke_wave::<32>(rgb, width, height, points, color, stroke_px);
+    }
+}
+
+struct WaveProj {
+    x0: f64,
+    y0: f64,
+    abx: f64,
+    aby: f64,
+    len2: f64,
+    butt_start: bool,
+    butt_end: bool,
+}
+
+impl WaveProj {
+    /// 点到有限线段。平头端丢掉伸出端点的一侧，胶囊端保留到端点的圆。
+    fn hits(&self, px: f64, py: f64, half: f64) -> bool {
+        let t = ((px - self.x0) * self.abx + (py - self.y0) * self.aby) / self.len2;
+        if self.butt_start && t < 0.0 {
+            return false;
+        }
+        if self.butt_end && t > 1.0 {
+            return false;
+        }
+        let t_clamped = t.clamp(0.0, 1.0);
+        let dx = px - (self.x0 + t_clamped * self.abx);
+        let dy = py - (self.y0 + t_clamped * self.aby);
+        dx * dx + dy * dy <= half * half
+    }
+}
+
+fn stroke_wave<const GRID: usize>(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    points: &[(f64, f64)],
+    color: [u8; 3],
+    stroke_px: f64,
+) {
+    if width == 0 || height == 0 || !(stroke_px.is_finite() && stroke_px > 0.0) {
         return;
     }
-    let radius = (stroke_px / 2.0).max(0.35);
-    for w in points.windows(2) {
-        let (x0, y0) = w[0];
-        let (x1, y1) = w[1];
-        let dx = x1 - x0;
-        let dy = y1 - y0;
-        let len = (dx * dx + dy * dy).sqrt().max(1e-6);
-        let steps = ((len * 2.0).ceil() as i32).max(1);
-        for i in 0..=steps {
-            let t = f64::from(i) / f64::from(steps);
-            stamp_aa(rgb, width, height, x0 + dx * t, y0 + dy * t, radius, color);
+    let half = stroke_px * 0.5;
+    let segs = wave_segments(points);
+    if segs.is_empty() {
+        return;
+    }
+    let page_w = width as i32;
+    let page_h = height as i32;
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for seg in &segs {
+        min_x = min_x.min(seg.x0).min(seg.x1);
+        min_y = min_y.min(seg.y0).min(seg.y1);
+        max_x = max_x.max(seg.x0).max(seg.x1);
+        max_y = max_y.max(seg.y0).max(seg.y1);
+    }
+    let x0 = pix_bound(min_x - half, page_w, true);
+    let y0 = pix_bound(min_y - half, page_h, true);
+    let x1 = pix_bound(max_x + half, page_w, false);
+    let y1 = pix_bound(max_y + half, page_h, false);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let bw = (x1 - x0) as usize;
+    let bh = (y1 - y0) as usize;
+    let Some(cells) = bw.checked_mul(bh) else {
+        return;
+    };
+    let mut mask = vec![[0u32; GRID]; cells];
+    let full_row: u32 = if GRID >= 32 {
+        u32::MAX
+    } else {
+        (1u32 << GRID) - 1
+    };
+    let last = segs.len() - 1;
+    let half_sq = half * half;
+    // 短末段的前一截胶囊也会蹭到端点；只裁端点邻域，避免切线切掉前一波峰。
+    let s0x = segs[0].x0;
+    let s0y = segs[0].y0;
+    let sdx = segs[0].x1 - segs[0].x0;
+    let sdy = segs[0].y1 - segs[0].y0;
+    let e1x = segs[last].x1;
+    let e1y = segs[last].y1;
+    let edx = segs[last].x1 - segs[last].x0;
+    let edy = segs[last].y1 - segs[last].y0;
+    let step = GRID as f64;
+    for (si, seg) in segs.iter().enumerate() {
+        let abx = seg.x1 - seg.x0;
+        let aby = seg.y1 - seg.y0;
+        let len2 = abx * abx + aby * aby;
+        if !(len2.is_finite() && len2 > 0.0) {
+            continue;
+        }
+        // 首段起点和末段终点是平头。单独一段时两端都裁掉。中间接头保留胶囊。
+        let proj = WaveProj {
+            x0: seg.x0,
+            y0: seg.y0,
+            abx,
+            aby,
+            len2,
+            butt_start: si == 0,
+            butt_end: si == last,
+        };
+        let slab_x0 = seg.x0.min(seg.x1) - half;
+        let slab_y0 = seg.y0.min(seg.y1) - half;
+        let slab_x1 = seg.x0.max(seg.x1) + half;
+        let slab_y1 = seg.y0.max(seg.y1) + half;
+        let sx0 = pix_bound(slab_x0, page_w, true).max(x0);
+        let sy0 = pix_bound(slab_y0, page_h, true).max(y0);
+        let sx1 = pix_bound(slab_x1, page_w, false).min(x1);
+        let sy1 = pix_bound(slab_y1, page_h, false).min(y1);
+        for y in sy0..sy1 {
+            let (iy0, iy1) = wave_sub_span(y, slab_y0, slab_y1, GRID);
+            for x in sx0..sx1 {
+                let (ix0, ix1) = wave_sub_span(x, slab_x0, slab_x1, GRID);
+                let cell = &mut mask[(y - y0) as usize * bw + (x - x0) as usize];
+                for (iy, row) in cell.iter_mut().enumerate().take(iy1).skip(iy0) {
+                    if *row == full_row {
+                        continue;
+                    }
+                    let py = f64::from(y) + (iy as f64 + 0.5) / step;
+                    for ix in ix0..ix1 {
+                        let bit = 1u32 << ix;
+                        if *row & bit != 0 {
+                            continue;
+                        }
+                        let px = f64::from(x) + (ix as f64 + 0.5) / step;
+                        let (sx, sy) = (px - s0x, py - s0y);
+                        let (ex, ey) = (px - e1x, py - e1y);
+                        let before_start =
+                            sx * sx + sy * sy <= half_sq && sx * sdx + sy * sdy < 0.0;
+                        let after_end = ex * ex + ey * ey <= half_sq && ex * edx + ey * edy > 0.0;
+                        if before_start || after_end {
+                            continue;
+                        }
+                        if proj.hits(px, py, half) {
+                            *row |= bit;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let area = (GRID * GRID) as u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let mut covered = 0u32;
+            for row in mask[(y - y0) as usize * bw + (x - x0) as usize] {
+                covered += row.count_ones();
+            }
+            if covered == 0 {
+                continue;
+            }
+            let cov = ((covered * 255 + area / 2) / area) as u8;
+            blend(rgb, width, height, x, y, color, cov);
         }
     }
 }
 
-pub(super) fn stamp_aa(
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    cx: f64,
-    cy: f64,
-    radius: f64,
-    color: [u8; 3],
-) {
-    let pad = radius + 1.0;
-    let x0 = (cx - pad).floor() as i32;
-    let x1 = (cx + pad).ceil() as i32;
-    let y0 = (cy - pad).floor() as i32;
-    let y1 = (cy + pad).ceil() as i32;
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            let d = ((f64::from(x) + 0.5 - cx).powi(2) + (f64::from(y) + 0.5 - cy).powi(2)).sqrt();
-            if d >= radius + 0.5 {
-                continue;
-            }
-            let cov = if d <= radius - 0.5 {
-                255
-            } else {
-                (((radius + 0.5 - d) * 255.0).round() as i32).clamp(0, 255) as u8
-            };
-            blend(rgb, width, height, x, y, color, cov);
+/// 子样本中心落在线段膨胀盒内的下标，左右各放宽一格，避免漏掉边界样本。
+fn wave_sub_span(pixel: i32, lo: f64, hi: f64, grid: usize) -> (usize, usize) {
+    let g = grid as f64;
+    let origin = f64::from(pixel);
+    let first = ((lo - origin) * g - 0.5).floor() - 1.0;
+    let end = ((hi - origin) * g - 0.5).ceil() + 2.0;
+    (first.clamp(0.0, g) as usize, end.clamp(0.0, g) as usize)
+}
+
+fn wave_segments(points: &[(f64, f64)]) -> Vec<WaveSeg> {
+    let mut segs = Vec::new();
+    for w in points.windows(2) {
+        let (x0, y0) = w[0];
+        let (x1, y1) = w[1];
+        if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
+            continue;
         }
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        // 重复顶点不产生新段，拆开的直线才能和单段一致。
+        if dx * dx + dy * dy <= 1e-18 {
+            continue;
+        }
+        segs.push(WaveSeg { x0, y0, x1, y1 });
+    }
+    segs
+}
+
+fn pix_bound(v: f64, limit: i32, floor_edge: bool) -> i32 {
+    if !v.is_finite() {
+        return if floor_edge { 0 } else { limit };
+    }
+    if v <= 0.0 {
+        return 0;
+    }
+    if v >= f64::from(limit) {
+        return limit;
+    }
+    if floor_edge {
+        v.floor() as i32
+    } else {
+        v.ceil() as i32
+    }
+}
+
+#[cfg(test)]
+mod wave_stroke_tests {
+    use super::{stroke_poly_aa, wave_anchor_px, wave_periodic_points};
+    use crate::render_dpi::RenderDpi;
+
+    #[test]
+    fn wave_anchor_keeps_twip_fraction() {
+        let dpi = RenderDpi::DEFAULT;
+        let (x, y) = wave_anchor_px(2980, 10480, -1.0, dpi);
+        assert!((x - 198.666_666_666_7).abs() < 1e-9);
+        assert!((y - 698.666_666_666_7).abs() < 1e-9);
+        assert_eq!(wave_anchor_px(2980, 10480, 10.25, dpi), (10.25, y));
+
+        let request = serde_json::json!({ "dpi": 192 });
+        let dpi192 = RenderDpi::from_request(request.as_object().unwrap()).unwrap();
+        let (_, y192) = wave_anchor_px(2980, 10480, -1.0, dpi192);
+        assert!((y192 - 1397.333_333_333_3).abs() < 1e-9);
+    }
+
+    fn paint(w: u32, h: u32, points: &[(f64, f64)]) -> Vec<u8> {
+        let mut rgb = vec![255u8; (w as usize) * (h as usize) * 3];
+        stroke_poly_aa(&mut rgb, w, h, points, [0, 0, 0], 0.32);
+        rgb
+    }
+
+    #[test]
+    fn same_thin_line_is_identical_when_split_or_repeated() {
+        let single = paint(40, 16, &[(4.0, 8.5), (28.0, 8.5)]);
+        let split = paint(40, 16, &[(4.0, 8.5), (12.0, 8.5), (20.0, 8.5), (28.0, 8.5)]);
+        let repeated = paint(
+            40,
+            16,
+            &[
+                (4.0, 8.5),
+                (12.0, 8.5),
+                (12.0, 8.5),
+                (20.0, 8.5),
+                (28.0, 8.5),
+                (28.0, 8.5),
+            ],
+        );
+        assert_eq!(single, split);
+        assert_eq!(single, repeated);
+        let mut saw_ink = false;
+        let mut saw_fraction = false;
+        for px in single.chunks(3) {
+            if px != [255, 255, 255] {
+                saw_ink = true;
+                if px[0] != 0 {
+                    saw_fraction = true;
+                }
+            }
+        }
+        assert!(saw_ink, "0.32px 直线应留下墨");
+        assert!(saw_fraction, "0.32px 覆盖应是分数，不应铺满");
+    }
+
+    #[test]
+    fn stroke_clipped_to_page_does_not_panic() {
+        let mut rgb = vec![255u8; 8 * 8 * 3];
+        stroke_poly_aa(
+            &mut rgb,
+            8,
+            8,
+            &[(-12.0, 3.5), (24.0, 3.5)],
+            [0, 0, 0],
+            0.32,
+        );
+        stroke_poly_aa(&mut rgb, 8, 8, &[(2.0, -6.0), (2.0, 20.0)], [0, 0, 0], 0.32);
+        stroke_poly_aa(&mut rgb, 0, 8, &[(0.0, 0.0), (1.0, 1.0)], [0, 0, 0], 0.32);
+        assert!(
+            rgb.chunks(3).any(|px| px != [255, 255, 255]),
+            "裁进页面的那段应留下墨"
+        );
+    }
+
+    #[test]
+    fn short_single_segment_keeps_butt_caps() {
+        // 半宽 0.16。起点 x=8 左侧相邻像素的子样本仍落在端点圆帽内，平头必须留白。
+        let rgb = paint(24, 16, &[(8.0, 8.5), (10.0, 8.5)]);
+        let at = |x: u32| {
+            let i = (8 * 24 + x as usize) * 3;
+            [rgb[i], rgb[i + 1], rgb[i + 2]]
+        };
+        assert_eq!(at(7), [255, 255, 255], "起点外不应有圆帽");
+        assert_ne!(at(8), [255, 255, 255], "段内应有墨");
+        assert_ne!(at(9), [255, 255, 255], "段内应有墨");
+        assert_eq!(at(10), [255, 255, 255], "终点外不应有圆帽");
+    }
+
+    #[test]
+    fn terminal_cap_does_not_cut_a_preceding_crest() {
+        let crest = [(2.5, 3.5), (5.5, 6.5), (7.5, 3.5)];
+        let with_tail = [crest[0], crest[1], crest[2], (8.0, 4.5)];
+        let reference = paint(16, 12, &crest);
+        let actual = paint(16, 12, &with_tail);
+        // 波峰落在末段切线的外侧，但远离端点，添上短尾不应擦掉波峰。
+        let i = (6 * 16 + 5) * 3;
+        assert_ne!(reference[i], 255);
+        assert_eq!(&actual[i..i + 3], &reference[i..i + 3]);
+    }
+
+    #[test]
+    fn thin_horizontal_phase_area_within_one_subrow() {
+        // 8×8 在相位 0.5 把 0.32px 收成 alpha 64，与面积 0.32 相差约 0.07。
+        let stroke = 0.32;
+        let half = stroke * 0.5;
+        let limit = 1.0 / 32.0 + 1.0 / 255.0;
+        for step in 0..32 {
+            let y = 10.0 + f64::from(step) / 32.0;
+            let mut rgb = vec![255u8; 48 * 20 * 3];
+            stroke_poly_aa(&mut rgb, 48, 20, &[(2.0, y), (46.0, y)], [0, 0, 0], stroke);
+            for py in 0..20i32 {
+                let area = super::overlap_1d(py as f64, py as f64 + 1.0, y - half, y + half);
+                for px in [8i32, 24, 40] {
+                    let i = (py as usize * 48 + px as usize) * 3;
+                    let cov = 255u8 - rgb[i];
+                    if step == 16 && py == 10 {
+                        assert_ne!(cov, 64, "8×8 在相位 0.5 会收成 alpha 64");
+                    }
+                    let err = (f64::from(cov) / 255.0 - area).abs();
+                    assert!(err <= limit + 1e-9, "phase {y} ({px},{py}) err {err}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stroke_at_least_one_px_keeps_8x8_mask() {
+        // 1px、中心 8.55：条带 [8.05, 9.05]。8×8 盖满第 8 行，第 9 行留白。
+        let mut rgb = vec![255u8; 32 * 16 * 3];
+        stroke_poly_aa(
+            &mut rgb,
+            32,
+            16,
+            &[(2.0, 8.55), (30.0, 8.55)],
+            [0, 0, 0],
+            1.0,
+        );
+        let at = |x: usize, y: usize| {
+            let i = (y * 32 + x) * 3;
+            [rgb[i], rgb[i + 1], rgb[i + 2]]
+        };
+        assert_eq!(at(16, 8), [0, 0, 0], "1px 线宽应保持 8×8 满覆盖");
+        assert_eq!(at(16, 9), [255, 255, 255], "1px 线宽不应改用 32 子行");
+    }
+
+    #[test]
+    fn sub_span_clips_before_converting_to_sample_indices() {
+        assert_eq!(super::wave_sub_span(8, -1e20, 1e20, 32), (0, 32));
+        assert_eq!(super::wave_sub_span(8, -1e20, -1e19, 32), (0, 0));
+        assert_eq!(super::wave_sub_span(8, 1e19, 1e20, 32), (32, 32));
+    }
+
+    fn dpi96_period() -> (f64, f64) {
+        let period = 2.4 * 96.0 / 72.0;
+        (period, period * 0.5)
+    }
+
+    fn assert_strictly_increasing_x(pts: &[(f64, f64)]) {
+        for w in pts.windows(2) {
+            assert!(
+                w[1].0 > w[0].0,
+                "x 应严格递增，接头不重采：{} 之后是 {}",
+                w[0].0,
+                w[1].0
+            );
+        }
+    }
+
+    #[test]
+    fn periodic_wave_shares_internal_extrema_across_starts() {
+        let (period, half) = dpi96_period();
+        let y_low = 100.0;
+        let y_high = 130.0;
+        let end = 80.0;
+        // 不同行内起点：零点、半波内、奇数网格、以及几组错开的缩进。
+        let starts = [0.15, 1.05, half, 4.4, 9.9, 15.2, 22.8, 41.0];
+        let overlap_lo = 41.0;
+        let mut expected = Vec::new();
+        let mut k = (overlap_lo / half).floor() as i64 + 1;
+        loop {
+            let x = (k as f64) * half;
+            if x >= end {
+                break;
+            }
+            if x > overlap_lo {
+                let y = if k.rem_euclid(2) == 0 { y_low } else { y_high };
+                expected.push((x, y));
+            }
+            k += 1;
+        }
+        assert!(expected.len() >= 8, "重叠区里应有多个网格极值");
+        for start in starts {
+            let pts = wave_periodic_points(start, end, y_low, y_high, period);
+            assert_eq!(pts[0].0, start, "起点 x 应精确等于文字 x0");
+            assert_eq!(pts.last().unwrap().0, end);
+            assert_strictly_increasing_x(&pts);
+            for &(x, y) in &expected {
+                assert!(
+                    pts.iter().any(|&p| p.0 == x && p.1 == y),
+                    "start {start} 缺少内部极值 ({x}, {y})"
+                );
+            }
+        }
+        // 奇数网格是高点，不从 y_low 重起。
+        let odd = wave_periodic_points(half, half + period, y_low, y_high, period);
+        assert_eq!(odd[0], (half, y_high));
+        let even = wave_periodic_points(0.0, period, y_low, y_high, period);
+        assert_eq!(even[0], (0.0, y_low));
+        assert_eq!(even.last().copied(), Some((period, y_low)));
+    }
+
+    #[test]
+    fn periodic_wave_clips_inside_half_and_keeps_short_tail() {
+        let (period, half) = dpi96_period();
+        let y_low = 4.0;
+        let y_high = 10.0;
+
+        // 头尾都在半波内部。
+        let x0 = half * 0.35;
+        let x1 = half * 2.45;
+        let pts = wave_periodic_points(x0, x1, y_low, y_high, period);
+        assert!(pts.len() >= 2);
+        assert_eq!(pts[0].0, x0);
+        assert_eq!(pts.last().unwrap().0, x1);
+        assert!(pts[0].1 > y_low && pts[0].1 < y_high);
+        assert!(pts.last().unwrap().1 > y_low && pts.last().unwrap().1 < y_high);
+        assert!(pts
+            .iter()
+            .all(|&(x, y)| (y_low..=y_high).contains(&y) && (x0..=x1).contains(&x)));
+        assert!(pts.iter().any(|&(x, y)| x == half && y == y_high));
+        assert!(pts.iter().any(|&(x, y)| x == half * 2.0 && y == y_low));
+        assert!(pts.iter().all(|&(x, _)| x != 0.0));
+        assert_strictly_increasing_x(&pts);
+        // t = 1/4 的 x 在起点之前，不能采进来；t = 1/2 落在截取区间内，要保留。
+        let before = half * (1.5 * 0.25 - 1.5 * 0.0625 + 0.015625);
+        assert!(before < x0);
+        assert!(pts.iter().all(|&(x, _)| x != before));
+        let mid_x = half * 0.5;
+        assert!(mid_x > x0 && mid_x < x1);
+        assert!(pts
+            .iter()
+            .any(|&(x, y)| x == mid_x && (y - (y_low + y_high) * 0.5).abs() < 1e-9));
+
+        // 整波结束后不足 0.25px 的末段必须留下。
+        let tail_end = half + 0.2;
+        assert!(tail_end - half < 0.25);
+        let tail = wave_periodic_points(0.0, tail_end, y_low, y_high, period);
+        assert_eq!(tail[0], (0.0, y_low));
+        assert_eq!(tail[tail.len() - 2], (half, y_high));
+        assert_eq!(tail.last().unwrap().0, tail_end);
+        assert!(tail.last().unwrap().1 < y_high);
+        assert!(tail.last().unwrap().1 > y_low);
+
+        // 整段短于 0.25px，两端都在半波内部。
+        let short0 = half * 0.42;
+        let short1 = short0 + 0.15;
+        assert!(short1 - short0 < 0.25);
+        assert!(short1 < half);
+        let short = wave_periodic_points(short0, short1, y_low, y_high, period);
+        assert!(short.len() >= 2);
+        assert_eq!(short[0].0, short0);
+        assert_eq!(short.last().unwrap().0, short1);
+        assert!(short[0].1 > y_low && short[0].1 < y_high);
+        assert!(short.last().unwrap().1 > short[0].1);
+        assert_strictly_increasing_x(&short);
+
+        // 半波末尾不足 0.25px 的头段也要保留，不能直接从下一个网格起笔。
+        let head0 = half - 0.12;
+        assert!(half - head0 < 0.25);
+        let head = wave_periodic_points(head0, half + period, y_low, y_high, period);
+        assert_eq!(head[0].0, head0);
+        assert!(head[0].1 > y_low && head[0].1 < y_high);
+        assert_eq!(head[1], (half, y_high));
+        assert_eq!(head.last().unwrap().0, half + period);
+    }
+
+    #[test]
+    fn periodic_wave_keeps_full_period_trajectory() {
+        let (period, half) = dpi96_period();
+        let y_low = 20.0;
+        let y_high = 28.0;
+        let x1 = 4.0 * half;
+        let pts = wave_periodic_points(0.0, x1, y_low, y_high, period);
+        assert_eq!(pts.len(), 1 + 8 * 4);
+        // 贝塞尔两个控制点仍在半波横向中点，纵向分别贴住两端。
+        assert_eq!(pts[2], (half * 0.296875, 21.25));
+        assert_eq!(pts[4], (half * 0.5, 24.0));
+        assert_eq!(pts[0], (0.0, y_low));
+        assert!(pts.iter().any(|&(x, y)| x == half && y == y_high));
+        assert!(pts.iter().any(|&(x, y)| x == 2.0 * half && y == y_low));
+        assert!(pts.iter().any(|&(x, y)| x == 3.0 * half && y == y_high));
+        assert_eq!(pts.last().copied(), Some((x1, y_low)));
+        assert_strictly_increasing_x(&pts);
+
+        // 从后面的整周期起点走，形状与从 0 开始的两波相同，只是平移。
+        let origin = (6_i64 as f64) * half;
+        let base = wave_periodic_points(0.0, (4_i64 as f64) * half, y_low, y_high, period);
+        let shifted = wave_periodic_points(origin, (10_i64 as f64) * half, y_low, y_high, period);
+        assert_eq!(base.len(), shifted.len());
+        for (a, b) in base.iter().zip(&shifted) {
+            let dx = b.0 - a.0 - origin;
+            let dy = b.1 - a.1;
+            assert!(
+                dx.abs() < 1e-6 && dy.abs() < 1e-6,
+                "平移后的整周期走势不一致，dx {dx} dy {dy}"
+            );
+        }
+
+        let neg = wave_periodic_points(-2.0 * half, 0.0, y_low, y_high, period);
+        assert_eq!(neg[0], (-2.0 * half, y_low));
+        assert!(neg.iter().any(|&(x, y)| x == -half && y == y_high));
+        assert_eq!(neg.last().copied(), Some((0.0, y_low)));
+    }
+
+    #[test]
+    fn periodic_wave_rejects_empty_and_non_finite() {
+        let period = 2.4 * 96.0 / 72.0;
+        assert!(wave_periodic_points(1.0, 1.0, 0.0, 1.0, period).is_empty());
+        assert!(wave_periodic_points(2.0, 1.0, 0.0, 1.0, period).is_empty());
+        assert!(wave_periodic_points(f64::NAN, 2.0, 0.0, 1.0, period).is_empty());
+        assert!(wave_periodic_points(0.0, f64::INFINITY, 0.0, 1.0, period).is_empty());
+        assert!(wave_periodic_points(0.0, 2.0, f64::NAN, 1.0, period).is_empty());
+        assert!(wave_periodic_points(0.0, 2.0, 0.0, f64::NAN, period).is_empty());
+        assert!(wave_periodic_points(0.0, 2.0, 0.0, 1.0, 0.0).is_empty());
+        assert!(wave_periodic_points(0.0, 2.0, 0.0, 1.0, -period).is_empty());
+        assert!(wave_periodic_points(0.0, 2.0, 0.0, 1.0, f64::NAN).is_empty());
     }
 }
 

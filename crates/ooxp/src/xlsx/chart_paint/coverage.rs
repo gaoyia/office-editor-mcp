@@ -29,7 +29,7 @@ pub(super) fn pixel(canvas: &mut Canvas, x: usize, y: usize, samples: [Option<[u
 pub(super) fn paint(
     canvas: &mut Canvas,
     rect: &Rect,
-    sample: impl Fn(f64, f64) -> Option<[u8; 3]>,
+    mut sample: impl FnMut(f64, f64) -> Option<[u8; 3]>,
 ) {
     let [left, top, right, bottom] = bounds(canvas, rect);
     for y in top..bottom {

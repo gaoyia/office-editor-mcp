@@ -4440,11 +4440,188 @@ pub(super) fn wrap_mixed_lines(
     Ok(lines)
 }
 
+/// 有墨时用哪一种字体量单元格升部与降部。
+enum InkScript<'a> {
+    /// 只有空白，不进入这一行的字形盒。
+    Blank,
+    /// 有墨，按这个字体名。
+    Face(&'a str),
+    /// 同一 run 里两种脚本还不能共用一个字体。
+    Split,
+}
+
+/// 跳过空白。汉字 run 的前导空格不改字体选择，也不改量宽。
+fn ink_script<'a>(text: &str, fonts: &'a RunFonts) -> InkScript<'a> {
+    let mut east = false;
+    let mut other = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if is_east_asia_char(ch) {
+            east = true;
+        } else {
+            other = true;
+        }
+    }
+    if !east && !other {
+        return InkScript::Blank;
+    }
+    if east && other && fonts.ascii != fonts.east_asia {
+        return InkScript::Split;
+    }
+    if east {
+        InkScript::Face(fonts.east_asia.as_str())
+    } else {
+        InkScript::Face(fonts.ascii.as_str())
+    }
+}
+
+fn cell_ascent_descent_twip(
+    sz: u32,
+    name: &str,
+    bold: bool,
+    italic: bool,
+    dpi: RenderDpi,
+) -> Option<(i64, i64)> {
+    let face = open_run_face(sz, dpi, name, bold, italic).ok()?;
+    let (ascent_px, descent_px) = face.cell_metrics()?;
+    let dpi_f = dpi.get();
+    if !dpi_f.is_finite() || dpi_f <= 0.0 {
+        return None;
+    }
+    let to_twip = |px: f64| -> Option<i64> {
+        if !px.is_finite() || px < 0.0 {
+            return None;
+        }
+        let tw = px * 1440.0 / dpi_f;
+        if !tw.is_finite() || tw < 0.0 {
+            return None;
+        }
+        Some(tw.round() as i64)
+    };
+    Some((to_twip(ascent_px)?, to_twip(descent_px)?))
+}
+
+struct RunPlan<'a> {
+    sz: u32,
+    bold: bool,
+    italic: bool,
+    /// 有墨时用这个字体；空白 run 为 None，不进入字形盒。
+    face: Option<&'a str>,
+    /// 空白 run 绘制时用的西文字体，不参与最大升部与降部。
+    blank_ascii: &'a str,
+}
+
+/// 正文普通流、缺省单倍、这一行确实有不同字号时，返回每个文字段的绘制顶。
+/// 同字号（只改颜色）返回空，调用方继续按行距框底对齐，缺省纯文字像素不变。
+/// 字形盒放不进行盒，或量不到单元格度量时，返回空，不裁切。
+fn body_mixed_size_tops(line: &MixedLine, top_twip: i64, dpi: RenderDpi) -> Option<Vec<i64>> {
+    let mut plans = Vec::new();
+    for seg in &line.segs {
+        match seg {
+            MixedSeg::CommentStart { .. } | MixedSeg::CommentEnd { .. } => {}
+            MixedSeg::Text {
+                text,
+                sz,
+                fonts,
+                bold,
+                italic,
+                super_script,
+                vert_align,
+                run_bdr,
+                outline,
+                em,
+                ..
+            } => {
+                if *super_script
+                    || *vert_align != VertAlign::Baseline
+                    || run_bdr.is_some()
+                    || *outline
+                    || *em != EmKind::None
+                {
+                    return None;
+                }
+                let face = match ink_script(text, fonts) {
+                    InkScript::Split => return None,
+                    InkScript::Blank => None,
+                    InkScript::Face(name) => Some(name),
+                };
+                plans.push(RunPlan {
+                    sz: *sz,
+                    bold: *bold,
+                    italic: *italic,
+                    face,
+                    blank_ascii: fonts.ascii.as_str(),
+                });
+            }
+            _ => return None,
+        }
+    }
+    // 只有有墨的文字段出现不同字号才进入共基线。颜色、空格和横向缩放都不算。
+    let mut sizes = plans
+        .iter()
+        .filter(|plan| plan.face.is_some())
+        .map(|plan| plan.sz);
+    let first = sizes.next()?;
+    if !sizes.any(|sz| sz != first) {
+        return None;
+    }
+    let mut ascents = Vec::with_capacity(plans.len());
+    let mut max_ascent = 0i64;
+    let mut max_descent = 0i64;
+    for plan in &plans {
+        let (name, in_box) = match plan.face {
+            Some(name) => (name, true),
+            None => (plan.blank_ascii, false),
+        };
+        let (ascent, descent) = cell_ascent_descent_twip(plan.sz, name, plan.bold, plan.italic, dpi)?;
+        if in_box {
+            max_ascent = max_ascent.max(ascent);
+            max_descent = max_descent.max(descent);
+        }
+        ascents.push(ascent);
+    }
+    let glyph = max_ascent.saturating_add(max_descent);
+    if glyph <= 0 || glyph > line.height_twip {
+        return None;
+    }
+    let leading = line.height_twip - glyph;
+    let half = leading / 2;
+    let baseline = top_twip.saturating_add(half).saturating_add(max_ascent);
+    Some(
+        ascents
+            .into_iter()
+            .map(|ascent| baseline.saturating_sub(ascent))
+            .collect(),
+    )
+}
+
 pub(super) fn place_mixed_line(
     page: &mut Page,
     line: &MixedLine,
     top_twip: i64,
     dpi: RenderDpi,
+) -> Result<(), Error> {
+    place_mixed_line_inner(page, line, top_twip, dpi, false)
+}
+
+/// 正文普通流才尝试共基线。表格、脚注、浮动绕排仍走 `place_mixed_line`。
+pub(super) fn place_body_mixed_line(
+    page: &mut Page,
+    line: &MixedLine,
+    top_twip: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    place_mixed_line_inner(page, line, top_twip, dpi, true)
+}
+
+fn place_mixed_line_inner(
+    page: &mut Page,
+    line: &MixedLine,
+    top_twip: i64,
+    dpi: RenderDpi,
+    body_share: bool,
 ) -> Result<(), Error> {
     if let Some(paint) = line.shd_fill {
         push_shd_paint(
@@ -4456,6 +4633,12 @@ pub(super) fn place_mixed_line(
             paint,
         );
     }
+    let shared_tops = if body_share {
+        body_mixed_size_tops(line, top_twip, dpi)
+    } else {
+        None
+    };
+    let mut shared_at = 0usize;
     for (seg_i, seg) in line.segs.iter().enumerate() {
         match seg {
             MixedSeg::Text {
@@ -4572,15 +4755,21 @@ pub(super) fn place_mixed_line(
                     );
                 }
                 let adv = line_advance_twip_for_text(*sz, text, fonts, *bold, *italic)?;
-                // 与行盒底对齐，使文字靠近同行图的底（接近 Word 基线对齐）。
+                // 缺省路径仍按各自行距框底对齐。行距框含行距留白，不能当成字形基线。
                 // 注引用上标贴行顶，避免与正文同一基线。
-                // 正文 vertAlign 按官方 11 磅基线位移，不用注引的行顶路径。
+                // 正文 vertAlign 按已有基线位移，不用注引的行顶路径。
                 // 同行有公式或注音时按 ascent 对齐，避免基础字被整行抬高后压到行底。
+                // 正文混合字号的共基线只改绘制顶。下划线和字符间距仍读这个顶。
                 let stacking = line_has_stacking(line);
-                let top = if *super_script {
+                let top = if let Some(tops) = shared_tops.as_ref() {
+                    let top = tops[shared_at];
+                    shared_at += 1;
+                    top
+                } else if *super_script {
                     top_twip
                 } else if *vert_align != VertAlign::Baseline {
-                    let body_adv = line_advance_twip_for_text(*line_sz, text, fonts, *bold, *italic)?;
+                    let body_adv =
+                        line_advance_twip_for_text(*line_sz, text, fonts, *bold, *italic)?;
                     let body_top = if stacking {
                         let a = (body_adv * 4) / 5;
                         top_twip.saturating_add(mixed_line_ascent(line).saturating_sub(a).max(0))
@@ -4667,7 +4856,7 @@ pub(super) fn place_mixed_line(
                             .saturating_add(bdr_content_inset),
                         *body_w_twip,
                         dpi,
-                        *vert_align
+                        *vert_align,
                     )?;
                 }
             }
@@ -4887,4 +5076,303 @@ pub(super) fn place_mixed_line(
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod mixed_baseline_tests {
+    use super::*;
+
+    fn dpi_of(dpi: i64) -> RenderDpi {
+        let mut map = serde_json::Map::new();
+        map.insert("dpi".into(), serde_json::json!(dpi));
+        RenderDpi::from_request(&map).unwrap()
+    }
+
+    fn fonts(ascii: &str, east: &str) -> RunFonts {
+        RunFonts {
+            ascii: ascii.into(),
+            east_asia: east.into(),
+            cs: String::new(),
+            cs_on: false,
+        }
+    }
+
+    fn text_seg(text: &str, sz: u32, fonts: RunFonts, color: [u8; 3]) -> MixedSeg {
+        MixedSeg::Text {
+            text: text.into(),
+            sz,
+            fonts,
+            left_twip: 0,
+            body_w_twip: 10_000,
+            color,
+            bold: false,
+            italic: false,
+            super_script: false,
+            line_sz: sz,
+            vert_align: VertAlign::Baseline,
+            char_spacing_twip: 0,
+            pair_kern: false,
+            w_scale_pct: 100,
+            highlight: None,
+            underline: UnderlineKind::None,
+            underline_color: None,
+            strike: StrikeKind::None,
+            outline: false,
+            outline_width_pt: 0.0,
+            outline_color: [0, 0, 0],
+            outline_fill_under: false,
+            outline_algn_inset: false,
+            outline_cmpd_dbl: false,
+            run_bdr: None,
+            em: EmKind::None,
+        }
+    }
+
+    fn line_of(height: i64, segs: Vec<MixedSeg>) -> MixedLine {
+        MixedLine {
+            height_twip: height,
+            segs,
+            shd_fill: None,
+            shd_left_twip: 0,
+            shd_width_twip: 0,
+            auto_space: AutoSpace::default(),
+        }
+    }
+
+    fn placed(line: &MixedLine, dpi: RenderDpi, body: bool) -> Vec<TextLine> {
+        let mut page = Page::default();
+        let result = if body {
+            place_body_mixed_line(&mut page, line, 1_000, dpi)
+        } else {
+            place_mixed_line(&mut page, line, 1_000, dpi)
+        };
+        result.unwrap();
+        page.texts
+    }
+
+    fn advance(sz: u32, text: &str, fonts: &RunFonts) -> i64 {
+        line_advance_twip_for_text(sz, text, fonts, false, false).unwrap()
+    }
+
+    fn old_top(height: i64, adv: i64) -> i64 {
+        1_000 + (height - adv).max(0)
+    }
+
+    #[test]
+    fn cell_height_is_still_the_sum() {
+        let dpi = dpi_of(96);
+        let face = open_run_face(44, dpi, "微软雅黑", false, false).unwrap();
+        let (ascent, descent) = face.cell_metrics().unwrap();
+        let height = face.cell_height().unwrap();
+        assert!((ascent + descent - height).abs() < 1e-6);
+        assert!(ascent > 0.0 && descent >= 0.0);
+    }
+
+    #[test]
+    fn same_size_different_color_keeps_bottom_align() {
+        let dpi = dpi_of(96);
+        let face = fonts("Calibri", "微软雅黑");
+        let height = advance(44, "宽", &face);
+        let line = line_of(
+            height,
+            vec![
+                text_seg("宽", 44, face.clone(), [192, 0, 0]),
+                text_seg("正", 44, face, [0, 0, 192]),
+            ],
+        );
+        let texts = placed(&line, dpi, true);
+        assert_eq!(texts.len(), 2);
+        assert_eq!(texts[0].top_twip, old_top(height, height));
+        assert_eq!(texts[1].top_twip, texts[0].top_twip);
+        let (ascent, descent) =
+            cell_ascent_descent_twip(44, "微软雅黑", false, false, dpi).unwrap();
+        let half = (height - ascent - descent) / 2;
+        assert!(half > 0, "留白应大于 0，才能区分共基线与底对齐");
+        assert_ne!(texts[0].top_twip, 1_000 + half);
+    }
+
+    #[test]
+    fn different_sizes_share_one_baseline() {
+        let yahei = fonts("Calibri", "微软雅黑");
+        let song = fonts("Calibri", "宋体");
+        let height = advance(44, "宽", &yahei).max(advance(28, "疏", &song));
+        let line = line_of(
+            height,
+            vec![
+                text_seg("宽", 44, yahei, [192, 0, 0]),
+                text_seg("疏", 28, song, [31, 78, 121]),
+            ],
+        );
+        for dpi_n in [96, 144] {
+            let dpi = dpi_of(dpi_n);
+            let (a1, d1) = cell_ascent_descent_twip(44, "微软雅黑", false, false, dpi).unwrap();
+            let (a2, d2) = cell_ascent_descent_twip(28, "宋体", false, false, dpi).unwrap();
+            let max_a = a1.max(a2);
+            let glyph = max_a + d1.max(d2);
+            assert!(
+                glyph <= height,
+                "样张字形盒应放得进行盒，dpi={dpi_n} glyph={glyph} height={height}"
+            );
+            let half = (height - glyph) / 2;
+            let baseline = 1_000 + half + max_a;
+            let texts = placed(&line, dpi, true);
+            assert_eq!(texts[0].top_twip, baseline - a1, "dpi={dpi_n}");
+            assert_eq!(texts[1].top_twip, baseline - a2, "dpi={dpi_n}");
+            assert_eq!(texts[0].top_twip + a1, texts[1].top_twip + a2);
+            let adv1 = advance(44, "宽", &texts[0].fonts);
+            assert_ne!(texts[0].top_twip, old_top(height, adv1));
+        }
+    }
+
+    #[test]
+    fn leading_spaces_do_not_switch_the_han_face() {
+        let dpi = dpi_of(96);
+        let yahei = fonts("Calibri", "微软雅黑");
+        let song = fonts("Calibri", "宋体");
+        let (han, _) = cell_ascent_descent_twip(44, "微软雅黑", false, false, dpi).unwrap();
+        let (latin, _) = cell_ascent_descent_twip(44, "Calibri", false, false, dpi).unwrap();
+        assert_ne!(han, latin, "两种字体的升部应能区分空格有没有换字体");
+        let height = advance(44, "宽", &yahei).max(advance(28, "疏", &song));
+        let plain = line_of(
+            height,
+            vec![
+                text_seg("宽", 44, yahei.clone(), [192, 0, 0]),
+                text_seg("疏", 28, song.clone(), [31, 78, 121]),
+            ],
+        );
+        let spaced = line_of(
+            height,
+            vec![
+                text_seg("  宽", 44, yahei, [192, 0, 0]),
+                text_seg("疏", 28, song, [31, 78, 121]),
+            ],
+        );
+        let a = placed(&plain, dpi, true);
+        let b = placed(&spaced, dpi, true);
+        assert_eq!(a[0].top_twip, b[0].top_twip);
+        assert_eq!(a[1].top_twip, b[1].top_twip);
+        let (a2, _) = cell_ascent_descent_twip(28, "宋体", false, false, dpi).unwrap();
+        assert_eq!(b[0].top_twip + han, b[1].top_twip + a2);
+    }
+
+    #[test]
+    fn mixed_script_run_falls_back() {
+        let dpi = dpi_of(96);
+        let mixed = fonts("Calibri", "微软雅黑");
+        let song = fonts("Calibri", "宋体");
+        let height = advance(44, "A宽", &mixed).max(advance(28, "疏", &song));
+        let line = line_of(
+            height,
+            vec![
+                text_seg("A宽", 44, mixed.clone(), [0, 0, 0]),
+                text_seg("疏", 28, song.clone(), [0, 0, 0]),
+            ],
+        );
+        let texts = placed(&line, dpi, true);
+        let adv1 = advance(44, "A宽", &mixed);
+        let adv2 = advance(28, "疏", &song);
+        assert_eq!(texts[0].top_twip, old_top(height, adv1));
+        assert_eq!(texts[1].top_twip, old_top(height, adv2));
+    }
+
+    #[test]
+    fn image_on_the_line_falls_back() {
+        let dpi = dpi_of(96);
+        let yahei = fonts("Calibri", "微软雅黑");
+        let song = fonts("Calibri", "宋体");
+        let height = advance(44, "宽", &yahei).max(advance(28, "疏", &song));
+        let mut segs = vec![
+            text_seg("宽", 44, yahei.clone(), [0, 0, 0]),
+            MixedSeg::Image {
+                left_twip: 200,
+                height_twip: 200,
+                width_px: 1,
+                height_px: 1,
+                rgba: vec![255, 0, 0, 255],
+            },
+            text_seg("疏", 28, song.clone(), [0, 0, 0]),
+        ];
+        let line = line_of(height, segs.split_off(0));
+        let texts = placed(&line, dpi, true);
+        assert_eq!(
+            texts[0].top_twip,
+            old_top(height, advance(44, "宽", &yahei))
+        );
+        assert_eq!(texts[1].top_twip, old_top(height, advance(28, "疏", &song)));
+    }
+
+    #[test]
+    fn scale_and_spacing_do_not_change_the_top() {
+        let dpi = dpi_of(96);
+        let yahei = fonts("Calibri", "微软雅黑");
+        let song = fonts("Calibri", "宋体");
+        let height = advance(44, "宽", &yahei).max(advance(28, "疏", &song));
+        let mut wide = text_seg("宽", 44, yahei, [192, 0, 0]);
+        let mut spaced = text_seg("疏", 28, song, [31, 78, 121]);
+        if let MixedSeg::Text {
+            w_scale_pct,
+            underline,
+            ..
+        } = &mut wide
+        {
+            *w_scale_pct = 200;
+            *underline = UnderlineKind::Wave;
+        }
+        if let MixedSeg::Text {
+            char_spacing_twip, ..
+        } = &mut spaced
+        {
+            *char_spacing_twip = 120;
+        }
+        let line = line_of(height, vec![wide, spaced]);
+        let texts = placed(&line, dpi, true);
+        let (a1, d1) = cell_ascent_descent_twip(44, "微软雅黑", false, false, dpi).unwrap();
+        let (a2, d2) = cell_ascent_descent_twip(28, "宋体", false, false, dpi).unwrap();
+        let max_a = a1.max(a2);
+        let half = (height - max_a - d1.max(d2)) / 2;
+        let baseline = 1_000 + half + max_a;
+        assert_eq!(texts[0].top_twip, baseline - a1);
+        assert_eq!(texts[1].top_twip, baseline - a2);
+        assert_eq!(texts[0].underline, UnderlineKind::Wave);
+        assert_eq!(texts[0].w_scale_pct, 200);
+        assert_eq!(texts[1].char_spacing_twip, 120);
+    }
+
+    #[test]
+    fn table_path_keeps_bottom_align() {
+        let dpi = dpi_of(96);
+        let yahei = fonts("Calibri", "微软雅黑");
+        let song = fonts("Calibri", "宋体");
+        let height = advance(44, "宽", &yahei).max(advance(28, "疏", &song));
+        let line = line_of(
+            height,
+            vec![
+                text_seg("宽", 44, yahei.clone(), [0, 0, 0]),
+                text_seg("疏", 28, song.clone(), [0, 0, 0]),
+            ],
+        );
+        let texts = placed(&line, dpi, false);
+        assert_eq!(
+            texts[0].top_twip,
+            old_top(height, advance(44, "宽", &yahei))
+        );
+        assert_eq!(texts[1].top_twip, old_top(height, advance(28, "疏", &song)));
+    }
+
+    #[test]
+    fn glyph_box_taller_than_the_line_falls_back() {
+        let dpi = dpi_of(96);
+        let yahei = fonts("Calibri", "微软雅黑");
+        let song = fonts("Calibri", "宋体");
+        let line = line_of(
+            40,
+            vec![
+                text_seg("宽", 44, yahei.clone(), [0, 0, 0]),
+                text_seg("疏", 28, song.clone(), [0, 0, 0]),
+            ],
+        );
+        let texts = placed(&line, dpi, true);
+        assert_eq!(texts[0].top_twip, old_top(40, advance(44, "宽", &yahei)));
+        assert_eq!(texts[1].top_twip, old_top(40, advance(28, "疏", &song)));
+    }
 }
