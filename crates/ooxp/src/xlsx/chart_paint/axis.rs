@@ -1142,16 +1142,15 @@ fn bar_axes_kind(
 }
 
 /// One 1-2-5 automatic-scale candidate after the already-locked 0.95 extra-major
-/// padding. t194u/t196u (user-authorized approximation, not a unique Office lock
-/// for every chart size): prefer 4..=8 intervals, or 10 when padding fired at
-/// both ends (official signed +/-8 stays -10..10/2; signed +/-9 is -10..10/5)
-/// or when min/max are both explicit on a percent axis (percent 0..1 → major 0.1 if budget
-/// allows). The preferred window was tightened from 5..=9 so official
-/// 9-interval leftovers (max 8/16/40, etc.) use a coarser 1-2-5 step.
-/// 8-interval official scales including protected max 14 (0-16/2) stay in the
-/// window. If that set is empty, drop unpadded unlocked 10-interval candidates
-/// and again minimize padded range, then step. Last resort is the previous
-/// min-range-then-min-step search over every budget-valid candidate.
+/// padding. Prefer 5..=10 intervals when the interval budget allows (2026-12-15
+/// official Excel Chart.Export / Axes.MajorUnit matrix across column/bar/line/area/
+/// scatter/radar sizes). This restores fine majors that the earlier t194u/t196u
+/// 4..=8 approximation coarsened (e.g. data max 9 → 0..10/1 not /2; max 95 →
+/// 0..100/10 not /20). chart_axis_oracle.json old-95 expected major 20 conflicts
+/// with today's official major 10 — trust today's exports. If the preferred set
+/// is empty, drop unpadded unlocked 10-interval candidates and again minimize
+/// padded range, then step. Last resort is min-range-then-min-step over every
+/// budget-valid candidate.
 #[derive(Clone, Copy)]
 struct AutoCand {
     min: f64,
@@ -1163,13 +1162,12 @@ struct AutoCand {
 }
 
 impl AutoCand {
-    fn preferred(self, ends_locked: bool) -> bool {
-        // Prefer 4..=8. Allow 10 when both-ends padding fired (signed +/-8 →
-        // -10..10/2) or when min/max are both explicit (percent 0..1 → major
-        // 0.1 when the interval budget allows). Do not reopen unpadded
-        // 9-interval leftovers to a fine 1-2-5 step.
-        (4..=8).contains(&self.intervals)
-            || (self.intervals == 10 && (self.pad_lo && self.pad_hi || ends_locked))
+    fn preferred(self, _ends_locked: bool) -> bool {
+        // Prefer 5..=10 from 2026-12-15 official Excel variants (column/line/area
+        // std size: max8→0..9/1, max9→0..10/1, max95→0..100/10, +/-9→-10..10/2).
+        // Explicit percent 0..1 → major 0.1 is 10 intervals and stays preferred.
+        // Both-ends-padded +/-8 (10 intervals) is already inside 5..=10.
+        (5..=10).contains(&self.intervals)
     }
 }
 
@@ -1473,30 +1471,29 @@ mod tests {
 
     #[test]
     fn auto_scale_t191_official_gold_discriminants_budget_ten() {
-        // t194u/t196u approximation vs t191 official Chart.Export gold (uniform
-        // 288x180, explicit title sz=1100). Budget 10 matches that canvas.
-        // t196u loosens official 9-interval leftovers (max 8/16/40) toward
-        // fewer majors; protected official matches (max 9/14/18/45/90, +/-9)
-        // and both-ends-padded +/-8 stay. Not a unique lock; do not auto-pass.
+        // 2026-12-15 official Excel Axes.MajorUnit/Min/Max at budget 10.
+        // Shared prefer-5..=10 rule; not a per-chart hardcode. Do not auto-pass.
+        // 2026-12-15 official Excel Axes scalars at budget 10 (std chart sizes).
         let cases: &[(&str, &[f64], (f64, f64, f64))] = &[
-            ("max8-loosen", &[0.0, 8.0], (0.0, 10.0, 2.0)),
+            ("max8", &[0.0, 8.0], (0.0, 9.0, 1.0)),
             (
-                "max9-t166",
+                "max9",
                 &[4.0, 6.0, 9.0, 7.0, 5.0, 8.0],
-                (0.0, 10.0, 2.0),
+                (0.0, 10.0, 1.0),
             ),
             ("max14", &[0.0, 14.0], (0.0, 16.0, 2.0)),
-            ("max16-loosen", &[0.0, 16.0], (0.0, 20.0, 5.0)),
-            ("max18", &[0.0, 18.0], (0.0, 20.0, 5.0)),
+            ("max16", &[0.0, 16.0], (0.0, 18.0, 2.0)),
+            ("max18", &[0.0, 18.0], (0.0, 20.0, 2.0)),
             (
-                "max40-t171-loosen",
+                "max40",
                 &[10.0, 20.0, 30.0, 40.0, 15.0, 25.0],
-                (0.0, 50.0, 10.0),
+                (0.0, 45.0, 5.0),
             ),
-            ("max45", &[0.0, 45.0], (0.0, 50.0, 10.0)),
-            ("max90", &[0.0, 90.0], (0.0, 100.0, 20.0)),
-            ("signed-m8-p8-keep", &[-8.0, 8.0], (-10.0, 10.0, 2.0)),
-            ("signed-m9-p9", &[-9.0, 9.0], (-10.0, 10.0, 5.0)),
+            ("max45", &[0.0, 45.0], (0.0, 50.0, 5.0)),
+            ("max90", &[0.0, 90.0], (0.0, 100.0, 10.0)),
+            ("max95", &[0.0, 95.0], (0.0, 100.0, 10.0)),
+            ("signed-m8-p8", &[-8.0, 8.0], (-10.0, 10.0, 2.0)),
+            ("signed-m9-p9", &[-9.0, 9.0], (-10.0, 10.0, 2.0)),
         ];
         for (name, values, want) in cases {
             let got = scale_values(values.iter().copied().map(Some), Spec::default(), 10).unwrap();
