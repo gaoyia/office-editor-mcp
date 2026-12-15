@@ -5133,10 +5133,53 @@ struct WaveSeg {
     y1: f64,
 }
 
-/// 波浪线专用描边。同一条路径先在 8×8 子像素掩码上按位或，再每个像素只合成一次。
+/// 波浪线专用描边。同一条路径先在子像素掩码上按位或，再每个像素只合成一次。
+/// 线宽不足 1 像素用 32×32，否则用 8×8。采样位置、端点裁切和覆盖舍入共用一套。
 /// 半笔宽用传入的实际像素，不抬到最小半径。中间接头用线段胶囊补齐；
 /// 路径两端按切线裁成平头。只有一段时两端都是平头，短段不会伸出圆帽。
 pub(super) fn stroke_poly_aa(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    points: &[(f64, f64)],
+    color: [u8; 3],
+    stroke_px: f64,
+) {
+    if stroke_px >= 1.0 {
+        stroke_wave::<8>(rgb, width, height, points, color, stroke_px);
+    } else {
+        stroke_wave::<32>(rgb, width, height, points, color, stroke_px);
+    }
+}
+
+struct WaveProj {
+    x0: f64,
+    y0: f64,
+    abx: f64,
+    aby: f64,
+    len2: f64,
+    butt_start: bool,
+    butt_end: bool,
+}
+
+impl WaveProj {
+    /// 点到有限线段。平头端丢掉伸出端点的一侧，胶囊端保留到端点的圆。
+    fn hits(&self, px: f64, py: f64, half: f64) -> bool {
+        let t = ((px - self.x0) * self.abx + (py - self.y0) * self.aby) / self.len2;
+        if self.butt_start && t < 0.0 {
+            return false;
+        }
+        if self.butt_end && t > 1.0 {
+            return false;
+        }
+        let t_clamped = t.clamp(0.0, 1.0);
+        let dx = px - (self.x0 + t_clamped * self.abx);
+        let dy = py - (self.y0 + t_clamped * self.aby);
+        dx * dx + dy * dy <= half * half
+    }
+}
+
+fn stroke_wave<const GRID: usize>(
     rgb: &mut [u8],
     width: u32,
     height: u32,
@@ -5176,7 +5219,12 @@ pub(super) fn stroke_poly_aa(
     let Some(cells) = bw.checked_mul(bh) else {
         return;
     };
-    let mut mask = vec![0u64; cells];
+    let mut mask = vec![[0u32; GRID]; cells];
+    let full_row: u32 = if GRID >= 32 {
+        u32::MAX
+    } else {
+        (1u32 << GRID) - 1
+    };
     let last = segs.len() - 1;
     let half_sq = half * half;
     // 短末段的前一截胶囊也会蹭到端点；只裁端点邻域，避免切线切掉前一波峰。
@@ -5188,50 +5236,87 @@ pub(super) fn stroke_poly_aa(
     let e1y = segs[last].y1;
     let edx = segs[last].x1 - segs[last].x0;
     let edy = segs[last].y1 - segs[last].y0;
+    let step = GRID as f64;
     for (si, seg) in segs.iter().enumerate() {
+        let abx = seg.x1 - seg.x0;
+        let aby = seg.y1 - seg.y0;
+        let len2 = abx * abx + aby * aby;
+        if !(len2.is_finite() && len2 > 0.0) {
+            continue;
+        }
         // 首段起点和末段终点是平头。单独一段时两端都裁掉。中间接头保留胶囊。
-        let butt_start = si == 0;
-        let butt_end = si == last;
-        let sx0 = pix_bound(seg.x0.min(seg.x1) - half, page_w, true).max(x0);
-        let sy0 = pix_bound(seg.y0.min(seg.y1) - half, page_h, true).max(y0);
-        let sx1 = pix_bound(seg.x0.max(seg.x1) + half, page_w, false).min(x1);
-        let sy1 = pix_bound(seg.y0.max(seg.y1) + half, page_h, false).min(y1);
+        let proj = WaveProj {
+            x0: seg.x0,
+            y0: seg.y0,
+            abx,
+            aby,
+            len2,
+            butt_start: si == 0,
+            butt_end: si == last,
+        };
+        let slab_x0 = seg.x0.min(seg.x1) - half;
+        let slab_y0 = seg.y0.min(seg.y1) - half;
+        let slab_x1 = seg.x0.max(seg.x1) + half;
+        let slab_y1 = seg.y0.max(seg.y1) + half;
+        let sx0 = pix_bound(slab_x0, page_w, true).max(x0);
+        let sy0 = pix_bound(slab_y0, page_h, true).max(y0);
+        let sx1 = pix_bound(slab_x1, page_w, false).min(x1);
+        let sy1 = pix_bound(slab_y1, page_h, false).min(y1);
         for y in sy0..sy1 {
+            let (iy0, iy1) = wave_sub_span(y, slab_y0, slab_y1, GRID);
             for x in sx0..sx1 {
-                let mut bits = 0u64;
-                for iy in 0..8u32 {
-                    for ix in 0..8u32 {
-                        let px = f64::from(x) + (f64::from(ix) + 0.5) / 8.0;
-                        let py = f64::from(y) + (f64::from(iy) + 0.5) / 8.0;
+                let (ix0, ix1) = wave_sub_span(x, slab_x0, slab_x1, GRID);
+                let cell = &mut mask[(y - y0) as usize * bw + (x - x0) as usize];
+                for (iy, row) in cell.iter_mut().enumerate().take(iy1).skip(iy0) {
+                    if *row == full_row {
+                        continue;
+                    }
+                    let py = f64::from(y) + (iy as f64 + 0.5) / step;
+                    for ix in ix0..ix1 {
+                        let bit = 1u32 << ix;
+                        if *row & bit != 0 {
+                            continue;
+                        }
+                        let px = f64::from(x) + (ix as f64 + 0.5) / step;
                         let (sx, sy) = (px - s0x, py - s0y);
                         let (ex, ey) = (px - e1x, py - e1y);
-                        let before_start = sx * sx + sy * sy <= half_sq && sx * sdx + sy * sdy < 0.0;
+                        let before_start =
+                            sx * sx + sy * sy <= half_sq && sx * sdx + sy * sdy < 0.0;
                         let after_end = ex * ex + ey * ey <= half_sq && ex * edx + ey * edy > 0.0;
                         if before_start || after_end {
                             continue;
                         }
-                        if wave_subsample_hits(px, py, seg, half, butt_start, butt_end) {
-                            bits |= 1u64 << (iy * 8 + ix);
+                        if proj.hits(px, py, half) {
+                            *row |= bit;
                         }
                     }
                 }
-                if bits != 0 {
-                    let idx = (y - y0) as usize * bw + (x - x0) as usize;
-                    mask[idx] |= bits;
-                }
             }
         }
     }
+    let area = (GRID * GRID) as u32;
     for y in y0..y1 {
         for x in x0..x1 {
-            let bits = mask[(y - y0) as usize * bw + (x - x0) as usize].count_ones();
-            if bits == 0 {
+            let mut covered = 0u32;
+            for row in mask[(y - y0) as usize * bw + (x - x0) as usize] {
+                covered += row.count_ones();
+            }
+            if covered == 0 {
                 continue;
             }
-            let cov = ((bits * 255 + 32) / 64) as u8;
+            let cov = ((covered * 255 + area / 2) / area) as u8;
             blend(rgb, width, height, x, y, color, cov);
         }
     }
+}
+
+/// 子样本中心落在线段膨胀盒内的下标，左右各放宽一格，避免漏掉边界样本。
+fn wave_sub_span(pixel: i32, lo: f64, hi: f64, grid: usize) -> (usize, usize) {
+    let g = grid as f64;
+    let origin = f64::from(pixel);
+    let first = ((lo - origin) * g - 0.5).floor() - 1.0;
+    let end = ((hi - origin) * g - 0.5).ceil() + 2.0;
+    (first.clamp(0.0, g) as usize, end.clamp(0.0, g) as usize)
 }
 
 fn wave_segments(points: &[(f64, f64)]) -> Vec<WaveSeg> {
@@ -5268,34 +5353,6 @@ fn pix_bound(v: f64, limit: i32, floor_edge: bool) -> i32 {
     } else {
         v.ceil() as i32
     }
-}
-
-/// 点到有限线段。平头端把沿切线伸出端点的一侧丢掉；胶囊端保留到端点的圆。
-fn wave_subsample_hits(
-    px: f64,
-    py: f64,
-    seg: &WaveSeg,
-    half: f64,
-    butt_start: bool,
-    butt_end: bool,
-) -> bool {
-    let abx = seg.x1 - seg.x0;
-    let aby = seg.y1 - seg.y0;
-    let len2 = abx * abx + aby * aby;
-    if !(len2.is_finite() && len2 > 0.0) {
-        return false;
-    }
-    let t = ((px - seg.x0) * abx + (py - seg.y0) * aby) / len2;
-    if butt_start && t < 0.0 {
-        return false;
-    }
-    if butt_end && t > 1.0 {
-        return false;
-    }
-    let t_clamped = t.clamp(0.0, 1.0);
-    let dx = px - (seg.x0 + t_clamped * abx);
-    let dy = py - (seg.y0 + t_clamped * aby);
-    dx * dx + dy * dy <= half * half
 }
 
 #[cfg(test)]
@@ -5366,14 +5423,7 @@ mod wave_stroke_tests {
             [0, 0, 0],
             0.32,
         );
-        stroke_poly_aa(
-            &mut rgb,
-            8,
-            8,
-            &[(2.0, -6.0), (2.0, 20.0)],
-            [0, 0, 0],
-            0.32,
-        );
+        stroke_poly_aa(&mut rgb, 8, 8, &[(2.0, -6.0), (2.0, 20.0)], [0, 0, 0], 0.32);
         stroke_poly_aa(&mut rgb, 0, 8, &[(0.0, 0.0), (1.0, 1.0)], [0, 0, 0], 0.32);
         assert!(
             rgb.chunks(3).any(|px| px != [255, 255, 255]),
@@ -5405,6 +5455,58 @@ mod wave_stroke_tests {
         let i = (6 * 16 + 5) * 3;
         assert_ne!(reference[i], 255);
         assert_eq!(&actual[i..i + 3], &reference[i..i + 3]);
+    }
+
+    #[test]
+    fn thin_horizontal_phase_area_within_one_subrow() {
+        // 8×8 在相位 0.5 把 0.32px 收成 alpha 64，与面积 0.32 相差约 0.07。
+        let stroke = 0.32;
+        let half = stroke * 0.5;
+        let limit = 1.0 / 32.0 + 1.0 / 255.0;
+        for step in 0..32 {
+            let y = 10.0 + f64::from(step) / 32.0;
+            let mut rgb = vec![255u8; 48 * 20 * 3];
+            stroke_poly_aa(&mut rgb, 48, 20, &[(2.0, y), (46.0, y)], [0, 0, 0], stroke);
+            for py in 0..20i32 {
+                let area = super::overlap_1d(py as f64, py as f64 + 1.0, y - half, y + half);
+                for px in [8i32, 24, 40] {
+                    let i = (py as usize * 48 + px as usize) * 3;
+                    let cov = 255u8 - rgb[i];
+                    if step == 16 && py == 10 {
+                        assert_ne!(cov, 64, "8×8 在相位 0.5 会收成 alpha 64");
+                    }
+                    let err = (f64::from(cov) / 255.0 - area).abs();
+                    assert!(err <= limit + 1e-9, "phase {y} ({px},{py}) err {err}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stroke_at_least_one_px_keeps_8x8_mask() {
+        // 1px、中心 8.55：条带 [8.05, 9.05]。8×8 盖满第 8 行，第 9 行留白。
+        let mut rgb = vec![255u8; 32 * 16 * 3];
+        stroke_poly_aa(
+            &mut rgb,
+            32,
+            16,
+            &[(2.0, 8.55), (30.0, 8.55)],
+            [0, 0, 0],
+            1.0,
+        );
+        let at = |x: usize, y: usize| {
+            let i = (y * 32 + x) * 3;
+            [rgb[i], rgb[i + 1], rgb[i + 2]]
+        };
+        assert_eq!(at(16, 8), [0, 0, 0], "1px 线宽应保持 8×8 满覆盖");
+        assert_eq!(at(16, 9), [255, 255, 255], "1px 线宽不应改用 32 子行");
+    }
+
+    #[test]
+    fn sub_span_clips_before_converting_to_sample_indices() {
+        assert_eq!(super::wave_sub_span(8, -1e20, 1e20, 32), (0, 32));
+        assert_eq!(super::wave_sub_span(8, -1e20, -1e19, 32), (0, 0));
+        assert_eq!(super::wave_sub_span(8, 1e19, 1e20, 32), (32, 32));
     }
 }
 
