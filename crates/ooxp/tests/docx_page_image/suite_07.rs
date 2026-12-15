@@ -4401,30 +4401,45 @@ pub(super) fn demo_word_run_bdr_dashed_dotted_exports() {
 
 #[cfg(windows)]
 #[test]
-pub(super) fn demo_word_run_bdr_val_dash_exports_as_plain() {
-    // Official (t429u): val=dash == omitted plain Hello (0-px) at 11/14/16/28 pt.
-    // Distinct from val=dashed which paints. Invent-free no-op.
+pub(super) fn demo_word_run_bdr_val_dash_keeps_space_without_a_stroke() {
+    // 缺省内距和零内距不改变正文；非零内距与 none 相同。
     let src = create_text("run-bdr-val-dash-src", "Hello");
-    for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
-        let plain = replace_document_xml(
-            &src,
-            &format!("run-bdr-val-dash-plain-{sz}"),
-            "<w:r><w:t>Hello</w:t></w:r>",
-            &format!(
-                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+    for dpi in [96u32, 300] {
+        let (_, _, plain) = export_dpi(&src, dpi);
+        for (tag, xml) in [
+            ("omit", r#"<w:bdr w:val="dash" w:sz="4" w:color="auto"/>"#),
+            (
+                "zero",
+                r#"<w:bdr w:val="dash" w:sz="4" w:space="0" w:color="auto"/>"#,
             ),
-        );
-        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
-        let dash = replace_document_xml(
-            &src,
-            &format!("run-bdr-val-dash-{sz}"),
-            "<w:r><w:t>Hello</w:t></w:r>",
-            &format!(
-                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="dash" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
-            ),
-        );
-        let (_, _, b) = decode_png(&export(&dash, "page:1").unwrap());
-        assert_eq!(a, b, "run bdr val=dash body {pt}pt == plain");
+        ] {
+            let dash = inject_run_rpr(
+                &src,
+                &format!("run-bdr-val-dash-{tag}-d{dpi}"),
+                xml,
+                "Hello",
+            );
+            let (_, _, rgb) = export_dpi(&dash, dpi);
+            assert_eq!(rgb, plain, "dash space {tag} dpi {dpi} == plain");
+        }
+        for sp in [1u32, 3] {
+            let dash = inject_run_rpr(
+                &src,
+                &format!("run-bdr-val-dash-sp{sp}-d{dpi}"),
+                &format!(r#"<w:bdr w:val="dash" w:sz="4" w:space="{sp}" w:color="auto"/>"#),
+                "Hello",
+            );
+            let none = inject_run_rpr(
+                &src,
+                &format!("run-bdr-val-none-sp{sp}-d{dpi}"),
+                &format!(r#"<w:bdr w:val="none" w:space="{sp}"/>"#),
+                "Hello",
+            );
+            let (_, _, dash_rgb) = export_dpi(&dash, dpi);
+            let (_, _, none_rgb) = export_dpi(&none, dpi);
+            assert_eq!(dash_rgb, none_rgb, "dash space={sp} dpi {dpi} == none");
+            assert_ne!(dash_rgb, plain, "dash space={sp} dpi {dpi} != plain");
+        }
     }
 }
 
@@ -9670,4 +9685,272 @@ pub(super) fn demo_word_docdefaults_sz24_times_table_exports() {
     // short Hello table (fixture under t550u-tcmar/plain.docx path covered by CLI).
     let src = create_text("t604-def-plain", "Hello");
     let _ = export(&src, "page:1").unwrap_or_else(|e| panic!("defaults smoke: {e:?}"));
+}
+
+#[cfg(windows)]
+fn export_dpi(src: &std::path::Path, dpi: u32) -> (u32, u32, Vec<u8>) {
+    let out = src.with_file_name(format!(
+        "{}-d{dpi}.png",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let written = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportPageImage",
+        "path": src.to_string_lossy(),
+        "id": "page:1",
+        "output": out.to_string_lossy(),
+        "dpi": dpi,
+    })
+    .to_string())
+    .unwrap_or_else(|err| panic!("export dpi={dpi}: {err:?}"));
+    let RunOutput::Written { content_type, .. } = written else {
+        panic!("应写出 PNG");
+    };
+    assert_eq!(content_type.as_deref(), Some("image/png"));
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+#[cfg(windows)]
+fn tint_box(
+    rgb: &[u8],
+    w: u32,
+    h: u32,
+    pred: impl Fn([u8; 3]) -> bool,
+) -> Option<(u32, u32, u32, u32)> {
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    let mut seen = false;
+    for y in 0..h {
+        for x in 0..w {
+            let p = pixel(rgb, w, x, y);
+            if pred(p) {
+                seen = true;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    seen.then_some((min_x, min_y, max_x, max_y))
+}
+
+#[cfg(windows)]
+fn is_red(p: [u8; 3]) -> bool {
+    let (r, g, b) = (u16::from(p[0]), u16::from(p[1]), u16::from(p[2]));
+    r > g + 15 && r > b + 15 && g < 250
+}
+
+#[cfg(windows)]
+fn is_blue(p: [u8; 3]) -> bool {
+    let (r, g, b) = (u16::from(p[0]), u16::from(p[1]), u16::from(p[2]));
+    b > r + 12 && b > g + 4 && r < 250
+}
+
+#[cfg(windows)]
+fn is_green(p: [u8; 3]) -> bool {
+    let (r, g, b) = (u16::from(p[0]), u16::from(p[1]), u16::from(p[2]));
+    g > r + 15 && g > b + 10 && r < 250
+}
+
+#[cfg(windows)]
+fn two_run_doc(tag: &str, first: serde_json::Value, second_color: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [
+                { "runs": first },
+                {
+                    "runs": [{
+                        "text": "后段",
+                        "sz": 44,
+                        "eastAsiaFont": "微软雅黑",
+                        "color": second_color
+                    }]
+                }
+            ]
+        }
+    }));
+    src
+}
+
+#[cfg(windows)]
+fn page_count(src: &std::path::Path) -> usize {
+    let mut n = 0usize;
+    loop {
+        n += 1;
+        if n > 6 {
+            panic!("页数超过预期");
+        }
+        let id = format!("page:{n}");
+        if export(src, &id).is_err() {
+            return n - 1;
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn mixed_body_sizes_share_baseline_and_keep_the_next_paragraph() {
+    let mixed = two_run_doc(
+        "mix-base",
+        json!([
+            { "text": "宽", "sz": 44, "eastAsiaFont": "微软雅黑", "color": "C00000" },
+            { "text": "疏", "sz": 28, "eastAsiaFont": "宋体", "color": "1F4E79" }
+        ]),
+        "00B050",
+    );
+    let solo = two_run_doc(
+        "mix-solo",
+        json!([
+            { "text": "宽", "sz": 44, "eastAsiaFont": "微软雅黑", "color": "C00000" }
+        ]),
+        "00B050",
+    );
+    let same = two_run_doc(
+        "mix-same-color",
+        json!([
+            { "text": "中", "sz": 44, "eastAsiaFont": "微软雅黑", "color": "C00000" },
+            { "text": "中", "sz": 44, "eastAsiaFont": "微软雅黑", "color": "1F4E79" }
+        ]),
+        "00B050",
+    );
+    let spaced = two_run_doc(
+        "mix-space",
+        json!([
+            { "text": "宽", "sz": 44, "eastAsiaFont": "微软雅黑", "color": "C00000" },
+            { "text": "  疏", "sz": 28, "eastAsiaFont": "宋体", "color": "1F4E79" }
+        ]),
+        "00B050",
+    );
+    let mut shift_96 = 0i32;
+    for dpi in [96u32, 144] {
+        let (mw, mh, mixed_rgb) = export_dpi(&mixed, dpi);
+        let (_, _, solo_rgb) = export_dpi(&solo, dpi);
+        let (_, _, same_rgb) = export_dpi(&same, dpi);
+        let (_, _, spaced_rgb) = export_dpi(&spaced, dpi);
+        let red_m =
+            tint_box(&mixed_rgb, mw, mh, is_red).unwrap_or_else(|| panic!("dpi={dpi} 缺红色"));
+        let red_s =
+            tint_box(&solo_rgb, mw, mh, is_red).unwrap_or_else(|| panic!("dpi={dpi} 缺单色红"));
+        let blue =
+            tint_box(&mixed_rgb, mw, mh, is_blue).unwrap_or_else(|| panic!("dpi={dpi} 缺蓝色"));
+        let green_m =
+            tint_box(&mixed_rgb, mw, mh, is_green).unwrap_or_else(|| panic!("dpi={dpi} 缺后段"));
+        let green_s =
+            tint_box(&solo_rgb, mw, mh, is_green).unwrap_or_else(|| panic!("dpi={dpi} 缺对照后段"));
+        assert!(
+            red_m.1 > red_s.1,
+            "大字应比单字号下移，dpi={dpi} mixed={red_m:?} solo={red_s:?}"
+        );
+        assert!(
+            (red_m.3 - red_m.1) + 3 >= (red_s.3 - red_s.1),
+            "大字不应被裁短，dpi={dpi} mixed={red_m:?} solo={red_s:?}"
+        );
+        assert!(
+            blue.1 > red_m.1 && blue.3 <= red_m.3 + 1,
+            "小字应落在大字墨迹的竖直范围内，dpi={dpi} red={red_m:?} blue={blue:?}"
+        );
+        assert_eq!(
+            green_m.1, green_s.1,
+            "后段起点应与单字号行盒相同，dpi={dpi} mixed={green_m:?} solo={green_s:?}"
+        );
+        let red_same = tint_box(&same_rgb, mw, mh, is_red).unwrap();
+        let blue_same = tint_box(&same_rgb, mw, mh, is_blue).unwrap();
+        assert!(
+            red_same.1.abs_diff(blue_same.1) <= 1,
+            "同字号只改颜色不应错开，dpi={dpi} red={red_same:?} blue={blue_same:?}"
+        );
+        let blue_sp = tint_box(&spaced_rgb, mw, mh, is_blue).unwrap();
+        assert_eq!(blue.1, blue_sp.1, "前导空格不应改小字顶，dpi={dpi}");
+        assert_eq!(blue.3, blue_sp.3, "前导空格不应改小字底，dpi={dpi}");
+        let shift = red_m.1 as i32 - red_s.1 as i32;
+        if dpi == 96 {
+            shift_96 = shift;
+        } else {
+            assert!(
+                shift > shift_96 && shift <= shift_96 * 2 + 2,
+                "144 dpi 的下移应随 DPI 变大，96={shift_96} 144={shift}"
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn explicit_double_spacing_keeps_bottom_align() {
+    let mixed = two_run_doc(
+        "mix-480",
+        json!([
+            { "text": "宽", "sz": 44, "eastAsiaFont": "微软雅黑", "color": "C00000" },
+            { "text": "疏", "sz": 28, "eastAsiaFont": "宋体", "color": "1F4E79" }
+        ]),
+        "00B050",
+    );
+    let solo = two_run_doc(
+        "mix-480-solo",
+        json!([
+            { "text": "宽", "sz": 44, "eastAsiaFont": "微软雅黑", "color": "C00000" }
+        ]),
+        "00B050",
+    );
+    let space = |src: &std::path::Path| {
+        let id = first_para_id(src);
+        apply_ops(
+            src,
+            json!([{ "op": "setParaFormat", "id": id, "line": 480, "lineRule": "auto" }]),
+        )
+    };
+    let mixed = space(&mixed);
+    let solo = space(&solo);
+    let (w, h, mixed_rgb) = export_dpi(&mixed, 96);
+    let (_, _, solo_rgb) = export_dpi(&solo, 96);
+    let red_m = tint_box(&mixed_rgb, w, h, is_red).unwrap();
+    let blue = tint_box(&mixed_rgb, w, h, is_blue).unwrap();
+    let green_m = tint_box(&mixed_rgb, w, h, is_green).unwrap();
+    let green_s = tint_box(&solo_rgb, w, h, is_green).unwrap();
+    // 双倍行距不走共基线：小字按行距框底对齐，会伸到大字墨迹之下。
+    assert!(
+        blue.3 > red_m.3,
+        "双倍行距小字应落在大字之下，red={red_m:?} blue={blue:?}"
+    );
+    assert_eq!(
+        green_m.1, green_s.1,
+        "双倍行距后段起点应与单字号相同，mixed={green_m:?} solo={green_s:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn mixed_sizes_do_not_change_page_breaks() {
+    let runs = json!([
+        { "text": "宽", "sz": 44, "eastAsiaFont": "微软雅黑" },
+        { "text": "疏", "sz": 28, "eastAsiaFont": "宋体" }
+    ]);
+    let solo = json!([
+        { "text": "宽", "sz": 44, "eastAsiaFont": "微软雅黑" }
+    ]);
+    let mk = |tag: &str, run: serde_json::Value| {
+        let src = tmp(tag);
+        let paragraphs: Vec<_> = (0..36).map(|_| json!({ "runs": run.clone() })).collect();
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "create",
+            "path": src.to_string_lossy(),
+            "document": { "paragraphs": paragraphs }
+        }));
+        src
+    };
+    let mixed_pages = page_count(&mk("mix-pages", runs));
+    let solo_pages = page_count(&mk("mix-pages-solo", solo));
+    assert_eq!(mixed_pages, solo_pages);
+    assert!(mixed_pages >= 2, "应发生分页，实际 {mixed_pages} 页");
 }

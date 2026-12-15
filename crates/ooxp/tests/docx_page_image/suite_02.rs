@@ -2070,18 +2070,264 @@ pub(super) fn body_numpages_field_is_drawn() {
 }
 
 #[cfg(windows)]
-#[test]
-pub(super) fn body_date_field_uses_cached_result() {
-    let src = create_text("body-date", "");
-    let doc = insert_body_field(&src, &first_para_id(&src), " DATE ", Some("XYZ"));
-    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
-    let box_ = ink_box(&rgb, 794, 1123);
-    assert_eq!(
-        box_.1, 101,
-        "body DATE should use the body origin y, got {box_:?}"
+pub(super) fn local_date_mdyyyy() -> String {
+    #[repr(C)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLocalTime(time: *mut SystemTime);
+    }
+    let mut time = SystemTime {
+        year: 0,
+        month: 0,
+        day_of_week: 0,
+        day: 0,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        milliseconds: 0,
+    };
+    unsafe { GetLocalTime(&mut time) };
+    format!("{}/{}/{}", time.month, time.day, time.year)
+}
+
+#[cfg(windows)]
+fn export_at(src: &std::path::Path, dpi: u32) -> Result<Vec<u8>, ooxp::Error> {
+    let out = src.with_file_name(format!(
+        "{}-d{dpi}-page-1.png",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let result = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportPageImage",
+        "path": src.to_string_lossy(),
+        "id": "page:1",
+        "output": out.to_string_lossy(),
+        "dpi": dpi,
+    })
+    .to_string());
+    let bytes = std::fs::read(&out).ok();
+    match result {
+        Ok(RunOutput::Written { content_type, .. }) => {
+            assert_eq!(content_type.as_deref(), Some("image/png"));
+            Ok(bytes.expect("png"))
+        }
+        Ok(other) => panic!("应写出文件，得到 {other:?}"),
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(windows)]
+fn assert_pages_equal(a: &[u8], b: &[u8], what: &str) {
+    let (aw, ah, ar) = decode_png(a);
+    let (bw, bh, br) = decode_png(b);
+    assert_eq!((aw, ah), (bw, bh), "{what} 页面尺寸不一致");
+    assert_eq!(ar, br, "{what} 应与对照文字逐像素相同");
+}
+
+#[cfg(windows)]
+fn document_xml_of(src: &std::path::Path) -> String {
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut file = zin.by_name("word/document.xml").unwrap();
+    let mut data = String::new();
+    std::io::Read::read_to_string(&mut file, &mut data).unwrap();
+    data
+}
+
+#[cfg(windows)]
+fn replace_first_para_inner(xml: &str, inner: &str) -> String {
+    let start = xml.find("<w:p ").expect("段落");
+    if let Some(rel) = xml[start..].find("</w:p>") {
+        let close = start + rel;
+        let open_end = xml[start..close].find('>').expect("段开始") + start;
+        return format!(
+            "{}{inner}</w:p>{}",
+            &xml[..open_end + 1],
+            &xml[close + "</w:p>".len()..]
+        );
+    }
+    let end = xml[start..].find("/>").expect("空段落") + start;
+    format!("{}>{inner}</w:p>{}", &xml[..end], &xml[end + 2..])
+}
+
+#[cfg(windows)]
+fn simple_date(tag: &str, instr: &str, result: &str, lock: Option<&str>) -> PathBuf {
+    let src = create_text(tag, "");
+    let lock_attr = match lock {
+        Some(v) => format!(r#" w:fldLock="{v}""#),
+        None => String::new(),
+    };
+    let instr_esc = instr
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;");
+    let result_esc = result.replace('&', "&amp;").replace('<', "&lt;");
+    let inner = format!(
+        r#"<w:fldSimple w:instr="{instr_esc}"{lock_attr}><w:r><w:t>{result_esc}</w:t></w:r></w:fldSimple>"#
     );
-    assert!(box_.2 >= 18 && box_.2 <= 28, "XYZ width {box_:?}");
-    assert_eq!(box_.3, 9);
+    rewrite_document_xml(&src, "simple", |xml| replace_first_para_inner(xml, &inner))
+}
+
+#[cfg(windows)]
+fn complex_date(tag: &str, instr: &str, result: &str) -> PathBuf {
+    let src = create_text(tag, "");
+    insert_body_field(&src, &first_para_id(&src), instr, Some(result))
+}
+
+#[cfg(windows)]
+fn lock_begin(src: &std::path::Path, tag: &str, val: &str) -> PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let needle = r#"fldCharType="begin""#;
+        assert!(xml.contains(needle), "找不到复杂域 begin");
+        xml.replacen(
+            needle,
+            &format!(r#"fldCharType="begin" w:fldLock="{val}""#),
+            1,
+        )
+    })
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn body_date_field_follows_lock_and_format() {
+    let today = local_date_mdyyyy();
+    let cache = "2026-11-10";
+    assert_ne!(today, cache);
+    assert!(
+        !today.contains('-'),
+        "本地日期应按 M/d/yyyy 写出，得到 {today}"
+    );
+
+    let plain_today = create_text("date-plain-today", &today);
+    let plain_cache = create_text("date-plain-cache", cache);
+    let plain_keep = create_text("date-plain-keep", "KEEPME");
+
+    let complex_bare = complex_date("date-cx-bare", " DATE ", cache);
+    let simple_bare = simple_date("date-sm-bare", " DATE ", cache, None);
+    let complex_merge = complex_date("date-cx-merge", r" DATE \* MERGEFORMAT ", cache);
+    let simple_merge = simple_date("date-sm-merge", r" DATE \* MERGEFORMAT ", cache, None);
+    let simple_off = simple_date("date-sm-off", " DATE ", cache, Some("off"));
+    let complex_lock_1 = lock_begin(
+        &complex_date("date-cx-lock1-src", " DATE ", cache),
+        "lock1",
+        "1",
+    );
+    let complex_lock_on = lock_begin(
+        &complex_date("date-cx-lockon-src", " DATE ", cache),
+        "lockon",
+        "on",
+    );
+    let simple_lock_1 = simple_date("date-sm-lock1", " DATE ", cache, Some("1"));
+    let complex_fmt = complex_date("date-cx-fmt", r#" DATE \@ "yyyy-MM-dd" "#, cache);
+    let simple_fmt = simple_date("date-sm-fmt", r#" DATE \@ "yyyy-MM-dd" "#, cache, None);
+    let complex_fmt_merge = complex_date(
+        "date-cx-fmt-merge",
+        r#" DATE \@ "yyyy-MM-dd" \* MERGEFORMAT "#,
+        cache,
+    );
+    let created = complex_date("date-created", " CREATEDATE ", "KEEPME");
+    let complex_h = complex_date("date-cx-h", r" DATE \h ", cache);
+    let simple_h = simple_date("date-sm-h", r" DATE \h ", cache, None);
+    let simple_bad_lock = simple_date("date-sm-badlock", " DATE ", cache, Some("yes"));
+
+    let bare_before = std::fs::read(&complex_bare).unwrap();
+    let bare_xml_before = document_xml_of(&complex_bare);
+    assert!(bare_xml_before.contains(cache));
+    assert!(bare_xml_before.contains("DATE"));
+
+    for dpi in [96u32, 144] {
+        let today_png = export_at(&plain_today, dpi).unwrap();
+        let cache_png = export_at(&plain_cache, dpi).unwrap();
+        let keep_png = export_at(&plain_keep, dpi).unwrap();
+
+        let complex_live = export_at(&complex_bare, dpi).unwrap();
+        let simple_live = export_at(&simple_bare, dpi).unwrap();
+        assert_pages_equal(&complex_live, &today_png, &format!("dpi {dpi} 复杂裸 DATE"));
+        assert_pages_equal(&simple_live, &today_png, &format!("dpi {dpi} 简单裸 DATE"));
+        assert_pages_equal(
+            &export_at(&complex_merge, dpi).unwrap(),
+            &today_png,
+            &format!("dpi {dpi} 复杂 MERGEFORMAT"),
+        );
+        assert_pages_equal(
+            &export_at(&simple_merge, dpi).unwrap(),
+            &today_png,
+            &format!("dpi {dpi} 简单 MERGEFORMAT"),
+        );
+        assert_pages_equal(
+            &export_at(&simple_off, dpi).unwrap(),
+            &today_png,
+            &format!("dpi {dpi} 简单 fldLock=off"),
+        );
+        assert_ne!(complex_live, cache_png, "dpi {dpi} 裸 DATE 不应画出缓存");
+        assert_ne!(simple_live, cache_png, "dpi {dpi} 简单 DATE 不应画出缓存");
+
+        assert_pages_equal(
+            &export_at(&complex_lock_1, dpi).unwrap(),
+            &cache_png,
+            &format!("dpi {dpi} 复杂 fldLock=1"),
+        );
+        assert_pages_equal(
+            &export_at(&complex_lock_on, dpi).unwrap(),
+            &cache_png,
+            &format!("dpi {dpi} 复杂 fldLock=on"),
+        );
+        assert_pages_equal(
+            &export_at(&simple_lock_1, dpi).unwrap(),
+            &cache_png,
+            &format!("dpi {dpi} 简单 fldLock=1"),
+        );
+        assert_pages_equal(
+            &export_at(&complex_fmt, dpi).unwrap(),
+            &cache_png,
+            &format!("dpi {dpi} 复杂显式日期格式"),
+        );
+        assert_pages_equal(
+            &export_at(&simple_fmt, dpi).unwrap(),
+            &cache_png,
+            &format!("dpi {dpi} 简单显式日期格式"),
+        );
+        assert_pages_equal(
+            &export_at(&complex_fmt_merge, dpi).unwrap(),
+            &cache_png,
+            &format!("dpi {dpi} 显式格式加 MERGEFORMAT"),
+        );
+        assert_pages_equal(
+            &export_at(&created, dpi).unwrap(),
+            &keep_png,
+            &format!("dpi {dpi} CREATEDATE 仍用缓存"),
+        );
+    }
+
+    assert_eq!(std::fs::read(&complex_bare).unwrap(), bare_before);
+    let bare_xml_after = document_xml_of(&complex_bare);
+    assert_eq!(bare_xml_after, bare_xml_before);
+    assert!(bare_xml_after.contains(cache));
+    assert!(document_xml_of(&complex_lock_1).contains(r#"w:fldLock="1""#));
+    assert!(document_xml_of(&complex_lock_on).contains(r#"w:fldLock="on""#));
+    assert!(document_xml_of(&simple_lock_1).contains(r#"w:fldLock="1""#));
+    assert!(document_xml_of(&simple_fmt).contains(cache));
+    assert!(document_xml_of(&complex_fmt).contains(cache));
+
+    let err = export_at(&complex_h, 96).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let err = export_at(&simple_h, 96).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let err = export_at(&simple_bad_lock, 96).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
 
 #[cfg(windows)]
@@ -2399,6 +2645,7 @@ pub(super) fn grayish_ink_box_excluding(
 #[cfg(windows)]
 #[test]
 pub(super) fn text_watermark_is_drawn_centered_and_behind_body_text() {
+    // 页眉文字水印是 graphicData 里的 wps 文本框，没有 pic。导出不得因此整页失败。
     let src = tmp("wm-text0");
     run_ok(json!({
         "schemaVersion": 1,

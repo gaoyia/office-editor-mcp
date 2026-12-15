@@ -1618,10 +1618,8 @@ mod win {
                 .unwrap_or(0.0)
         }
 
-        /// Design ascent + descent at this face's point size and export DPI.
-        /// Unlike TEXTMETRIC height this excludes device-rounded internal/extra
-        /// leading, so different families retain their real typographic cells.
-        pub fn cell_height(&self) -> Option<f64> {
+        /// GDI+ 单元格设计单位：em、升部、降部。量不到时返回空，不改用别的字体表。
+        fn gdip_cell_design(&self) -> Option<(u16, u16, u16)> {
             gdiplus_token()?;
             let mut name: Vec<u16> = self.name.encode_utf16().collect();
             name.push(0);
@@ -1642,12 +1640,28 @@ mod win {
                 if !valid || em == 0 {
                     return None;
                 }
-                Some(
-                    f64::from(self.pt) * f64::from(self.dpi) / 72.0
-                        * (f64::from(ascent) + f64::from(descent))
-                        / f64::from(em),
-                )
+                Some((em, ascent, descent))
             }
+        }
+
+        /// 单元格升部与降部，单位是像素。
+        /// 换算与 `cell_height` 相同：点大小 × 导出 DPI / 72 × 设计单位 / em。
+        pub fn cell_metrics(&self) -> Option<(f64, f64)> {
+            let (em, ascent, descent) = self.gdip_cell_design()?;
+            let scale = f64::from(self.pt) * f64::from(self.dpi) / 72.0 / f64::from(em);
+            Some((scale * f64::from(ascent), scale * f64::from(descent)))
+        }
+
+        /// Design ascent + descent at this face's point size and export DPI.
+        /// Unlike TEXTMETRIC height this excludes device-rounded internal/extra
+        /// leading, so different families retain their real typographic cells.
+        pub fn cell_height(&self) -> Option<f64> {
+            let (em, ascent, descent) = self.gdip_cell_design()?;
+            Some(
+                f64::from(self.pt) * f64::from(self.dpi) / 72.0
+                    * (f64::from(ascent) + f64::from(descent))
+                    / f64::from(em),
+            )
         }
 
         /// Word 单倍行距相对 em 的比例。
@@ -3935,6 +3949,13 @@ impl Face {
         match &self.inner {
             FaceInner::Gdi(face) => face.cell_height(),
             FaceInner::Soft(face) => face.cell_height(),
+        }
+    }
+
+    pub fn cell_metrics(&self) -> Option<(f64, f64)> {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.cell_metrics(),
+            FaceInner::Soft(face) => face.cell_metrics(),
         }
     }
 

@@ -2666,3 +2666,378 @@ pub(super) fn outline_stacked_with_strike_or_underline_matches_official_typo() {
         );
     }
 }
+
+#[cfg(windows)]
+fn create_labeled(tag: &str, texts: &[&str]) -> PathBuf {
+    let src = tmp(tag);
+    let paragraphs: Vec<_> = texts.iter().map(|text| json!({ "text": text })).collect();
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": paragraphs }
+    }));
+    src
+}
+
+#[cfg(windows)]
+fn export_dpi(src: &std::path::Path, id: &str, dpi: u32) -> Result<Vec<u8>, ooxp::Error> {
+    let out = src.with_file_name(format!(
+        "{}-d{dpi}-{}.png",
+        src.file_stem().unwrap().to_string_lossy(),
+        id.replace(':', "-")
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let result = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportPageImage",
+        "path": src.to_string_lossy(),
+        "id": id,
+        "output": out.to_string_lossy(),
+        "dpi": dpi,
+    })
+    .to_string());
+    let bytes = std::fs::read(&out).ok();
+    match result {
+        Ok(RunOutput::Written { content_type, .. }) => {
+            assert_eq!(content_type.as_deref(), Some("image/png"));
+            Ok(bytes.expect("png"))
+        }
+        Ok(other) => panic!("应写出文件，得到 {other:?}"),
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(windows)]
+fn color_top(rgb: &[u8], w: u32, h: u32, kind: u8) -> u32 {
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 3) as usize;
+            let (r, g, b) = (rgb[i], rgb[i + 1], rgb[i + 2]);
+            let hit = match kind {
+                0 => r > g.saturating_add(40) && r > b.saturating_add(40),
+                1 => b > r.saturating_add(30) && b > g.saturating_add(25) && g < 180,
+                _ => g > r.saturating_add(35) && g > b.saturating_add(25),
+            };
+            if hit {
+                return y;
+            }
+        }
+    }
+    panic!("页面上没有这种颜色的字，kind={kind}");
+}
+
+#[cfg(windows)]
+fn color_band_height(rgb: &[u8], w: u32, h: u32, kind: u8) -> u32 {
+    let top = color_top(rgb, w, h, kind);
+    let mut bottom = top;
+    for y in top..h {
+        let mut hit = false;
+        for x in 0..w {
+            let i = ((y * w + x) * 3) as usize;
+            let (r, g, b) = (rgb[i], rgb[i + 1], rgb[i + 2]);
+            let row = match kind {
+                0 => r > g.saturating_add(40) && r > b.saturating_add(40),
+                1 => b > r.saturating_add(30) && b > g.saturating_add(25) && g < 180,
+                _ => g > r.saturating_add(35) && g > b.saturating_add(25),
+            };
+            if row {
+                hit = true;
+                break;
+            }
+        }
+        if hit {
+            bottom = y;
+        } else if y > top {
+            break;
+        }
+    }
+    bottom - top + 1
+}
+
+/// 末字改色，使该段变成两个文字 run。主色仍用来量这一段的顶。
+#[cfg(windows)]
+fn split_last_glyph(src: &std::path::Path, tag: &str, text: &str, main: &str) -> PathBuf {
+    let (head, tail) = text.split_at(text.len() - 1);
+    rewrite_document_xml(src, tag, |xml| {
+        let old = format!("<w:r><w:t>{text}</w:t></w:r>");
+        let new = format!(
+            "<w:r><w:rPr><w:color w:val=\"{main}\"/></w:rPr><w:t>{head}</w:t></w:r><w:r><w:rPr><w:color w:val=\"202020\"/></w:rPr><w:t>{tail}</w:t></w:r>"
+        );
+        assert!(xml.contains(&old), "找不到整段 run：{text}");
+        xml.replacen(&old, &new, 1)
+    })
+}
+
+#[cfg(windows)]
+fn paint_run(src: &std::path::Path, tag: &str, text: &str, color: &str) -> PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let old = format!("<w:t>{text}</w:t>");
+        let new = format!("<w:rPr><w:color w:val=\"{color}\"/></w:rPr><w:t>{text}</w:t>");
+        assert!(xml.contains(&old), "找不到文字：{text}");
+        xml.replacen(&old, &new, 1)
+    })
+}
+
+#[cfg(windows)]
+fn blue_top(doc: &std::path::Path, id: &str, dpi: u32) -> u32 {
+    let (w, h, rgb) = decode_png(&export_dpi(doc, id, dpi).unwrap());
+    color_top(&rgb, w, h, 1)
+}
+
+fn gap_tops(doc: &std::path::Path, id: &str, dpi: u32) -> (u32, u32, u32, u32) {
+    let (w, h, rgb) = decode_png(&export_dpi(doc, id, dpi).unwrap());
+    (
+        color_top(&rgb, w, h, 1),
+        color_top(&rgb, w, h, 2),
+        color_band_height(&rgb, w, h, 0),
+        h,
+    )
+}
+
+/// 混排与纯文本的同页段距都取较大值。96 与 144 都量。行高不跟着变。
+#[cfg(windows)]
+#[test]
+fn mixed_and_plain_body_gaps_use_the_larger_spacing() {
+    let texts = ["Hello", "World", "Again"];
+    let cases = [
+        ("mb-120-240", "120", "240", "80", "200"),
+        ("mb-360-80", "360", "80", "40", "300"),
+        ("mb-80-360", "80", "360", "300", "40"),
+    ];
+    for dpi in [96u32, 144] {
+        for (tag, after, before, after2, before2) in cases {
+            let src = create_labeled(&format!("{tag}-{dpi}"), &texts);
+            let plain = paint_run(&src, "p0", "Hello", "FF0000");
+            let plain = paint_run(&plain, "p1", "World", "0000FF");
+            let plain = paint_run(&plain, "p2", "Again", "00AA00");
+            let plain = inject_ppr_child_at(
+                &plain,
+                0,
+                "s0",
+                &format!(r#"<w:spacing w:after="{after}"/>"#),
+            );
+            let plain = inject_ppr_child_at(
+                &plain,
+                1,
+                "s1",
+                &format!(r#"<w:spacing w:before="{before}" w:after="{after2}"/>"#),
+            );
+            let plain = inject_ppr_child_at(
+                &plain,
+                2,
+                "s2",
+                &format!(r#"<w:spacing w:before="{before2}"/>"#),
+            );
+
+            let mixed_first = split_last_glyph(&src, "m0", "Hello", "FF0000");
+            let mixed_first = paint_run(&mixed_first, "m1", "World", "0000FF");
+            let mixed_first = paint_run(&mixed_first, "m2", "Again", "00AA00");
+            let mixed_first = inject_ppr_child_at(
+                &mixed_first,
+                0,
+                "t0",
+                &format!(r#"<w:spacing w:after="{after}"/>"#),
+            );
+            let mixed_first = inject_ppr_child_at(
+                &mixed_first,
+                1,
+                "t1",
+                &format!(r#"<w:spacing w:before="{before}" w:after="{after2}"/>"#),
+            );
+            let mixed_first = inject_ppr_child_at(
+                &mixed_first,
+                2,
+                "t2",
+                &format!(r#"<w:spacing w:before="{before2}"/>"#),
+            );
+
+            let mixed_second = paint_run(&src, "n0", "Hello", "FF0000");
+            let mixed_second = split_last_glyph(&mixed_second, "n1", "World", "0000FF");
+            let mixed_second = paint_run(&mixed_second, "n2", "Again", "00AA00");
+            let mixed_second = inject_ppr_child_at(
+                &mixed_second,
+                0,
+                "u0",
+                &format!(r#"<w:spacing w:after="{after}"/>"#),
+            );
+            let mixed_second = inject_ppr_child_at(
+                &mixed_second,
+                1,
+                "u1",
+                &format!(r#"<w:spacing w:before="{before}" w:after="{after2}"/>"#),
+            );
+            let mixed_second = inject_ppr_child_at(
+                &mixed_second,
+                2,
+                "u2",
+                &format!(r#"<w:spacing w:before="{before2}"/>"#),
+            );
+
+            let plain_y = gap_tops(&plain, "page:1", dpi);
+            let first_y = gap_tops(&mixed_first, "page:1", dpi);
+            let second_y = gap_tops(&mixed_second, "page:1", dpi);
+            assert_eq!(
+                (first_y.0, first_y.1),
+                (plain_y.0, plain_y.1),
+                "dpi {dpi} {tag}：混排接到纯文本后，后两段顶应与纯文本相同，plain={plain_y:?} mixed={first_y:?}"
+            );
+            assert_eq!(
+                (second_y.0, second_y.1),
+                (plain_y.0, plain_y.1),
+                "dpi {dpi} {tag}：纯文本接到混排后，后两段顶应与纯文本相同，plain={plain_y:?} mixed={second_y:?}"
+            );
+            assert!(
+                first_y.2.abs_diff(plain_y.2) <= 1 && second_y.2.abs_diff(plain_y.2) <= 1,
+                "dpi {dpi} {tag}：行高不应改变，plain={} mixed_first={} mixed_second={}",
+                plain_y.2,
+                first_y.2,
+                second_y.2
+            );
+        }
+    }
+}
+
+/// 跨页后的第一段仍用完整段前。硬分页和自然换页都要守住。
+#[cfg(windows)]
+#[test]
+fn body_gap_on_a_new_page_keeps_the_full_before() {
+    for dpi in [96u32, 144] {
+        let hard_full = create_labeled(&format!("hard-full-{dpi}"), &["HeadX", "TailZ"]);
+        let hard_full = split_last_glyph(&hard_full, "hf", "HeadX", "FF0000");
+        let hard_full = paint_run(&hard_full, "ht", "TailZ", "0000FF");
+        let hard_full = inject_ppr_child_at(&hard_full, 0, "ha", r#"<w:spacing w:after="0"/>"#);
+        let hard_full = inject_ppr_child_at(
+            &hard_full,
+            1,
+            "hb",
+            r#"<w:pageBreakBefore/><w:spacing w:before="240"/>"#,
+        );
+        let hard_prev = create_labeled(&format!("hard-prev-{dpi}"), &["HeadX", "TailZ"]);
+        let hard_prev = split_last_glyph(&hard_prev, "pf", "HeadX", "FF0000");
+        let hard_prev = paint_run(&hard_prev, "pt", "TailZ", "0000FF");
+        let hard_prev = inject_ppr_child_at(&hard_prev, 0, "pa", r#"<w:spacing w:after="200"/>"#);
+        let hard_prev = inject_ppr_child_at(
+            &hard_prev,
+            1,
+            "pb",
+            r#"<w:pageBreakBefore/><w:spacing w:before="240"/>"#,
+        );
+        let full = blue_top(&hard_full, "page:2", dpi);
+        let prev = blue_top(&hard_prev, "page:2", dpi);
+        assert_eq!(
+            prev, full,
+            "dpi {dpi}：硬分页后的蓝字顶不应少计段前，full={full} prev={prev}"
+        );
+
+        let mut flow = vec!["A"; 49];
+        flow.push("HeadX");
+        flow.push("TailZ");
+        let natural_full = create_labeled(&format!("nat-full-{dpi}"), &flow);
+        let natural_full = split_last_glyph(&natural_full, "nf", "HeadX", "FF0000");
+        let natural_full = paint_run(&natural_full, "nt", "TailZ", "0000FF");
+        let natural_full =
+            inject_ppr_child_at(&natural_full, 49, "na", r#"<w:spacing w:after="0"/>"#);
+        let natural_full =
+            inject_ppr_child_at(&natural_full, 50, "nb", r#"<w:spacing w:before="240"/>"#);
+        let natural_prev = create_labeled(&format!("nat-prev-{dpi}"), &flow);
+        let natural_prev = split_last_glyph(&natural_prev, "vf", "HeadX", "FF0000");
+        let natural_prev = paint_run(&natural_prev, "vt", "TailZ", "0000FF");
+        let natural_prev =
+            inject_ppr_child_at(&natural_prev, 49, "va", r#"<w:spacing w:after="200"/>"#);
+        let natural_prev =
+            inject_ppr_child_at(&natural_prev, 50, "vb", r#"<w:spacing w:before="240"/>"#);
+        let natural_full_y = blue_top(&natural_full, "page:2", dpi);
+        let natural_prev_y = blue_top(&natural_prev, "page:2", dpi);
+        assert_eq!(
+            natural_prev_y, natural_full_y,
+            "dpi {dpi}：自然换页后的蓝字顶不应少计段前，full={natural_full_y} prev={natural_prev_y}"
+        );
+    }
+}
+
+/// 段距取大之后，keepNext 的预估高度要和真正落下的高度同一套，不能因为相加而提前换页。
+#[cfg(windows)]
+#[test]
+fn keep_next_estimate_uses_the_same_body_gap() {
+    let mut texts = vec!["A"; 45];
+    texts.push("Keep");
+    texts.push("GoZ");
+    for dpi in [96u32, 144] {
+        let doc = create_labeled(&format!("kn-gap-{dpi}"), &texts);
+        let doc = paint_run(&doc, "k", "Keep", "0000FF");
+        let doc = split_last_glyph(&doc, "g", "GoZ", "00AA00");
+        let doc = inject_ppr_child_at(&doc, 45, "ks", r#"<w:keepNext/><w:spacing w:after="700"/>"#);
+        let doc = inject_ppr_child_at(&doc, 46, "gs", r#"<w:spacing w:before="700"/>"#);
+        let (w, h, rgb) = decode_png(&export_dpi(&doc, "page:1", dpi).unwrap());
+        let _ = color_top(&rgb, w, h, 1);
+        let _ = color_top(&rgb, w, h, 2);
+        let err = export_dpi(&doc, "page:2", dpi).unwrap_err();
+        assert_eq!(
+            err.code(),
+            ErrorCode::IdNotFound,
+            "dpi {dpi}：取大后的两段应留在第一页"
+        );
+    }
+}
+
+#[cfg(windows)]
+fn page_has_blue(doc: &std::path::Path, id: &str, dpi: u32) -> bool {
+    let (w, h, rgb) = decode_png(&export_dpi(doc, id, dpi).unwrap());
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 3) as usize;
+            let (r, g, b) = (rgb[i], rgb[i + 1], rgb[i + 2]);
+            if b > r.saturating_add(30) && b > g.saturating_add(25) && g < 180 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 两行且当前页只能留下一行、整段又高于一页时，先换页再排。新页用完整段前。
+/// 前段改成两个文字 run，避免整篇纯文本走旧的逐对段距。行距 exact 8000 使两行放不进一整页。
+#[cfg(windows)]
+#[test]
+fn body_gap_orphan_break_uses_full_before() {
+    let blue_old = "<w:r><w:rPr><w:color w:val=\"0000FF\"/></w:rPr><w:t>BlueTop</w:t></w:r>";
+    let blue_new = "<w:r><w:rPr><w:color w:val=\"0000FF\"/></w:rPr><w:t>BlueTop</w:t><w:br/><w:t>BlueBot</w:t></w:r>";
+    let spacing = r#"<w:spacing w:before="240" w:line="8000" w:lineRule="exact"/>"#;
+    for dpi in [96u32, 144] {
+        let full = create_labeled(&format!("orphan-full-{dpi}"), &["HeadX", "BlueTop"]);
+        let full = split_last_glyph(&full, "of", "HeadX", "FF0000");
+        let full = paint_run(&full, "ob", "BlueTop", "0000FF");
+        let full = rewrite_document_xml(&full, "ol", |xml| {
+            assert!(xml.contains(blue_old), "找不到蓝字 run");
+            xml.replacen(blue_old, blue_new, 1)
+        });
+        let full = inject_ppr_child_at(&full, 0, "oa", r#"<w:spacing w:after="0"/>"#);
+        let full = inject_ppr_child_at(&full, 1, "os", spacing);
+        let prev = create_labeled(&format!("orphan-prev-{dpi}"), &["HeadX", "BlueTop"]);
+        let prev = split_last_glyph(&prev, "pf", "HeadX", "FF0000");
+        let prev = paint_run(&prev, "pb", "BlueTop", "0000FF");
+        let prev = rewrite_document_xml(&prev, "pl", |xml| {
+            assert!(xml.contains(blue_old), "找不到蓝字 run");
+            xml.replacen(blue_old, blue_new, 1)
+        });
+        let prev = inject_ppr_child_at(&prev, 0, "pa", r#"<w:spacing w:after="200"/>"#);
+        let prev = inject_ppr_child_at(&prev, 1, "ps", spacing);
+        assert!(
+            !page_has_blue(&full, "page:1", dpi),
+            "dpi {dpi}：蓝字不应留在第一页"
+        );
+        assert!(
+            !page_has_blue(&prev, "page:1", dpi),
+            "dpi {dpi}：折抵后的蓝字也不应留在第一页"
+        );
+        let full_y = blue_top(&full, "page:2", dpi);
+        let prev_y = blue_top(&prev, "page:2", dpi);
+        assert_eq!(
+            prev_y, full_y,
+            "dpi {dpi}：先换页的两行段应使用完整段前，full={full_y} prev={prev_y}"
+        );
+    }
+}

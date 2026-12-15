@@ -3342,6 +3342,7 @@ Medium Style 1 / 4 在单元格没有显式边线时，复用已有默认 2 像�
 - id 不是 `page:N` 报 `InvalidId`。页不存在报 `IdNotFound`
 - 成功时 `contentType` 为 `image/png`。源包不写回
 - 像素差在绘制引擎里修。对照只标红区，不靠放宽容差过关
+- 正文混合字号和段距的规则见 [docx 页图正文排版](json-contract-docx.md#页图正文排版)。
 
 ## layoutCheck
 

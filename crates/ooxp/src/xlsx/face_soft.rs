@@ -168,6 +168,11 @@ impl Face {
         Some(self.ascent + self.descent)
     }
 
+    /// 软件字体绘制时使用的升部和降部，二者之和与 `cell_height` 相同。
+    pub fn cell_metrics(&self) -> Option<(f64, f64)> {
+        Some((self.ascent, self.descent))
+    }
+
     pub fn em_box(&self) -> f64 {
         self.em_box
     }
