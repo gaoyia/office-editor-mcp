@@ -525,7 +525,7 @@ fn locked_hidden_secondary_cat(cat: &Element, val_id: &str, pos: &str) -> bool {
         && cat
             .child_by_local("scaling")
             .is_none_or(|s| s.child_by_local("logBase").is_none())
-        && cat.child_by_local("crosses").is_none()
+        && matches!(axis_crosses(cat), None | Some("autoZero"))
         && cat.child_by_local("crossesAt").is_none()
         && cat
             .child_by_local("crossAx")

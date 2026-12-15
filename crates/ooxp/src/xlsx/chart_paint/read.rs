@@ -1610,6 +1610,16 @@ pub(super) fn read_chart_hosted(
                 if wrap.local_name() == "stockChart" && nser != 3 && nser != 4 {
                     return Err(unsupported());
                 }
+            } else if official_col_line_combo || official_bar_line_combo {
+                // Clustered col/bar + secondary line: non-line wrappers keep one
+                // series; the line wrapper may carry multiple secondary series.
+                if wrap.local_name() == "lineChart" {
+                    if !(1..=6).contains(&nser) {
+                        return Err(unsupported());
+                    }
+                } else if nser != 1 {
+                    return Err(unsupported());
+                }
             } else if nser != 1 {
                 return Err(unsupported());
             }
@@ -4049,6 +4059,14 @@ fn line_combo_wrapper(wrap: &Element, slide: bool) -> bool {
 }
 
 fn standard_area_combo_wrapper(wrap: &Element) -> bool {
+    area_combo_wrapper(wrap, "standard")
+}
+
+fn stacked_area_combo_wrapper(wrap: &Element) -> bool {
+    area_combo_wrapper(wrap, "stacked")
+}
+
+fn area_combo_wrapper(wrap: &Element, grouping_want: &str) -> bool {
     if wrap.local_name() != "areaChart" {
         return false;
     }
@@ -4056,7 +4074,7 @@ fn standard_area_combo_wrapper(wrap: &Element) -> bool {
         .child_by_local("grouping")
         .and_then(|el| el.attr_local("val"))
         .unwrap_or("standard");
-    grouping == "standard"
+    grouping == grouping_want
         && !flag(wrap, "varyColors").unwrap_or(false)
         && !wrap
             .element_children()
@@ -4260,6 +4278,11 @@ fn official_like_shared_primary_combo(wrappers: &[&Element], slide: bool) -> Res
         && clustered_col_wrapper(wrappers[1])
         && n0 == 1
         && n1 == 1;
+    // insertChart stacked-area + clustered-col on one primary axis pair.
+    let area_stacked_col = stacked_area_combo_wrapper(wrappers[0])
+        && clustered_col_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
     let col_area = clustered_col_wrapper(wrappers[0])
         && standard_area_combo_wrapper(wrappers[1])
         && n0 == 1
@@ -4313,6 +4336,7 @@ fn official_like_shared_primary_combo(wrappers: &[&Element], slide: bool) -> Res
     let col_scatter = official_like_col_scatter_combo(wrappers, slide);
     if col_line
         || area_col
+        || area_stacked_col
         || col_area
         || bar_line
         || line_area

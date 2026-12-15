@@ -4779,10 +4779,13 @@ pub(super) fn draw_stacked_areas(
 ) -> Result<(), Error> {
     let cats = chart.categories.len().max(1) as f64;
     let percent = chart.stacking == Stacking::PercentStacked;
+    // Mixed combo (stacked area + clustered col) must not fold column
+    // series into the area stack; only StandardArea series share a stack.
     let group: Vec<&Series> = chart
         .series
         .iter()
         .filter(|ser| !ser.values.is_empty())
+        .filter(|ser| ser.plot_kind == PlotKind::StandardArea)
         .collect();
     for (si, ser) in group.iter().enumerate() {
         let fill = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
@@ -5469,32 +5472,44 @@ pub(super) fn draw_bar_value(
 /// F22-6 omits min/max/major; feeding raw point values would clip the stack
 /// (max 40 vs stacked 70). Reuses scale_values, not a unique official lock.
 pub(super) fn stacked_extent_values(series: &[Series]) -> Vec<Option<f64>> {
-    let n = series.iter().map(|ser| ser.values.len()).max().unwrap_or(0);
-    let mut out = Vec::new();
-    for ci in 0..n {
-        let mut pos = 0.0;
-        let mut neg = 0.0;
-        let mut any = false;
-        for ser in series {
-            let Some(v) = ser.values.get(ci).copied().flatten() else {
-                continue;
-            };
-            if !v.is_finite() {
-                continue;
-            }
-            any = true;
-            if v >= 0.0 {
-                pos += v;
-            } else {
-                neg += v;
-            }
+    // Mixed combo charts may carry chart.stacking from an area wrapper while
+    // also holding clustered columns. Sum only within each plot_kind so the
+    // shared axis top matches independent overlay extents.
+    let mut kinds = Vec::new();
+    for ser in series {
+        if !kinds.contains(&ser.plot_kind) {
+            kinds.push(ser.plot_kind);
         }
-        if any {
-            if pos > 0.0 {
-                out.push(Some(pos));
+    }
+    let mut out = Vec::new();
+    for kind in kinds {
+        let group: Vec<&Series> = series.iter().filter(|ser| ser.plot_kind == kind).collect();
+        let n = group.iter().map(|ser| ser.values.len()).max().unwrap_or(0);
+        for ci in 0..n {
+            let mut pos = 0.0;
+            let mut neg = 0.0;
+            let mut any = false;
+            for ser in &group {
+                let Some(v) = ser.values.get(ci).copied().flatten() else {
+                    continue;
+                };
+                if !v.is_finite() {
+                    continue;
+                }
+                any = true;
+                if v >= 0.0 {
+                    pos += v;
+                } else {
+                    neg += v;
+                }
             }
-            if neg < 0.0 {
-                out.push(Some(neg));
+            if any {
+                if pos > 0.0 {
+                    out.push(Some(pos));
+                }
+                if neg < 0.0 {
+                    out.push(Some(neg));
+                }
             }
         }
     }
@@ -5507,19 +5522,30 @@ pub(super) fn stacked_extent_values(series: &[Series]) -> Vec<Option<f64>> {
 /// not the F22 bar pos/neg packing extent. Reuses scale_values, not a
 /// unique official lock.
 pub(super) fn cumulative_extent_values(series: &[Series]) -> Vec<Option<f64>> {
-    let n = series.iter().map(|ser| ser.values.len()).max().unwrap_or(0);
+    // Mixed combo (stacked area/line + clustered col) must not fold foreign
+    // plot kinds into the cumulative stack; sum only within each plot_kind.
+    let mut kinds = Vec::new();
+    for ser in series {
+        if !kinds.contains(&ser.plot_kind) {
+            kinds.push(ser.plot_kind);
+        }
+    }
     let mut out = Vec::new();
-    for ci in 0..n {
-        let mut run = 0.0;
-        for ser in series {
-            let Some(v) = ser.values.get(ci).copied().flatten() else {
-                continue;
-            };
-            if !v.is_finite() {
-                continue;
+    for kind in kinds {
+        let group: Vec<&Series> = series.iter().filter(|ser| ser.plot_kind == kind).collect();
+        let n = group.iter().map(|ser| ser.values.len()).max().unwrap_or(0);
+        for ci in 0..n {
+            let mut run = 0.0;
+            for ser in &group {
+                let Some(v) = ser.values.get(ci).copied().flatten() else {
+                    continue;
+                };
+                if !v.is_finite() {
+                    continue;
+                }
+                run += v;
+                out.push(Some(run));
             }
-            run += v;
-            out.push(Some(run));
         }
     }
     out

@@ -3112,6 +3112,8 @@ fn build_combo_chart_xml(
                     row: origin.row,
                 },
             );
+            // Official clustered-col + line combo writes line markers as none
+            // so Excel-host export gates accept library-created combos.
             sers.push_str(&ser_xml(
                 *i as u32,
                 &name,
@@ -3124,6 +3126,7 @@ fn build_combo_chart_xml(
                 None,
                 SerStyleOpts {
                     smooth: default_insert_smooth(*ty),
+                    marker_none: matches!(*ty, ChartType::Line),
                     ..SerStyleOpts::default()
                 },
             ));
