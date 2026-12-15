@@ -1323,6 +1323,34 @@ pub(super) fn scale_values(
     spec: Spec,
     budget: i32,
 ) -> Result<Scale, Error> {
+    scale_with_linear_headroom(values, spec, budget, true)
+}
+
+pub(super) fn scale_values_3d(
+    values: impl Iterator<Item = Option<f64>>,
+    spec: Spec,
+    budget: i32,
+) -> Result<Scale, Error> {
+    scale_with_linear_headroom(values, spec, budget, false)
+}
+
+pub(super) fn scale_contour(series: &[Series], spec: Spec) -> Result<Scale, Error> {
+    // 俯视等高按图例分带，数量不取决于轴标签能否在画布上排下。
+    const AUTO_BAND_LIMIT: i32 = 5;
+    scale_with_linear_headroom(
+        series.iter().flat_map(|s| s.values.iter().copied()),
+        spec,
+        AUTO_BAND_LIMIT,
+        false,
+    )
+}
+
+fn scale_with_linear_headroom(
+    values: impl Iterator<Item = Option<f64>>,
+    spec: Spec,
+    budget: i32,
+    pad_ends: bool,
+) -> Result<Scale, Error> {
     let mut raw_min = f64::INFINITY;
     let mut raw_max = f64::NEG_INFINITY;
     for v in values.flatten().filter(|v| v.is_finite()) {
@@ -1381,8 +1409,10 @@ pub(super) fn scale_values(
     let ends = |step: f64| {
         let mut a = spec.min.unwrap_or_else(|| (lo / step).floor() * step);
         let mut b = spec.max.unwrap_or_else(|| (hi / step).ceil() * step);
-        let pad_hi = spec.max.is_none() && hi > 1e-12 && hi > b * 0.95 + b.abs() * 1e-9;
-        let pad_lo = spec.min.is_none() && lo < -1e-12 && lo < a * 0.95 - a.abs() * 1e-9;
+        // 三维数值轴只取包住数据的刻度，不再为贴近端点的数据加一格。
+        let pad_hi = pad_ends && spec.max.is_none() && hi > 1e-12 && hi > b * 0.95 + b.abs() * 1e-9;
+        let pad_lo =
+            pad_ends && spec.min.is_none() && lo < -1e-12 && lo < a * 0.95 - a.abs() * 1e-9;
         if pad_hi {
             b += step;
         }
@@ -1465,6 +1495,47 @@ pub(super) fn scale_values(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contour_scale_fits_at_most_five_automatic_bands_without_padding() {
+        let cases = [
+            (0.5, 0.5, 0.1),
+            (4.0, 4.0, 1.0),
+            (5.0, 5.0, 1.0),
+            (5.1, 6.0, 2.0),
+            (8.0, 8.0, 2.0),
+            (9.0, 10.0, 2.0),
+            (14.0, 15.0, 5.0),
+            (50.0, 50.0, 10.0),
+        ];
+        for (peak, end, step) in cases {
+            let series = [Series {
+                values: vec![Some(peak / 5.0), Some(peak)],
+                ..Series::default()
+            }];
+            let got = scale_contour(&series, Spec::default()).unwrap();
+            assert_eq!((got.min, got.max, got.major), (0.0, end, step));
+        }
+    }
+
+    #[test]
+    fn contour_scale_keeps_explicit_bounds_and_steps() {
+        let series = [Series {
+            values: vec![Some(-5.0), Some(5.0)],
+            ..Series::default()
+        }];
+        let spec = Spec {
+            min: Some(-8.0),
+            max: Some(8.0),
+            major: Some(2.0),
+            ..Spec::default()
+        };
+        let got = scale_contour(&series, spec).unwrap();
+        assert_eq!((got.min, got.max, got.major), (-8.0, 8.0, 2.0));
+        let mirrored = scale_contour(&series, Spec::default()).unwrap();
+        assert_eq!((mirrored.min, mirrored.max, mirrored.major), (-5.0, 5.0, 5.0));
+    }
+
     fn check(label_em: f64, emit: bool) {
         let rows: serde_json::Value =
             serde_json::from_str(include_str!("../../../tests/data/chart_axis_oracle.json"))

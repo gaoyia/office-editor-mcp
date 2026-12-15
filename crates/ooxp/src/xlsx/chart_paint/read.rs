@@ -599,8 +599,7 @@ pub(super) fn read_chart_hosted(
         .count();
     let two_or_three = wrappers.len() == 2 || (slide && wrappers.len() == 3);
     let locked_secondary = if wrappers.len() >= 2 {
-        if n_val == 2 && n_cat == 0 && n_date == 2 && official_like_volume_stock_combo(&wrappers)
-        {
+        if n_val == 2 && n_cat == 0 && n_date == 2 && official_like_volume_stock_combo(&wrappers) {
             // Excel VHLC/VOHLC: dateAx secondary pairing (primary + hidden).
             Some(axis::read_locked_volume_stock_secondary(plot)?)
         } else if n_val == 2 && n_cat == 2 && two_or_three {
@@ -1408,7 +1407,7 @@ pub(super) fn read_chart_hosted(
     let view3d = if chart3d.is_some()
         || matches!(other.as_ref().map(|o| o.kind), Some(OtherKind::SurfaceTop))
     {
-        Some(read_view3d(chart))
+        Some(read_view3d(chart, wrapper))
     } else {
         None
     };
@@ -2882,6 +2881,8 @@ pub(super) fn read_chart_hosted(
         cats_from_bottom,
         title: title_text(chart),
         title_typo: title_typography(chart)?,
+        cat_label_pt: primary_category_axis(plot).and_then(axis_tick_label_pt),
+        val_label_pt: sole_plot_axis(plot, "valAx").and_then(axis_tick_label_pt),
         cat_axis_title: axis_titles_of_plot(plot).0,
         val_axis_title: axis_titles_of_plot(plot).1,
         accents,
@@ -2920,6 +2921,11 @@ pub(super) fn read_chart_hosted(
         cat_axis_line,
         val_ax_crosses,
         val_ticks: ValTicks::of_plot(plot),
+        cat_ticks: AxisTicks::of(
+            plot.child_by_local("catAx")
+                .or_else(|| plot.child_by_local("dateAx")),
+        ),
+        series_axis: plot.child_by_local("serAx").and_then(SeriesAxis::read),
         val_grid_line,
         cat_grid,
         cat_grid_line,
@@ -2928,6 +2934,39 @@ pub(super) fn read_chart_hosted(
         col_midcat,
         bar_midcat,
     })
+}
+
+fn sole_plot_axis<'a>(plot: &'a Element, name: &str) -> Option<&'a Element> {
+    let mut found = None;
+    for el in plot.element_children() {
+        if el.local_name() != name {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(el);
+    }
+    found
+}
+
+/// 分类轴和日期轴合计恰好一条，才当作主分类轴。
+/// 两条分类轴再加一条日期轴时，不能改选那条日期轴。
+pub(super) fn primary_category_axis<'a>(plot: &'a Element) -> Option<&'a Element> {
+    let mut found = None;
+    let mut count = 0usize;
+    for el in plot.element_children() {
+        let name = el.local_name();
+        if name != "catAx" && name != "dateAx" {
+            continue;
+        }
+        count += 1;
+        if count > 1 {
+            return None;
+        }
+        found = Some(el);
+    }
+    found
 }
 
 fn read_slide_axis_view(
@@ -3063,28 +3102,39 @@ fn read_disp_unit(plot: &Element, kind: PlotKind) -> Option<f64> {
         .filter(|n| n.is_finite() && *n > 0.0)
 }
 
-fn read_view3d(chart: &Element) -> View3D {
-    // ECMA-376 schema defaults, used only as close-enough fallbacks when
-    // a child is omitted. Not unique official render locks.
+fn read_view3d(chart: &Element, wrapper: &Element) -> View3D {
+    let percent = |el: &Element, name: &str, default: f64| {
+        let value = el.child_by_local(name)?.attr_local("val").unwrap_or("");
+        if value.is_empty() {
+            return Some(default);
+        }
+        value
+            .strip_suffix('%')
+            .unwrap_or(value)
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+    };
     let mut view = View3D::default();
+    if let Some(gap) = percent(wrapper, "gapDepth", 150.0) {
+        view.gap_depth = gap.clamp(0.0, 500.0);
+    }
     let Some(node) = chart.child_by_local("view3D") else {
         return view;
     };
-    if let Some(v) = number_val(node, "rotX") {
+    if let Some(v) = number_val(node, "rotX").filter(|v| v.is_finite()) {
         view.rot_x = v;
     }
-    if let Some(v) = number_val(node, "rotY") {
+    if let Some(v) = number_val(node, "rotY").filter(|v| v.is_finite()) {
         view.rot_y = v;
     }
-    if let Some(v) = number_val(node, "perspective") {
+    if let Some(v) = number_val(node, "perspective").filter(|v| v.is_finite()) {
         view.perspective = v;
     }
-    if let Some(v) = number_val(node, "depthPercent") {
+    if let Some(v) = percent(node, "depthPercent", 100.0) {
         view.depth_percent = v;
     }
-    if let Some(v) = number_val(node, "hPercent") {
-        view.h_percent = v;
-    }
+    view.h_percent = percent(node, "hPercent", 100.0);
     if let Some(el) = node.child_by_local("rAngAx") {
         let flag = el
             .attr_local("val")

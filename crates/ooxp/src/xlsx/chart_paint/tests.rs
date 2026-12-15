@@ -17573,6 +17573,74 @@ fn official_like_3d_xml(kind: &str, extra_wrapper: &str, extra_chart: &str) -> S
     )
 }
 
+#[test]
+fn three_d_chart_area_frame_follows_host_rules() {
+    let sharp = "<c:roundedCorners val='0'/>";
+    let no_line = "<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>";
+    let red_line = "<c:spPr><a:ln w='25400'><a:solidFill><a:srgbClr val='FF0000'/></a:solidFill></a:ln></c:spPr>";
+    let gray = [137, 137, 137, 255];
+    let red = [255, 0, 0, 255];
+    let white = [255; 4];
+    let clear = [0; 4];
+    let cases = [
+        (ChartHost::Excel, "", "", gray, Some(clear)),
+        (ChartHost::Excel, sharp, "", gray, Some(gray)),
+        (ChartHost::Excel, "", no_line, white, Some(clear)),
+        (ChartHost::Excel, sharp, red_line, red, None),
+        (ChartHost::Slide, "", "", clear, Some(clear)),
+        (ChartHost::Slide, "", red_line, red, None),
+    ];
+
+    for (kind, width, height) in [
+        ("pie3DChart", 160, 128),
+        ("surface3DChart", 160, 128),
+        ("pie3DChart", 20, 96),
+    ] {
+        let xml = official_like_3d_xml(kind, "", "");
+        let small = width == 20;
+        let xml = if small {
+            xml.replace(r#"<c:legend><c:legendPos val="r"/></c:legend>"#, "")
+        } else {
+            xml
+        };
+        for (host, corners, line, edge, corner) in cases {
+            // 极窄画布只检查直角框，不锁定圆角相交时的覆盖率。
+            if small && corners != sharp {
+                continue;
+            }
+            let xml = xml
+                .replace("<c:chart>", &format!("{corners}<c:chart>"))
+                .replace("</c:chartSpace>", &format!("{line}</c:chartSpace>"));
+            let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+            let png = render_chart(
+                &doc.root,
+                width,
+                height,
+                FALLBACK_ACCENTS,
+                None,
+                host,
+                None,
+                "",
+            )
+            .unwrap_or_else(|err| panic!("{kind} {width}×{height} {corners}{line} {edge:?}: {err}"));
+            let (w, h, stride, buf) = decode_rgba(&png);
+            let pixel = |x, y| {
+                let i = (y * w + x) * stride;
+                let alpha = if stride == 4 { buf[i + 3] } else { 255 };
+                [buf[i], buf[i + 1], buf[i + 2], alpha]
+            };
+            for (x, y) in [(w / 2, 0), (w / 2, h - 1), (0, h / 2), (w - 1, h / 2)] {
+                assert_eq!(pixel(x, y), edge, "{kind} ({x}, {y}) {corners}{line}");
+            }
+            if let Some(corner) = corner {
+                for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
+                    assert_eq!(pixel(x, y), corner, "{kind} ({x}, {y}) {corners}{line}");
+                }
+            }
+        }
+    }
+}
+
 fn count_nonwhite_rgb(rgb: &[u8]) -> usize {
     rgb.chunks_exact(3)
         .filter(|p| *p != [255, 255, 255])
@@ -17602,6 +17670,59 @@ fn official_like_3d_charts_export_and_paint_ink() {
         let ink = count_nonwhite_rgb(&rgb);
         assert!(ink >= 80, "{kind} must paint ink, got {ink}");
     }
+}
+
+#[test]
+fn three_dimensional_series_axis_ticks_follow_the_package() {
+    let markup = |kind, marks: &str| {
+        let xml = official_like_3d_xml(kind, "", "");
+        let (_, series_axis) = xml.split_once("<c:serAx>").unwrap();
+        let with_axis = xml.replace(
+            series_axis,
+            &series_axis
+                .replacen(r#"<c:majorTickMark val="out"/>"#, marks, 1)
+                .replacen(
+                    r#"<c:tickLblPos val="nextTo"/>"#,
+                    r#"<c:tickLblPos val="none"/>"#,
+                    1,
+                ),
+        );
+        assert!(with_axis != xml);
+        with_axis
+    };
+    for kind in ["line3DChart", "area3DChart", "surface3DChart"] {
+        let none = markup(
+            kind,
+            r#"<c:majorTickMark val="none"/><c:minorTickMark val="none"/>"#,
+        );
+        let out = markup(
+            kind,
+            r#"<c:majorTickMark val="out"/><c:minorTickMark val="none"/>"#,
+        );
+        let cross = markup(
+            kind,
+            r#"<c:majorTickMark val="out"/><c:minorTickMark val="cross"/>"#,
+        );
+        let ink = |xml: &str| count_nonwhite_rgb(&png_rgb(&render_line(xml).unwrap()).2);
+        assert!(ink(&cross) > ink(&out) && ink(&out) > ink(&none), "{kind}");
+    }
+}
+
+#[test]
+fn three_dimensional_line_legend_uses_filled_square_keys() {
+    let xml = official_like_3d_xml("line3DChart", "", "");
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    let chart = read_chart(&doc.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT).unwrap();
+    assert!(matches!(
+        legend_series_key_kind(&chart),
+        PlotKind::ClusteredColumn
+    ));
+    assert_eq!(chart_legend_key_width(&chart, 7, RenderDpi::DEFAULT), 7);
+    let without_legend = xml.replace(r#"<c:legend><c:legendPos val="r"/></c:legend>"#, "");
+    assert_ne!(
+        render_line(&xml).unwrap(),
+        render_line(&without_legend).unwrap()
+    );
 }
 
 #[test]
@@ -17866,6 +17987,58 @@ fn excel_serial_formats_official_stock_dates() {
     assert_eq!(format_excel_date(46024.0), "2026-01-02");
     assert_eq!(format_excel_date(46025.0), "2026-01-03");
     assert_eq!(format_excel_date(46026.0), "2026-01-04");
+}
+
+#[test]
+fn hlc_close_uses_the_package_marker_in_the_plot_and_legend() {
+    let source = official_like_stock_xml();
+    let marker_ink = |symbol: &str| {
+        let xml = source.replace(
+            r#"<c:symbol val="circle"/>"#,
+            &format!(r#"<c:symbol val="{symbol}"/>"#),
+        );
+        let png = render_line(&xml).unwrap();
+        let (w, _, rgb) = png_rgb(&png);
+        let w = w as usize;
+        let is_green = |p: &[u8]| p[1] > p[0].saturating_add(32) && p[1] > p[2].saturating_add(32);
+        rgb.chunks_exact(3)
+            .enumerate()
+            .fold([0, 0], |mut n, (i, p)| {
+                if is_green(p) {
+                    let plot = i % w < w * 5 / 6;
+                    n[usize::from(!plot)] += 1;
+                }
+                n
+            })
+    };
+    assert_eq!(marker_ink("none"), [0, 0]);
+    let dot = marker_ink("dot");
+    let square = marker_ink("square");
+    assert!(dot[0] > 0 && dot[1] > 0, "plot, legend: {dot:?}");
+    assert!(
+        square[0] > dot[0] && square[1] > dot[1],
+        "{square:?} vs {dot:?}"
+    );
+}
+
+#[test]
+fn hlc_high_low_line_includes_a_hidden_close_outside_the_range() {
+    let source = official_like_stock_xml().replace(
+        r#"<c:symbol val="circle"/>"#,
+        r#"<c:symbol val="none"/>"#,
+    );
+    for (endpoints, extended, new_close) in [
+        ("20,25,30,28", "15,25,30,28", "15,35,40,36"),
+        ("40,45,50,48", "40,55,50,48", "30,55,40,36"),
+    ] {
+        let expected = source.replace(&val_pts(endpoints), &val_pts(extended));
+        let actual = source.replace(&val_pts("30,35,40,36"), &val_pts(new_close));
+        assert!(expected != source && actual != source);
+        assert!(
+            png_rgb(&render_line(&expected).unwrap()) == png_rgb(&render_line(&actual).unwrap()),
+            "收盘系列 {new_close} 应当延长高低竖线"
+        );
+    }
 }
 
 #[test]
@@ -18253,6 +18426,915 @@ fn leftover_f26_variants_without_official_gold_stay_not_implemented() {
             err.code(),
             crate::error::ErrorCode::NotImplemented,
             "leftover F26 case {i} should stay NotImplemented"
+        );
+    }
+}
+
+fn axis_tx(inner: &str) -> String {
+    format!(r#"<c:txPr><a:bodyPr/><a:lstStyle/><a:p>{inner}</a:p></c:txPr>"#)
+}
+
+fn axis_sz(sz: &str) -> String {
+    axis_tx(&format!(
+        r#"<a:pPr><a:defRPr sz="{sz}"/></a:pPr><a:endParaRPr lang="en-US"/>"#
+    ))
+}
+
+fn column_axis_xml(extra: &str) -> String {
+    standard_line_xml(
+        &line_ser(0, "S1", &[Some(10.0), Some(20.0), Some(30.0)], ""),
+        extra,
+    )
+    .replace("<c:lineChart>", r#"<c:barChart><c:barDir val="col"/>"#)
+    .replace("</c:lineChart>", "</c:barChart>")
+    .replace(
+        r#"<c:grouping val="standard"/>"#,
+        r#"<c:grouping val="clustered"/>"#,
+    )
+}
+
+fn install_axis_tx(xml: &str, cat: &str, val: &str) -> String {
+    let mut xml = xml.to_string();
+    if !cat.is_empty() {
+        if let Some(pos) = xml.find("<c:catAx/>") {
+            xml.replace_range(
+                pos..pos + "<c:catAx/>".len(),
+                &format!("<c:catAx>{cat}</c:catAx>"),
+            );
+        } else if let Some(pos) = xml.find("<c:dateAx>") {
+            xml.insert_str(pos + "<c:dateAx>".len(), cat);
+        } else if let Some(pos) = xml.find("<c:catAx>") {
+            xml.insert_str(pos + "<c:catAx>".len(), cat);
+        }
+    }
+    if !val.is_empty() {
+        if let Some(pos) = xml.find("<c:valAx>") {
+            xml.insert_str(pos + "<c:valAx>".len(), val);
+        }
+    }
+    xml
+}
+
+fn read_axis_pts(xml: &str) -> (Option<f64>, Option<f64>) {
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    let chart = read_chart(&doc.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT).unwrap();
+    (chart.cat_label_pt, chart.val_label_pt)
+}
+
+fn png_at(xml: &str, width: u32, height: u32, dpi_value: i64) -> Vec<u8> {
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    let dpi = RenderDpi::from_request(serde_json::json!({"dpi": dpi_value}).as_object().unwrap())
+        .unwrap();
+    let data = render_chart_at(
+        &doc.root,
+        width,
+        height,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+        dpi,
+    )
+    .unwrap_or_else(|err| panic!("{dpi_value} dpi render: {err}"));
+    let mut reader = png::Decoder::new(std::io::Cursor::new(data))
+        .read_info()
+        .unwrap();
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    let data = &buf[..info.buffer_size()];
+    if info.color_type == png::ColorType::Rgb {
+        return encode_png(width, height, data, png::ColorType::Rgb, dpi).unwrap();
+    }
+    let rgb: Vec<_> = data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| {
+            p[..3].iter().map(move |c| {
+                ((u16::from(*c) * u16::from(p[3]) + 255 * (255 - u16::from(p[3])) + 127) / 255)
+                    as u8
+            })
+        })
+        .collect();
+    encode_png(width, height, &rgb, png::ColorType::Rgb, dpi).unwrap()
+}
+
+fn vertical_axis_x(rgb: &[u8], w: u32, h: u32) -> u32 {
+    let mut best_x = 0;
+    let mut best_n = 0usize;
+    let y0 = h / 5;
+    let y1 = h * 4 / 5;
+    for x in 0..w / 2 {
+        let mut n = 0usize;
+        for y in y0..y1 {
+            let i = ((y * w + x) * 3) as usize;
+            if rgb[i] < 30 && rgb[i + 1] < 30 && rgb[i + 2] < 30 {
+                n += 1;
+            }
+        }
+        if n > best_n {
+            best_n = n;
+            best_x = x;
+        }
+    }
+    assert!(best_n > 8, "vertical axis ink");
+    best_x
+}
+
+#[test]
+fn axis_tick_label_pt_reads_only_primary_defrpr_sz() {
+    let base = column_axis_xml("");
+    assert_eq!(read_axis_pts(&base), (None, None));
+    assert_eq!(
+        read_axis_pts(&install_axis_tx(&base, "", &axis_sz("2200"))),
+        (None, Some(22.0))
+    );
+    assert_eq!(
+        read_axis_pts(&install_axis_tx(&base, &axis_sz("2200"), "")),
+        (Some(22.0), None)
+    );
+    assert_eq!(
+        read_axis_pts(&install_axis_tx(&base, &axis_sz("1600"), &axis_sz("2200"))),
+        (Some(16.0), Some(22.0))
+    );
+    let end_only = axis_tx(r#"<a:pPr><a:defRPr/></a:pPr><a:endParaRPr sz="4400"/>"#);
+    assert_eq!(
+        read_axis_pts(&install_axis_tx(&base, &end_only, &end_only)),
+        (None, None)
+    );
+    let both = axis_tx(r#"<a:pPr><a:defRPr sz="1600"/></a:pPr><a:endParaRPr sz="4400" b="1"/>"#);
+    assert_eq!(
+        read_axis_pts(&install_axis_tx(&base, &both, "")),
+        (Some(16.0), None)
+    );
+    let named =
+        axis_tx(r#"<a:pPr><a:defRPr sz="2200"><a:latin typeface="Arial"/></a:defRPr></a:pPr>"#);
+    assert_eq!(
+        read_axis_pts(&install_axis_tx(&base, "", &named)),
+        (None, None)
+    );
+    for bad in [
+        "50", "0", "NaN", "40901", "2200.0", "1.6e3", "16e2", "+2200",
+    ] {
+        assert_eq!(
+            read_axis_pts(&install_axis_tx(&base, "", &axis_sz(bad))),
+            (None, None),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        read_axis_pts(&install_axis_tx(&base, "", &axis_sz("1000"))),
+        (None, Some(10.0)),
+        "explicit 10pt is still read; painters share the omitted face"
+    );
+    let category_pt = |body: &str| {
+        let xml = format!(
+            r#"<c:plotArea xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{body}</c:plotArea>"#
+        );
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        primary_category_axis(&doc.root).and_then(axis_tick_label_pt)
+    };
+    assert_eq!(
+        category_pt(&format!(
+            r#"<c:catAx/><c:catAx/><c:dateAx>{}</c:dateAx>"#,
+            axis_sz("2200")
+        )),
+        None,
+        "two catAx plus one dateAx must not select the date axis"
+    );
+    assert_eq!(
+        category_pt(&format!(
+            r#"<c:catAx/><c:dateAx>{}</c:dateAx>"#,
+            axis_sz("2200")
+        )),
+        None,
+        "one catAx plus one dateAx is not a single category axis"
+    );
+    assert_eq!(
+        category_pt(&format!(r#"<c:dateAx>{}</c:dateAx>"#, axis_sz("2200"))),
+        Some(22.0)
+    );
+    let rotated = axis_tx(r#"<a:pPr><a:defRPr sz="2200"/></a:pPr>"#)
+        .replace("<a:bodyPr/>", r#"<a:bodyPr rot="0"/>"#);
+    assert_eq!(
+        read_axis_pts(&install_axis_tx(&base, &rotated, "")),
+        (None, None)
+    );
+    let two_p = r#"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="2200"/></a:pPr></a:p><a:p><a:pPr><a:defRPr sz="1600"/></a:pPr></a:p></c:txPr>"#;
+    assert_eq!(
+        read_axis_pts(&install_axis_tx(&base, two_p, "")),
+        (None, None)
+    );
+    let run =
+        axis_tx(r#"<a:pPr><a:defRPr sz="2200"/></a:pPr><a:r><a:rPr sz="1800"/><a:t>A</a:t></a:r>"#);
+    assert_eq!(
+        read_axis_pts(&install_axis_tx(&base, &run, "")),
+        (None, None)
+    );
+
+    let stock = install_axis_tx(
+        &official_like_stock_xml(),
+        &axis_sz("1600"),
+        &axis_sz("2200"),
+    );
+    assert_eq!(read_axis_pts(&stock), (Some(16.0), Some(22.0)));
+
+    let scatter = scatter_xml(
+        "lineMarker",
+        &scatter_ser(0, "S", &[Some(1.0), Some(2.0)], &[Some(3.0), Some(4.0)], ""),
+        "",
+    );
+    let scatter = scatter.replace("<c:valAx>", &format!("<c:valAx>{}", axis_sz("2200")));
+    assert_eq!(read_axis_pts(&scatter), (None, None));
+
+    let line3d = install_axis_tx(
+        &official_like_3d_xml("line3DChart", "", ""),
+        &axis_sz("2200"),
+        &axis_sz("2200"),
+    );
+    assert_eq!(read_axis_pts(&line3d), (Some(22.0), Some(22.0)));
+    let mut ser_only = official_like_3d_xml("bar3DChart", "", "");
+    ser_only = ser_only.replace("<c:serAx>", &format!("<c:serAx>{}", axis_sz("2200")));
+    assert_eq!(read_axis_pts(&ser_only), (None, None));
+}
+
+#[test]
+fn explicit_axis_label_sizes_move_supported_charts_and_leave_the_rest() {
+    let column = column_axis_xml("");
+    let col_default = png_at(&column, 320, 200, 96);
+    let col_value = png_at(
+        &install_axis_tx(&column, "", &axis_sz("2200")),
+        320,
+        200,
+        96,
+    );
+    let col_cat = png_at(
+        &install_axis_tx(&column, &axis_sz("2200"), ""),
+        320,
+        200,
+        96,
+    );
+    let col_both = png_at(
+        &install_axis_tx(&column, &axis_sz("1600"), &axis_sz("2200")),
+        320,
+        200,
+        96,
+    );
+    let col_end = png_at(
+        &install_axis_tx(
+            &column,
+            &axis_tx(r#"<a:pPr><a:defRPr/></a:pPr><a:endParaRPr sz="4400"/>"#),
+            &axis_tx(r#"<a:pPr><a:defRPr/></a:pPr><a:endParaRPr sz="4400"/>"#),
+        ),
+        320,
+        200,
+        96,
+    );
+    let col_ten = png_at(
+        &install_axis_tx(&column, "", &axis_sz("1000")),
+        320,
+        200,
+        96,
+    );
+    assert_eq!(
+        col_default, col_end,
+        "endParaRPr must not change the default chart"
+    );
+    assert_eq!(
+        col_default, col_ten,
+        "explicit 10pt at 96 dpi stays on the default raster"
+    );
+    assert_ne!(col_value, col_default);
+    assert_ne!(col_cat, col_default);
+    assert_ne!(col_both, col_value);
+    assert_ne!(col_both, col_cat);
+    let (_, _, def_rgb) = png_rgb(&col_default);
+    let (_, _, val_rgb) = png_rgb(&col_value);
+    let (w, h, cat_rgb) = png_rgb(&col_cat);
+    assert!(
+        vertical_axis_x(&val_rgb, w, h) > vertical_axis_x(&def_rgb, w, h),
+        "larger value labels must widen the left gutter"
+    );
+    assert_eq!(
+        vertical_axis_x(&cat_rgb, w, h),
+        vertical_axis_x(&def_rgb, w, h),
+        "category size alone must not move the value gutter"
+    );
+
+    let bar = bar_xml(
+        &line_ser(0, "S1", &[Some(4.0), Some(8.0)], ""),
+        "",
+        "minMax",
+        Some("bar"),
+    );
+    let bar_default = png_at(&bar, 320, 200, 96);
+    let bar_cat = png_at(&install_axis_tx(&bar, &axis_sz("2200"), ""), 320, 200, 96);
+    let bar_val = png_at(&install_axis_tx(&bar, "", &axis_sz("2200")), 320, 200, 96);
+    let bar_both = png_at(
+        &install_axis_tx(&bar, &axis_sz("1600"), &axis_sz("2200")),
+        320,
+        200,
+        96,
+    );
+    assert_ne!(bar_cat, bar_default);
+    assert_ne!(bar_val, bar_default);
+    assert_ne!(bar_both, bar_cat);
+    assert_ne!(bar_both, bar_val);
+    let (_, _, bar_def_rgb) = png_rgb(&bar_default);
+    let (bw, bh, bar_cat_rgb) = png_rgb(&bar_cat);
+    assert!(
+        vertical_axis_x(&bar_cat_rgb, bw, bh) > vertical_axis_x(&bar_def_rgb, bw, bh),
+        "larger category labels on a bar must widen the left gutter"
+    );
+
+    let stock = official_like_stock_xml();
+    let stock_default = png_at(&stock, 320, 200, 96);
+    let stock_val = png_at(&install_axis_tx(&stock, "", &axis_sz("2200")), 320, 200, 96);
+    let stock_cat = png_at(&install_axis_tx(&stock, &axis_sz("2200"), ""), 320, 200, 96);
+    let stock_both = png_at(
+        &install_axis_tx(&stock, &axis_sz("1600"), &axis_sz("2200")),
+        320,
+        200,
+        96,
+    );
+    assert_eq!(
+        stock_default,
+        png_at(
+            &install_axis_tx(
+                &stock,
+                &axis_tx(r#"<a:endParaRPr sz="4400"/>"#),
+                &axis_tx(r#"<a:endParaRPr sz="4400"/>"#),
+            ),
+            320,
+            200,
+            96,
+        )
+    );
+    assert_ne!(stock_val, stock_default);
+    assert_ne!(stock_cat, stock_default);
+    assert_ne!(stock_both, stock_val);
+    assert_ne!(stock_both, stock_cat);
+
+    let col3d = official_like_3d_xml("bar3DChart", "", "");
+    let d3_default = png_at(&col3d, 240, 160, 96);
+    let d3_val = png_at(&install_axis_tx(&col3d, "", &axis_sz("2200")), 240, 160, 96);
+    let d3_cat = png_at(&install_axis_tx(&col3d, &axis_sz("2200"), ""), 240, 160, 96);
+    let d3_both = png_at(
+        &install_axis_tx(&col3d, &axis_sz("1600"), &axis_sz("2200")),
+        240,
+        160,
+        96,
+    );
+    let d3_ser = png_at(
+        &col3d.replace("<c:serAx>", &format!("<c:serAx>{}", axis_sz("2200"))),
+        240,
+        160,
+        96,
+    );
+    assert_ne!(d3_val, d3_default);
+    assert_ne!(d3_cat, d3_default);
+    assert_ne!(d3_both, d3_val);
+    assert_ne!(d3_both, d3_cat);
+    assert_eq!(d3_ser, d3_default, "series-axis sz must stay unread");
+
+    let line3d = official_like_3d_xml("line3DChart", "", "");
+    assert_eq!(
+        png_at(&line3d, 240, 160, 96),
+        png_at(
+            &install_axis_tx(&line3d, &axis_sz("2200"), &axis_sz("2200")),
+            240,
+            160,
+            96,
+        ),
+        "3D line axis size stays on the default path"
+    );
+    let scatter = scatter_xml(
+        "lineMarker",
+        &scatter_ser(0, "S", &[Some(1.0), Some(2.0)], &[Some(3.0), Some(4.0)], ""),
+        "",
+    );
+    let scatter_sz = scatter.replace("<c:valAx>", &format!("<c:valAx>{}", axis_sz("2200")));
+    assert_eq!(
+        png_at(&scatter, 320, 200, 96),
+        png_at(&scatter_sz, 320, 200, 96)
+    );
+
+    let titled = column_axis_xml(r#"<c:title><c:tx><c:v>Title</c:v></c:tx></c:title>"#);
+    let titled_default = png_at(&titled, 320, 200, 96);
+    let titled_val = png_at(
+        &install_axis_tx(&titled, "", &axis_sz("2200")),
+        320,
+        200,
+        96,
+    );
+    let (_, _, title_a) = png_rgb(&titled_default);
+    let (tw, _, title_b) = png_rgb(&titled_val);
+    let top = 22 * tw as usize * 3;
+    assert_eq!(
+        &title_a[..top],
+        &title_b[..top],
+        "title strip must ignore axis sz"
+    );
+    // 图例和图框会伸进右侧窄带，数值轴换刻度后网格行也会变。
+    // 缺省与显式 10 磅、以及只写 endParaRPr 的整图相等，已经覆盖图例和数据标签仍走 10 磅。
+}
+
+#[test]
+fn explicit_axis_label_size_follows_request_dpi() {
+    let column = column_axis_xml("");
+    let plain = install_axis_tx(&column, "", "");
+    let value = install_axis_tx(&column, "", &axis_sz("2200"));
+    let ten = install_axis_tx(&column, "", &axis_sz("1000"));
+    assert_eq!(
+        png_at(&plain, 280, 180, 106),
+        png_at(
+            &ten.replace(&axis_sz("1000"), &axis_tx(r#"<a:pPr><a:defRPr/></a:pPr>"#)),
+            280,
+            180,
+            106
+        )
+    );
+    assert_ne!(png_at(&value, 280, 180, 106), png_at(&plain, 280, 180, 106));
+    // 显式 10 磅与省略在 106 DPI 上目前逐字节相同：像素高度按请求 DPI 换算后，
+    // 这一档的字形与缺省 Face::open 重合。22 磅和前进宽比值仍按请求 DPI 分开。
+    assert_eq!(png_at(&ten, 280, 180, 106), png_at(&plain, 280, 180, 106));
+    let bar = bar_xml(
+        &line_ser(0, "S1", &[Some(4.0), Some(8.0)], ""),
+        "",
+        "minMax",
+        Some("bar"),
+    );
+    let stock = official_like_stock_xml();
+    let col3d = official_like_3d_xml("bar3DChart", "", "");
+    for (name, xml, w, h) in [
+        ("bar", bar, 280, 180),
+        ("stock", stock, 320, 200),
+        ("col3d", col3d, 240, 160),
+    ] {
+        for dpi in [96, 106] {
+            assert_eq!(
+                png_at(&xml, w, h, dpi),
+                png_at(
+                    &install_axis_tx(&xml, &axis_sz("1000"), &axis_sz("1000")),
+                    w,
+                    h,
+                    dpi
+                ),
+                "{name} explicit 10pt at {dpi} dpi must share the omitted raster"
+            );
+        }
+    }
+    assert_ne!(png_at(&value, 280, 180, 106), png_at(&value, 280, 180, 96));
+    let face = |dpi: f64, pt: f64| {
+        let px = (pt * dpi / 72.0) as f32;
+        super::super::chart_gdi::Face::open_dpi(px, false, dpi)
+            .unwrap()
+            .width("80")
+    };
+    let ratio = face(106.0, 22.0) / face(96.0, 22.0);
+    assert!(
+        (ratio - 106.0 / 96.0).abs() < 0.08,
+        "22pt advance should follow the request dpi, got {ratio}"
+    );
+}
+
+#[test]
+fn stock_date_layout_rotates_only_after_horizontal_boxes_overlap() {
+    let plot = Rect {
+        x: 40.0,
+        y: 20.0,
+        w: 400.0,
+        h: 300.0,
+    };
+    let short = [(0usize, 20.0), (1, 20.0), (2, 20.0), (3, 20.0)];
+    let (px, py, pw, ph) = (plot.x, plot.y, plot.w, plot.h);
+    let (flat, placed) =
+        layout_stock_dates(plot, 4, &short, 12.0, 4.0, 560.0, 400.0, 520.0, 2.0, true);
+    assert!(
+        (flat.x - px).abs() < 1e-6
+            && (flat.y - py).abs() < 1e-6
+            && (flat.w - pw).abs() < 1e-6
+            && (flat.h - ph).abs() < 1e-6,
+        "labels that fit must leave the plot alone"
+    );
+    assert!(placed.iter().all(|item| item.deg == 0.0));
+
+    let tight = Rect {
+        x: 40.0,
+        y: 20.0,
+        w: 200.0,
+        h: 300.0,
+    };
+    let wide = [(0usize, 80.0), (1, 80.0), (2, 80.0), (3, 80.0)];
+    let (tx, ty, tw, th) = (tight.x, tight.y, tight.w, tight.h);
+    let (rot, rotated) =
+        layout_stock_dates(tight, 4, &wide, 12.0, 4.0, 560.0, 360.0, 520.0, 2.0, true);
+    assert!(rotated.iter().all(|item| (item.deg - 45.0).abs() < 1e-9));
+    assert!(
+        rot.h < th - 10.0,
+        "rotated labels must deepen the bottom band"
+    );
+    assert!(rot.x + 1e-6 >= tx && rot.y + 1e-6 >= ty);
+    assert!(rot.x + rot.w <= tx + tw + 1e-6);
+    assert!(rot.y + rot.h <= ty + th + 1e-6);
+    let width = 80.0;
+    let slot = rot.w / 4.0;
+    let attach = rot.y + rot.h + 4.0;
+    let (sin, cos) = (45_f64.to_radians().sin(), 45_f64.to_radians().cos());
+    for item in &rotated {
+        let center = rot.x + slot * (item.index as f64 + 0.5);
+        let right_top_x = item.x + width * cos;
+        let right_top_y = item.y - width * sin;
+        assert!(
+            (right_top_x - center).abs() < 1e-6 && (right_top_y - attach).abs() < 1e-6,
+            "rotated top-right should sit on the slot, got {right_top_x},{right_top_y} vs {center},{attach}"
+        );
+    }
+
+    let again = Rect {
+        x: tx,
+        y: ty,
+        w: tw,
+        h: th,
+    };
+    let (_shrunk, sparse) =
+        layout_stock_dates(again, 4, &wide, 12.0, 4.0, 560.0, 360.0, 520.0, 2.0, false);
+    assert!(sparse.len() < wide.len() && sparse.len() >= 2);
+    assert!(
+        sparse.iter().all(|item| item.deg == 0.0),
+        "without a rotated face the fallback stays horizontal and drops collisions"
+    );
+}
+
+fn slant_axis_span(center: f64, attach: f64, width: f64, ink: f64) -> ((f64, f64), (f64, f64)) {
+    let (sin, cos) = (45_f64.to_radians().sin(), 45_f64.to_radians().cos());
+    let origin_x = center - width * cos;
+    let origin_y = attach + width * sin;
+    let tangent = origin_x * cos - origin_y * sin;
+    let normal = origin_x * sin + origin_y * cos;
+    ((tangent, tangent + width), (normal, normal + ink))
+}
+
+fn spans_overlap(a: (f64, f64), b: (f64, f64)) -> bool {
+    a.0 < b.1 - 0.5 && b.0 < a.1 - 0.5
+}
+
+#[test]
+fn stock_slant_drops_overlap_without_using_canvas_aabb() {
+    let sin = 45_f64.to_radians().sin();
+    let shift = 10.0 * sin;
+    assert!(
+        (shift - 7.07).abs() < 0.02 && shift < 24.0,
+        "normal step {shift} still collides with a 24px line box"
+    );
+    let crowded = Rect {
+        x: 80.0,
+        y: 30.0,
+        w: 40.0,
+        h: 100.0,
+    };
+    let wide = [(0usize, 80.0), (1, 80.0), (2, 80.0), (3, 80.0)];
+    let (crowded_plot, crowded_labels) =
+        layout_stock_dates(crowded, 4, &wide, 24.0, 4.0, 400.0, 400.0, 380.0, 2.0, true);
+    assert!(
+        (crowded_plot.w / 4.0 - 10.0).abs() < 0.2,
+        "slot {}",
+        crowded_plot.w / 4.0
+    );
+    assert!(
+        crowded_labels.len() < wide.len(),
+        "slot 10 must drop overlapping dates, kept {}",
+        crowded_labels.len()
+    );
+    assert!(crowded_labels
+        .windows(2)
+        .all(|pair| pair[0].index < pair[1].index));
+    assert!(crowded_labels.iter().all(|item| item.deg == 45.0));
+    let crowded_attach = crowded_plot.y + crowded_plot.h + 4.0;
+    for pair in crowded_labels.windows(2) {
+        let slot = crowded_plot.w / 4.0;
+        let a = slant_axis_span(
+            crowded_plot.x + slot * (pair[0].index as f64 + 0.5),
+            crowded_attach,
+            80.0,
+            24.0,
+        );
+        let b = slant_axis_span(
+            crowded_plot.x + slot * (pair[1].index as f64 + 0.5),
+            crowded_attach,
+            80.0,
+            24.0,
+        );
+        assert!(
+            !(spans_overlap(a.0, b.0) && spans_overlap(a.1, b.1)),
+            "kept dates {:?} still collide",
+            (pair[0].index, pair[1].index)
+        );
+    }
+
+    let separated = Rect {
+        x: 70.0,
+        y: 20.0,
+        w: 200.0,
+        h: 160.0,
+    };
+    let (open_plot, open_labels) = layout_stock_dates(
+        separated, 4, &wide, 12.0, 4.0, 560.0, 400.0, 520.0, 2.0, true,
+    );
+    assert_eq!(open_labels.len(), 4, "slot 50 must keep every date");
+    assert!((open_plot.w / 4.0 - 50.0).abs() < 0.2);
+    assert!(open_labels.iter().all(|item| item.deg == 45.0));
+    let open_slot = open_plot.w / 4.0;
+    let open_attach = open_plot.y + open_plot.h + 4.0;
+    for index in 0..3 {
+        let left = open_plot.x + open_slot * (index as f64 + 0.5);
+        let right = open_plot.x + open_slot * (index as f64 + 1.5);
+        let aabb_overlaps = right - 80.0 * sin < left + 12.0 * sin - 0.5;
+        let a = slant_axis_span(left, open_attach, 80.0, 12.0);
+        let b = slant_axis_span(right, open_attach, 80.0, 12.0);
+        assert!(aabb_overlaps, "canvas boxes at slot 50 should still meet");
+        assert!(
+            !(spans_overlap(a.0, b.0) && spans_overlap(a.1, b.1)),
+            "slant frames at slot 50 must not count as a collision"
+        );
+    }
+
+    let narrow = Rect {
+        x: 30.0,
+        y: 20.0,
+        w: 100.0,
+        h: 60.0,
+    };
+    let tail = [(0usize, 40.0), (1, 400.0)];
+    let (tail_plot, tail_labels) =
+        layout_stock_dates(narrow, 2, &tail, 16.0, 4.0, 180.0, 160.0, 170.0, 4.0, true);
+    assert_eq!((tail_plot.w, tail_plot.h), (100.0, 60.0));
+    assert_eq!(tail_labels.len(), 1);
+    assert_eq!(tail_labels[0].index, 0);
+    let tail_attach = tail_plot.y + tail_plot.h + 4.0;
+    let tail_slot = tail_plot.w / 2.0;
+    for item in &tail_labels {
+        let center = tail_plot.x + tail_slot * (item.index as f64 + 0.5);
+        let (left, top, right, bottom) = stock_rot_bounds(center, tail_attach, 40.0, 16.0);
+        assert!(
+            left >= 3.5 && top >= 3.5 && right <= 176.5 && bottom <= 156.5,
+            "kept date {} is still outside {left},{top},{right},{bottom}",
+            item.index
+        );
+    }
+}
+
+#[test]
+fn stock_plot_fill_stops_at_the_final_category_axis() {
+    let fill = "<c:spPr><a:solidFill><a:srgbClr val=\"F0C0D0\"/></a:solidFill></c:spPr>";
+    let base = official_like_stock_xml().replace("<c:plotArea>", &format!("<c:plotArea>{fill}"));
+    for dpi in [96_i64, 106] {
+        let (w, h) = if dpi == 96 { (560, 400) } else { (559, 443) };
+        let plain = png_at(&base, w, h, dpi);
+        let ten = png_at(
+            &install_axis_tx(&base, &axis_sz("1000"), &axis_sz("1000")),
+            w,
+            h,
+            dpi,
+        );
+        assert_eq!(plain, ten, "{dpi} dpi explicit 10pt with plot fill");
+        let both = png_at(
+            &install_axis_tx(&base, &axis_sz("1600"), &axis_sz("2200")),
+            w,
+            h,
+            dpi,
+        );
+        let (iw, ih, rgb) = png_rgb(&both);
+        let pink = |x: u32, y: u32| {
+            let i = ((y * iw + x) * 3) as usize;
+            rgb[i] == 0xF0 && rgb[i + 1] == 0xC0 && rgb[i + 2] == 0xD0
+        };
+        let mut axis_y = 0u32;
+        let mut axis_run = 0u32;
+        for y in 4..ih.saturating_sub(4) {
+            let mut run = 0u32;
+            let mut best = 0u32;
+            for x in 8..iw.saturating_sub(8) {
+                let i = ((y * iw + x) * 3) as usize;
+                if rgb[i].max(rgb[i + 1]).max(rgb[i + 2]) < 160 {
+                    run += 1;
+                    best = best.max(run);
+                } else {
+                    run = 0;
+                }
+            }
+            if best > axis_run {
+                axis_run = best;
+                axis_y = y;
+            }
+        }
+        assert!(
+            axis_run > iw / 4,
+            "{dpi} category axis run {axis_run} at {axis_y}"
+        );
+        let mut above = 0u32;
+        let mut below = 0u32;
+        for y in 0..ih {
+            for x in 0..iw {
+                if !pink(x, y) {
+                    continue;
+                }
+                if y + 4 < axis_y {
+                    above += 1;
+                }
+                if y > axis_y + 2 {
+                    below += 1;
+                }
+            }
+        }
+        assert!(
+            above > 200,
+            "{dpi} plot above axis {axis_y} lost its fill, pink {above}"
+        );
+        assert_eq!(
+            below, 0,
+            "{dpi} fill leaks below the category axis at {axis_y}"
+        );
+    }
+}
+
+fn stock_rot_bounds(center: f64, attach: f64, width: f64, ink: f64) -> (f64, f64, f64, f64) {
+    let (sin, cos) = (45_f64.to_radians().sin(), 45_f64.to_radians().cos());
+    (
+        center - width * cos,
+        attach,
+        center + ink * sin,
+        attach + width * sin + ink * cos,
+    )
+}
+
+/// 日期带的高度，以及一条水平扫描上最多能分开的字块数。
+fn date_band_stats(rgb: &[u8], w: u32, h: u32) -> (u32, u32, u32) {
+    let dark = |x: u32, y: u32, limit: u8| {
+        let i = ((y * w + x) * 3) as usize;
+        rgb[i].max(rgb[i + 1]).max(rgb[i + 2]) < limit
+    };
+    let black = |x: u32, y: u32| dark(x, y, 110);
+    let mut axis_y = 0u32;
+    let mut axis_run = 0u32;
+    for y in (h / 5)..h.saturating_sub(3) {
+        let mut run = 0u32;
+        let mut best = 0u32;
+        for x in 0..w {
+            if dark(x, y, 170) {
+                run += 1;
+                best = best.max(run);
+            } else {
+                run = 0;
+            }
+        }
+        if best > axis_run {
+            axis_run = best;
+            axis_y = y;
+        }
+    }
+    assert!(
+        axis_run > w / 5,
+        "category axis run {axis_run} at y {axis_y} on {w}x{h}"
+    );
+    let mut axis_x = 0u32;
+    let mut axis_col = 0u32;
+    for x in 4..w / 2 {
+        let mut run = 0u32;
+        let mut best = 0u32;
+        for y in (h / 8)..(h * 7 / 8) {
+            if dark(x, y, 170) {
+                run += 1;
+                best = best.max(run);
+            } else {
+                run = 0;
+            }
+        }
+        if best > axis_col {
+            axis_col = best;
+            axis_x = x;
+        }
+    }
+    assert!(axis_col > h / 5, "value axis run {axis_col} at x {axis_x}");
+    let mut y0 = h;
+    let mut y1 = axis_y;
+    for y in axis_y.saturating_add(4)..h.saturating_sub(2) {
+        for x in axis_x.saturating_add(6)..w.saturating_sub(8) {
+            if black(x, y) {
+                y0 = y0.min(y);
+                y1 = y1.max(y);
+            }
+        }
+    }
+    assert!(y1 > y0, "dates below the axis at {axis_y}");
+    let mut max_runs = 0u32;
+    for y in y0..=y1 {
+        let mut runs = 0u32;
+        let mut gap = 0u32;
+        let mut on = false;
+        for x in axis_x.saturating_add(6)..w.saturating_sub(8) {
+            if black(x, y) {
+                if !on {
+                    runs += 1;
+                    on = true;
+                }
+                gap = 0;
+            } else if on {
+                gap += 1;
+                if gap > 3 {
+                    on = false;
+                }
+            }
+        }
+        max_runs = max_runs.max(runs);
+    }
+    (y1 - y0 + 1, max_runs, y1)
+}
+
+fn assert_ink_inside_frame(rgb: &[u8], w: u32, h: u32, name: &str) {
+    let black = |x: u32, y: u32| {
+        let i = ((y * w + x) * 3) as usize;
+        rgb[i].max(rgb[i + 1]).max(rgb[i + 2]) < 40
+    };
+    for y in 0..h {
+        for x in 0..w {
+            let edge = x < 2 || y < 2 || x + 2 >= w || y + 2 >= h;
+            assert!(
+                !(edge && black(x, y)),
+                "{name} paints on the frame at {x},{y}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hlc_explicit_dates_stay_level_until_category_size_forces_a_slant() {
+    let stock = official_like_stock_xml();
+    for dpi in [96_i64, 106] {
+        let (w, h) = if dpi == 96 { (560, 400) } else { (559, 443) };
+        let plain = png_at(&stock, w, h, dpi);
+        let value = png_at(&install_axis_tx(&stock, "", &axis_sz("2200")), w, h, dpi);
+        let category = png_at(&install_axis_tx(&stock, &axis_sz("2200"), ""), w, h, dpi);
+        let both = png_at(
+            &install_axis_tx(&stock, &axis_sz("1600"), &axis_sz("2200")),
+            w,
+            h,
+            dpi,
+        );
+        let ten = png_at(
+            &install_axis_tx(&stock, &axis_sz("1000"), &axis_sz("1000")),
+            w,
+            h,
+            dpi,
+        );
+        assert_eq!(plain, ten, "{dpi} dpi explicit 10pt");
+        let line_limit = ((20.0 * dpi as f64 / 96.0).ceil() as u32) + 10;
+        let slant_floor = ((40.0 * dpi as f64 / 96.0).floor() as u32).max(28);
+        for (name, png) in [("default", &plain), ("value", &value)] {
+            let (iw, ih, rgb) = png_rgb(png);
+            assert_ink_inside_frame(&rgb, iw, ih, name);
+            let (height, runs, bottom) = date_band_stats(&rgb, iw, ih);
+            assert!(
+                height <= line_limit && runs >= 4,
+                "{dpi} {name} should stay horizontal and separated, height {height} runs {runs}"
+            );
+            assert!(
+                bottom + 2 < ih,
+                "{dpi} {name} dates reach the frame at {bottom}"
+            );
+        }
+        for (name, png) in [("category", &category), ("both", &both)] {
+            let (iw, ih, rgb) = png_rgb(png);
+            assert_ink_inside_frame(&rgb, iw, ih, name);
+            let (height, runs, bottom) = date_band_stats(&rgb, iw, ih);
+            assert!(
+                height >= slant_floor && runs >= 4,
+                "{dpi} {name} should slant without stacking, height {height} runs {runs}"
+            );
+            assert!(
+                bottom + 2 < ih,
+                "{dpi} {name} dates reach the frame at {bottom}"
+            );
+        }
+        let (_, vh, vrgb) = png_rgb(&value);
+        let (_, bh, brgb) = png_rgb(&both);
+        let top_ink = |rgb: &[u8], width: u32, height: u32| -> u32 {
+            for y in 0..height / 2 {
+                for x in 8..width / 4 {
+                    let i = ((y * width + x) * 3) as usize;
+                    if rgb[i].max(rgb[i + 1]).max(rgb[i + 2]) < 40 {
+                        return y;
+                    }
+                }
+            }
+            height
+        };
+        let value_top = top_ink(&vrgb, w, vh);
+        let both_top = top_ink(&brgb, w, bh);
+        assert!(
+            value_top >= 5 && both_top >= 5,
+            "{dpi} top ink value={value_top} both={both_top}"
         );
     }
 }

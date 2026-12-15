@@ -14,6 +14,11 @@ use super::*;
 
 /// Default of-pie series-line colour (sampled from official Chart.Export).
 const SER_LINE_RGB: [u8; 3] = [0, 0, 0];
+/// 股价图数值标签离轴线的间距，96 dpi 像素。测量和绘制共用。
+const STOCK_VAL_GAP_PX96: f64 = 6.0;
+/// 股价图分类标签离轴线的间距，96 dpi 像素。测量和绘制共用。
+const STOCK_CAT_GAP_PX96: f64 = 4.0;
+const STOCK_MIN_PLOT_EDGE: f64 = 16.0;
 
 fn unsupported() -> Error {
     Error::with_path(ErrorKind::ChartImageUnsupported, "id")
@@ -359,6 +364,7 @@ pub(super) fn paint_radar(
     host: ChartHost,
 ) -> Result<(), Error> {
     let (plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
+    paint_plot_fill_once(canvas, &plot)?;
     let (font, gdi, label_px, title_lines, title_px, title_top, title_face) = font_bits;
     let dpi = canvas.dpi;
     let n_cat = chart
@@ -903,10 +909,64 @@ pub(super) fn paint_stock(
     if chart.series.len() != 3 && chart.series.len() != 4 {
         return Err(unsupported());
     }
-    let (plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
+    let (mut plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
     let (font, gdi, label_px, title_lines, title_px, title_top, title_face) = font_bits;
-    let budget = axis::interval_budget_dpi(canvas.h, 12.0, canvas.dpi);
+    let (cat_tick, val_tick) = if chart.axis_secondary.is_some() {
+        (None, None)
+    } else {
+        (
+            open_explicit_tick(canvas.dpi, chart.cat_label_pt),
+            open_explicit_tick(canvas.dpi, chart.val_label_pt),
+        )
+    };
+    let (cat_px, cat_gdi) = resolve_tick_face(&cat_tick, label_px, gdi.as_ref());
+    let (val_px, val_gdi) = resolve_tick_face(&val_tick, label_px, gdi.as_ref());
+    let budget = if val_tick.is_some() {
+        let em = tick_ink_height(font, val_gdi, val_px).max(12.0);
+        axis::interval_budget_dpi(canvas.h, em, canvas.dpi)
+    } else {
+        axis::interval_budget_dpi(canvas.h, 12.0, canvas.dpi)
+    };
     let scale = axis::scale(&chart.series, chart.axis, budget)?;
+    let val_line = val_tick
+        .is_some()
+        .then(|| tick_ink_height(font, val_gdi, val_px));
+    let legacy_line = text_height(font, label_px);
+    let frame = (f64::from(canvas.plot_leading(INSET_TOP)) - legacy_line / 2.0).max(1.0);
+    if val_tick.is_some() && scale.value_labels_visible() {
+        let ticks = tick_values(scale.min, scale.max, scale.major);
+        let widest = ticks
+            .iter()
+            .map(|value| {
+                text_width(
+                    font,
+                    val_gdi,
+                    &fmt_tick_with(*value, scale.tick_format),
+                    val_px,
+                )
+            })
+            .fold(0.0, f64::max);
+        let gap = canvas.dpi.scale_f(STOCK_VAL_GAP_PX96);
+        let min_axis = f64::from(canvas.dpi.scale_px(LABEL_EDGE)) + widest + gap;
+        if min_axis > plot.x {
+            let shift = min_axis - plot.x;
+            plot.x += shift;
+            plot.w -= shift;
+        }
+        if let Some(line) = val_line {
+            let min_top = frame + line / 2.0;
+            if plot.y < min_top {
+                let shift = min_top - plot.y;
+                plot.y += shift;
+                plot.h -= shift;
+            }
+            let below = f64::from(canvas.h) - (plot.y + plot.h);
+            let min_below = frame + line / 2.0;
+            if below < min_below {
+                plot.h -= min_below - below;
+            }
+        }
+    }
     let n = chart
         .series
         .iter()
@@ -915,17 +975,60 @@ pub(super) fn paint_stock(
         .unwrap_or(0)
         .max(chart.categories.len())
         .max(1);
+    let date_labels: Vec<(usize, f64)> = if cat_tick.is_some() {
+        (0..n)
+            .filter_map(|index| {
+                let name = chart.categories.get(index)?;
+                if name.is_empty() {
+                    None
+                } else {
+                    Some((index, text_width(font, cat_gdi, name, cat_px)))
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let date_plan = if date_labels.is_empty() {
+        Vec::new()
+    } else {
+        let legend_limit = stock_legend_limit(canvas, chart, font, gdi.as_ref(), label_px, frame);
+        let (next, placed) = layout_stock_dates(
+            plot,
+            n,
+            &date_labels,
+            tick_ink_height(font, cat_gdi, cat_px),
+            canvas.dpi.scale_f(STOCK_CAT_GAP_PX96),
+            f64::from(canvas.w),
+            f64::from(canvas.h),
+            legend_limit,
+            frame,
+            cat_gdi.is_some(),
+        );
+        plot = next;
+        placed
+    };
+    if plot.w < STOCK_MIN_PLOT_EDGE || plot.h < STOCK_MIN_PLOT_EDGE {
+        return Err(unsupported());
+    }
+    paint_plot_fill_once(canvas, &plot)?;
     draw_val_grid_y_only(
         canvas,
         chart,
         &plot,
         &scale,
         font,
-        gdi.as_ref(),
-        label_px,
-        n,
+        val_gdi,
+        val_px,
+        if cat_tick.is_none() { n } else { 0 },
         true,
+        cat_gdi,
+        cat_px,
+        val_line,
     );
+    if !date_plan.is_empty() {
+        draw_stock_dates(canvas, chart, font, cat_gdi, cat_px, &date_plan);
+    }
     let ohlc = chart.series.len() == 4;
     let (open, high, low, close) = if ohlc {
         (
@@ -953,6 +1056,16 @@ pub(super) fn paint_stock(
         if !h.is_finite() || !l.is_finite() {
             continue;
         }
+        let close_value = close
+            .values
+            .get(i)
+            .copied()
+            .flatten()
+            .filter(|v| v.is_finite());
+        let (h, l) = match (ohlc, close_value) {
+            (false, Some(c)) => (h.max(l).max(c), h.min(l).min(c)),
+            _ => (h, l),
+        };
         let y_h = y_map(
             h,
             scale.min,
@@ -1014,27 +1127,16 @@ pub(super) fn paint_stock(
             }
             continue;
         }
-        if let Some(c) = close.values.get(i).copied().flatten() {
-            if c.is_finite() {
-                let y_c = y_map(
-                    c,
-                    scale.min,
-                    scale.max,
-                    &plot,
-                    scale.log_base,
-                    scale.reversed,
-                );
-                // Close tick: short horizontal bar centered on the hi-low stem.
-                let tick = (slot * 0.22).clamp(
-                    canvas.dpi.pt_to_px_font(3.0),
-                    canvas.dpi.pt_to_px_font(7.0),
-                );
-                let color = close
-                    .marker_color
-                    .or(close.color)
-                    .unwrap_or(chart.accents[close.slot % 6]);
-                canvas.stroke_segment(x - tick, y_c, x + tick, y_c, 1.5, color);
-            }
+        if let Some(c) = close_value {
+            let y_c = y_map(
+                c,
+                scale.min,
+                scale.max,
+                &plot,
+                scale.log_base,
+                scale.reversed,
+            );
+            paint_stock_close_marker(canvas, close, i, x, y_c, &chart.accents);
         }
     }
     let pad = canvas.dpi.pt_to_px_font(6.0);
@@ -1105,10 +1207,16 @@ pub(super) fn paint_surface_top(
     font: Option<&Font>,
     host: ChartHost,
 ) -> Result<(), Error> {
-    let (plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
+    let (mut plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
+    paint_plot_fill_once(canvas, &plot)?;
     let (font, gdi, label_px, title_lines, title_px, title_top, title_face) = font_bits;
-    let budget = axis::interval_budget_dpi(canvas.h, 12.0, canvas.dpi);
-    let scale = axis::scale(&chart.series, chart.axis, budget)?;
+    let scale = axis::scale_contour(&chart.series, chart.axis)?;
+    let legend =
+        super::view3d::SurfaceLegend::new(canvas, chart, font, gdi.as_ref(), label_px, &scale);
+    if let Some(legend) = &legend {
+        let right = f64::from(legend.x - canvas.dpi.scale_px(8));
+        plot.w = plot.w.min((right - plot.x).max(16.0));
+    }
     let n_cat = chart
         .categories
         .len()
@@ -1122,63 +1230,118 @@ pub(super) fn paint_surface_top(
         )
         .max(1);
     let n_ser = chart.series.len().max(1);
-    // Vertex grid: categories along X, series along Y (series 0 at the bottom).
-    let vx: Vec<f64> = (0..n_cat)
-        .map(|i| {
-            if n_cat == 1 {
-                plot.x + plot.w / 2.0
-            } else {
-                plot.x + plot.w * (i as f64) / (n_cat as f64 - 1.0)
-            }
-        })
-        .collect();
-    let vy: Vec<f64> = (0..n_ser)
-        .map(|j| {
-            if n_ser == 1 {
-                plot.y + plot.h / 2.0
-            } else {
-                plot.y + plot.h - plot.h * (j as f64) / (n_ser as f64 - 1.0)
-            }
-        })
-        .collect();
-    let val = |j: usize, i: usize| -> f64 {
-        chart
-            .series
-            .get(j)
-            .and_then(|s| s.values.get(i).copied().flatten())
-            .unwrap_or(scale.min)
+    // 俯视时分类轴横向排列，第一条系列在下；按网格平面的比例等比拟合。
+    let names = chart
+        .series
+        .iter()
+        .map(|ser| text_width(font, gdi.as_ref(), &ser.name, label_px))
+        .fold(0.0, f64::max);
+    let gutter = canvas.dpi.scale_f(8.0) + names;
+    let depth = chart
+        .view3d
+        .as_ref()
+        .map_or(1.0, |v| v.depth_percent / 100.0)
+        .clamp(0.2, 20.0);
+    let width = (plot.w - gutter.min(plot.w * 0.25)).min(plot.h / depth);
+    let plot = Rect {
+        x: plot.x + (plot.w - gutter.min(plot.w * 0.25) - width) / 2.0,
+        y: plot.y + (plot.h - width * depth) / 2.0,
+        w: width,
+        h: width * depth,
+    };
+    let position = |c: f64, s: f64| {
+        let frac = if n_cat > 1 {
+            c / (n_cat - 1) as f64
+        } else {
+            0.5
+        };
+        let frac = if chart.cat_reversed { 1.0 - frac } else { frac };
+        let row = if n_ser > 1 {
+            s / (n_ser - 1) as f64
+        } else {
+            0.5
+        };
+        (plot.x + plot.w * frac, plot.y + plot.h * (1.0 - row))
+    };
+    let cell = |i, j| {
+        use super::view3d::surface_value;
+        let [a, b, c, d] = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+            .map(|(c, s)| surface_value(chart, c, s));
+        Some([a?, b?, c?, d?])
     };
     if n_cat >= 2 && n_ser >= 2 {
-        for j in 0..n_ser - 1 {
-            for i in 0..n_cat - 1 {
-                let a = (vx[i], vy[j], val(j, i));
-                let b = (vx[i + 1], vy[j], val(j, i + 1));
-                let c = (vx[i + 1], vy[j + 1], val(j + 1, i + 1));
-                let d = (vx[i], vy[j + 1], val(j + 1, i));
-                // Cell split: pick the diagonal whose endpoint values are
-                // closer (flatter ridge), so iso-bands form diamond facets
-                // when a peak sits near a cell corner.
-                let diag_ac = (a.2 - c.2).abs();
-                let diag_bd = (b.2 - d.2).abs();
-                let use_ac = diag_ac <= diag_bd;
-                if chart.wireframe {
-                    stroke_band_seg(canvas, a, b, &scale);
-                    stroke_band_seg(canvas, b, c, &scale);
-                    stroke_band_seg(canvas, c, d, &scale);
-                    stroke_band_seg(canvas, d, a, &scale);
-                    if use_ac {
-                        stroke_band_seg(canvas, a, c, &scale);
-                    } else {
-                        stroke_band_seg(canvas, b, d, &scale);
+        if chart.wireframe {
+            use super::view3d::{surface_color, surface_spans, surface_triangles};
+            let mut edges = std::collections::BTreeSet::new();
+            for j in 0..n_ser - 1 {
+                for i in 0..n_cat - 1 {
+                    let Some(values) = cell(i, j) else { continue };
+                    let indices = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+                    for [a, b, c] in surface_triangles(values) {
+                        for (a, b) in [(a, b), (b, c), (c, a)] {
+                            let (m, n) = (indices[a], indices[b]);
+                            if !edges.insert((m.min(n), m.max(n))) {
+                                continue;
+                            }
+                            let p = position(m.0 as f64, m.1 as f64);
+                            let q = position(n.0 as f64, n.1 as f64);
+                            let va = values[a].clamp(scale.min, scale.max);
+                            let vb = values[b].clamp(scale.min, scale.max);
+                            for (lo, hi) in surface_spans(&scale, va.min(vb), va.max(vb)) {
+                                let point = |v| {
+                                    let t = (v - va) / (vb - va);
+                                    (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t)
+                                };
+                                let ((x0, y0), (x1, y1)) = if va == vb {
+                                    (p, q)
+                                } else {
+                                    (point(lo), point(hi))
+                                };
+                                canvas.stroke_segment(
+                                    x0,
+                                    y0,
+                                    x1,
+                                    y1,
+                                    1.25,
+                                    surface_color(chart, &scale, lo.midpoint(hi)),
+                                );
+                            }
+                        }
                     }
-                } else if use_ac {
-                    fill_iso_tri(canvas, a, b, c, &scale);
-                    fill_iso_tri(canvas, a, c, d, &scale);
-                } else {
-                    fill_iso_tri(canvas, a, b, d, &scale);
-                    fill_iso_tri(canvas, b, c, d, &scale);
                 }
             }
+        } else {
+            use super::view3d::{shade, surface_color, surface_triangles, ContourLight};
+            let view = chart.view3d.as_ref().ok_or_else(unsupported)?;
+            let light = ContourLight::new(view, &plot, &scale, n_cat, n_ser, chart.cat_reversed);
+            let mut last_cell = (usize::MAX, usize::MAX);
+            let mut face_data = None;
+            super::coverage::paint(canvas, &plot, |x, y| {
+                let u = (x - plot.x) / plot.w;
+                let v = 1.0 - (y - plot.y) / plot.h;
+                if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+                    return None;
+                }
+                let u = if chart.cat_reversed { 1.0 - u } else { u } * (n_cat - 1) as f64;
+                let v = v * (n_ser - 1) as f64;
+                let i = (u as usize).min(n_cat - 2);
+                let j = (v as usize).min(n_ser - 2);
+                if last_cell != (i, j) {
+                    face_data = cell(i, j).map(|heights| {
+                        let triangles = surface_triangles(heights);
+                        let heights = heights.map(|v| v.clamp(scale.min, scale.max));
+                        (
+                            heights,
+                            triangles[0] == [0, 1, 2],
+                            light.shades(heights, triangles),
+                        )
+                    });
+                    last_cell = (i, j);
+                }
+                let (heights, forward, light) = face_data?;
+                let (value, face) = contour_value(heights, forward, u - i as f64, v - j as f64);
+                Some(shade(surface_color(chart, &scale, value), light[face]))
+            });
         }
     }
     // Outline.
@@ -1207,7 +1370,7 @@ pub(super) fn paint_surface_top(
             font,
             gdi.as_ref(),
             name,
-            vx[i] - w / 2.0,
+            position(i as f64, 0.0).0 - w / 2.0,
             plot.y + plot.h + canvas.dpi.scale_f(4.0),
             label_px,
             [0, 0, 0],
@@ -1220,12 +1383,14 @@ pub(super) fn paint_surface_top(
             gdi.as_ref(),
             &ser.name,
             plot.x + plot.w + canvas.dpi.scale_f(4.0),
-            vy[j] - text_height(font, label_px) / 2.0,
+            position(0.0, j as f64).1 - text_height(font, label_px) / 2.0,
             label_px,
             [0, 0, 0],
         );
     }
-    draw_surface_band_legend(canvas, chart, font, gdi.as_ref(), label_px, &scale);
+    if let Some(legend) = legend {
+        legend.draw(canvas, font, gdi.as_ref(), label_px);
+    }
     finish_frame(
         canvas,
         chart,
@@ -1243,232 +1408,19 @@ pub(super) fn paint_surface_top(
     Ok(())
 }
 
-fn fmt_band_edge(v: f64, step: f64) -> String {
-    if (step - step.round()).abs() < 1e-9 && step.abs() >= 1.0 - 1e-9 {
-        format!("{:.0}", v)
-    } else if (step * 2.0 - (step * 2.0).round()).abs() < 1e-9 {
-        format!("{:.1}", v)
-    } else {
-        format!("{:.2}", v)
-    }
-}
-
-fn surface_step(scale: &axis::Scale) -> f64 {
-    if scale.major.abs() > 1e-12 {
-        scale.major.abs()
-    } else {
-        ((scale.max - scale.min).abs() / 4.0).max(1.0)
-    }
-}
-
-fn band_color(v: f64, scale: &axis::Scale) -> [u8; 3] {
-    // Close-enough Excel accent-order bands (high band first in legend).
-    let step = surface_step(scale);
-    let n = ((scale.max - scale.min) / step).round().max(1.0) as i32;
-    let idx = ((v - scale.min) / step).floor() as i32;
-    let from_top = (n - 1 - idx).clamp(0, 5) as usize;
-    // Theme accents approximate official contour legend order.
-    const BANDS: [[u8; 3]; 6] = [
-        [91, 155, 213],
-        [237, 125, 49],
-        [165, 165, 165],
-        [255, 192, 0],
-        [68, 114, 196],
-        [112, 173, 71],
-    ];
-    BANDS[from_top]
-}
-
-fn lerp2(a: (f64, f64, f64), b: (f64, f64, f64), t: f64) -> (f64, f64, f64) {
-    (
-        a.0 + (b.0 - a.0) * t,
-        a.1 + (b.1 - a.1) * t,
-        a.2 + (b.2 - a.2) * t,
-    )
-}
-
-fn edge_cross(a: (f64, f64, f64), b: (f64, f64, f64), level: f64) -> Option<(f64, f64, f64)> {
-    let da = a.2 - level;
-    let db = b.2 - level;
-    if da.abs() < 1e-12 {
-        return Some(a);
-    }
-    if db.abs() < 1e-12 {
-        return None; // endpoint claimed by next edge
-    }
-    if da * db > 0.0 {
-        return None;
-    }
-    let t = da / (da - db);
-    Some(lerp2(a, b, t))
-}
-
-/// Clip triangle to the closed-open band [lo, hi) and fill. Close-enough
-/// Excel contour: iso-lines at major-unit thresholds split each facet.
-fn fill_iso_tri(
-    canvas: &mut Canvas,
-    a: (f64, f64, f64),
-    b: (f64, f64, f64),
-    c: (f64, f64, f64),
-    scale: &axis::Scale,
-) {
-    let step = surface_step(scale);
-    let vmin = a.2.min(b.2).min(c.2);
-    let vmax = a.2.max(b.2).max(c.2);
-    if !vmin.is_finite() || !vmax.is_finite() {
-        return;
-    }
-    let mut lo = (vmin / step).floor() * step;
-    // Include a band below vmin when vmin sits on a threshold.
-    if (vmin - lo).abs() < 1e-12 {
-        lo -= step;
-    }
-    while lo < vmax - 1e-12 {
-        let hi = lo + step;
-        let poly = clip_tri_band(a, b, c, lo, hi);
-        if poly.len() >= 3 {
-            let mid = (lo.max(scale.min) + hi.min(scale.max)) * 0.5;
-            canvas.fill_polygon(&poly, band_color(mid, scale));
-        }
-        lo = hi;
-        if lo > scale.max + step {
-            break;
-        }
-    }
-}
-
-fn clip_tri_band(
-    a: (f64, f64, f64),
-    b: (f64, f64, f64),
-    c: (f64, f64, f64),
-    lo: f64,
-    hi: f64,
-) -> Vec<(f64, f64)> {
-    // Keep the portion where lo <= v <= hi (inclusive both for flat facets).
-    let mut pts = vec![a, b, c];
-    pts = clip_poly_half(pts, lo, true);
-    pts = clip_poly_half(pts, hi, false);
-    pts.into_iter().map(|p| (p.0, p.1)).collect()
-}
-
-fn clip_poly_half(pts: Vec<(f64, f64, f64)>, level: f64, keep_above: bool) -> Vec<(f64, f64, f64)> {
-    if pts.is_empty() {
-        return pts;
-    }
-    let inside = |v: f64| {
-        if keep_above {
-            v + 1e-12 >= level
+fn contour_value(heights: [f64; 4], forward: bool, u: f64, v: f64) -> (f64, usize) {
+    let [a, b, c, d] = heights;
+    if forward {
+        if u >= v {
+            (a * (1.0 - u) + b * (u - v) + c * v, 0)
         } else {
-            v - 1e-12 <= level
+            (a * (1.0 - v) + c * u + d * (v - u), 1)
         }
-    };
-    let mut out = Vec::new();
-    for i in 0..pts.len() {
-        let cur = pts[i];
-        let prev = pts[if i == 0 { pts.len() - 1 } else { i - 1 }];
-        let cin = inside(cur.2);
-        let pin = inside(prev.2);
-        if cin {
-            if !pin {
-                if let Some(x) = edge_cross(prev, cur, level) {
-                    out.push(x);
-                }
-            }
-            out.push(cur);
-        } else if pin {
-            if let Some(x) = edge_cross(prev, cur, level) {
-                out.push(x);
-            }
-        }
-    }
-    out
-}
-
-fn stroke_band_seg(
-    canvas: &mut Canvas,
-    a: (f64, f64, f64),
-    b: (f64, f64, f64),
-    scale: &axis::Scale,
-) {
-    let step = surface_step(scale);
-    let vmin = a.2.min(b.2);
-    let vmax = a.2.max(b.2);
-    if (vmax - vmin).abs() < 1e-12 {
-        canvas.stroke_segment(a.0, a.1, b.0, b.1, 1.25, band_color(a.2, scale));
-        return;
-    }
-    // Split the segment at major thresholds so colors follow elevation.
-    let mut levels = vec![vmin, vmax];
-    let mut t = (vmin / step).ceil() * step;
-    while t < vmax - 1e-12 {
-        levels.push(t);
-        t += step;
-    }
-    levels.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
-    levels.dedup_by(|x, y| (*x - *y).abs() < 1e-12);
-    for w in levels.windows(2) {
-        let (lo, hi) = (w[0], w[1]);
-        if (hi - lo).abs() < 1e-12 {
-            continue;
-        }
-        let ta = (lo - a.2) / (b.2 - a.2);
-        let tb = (hi - a.2) / (b.2 - a.2);
-        let pa = lerp2(a, b, ta.clamp(0.0, 1.0));
-        let pb = lerp2(a, b, tb.clamp(0.0, 1.0));
-        let mid = (lo + hi) * 0.5;
-        canvas.stroke_segment(pa.0, pa.1, pb.0, pb.1, 1.25, band_color(mid, scale));
-    }
-}
-
-fn draw_surface_band_legend(
-    canvas: &mut Canvas,
-    chart: &ColumnChart,
-    font: Option<&Font>,
-    gdi: Option<&super::super::chart_gdi::Face>,
-    label_px: f32,
-    scale: &axis::Scale,
-) {
-    let step = if scale.major.abs() > 1e-12 {
-        scale.major.abs()
+    } else if u + v <= 1.0 {
+        (a * (1.0 - u - v) + b * u + d * v, 0)
     } else {
-        ((scale.max - scale.min).abs() / 4.0).max(1.0)
-    };
-    let mut bands = Vec::new();
-    let mut v = scale.max;
-    while v - step > scale.min - 1e-9 && bands.len() < 8 {
-        let lo = (v - step).max(scale.min);
-        bands.push((lo, v));
-        v -= step;
+        (b * (1.0 - v) + c * (u + v - 1.0) + d * (1.0 - u), 1)
     }
-    if bands.is_empty() {
-        bands.push((scale.min, scale.max));
-    }
-    let x = canvas.w as f64 - canvas.dpi.scale_f(70.0);
-    let mut y = canvas.dpi.scale_f(36.0);
-    let sw = canvas.dpi.scale_f(10.0);
-    for (lo, hi) in bands {
-        let mid = (lo + hi) * 0.5;
-        canvas.fill_rect(
-            x as i32,
-            y as i32,
-            (x + sw) as i32,
-            (y + sw) as i32,
-            band_color(mid, scale),
-        );
-        let label = format!("{}-{}", fmt_band_edge(lo, step), fmt_band_edge(hi, step));
-        draw_text(
-            canvas,
-            font,
-            gdi,
-            &label,
-            x + sw + canvas.dpi.scale_f(4.0),
-            y,
-            label_px,
-            [0, 0, 0],
-        );
-        y += canvas.dpi.scale_f(18.0);
-    }
-    let _ = chart;
 }
 
 type FontBits<'a> = (
@@ -1538,9 +1490,7 @@ fn cartesian_frame<'a>(
         w: f64::from(plot_r - plot_x),
         h: f64::from(plot_b - plot_y),
     };
-    if let Some(fill) = canvas.plot_fill.clone() {
-        canvas.paint_fractional_plot(&plot, fill)?;
-    }
+    // 底色由调用方在自己的最终矩形上铺一次。这里先铺会让股价图在边距收完之前留下旧填充。
     Ok((
         plot,
         (
@@ -1553,6 +1503,14 @@ fn cartesian_frame<'a>(
             title_face,
         ),
     ))
+}
+
+/// 每个图只铺一次绘图区底色。不透明色直接盖住，半透明色也只混合这一次。
+fn paint_plot_fill_once(canvas: &mut Canvas, plot: &Rect) -> Result<(), Error> {
+    if let Some(fill) = canvas.plot_fill.clone() {
+        canvas.paint_fractional_plot(plot, fill)?;
+    }
+    Ok(())
 }
 
 fn finish_frame(
@@ -1606,6 +1564,9 @@ fn draw_val_grid(
         label_px,
         0,
         !x_scale.deleted,
+        gdi,
+        label_px,
+        None,
     );
     let xt = tick_values(x_scale.min, x_scale.max, x_scale.major);
     for t in &xt {
@@ -1628,19 +1589,359 @@ fn draw_val_grid(
     }
 }
 
+/// 显式日期字号的布局结果。`deg` 为 0 时 `(x, y)` 是水平字的左上角；
+/// 为 45 时是 `draw_cells_rotated` 的原点，旋转后字的右上角落在槽位中心下方。
+pub(super) struct StockDatePlacement {
+    pub index: usize,
+    pub x: f64,
+    pub y: f64,
+    pub deg: f64,
+}
+
+fn escapement_xy(x: f64, y: f64, deg: f64) -> (f64, f64) {
+    let rad = deg.to_radians();
+    let (sin, cos) = (rad.sin(), rad.cos());
+    (x * cos + y * sin, -x * sin + y * cos)
+}
+
+/// 45° 时，未旋转字框的右上角 `(width, 0)` 映射到 `(center, attach)`。
+fn stock_date_anchor(center: f64, attach: f64, width: f64) -> (f64, f64) {
+    let (rx, ry) = escapement_xy(width, 0.0, 45.0);
+    (center - rx, attach - ry)
+}
+
+/// 旋转后字框在画布上的左右上下。上沿就是锚点所在的横线。
+fn stock_date_rot_bounds(center: f64, attach: f64, width: f64, ink: f64) -> (f64, f64, f64, f64) {
+    let (sin, cos) = (45_f64.to_radians().sin(), 45_f64.to_radians().cos());
+    let left = center - width * cos;
+    let right = center + ink * sin;
+    let top = attach;
+    let bottom = attach + width * sin + ink * cos;
+    (left, top, right, bottom)
+}
+
+fn stock_legend_limit(
+    canvas: &Canvas,
+    chart: &ColumnChart,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    label_px: f32,
+    frame: f64,
+) -> f64 {
+    let page = f64::from(canvas.w) - frame;
+    if chart.legend != Some(LegendPos::Right) {
+        return page;
+    }
+    let inset = f64::from(legend_right_inset(chart, font, gdi, label_px, canvas.dpi));
+    let text_x = f64::from(canvas.w) - inset + f64::from(canvas.dpi.scale_px(LEGEND_PLOT_GAP));
+    let swatch = canvas.dpi.scale_f(f64::from(LEGEND_SWATCH));
+    page.min(text_x - swatch)
+}
+
+fn horizontal_date_overlap(centers: &[f64], widths: &[f64]) -> bool {
+    for index in 1..widths.len() {
+        let left = centers[index - 1] - widths[index - 1] / 2.0;
+        let right = centers[index - 1] + widths[index - 1] / 2.0;
+        let next_left = centers[index] - widths[index] / 2.0;
+        let next_right = centers[index] + widths[index] / 2.0;
+        if left < next_right - 0.5 && next_left < right - 0.5 {
+            return true;
+        }
+    }
+    false
+}
+
+fn keep_separated_dates(centers: &[f64], widths: &[f64]) -> Vec<bool> {
+    let mut keep = vec![false; widths.len()];
+    let mut last: Option<(f64, f64)> = None;
+    for index in 0..widths.len() {
+        let left = centers[index] - widths[index] / 2.0;
+        let right = centers[index] + widths[index] / 2.0;
+        let hits = last.is_some_and(|(prev_left, prev_right)| {
+            left < prev_right - 0.5 && prev_left < right - 0.5
+        });
+        if !hits {
+            keep[index] = true;
+            last = Some((left, right));
+        }
+    }
+    keep
+}
+
+fn ranges_overlap(a: (f64, f64), b: (f64, f64)) -> bool {
+    a.0 < b.1 - 0.5 && b.0 < a.1 - 0.5
+}
+
+/// 45° 局部字框在文本切线和法线上的区间。锚点是旋转后的右上角。
+fn slant_label_axes(center: f64, attach: f64, width: f64, ink: f64) -> ((f64, f64), (f64, f64)) {
+    let (ox, oy) = stock_date_anchor(center, attach, width);
+    let rad = 45_f64.to_radians();
+    let (sin, cos) = (rad.sin(), rad.cos());
+    let tangent = ox * cos + oy * -sin;
+    let normal = ox * sin + oy * cos;
+    ((tangent, tangent + width), (normal, normal + ink))
+}
+
+fn box_inside(
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    frame: f64,
+    right_limit: f64,
+    page_bottom: f64,
+) -> bool {
+    left >= frame - 0.5
+        && top >= frame - 0.5
+        && right <= right_limit + 0.5
+        && bottom <= page_bottom + 0.5
+}
+
+/// 按槽位从左到右保留整段标签。越界的不留下，斜排时切线与法线同时重叠的也不留下。
+fn keep_fitting_dates(
+    centers: &[f64],
+    widths: &[f64],
+    ink: f64,
+    attach: f64,
+    frame: f64,
+    right_limit: f64,
+    page_bottom: f64,
+    slanted: bool,
+) -> Vec<bool> {
+    let mut keep = vec![false; widths.len()];
+    let mut held_flat: Option<(f64, f64)> = None;
+    let mut held_slant: Vec<((f64, f64), (f64, f64))> = Vec::new();
+    for index in 0..widths.len() {
+        let center = centers[index];
+        let width = widths[index];
+        let (left, top, right, bottom) = if slanted {
+            stock_date_rot_bounds(center, attach, width, ink)
+        } else {
+            (
+                center - width / 2.0,
+                attach,
+                center + width / 2.0,
+                attach + ink,
+            )
+        };
+        if !box_inside(left, top, right, bottom, frame, right_limit, page_bottom) {
+            continue;
+        }
+        if slanted {
+            let axes = slant_label_axes(center, attach, width, ink);
+            let hits = held_slant
+                .iter()
+                .any(|prev| ranges_overlap(prev.0, axes.0) && ranges_overlap(prev.1, axes.1));
+            if hits {
+                continue;
+            }
+            held_slant.push(axes);
+        } else {
+            let span = (left, right);
+            let hits = held_flat.is_some_and(|prev| ranges_overlap(prev, span));
+            if hits {
+                continue;
+            }
+            held_flat = Some(span);
+        }
+        keep[index] = true;
+    }
+    keep
+}
+
+/// 在数值边距已经更新的绘图区上决定日期标签水平还是 45°。
+/// 只把绘图区往更大边距的方向收，收完用同一结果再量一次。
+pub(super) fn layout_stock_dates(
+    mut plot: Rect,
+    n_slots: usize,
+    labels: &[(usize, f64)],
+    ink: f64,
+    gap: f64,
+    canvas_w: f64,
+    canvas_h: f64,
+    legend_limit: f64,
+    frame: f64,
+    can_rotate: bool,
+) -> (Rect, Vec<StockDatePlacement>) {
+    if n_slots == 0 || labels.is_empty() || plot.w < 1.0 || plot.h < 1.0 {
+        return (plot, Vec::new());
+    }
+    let right_limit = legend_limit.min(canvas_w - frame);
+    let mut must_rotate = false;
+    for _ in 0..8 {
+        if plot.w < 1.0 || plot.h < 1.0 {
+            break;
+        }
+        let slot = plot.w / n_slots as f64;
+        let centers: Vec<f64> = labels
+            .iter()
+            .map(|(index, _)| plot.x + slot * (*index as f64 + 0.5))
+            .collect();
+        let widths: Vec<f64> = labels.iter().map(|(_, width)| *width).collect();
+        if horizontal_date_overlap(&centers, &widths) {
+            must_rotate = true;
+        }
+        let attach = plot.y + plot.h + gap;
+        let mut need_left = plot.x;
+        let mut need_right = plot.x + plot.w;
+        let mut need_bottom = plot.y + plot.h;
+        let page_bottom = if must_rotate {
+            canvas_h - frame
+        } else {
+            canvas_h
+        };
+        let kept = if must_rotate && !can_rotate {
+            keep_separated_dates(&centers, &widths)
+        } else {
+            vec![true; labels.len()]
+        };
+        let min_plot_w = plot.w.min(STOCK_MIN_PLOT_EDGE);
+        let min_plot_h = plot.h.min(STOCK_MIN_PLOT_EDGE);
+        for (pos, (&keep, &(index, width))) in kept.iter().zip(labels).enumerate() {
+            if !keep {
+                continue;
+            }
+            let center = centers[pos];
+            let (left, _top, right, bottom) = if must_rotate && can_rotate {
+                stock_date_rot_bounds(center, attach, width, ink)
+            } else {
+                (
+                    center - width / 2.0,
+                    attach,
+                    center + width / 2.0,
+                    attach + ink,
+                )
+            };
+            // 即使把绘图区缩到最小也装不下的标签，不能再为它预留边距。
+            let slot_fraction = (index as f64 + 0.5) / n_slots as f64;
+            let min_center = plot.x + min_plot_w * slot_fraction;
+            let max_center = plot.x + plot.w - min_plot_w * (1.0 - slot_fraction);
+            let left_offset = left - center;
+            let right_offset = right - center;
+            if min_center.max(frame - left_offset) > max_center.min(right_limit - right_offset)
+                || plot.y + min_plot_h + gap + (bottom - attach) > page_bottom
+            {
+                continue;
+            }
+            if left < frame {
+                need_left = need_left.max(plot.x + (frame - left));
+            }
+            if right > right_limit {
+                need_right = need_right.min(plot.x + plot.w - (right - right_limit));
+            }
+            if bottom > page_bottom {
+                need_bottom = need_bottom.min(plot.y + plot.h - (bottom - page_bottom));
+            }
+        }
+        let previous = (plot.x, plot.y, plot.w, plot.h);
+        if need_right - need_left >= min_plot_w {
+            plot.x = need_left;
+            plot.w = need_right - need_left;
+        }
+        if need_bottom - plot.y >= min_plot_h {
+            plot.h = need_bottom - plot.y;
+        }
+        let next = (plot.x, plot.y, plot.w, plot.h);
+        if (previous.0 - next.0).abs() < 0.25
+            && (previous.1 - next.1).abs() < 0.25
+            && (previous.2 - next.2).abs() < 0.25
+            && (previous.3 - next.3).abs() < 0.25
+        {
+            break;
+        }
+    }
+    let slot = plot.w / n_slots as f64;
+    let centers: Vec<f64> = labels
+        .iter()
+        .map(|(index, _)| plot.x + slot * (*index as f64 + 0.5))
+        .collect();
+    let widths: Vec<f64> = labels.iter().map(|(_, width)| *width).collect();
+    let attach = plot.y + plot.h + gap;
+    let page_bottom = if must_rotate {
+        canvas_h - frame
+    } else {
+        canvas_h
+    };
+    // 缩边结束后仍越界或斜排仍相交的标签整段丢掉，不按包围盒裁开。
+    let kept = keep_fitting_dates(
+        &centers,
+        &widths,
+        ink,
+        attach,
+        frame,
+        right_limit,
+        page_bottom,
+        must_rotate && can_rotate,
+    );
+    let mut placed = Vec::new();
+    for (pos, ((index, width), keep)) in labels.iter().zip(kept.iter()).enumerate() {
+        if !*keep {
+            continue;
+        }
+        let center = centers[pos];
+        if must_rotate && can_rotate {
+            let (x, y) = stock_date_anchor(center, attach, *width);
+            placed.push(StockDatePlacement {
+                index: *index,
+                x,
+                y,
+                deg: 45.0,
+            });
+        } else {
+            placed.push(StockDatePlacement {
+                index: *index,
+                x: center - *width / 2.0,
+                y: attach,
+                deg: 0.0,
+            });
+        }
+    }
+    (plot, placed)
+}
+
+fn draw_stock_dates(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    font: Option<&Font>,
+    face: Option<&super::super::chart_gdi::Face>,
+    px: f32,
+    placed: &[StockDatePlacement],
+) {
+    for item in placed {
+        let Some(name) = chart.categories.get(item.index) else {
+            continue;
+        };
+        if item.deg.abs() < 1e-6 {
+            draw_text(canvas, font, face, name, item.x, item.y, px, INK);
+            continue;
+        }
+        let Some(face) = face else {
+            continue;
+        };
+        face.draw_cells_rotated(name, item.x, item.y, item.deg, INK, |col, row, rgb, cov| {
+            canvas.blend(col, row, rgb, cov);
+        });
+    }
+}
+
 fn draw_val_grid_y_only(
     canvas: &mut Canvas,
     chart: &ColumnChart,
     plot: &Rect,
     scale: &axis::Scale,
     font: Option<&Font>,
-    gdi: Option<&super::super::chart_gdi::Face>,
-    label_px: f32,
+    val_gdi: Option<&super::super::chart_gdi::Face>,
+    val_px: f32,
     n_cat: usize,
     draw_horizontal_axis: bool,
+    cat_gdi: Option<&super::super::chart_gdi::Face>,
+    cat_px: f32,
+    val_line: Option<f64>,
 ) {
     let hide_val = !scale.value_labels_visible();
     let ticks = tick_values(scale.min, scale.max, scale.major);
+    let val_gap = canvas.dpi.scale_f(STOCK_VAL_GAP_PX96);
+    let cat_gap = canvas.dpi.scale_f(STOCK_CAT_GAP_PX96);
     for t in &ticks {
         let y = y_map(
             *t,
@@ -1655,15 +1956,16 @@ fn draw_val_grid_y_only(
         }
         if !hide_val {
             let s = fmt_tick_with(*t, scale.tick_format);
-            let w = text_width(font, gdi, &s, label_px);
+            let w = text_width(font, val_gdi, &s, val_px);
+            let line = val_line.unwrap_or_else(|| text_height(font, val_px));
             draw_text(
                 canvas,
                 font,
-                gdi,
+                val_gdi,
                 &s,
-                plot.x - w - canvas.dpi.scale_f(6.0),
-                y - text_height(font, label_px) / 2.0,
-                label_px,
+                plot.x - w - val_gap,
+                y - line / 2.0,
+                val_px,
                 [0, 0, 0],
             );
         }
@@ -1685,15 +1987,15 @@ fn draw_val_grid_y_only(
         for i in 0..n_cat {
             let x = cat_center(i, n_cat, plot);
             if let Some(name) = chart.categories.get(i) {
-                let w = text_width(font, gdi, name, label_px);
+                let w = text_width(font, cat_gdi, name, cat_px);
                 draw_text(
                     canvas,
                     font,
-                    gdi,
+                    cat_gdi,
                     name,
                     x - w / 2.0,
-                    plot.y + plot.h + canvas.dpi.scale_f(4.0),
-                    label_px,
+                    plot.y + plot.h + cat_gap,
+                    cat_px,
                     [0, 0, 0],
                 );
             }
