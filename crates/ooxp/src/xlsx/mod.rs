@@ -123,6 +123,33 @@ pub(crate) fn render_clustered_chart_at(
     )
 }
 
+pub(crate) fn render_chart_with_blips_at(
+    root: &crate::xml::Element,
+    width: u32,
+    height: u32,
+    theme_xml: Option<&[u8]>,
+    dpi: RenderDpi,
+    blips: &std::collections::BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<u8>, crate::error::Error> {
+    // Same host and font path as render_clustered_chart_at, plus chart-part
+    // picture fills (chartSpace / plotArea blipFill).
+    let accents = chart_paint::theme_accents(theme_xml);
+    chart_paint::render_chart_with_media(
+        root,
+        width,
+        height,
+        accents,
+        None,
+        chart_paint::ChartHost::Excel,
+        None,
+        "",
+        dpi,
+        theme_xml,
+        None,
+        Some(blips),
+    )
+}
+
 pub(crate) fn render_chartex_at(
     root: &crate::xml::Element,
     width: u32,

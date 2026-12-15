@@ -1036,8 +1036,16 @@ pub(super) fn try_decode_hosted_chart(
     let bytes = pkg.get(&part).map_err(|_| unsupported())?;
     let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
     let theme = pkg.get("/word/theme/theme1.xml").ok();
-    let png = crate::xlsx::render_clustered_chart_at(&doc.root, width_px, height_px, theme, dpi)
-        .map_err(|_| unsupported())?;
+    let blips = load_word_chart_blips(pkg, &part);
+    let png = crate::xlsx::render_chart_with_blips_at(
+        &doc.root,
+        width_px,
+        height_px,
+        theme,
+        dpi,
+        &blips,
+    )
+    .map_err(|_| unsupported())?;
     let (w, h, rgba) = decode_png(&png)?;
     if w != width_px || h != height_px {
         return Err(unsupported());
@@ -1055,6 +1063,30 @@ pub(super) fn try_decode_hosted_chart(
 /// than 8 nodes stay NI. A present-but-unpaintable diagram fails the page
 /// (do not silently skip). 4-node packing stays on the originally measured
 /// word_cycle4_boxes path.
+
+fn load_word_chart_blips(
+    pkg: &Package,
+    chart_part: &str,
+) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut blips = std::collections::BTreeMap::new();
+    let Ok(rels) = opc::Relationships::from_package(pkg, chart_part) else {
+        return blips;
+    };
+    for rel in &rels.rels {
+        if rel.is_external() || !rel.rel_type.ends_with("/image") {
+            continue;
+        }
+        let Ok(media) = opc::resolve_id(pkg, chart_part, &rel.id) else {
+            continue;
+        };
+        let Ok(bytes) = pkg.get(&media) else {
+            continue;
+        };
+        blips.insert(rel.id.clone(), bytes.to_vec());
+    }
+    blips
+}
+
 pub(super) fn try_decode_hosted_smartart(
     pkg: &Package,
     doc_part: &str,

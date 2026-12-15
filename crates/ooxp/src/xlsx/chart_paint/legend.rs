@@ -339,10 +339,23 @@ fn legend_solid(solid: &Element, accents: [[u8; 3]; 6]) -> Result<FrameFill, Err
 impl TextStyle {
     fn read(&mut self, tx: &Element, accents: [[u8; 3]; 6]) -> Result<(), Error> {
         if let Some(body) = tx.child_by_local("bodyPr") {
-            if unhandled_attrs(body, &["rot", "vert"])
-                || body
-                    .element_children()
-                    .any(|n| !matches!(n.local_name(), "noAutofit" | "extLst"))
+            // Official PowerPoint chart/legend txPr writes extra bodyPr layout
+            // attrs (wrap/anchor/ellipsis). They do not change our legend ink
+            // metrics; keep rejecting non-horizontal / non-zero rotation.
+            if unhandled_attrs(
+                body,
+                &[
+                    "rot",
+                    "vert",
+                    "spcFirstLastPara",
+                    "vertOverflow",
+                    "wrap",
+                    "anchor",
+                    "anchorCtr",
+                ],
+            ) || body
+                .element_children()
+                .any(|n| !matches!(n.local_name(), "noAutofit" | "extLst"))
             {
                 return Err(unsupported());
             }
@@ -419,6 +432,7 @@ impl TextStyle {
                 "smtId",
                 "noProof",
                 "bmk",
+                "kern",
             ],
         ) {
             return Err(unsupported());
@@ -473,14 +487,19 @@ impl TextStyle {
             .child_by_local("ea")
             .and_then(|n| n.attr_local("typeface"))
             .filter(|n| !n.trim().is_empty());
-        if matches!((latin, ea), (Some(a), Some(b)) if a != b) {
+        // Theme minor latin/ea slots may differ (+mn-lt vs +mn-ea); both mean
+        // the host default face for our legend painter.
+        if matches!((latin, ea), (Some(a), Some(b)) if a != b)
+            && !(latin.is_some_and(|n| n.starts_with('+'))
+                && ea.is_some_and(|n| n.starts_with('+')))
+        {
             return Err(unsupported());
         }
         if let Some(name) = latin.or(ea) {
-            if name.starts_with('+') {
-                return Err(unsupported());
+            // Theme font slots (+mn-lt / +mn-ea) keep the host default face.
+            if !name.starts_with('+') {
+                self.name = name.to_string();
             }
-            self.name = name.to_string();
         }
         for fill in p.element_children() {
             match fill.local_name() {
@@ -509,6 +528,14 @@ impl TextStyle {
                                     | "accent4"
                                     | "accent5"
                                     | "accent6"
+                                    | "dk1"
+                                    | "lt1"
+                                    | "dk2"
+                                    | "lt2"
+                                    | "tx1"
+                                    | "tx2"
+                                    | "bg1"
+                                    | "bg2"
                             )
                         )
                     {
@@ -534,10 +561,14 @@ impl TextStyle {
                         return Err(unsupported());
                     }
                 }
-                "cs" if fill
-                    .attr_local("typeface")
-                    .is_some_and(|name| Some(name) == latin.or(ea))
-                    && !unhandled_attrs(fill, &["typeface"]) => {}
+                "cs"
+                    if !unhandled_attrs(fill, &["typeface"])
+                        && fill.attr_local("typeface").is_some_and(|name| {
+                            Some(name) == latin.or(ea)
+                                || (name.starts_with('+')
+                                    && latin.is_some_and(|n| n.starts_with('+'))
+                                    && ea.is_none_or(|n| n.starts_with('+')))
+                        }) => {}
                 "latin" | "ea" | "extLst" => (),
                 "effectLst" | "effectDag" if fill.element_children().next().is_none() => (),
                 _ => return Err(unsupported()),
