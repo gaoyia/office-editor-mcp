@@ -464,6 +464,29 @@ pub(super) fn interval_budget_horizontal_labels(span: f64, widest_label: f64, la
     (span.max(1.0) / slot).floor().clamp(1.0, 10.0) as i32
 }
 
+/// 横条自动主刻度是否放得下。每条标签用自己的格式化宽度，相邻标签之间再留
+/// 2.67 个标签字号。宽度接近时接近「最大宽度加 2.67 个字号」；两端更宽时
+/// 不把最大宽度记到每一格。
+pub(super) fn horizontal_labels_fit(span: f64, widths: &[f64], label_px: f64) -> bool {
+    if widths.len() <= 1 {
+        return span >= widths.first().copied().unwrap_or(0.0);
+    }
+    let gap = 2.67 * label_px.max(0.0);
+    let ink: f64 = widths
+        .iter()
+        .copied()
+        .filter(|width| width.is_finite())
+        .sum();
+    ink + (widths.len() - 1) as f64 * gap <= span.max(0.0)
+}
+
+/// 雷达径向间隔既要容纳数值轴标签，也不能挤掉默认行盒与网格留白。
+/// 三个量已经是同一次 DPI 换算后的像素。
+pub(super) fn interval_budget_radial(radius: f64, label_px: f64, min_slot: f64) -> i32 {
+    let slot = (1.27 * label_px.max(1.0)).max(min_slot);
+    (radius.max(1.0) / slot).floor().clamp(1.0, 10.0) as i32
+}
+
 pub(super) fn interval_budget_span(span: f64, label_em: f64, occupancy: f64) -> i32 {
     let room = span.max(1.0);
     (room / (label_em.max(1.0) * occupancy.max(1.0) + 1.0))
@@ -1326,12 +1349,22 @@ pub(super) fn scale_values(
     scale_with_linear_headroom(values, spec, budget, true)
 }
 
-pub(super) fn scale_values_3d(
+/// 线性刻度只包住给定端点，不为贴边数据再加一格。
+/// 气泡圆面留白之后用它；不要把三维入口直接套到气泡上。
+pub(super) fn scale_values_tight(
     values: impl Iterator<Item = Option<f64>>,
     spec: Spec,
     budget: i32,
 ) -> Result<Scale, Error> {
     scale_with_linear_headroom(values, spec, budget, false)
+}
+
+pub(super) fn scale_values_3d(
+    values: impl Iterator<Item = Option<f64>>,
+    spec: Spec,
+    budget: i32,
+) -> Result<Scale, Error> {
+    scale_values_tight(values, spec, budget)
 }
 
 pub(super) fn scale_contour(series: &[Series], spec: Spec) -> Result<Scale, Error> {

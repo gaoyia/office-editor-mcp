@@ -490,6 +490,8 @@ impl Default for Series {
 }
 
 pub(super) struct ColumnChart {
+    /// Word 内嵌图也使用 Excel 样式的画框，但不采用工作簿专用规则。
+    pub(super) excel_workbook: bool,
     pub(super) categories: Vec<String>,
     pub(super) series: Vec<Series>,
     pub(super) gap_width: f64,

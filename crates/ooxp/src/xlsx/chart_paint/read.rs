@@ -1685,6 +1685,16 @@ pub(super) fn read_chart_hosted(
     };
     let chart_kind = kind;
     let mut legend_source_at = 0usize;
+    let workbook_bubble = excel_workbook
+        && other
+            .as_ref()
+            .is_some_and(|spec| spec.kind == OtherKind::Bubble)
+        && !plot.element_children().any(|el| {
+            el.local_name() == "valAx"
+                && el
+                    .child_by_local("scaling")
+                    .is_some_and(|scaling| scaling.child_by_local("logBase").is_some())
+        });
     for wrap in &ser_wrappers {
         let kind = match wrap.local_name() {
             "barChart" => {
@@ -1730,13 +1740,18 @@ pub(super) fn read_chart_hosted(
                     (values, Vec::new())
                 } else if matches!(kind, PlotKind::Scatter { .. }) {
                     let ys = series_numbers(ser.child_by_local("yVal"), sheet, cells);
-                    let mut xs = series_numbers(ser.child_by_local("xVal"), sheet, cells);
-                    // Official F25 bubble xVal is a strRef of numeric strings (plus a
-                    // non-numeric header). Parse those as numbers; skip non-numeric
-                    // cells. Close-enough, not a unique official-matrix lock.
-                    if !xs.iter().any(|v| v.is_some_and(|n| n.is_finite())) {
-                        xs = cache_numeric_strings(ser.child_by_local("xVal"));
-                    }
+                    let x_val = ser.child_by_local("xVal");
+                    let xs = workbook_bubble
+                        .then(|| bubble_category_positions(x_val, ys.len()))
+                        .flatten()
+                        .unwrap_or_else(|| {
+                            let values = series_numbers(x_val, sheet, cells);
+                            if values.iter().any(|v| v.is_some_and(|n| n.is_finite())) {
+                                values
+                            } else {
+                                cache_numeric_strings(x_val)
+                            }
+                        });
                     if xs.is_empty() && ys.is_empty() {
                         continue;
                     }
@@ -2899,6 +2914,7 @@ pub(super) fn read_chart_hosted(
         ticks
     };
     Ok(ColumnChart {
+        excel_workbook,
         categories,
         series,
         gap_width,
@@ -6007,6 +6023,33 @@ pub(super) fn cache_numbers(parent: Option<&Element>) -> Vec<Option<f64>> {
         return Vec::new();
     };
     points_to_values(&read_pts(cache), parse_chart_number)
+}
+
+/// Excel 气泡的 xVal 若是 strRef/strLit，且含非空非数字文字，则整组用一基位置。
+/// 数值缓存（含缺口）返回 None，让调用方继续用数字。
+fn bubble_category_positions(
+    parent: Option<&Element>,
+    value_len: usize,
+) -> Option<Vec<Option<f64>>> {
+    let parent = parent?;
+    let cache = parent
+        .child_by_local("strRef")
+        .and_then(|reference| reference.child_by_local("strCache"))
+        .or_else(|| parent.child_by_local("strLit"))?;
+    let pts = read_pts(cache);
+    if !pts.iter().any(|(idx, text)| {
+        let text = text.trim();
+        *idx < value_len && !text.is_empty() && parse_chart_number(text).is_none()
+    }) {
+        return None;
+    }
+    let mut out = vec![None; value_len];
+    for (idx, _) in pts {
+        if let Some(value) = out.get_mut(idx) {
+            *value = Some(idx as f64 + 1.0);
+        }
+    }
+    Some(out)
 }
 
 /// Parse numeric text from a strCache/strLit (or numCache) as numbers.

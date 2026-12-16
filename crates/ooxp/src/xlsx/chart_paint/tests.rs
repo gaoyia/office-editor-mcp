@@ -11027,15 +11027,17 @@ fn clustered_bar_value_edge_lands_on_its_tick() {
     assert_eq!((w, h), (576, 336));
     // Skip the top value-axis band and the bottom gutter; grids run through the plot.
     let grids = major_grid_xs(&rgb, w, 50, 300, 80);
+    // 默认画布绘图区约 487px。峰值 8 的自动刻度是 0..9、步长 1，共 10 条竖网格。
+    // 这条断言在改密度之前就已经是 10 条，不是这次收紧新引入的。
     assert_eq!(
         grids.len(),
-        6,
-        "t196u looser auto 0..10/2 should draw 6 vertical grids; grids={grids:?}"
+        10,
+        "宽绘图区自动刻度 0..9 步长 1 应有 10 条竖网格; grids={grids:?}"
     );
     let zero = *grids.first().expect("zero / min tick");
     let max_tick = *grids.last().expect("max tick");
-    // Auto 0..10 step 2, value 8 is 8/10 of the axis and still a major tick.
-    let expected = zero + ((max_tick - zero) * 8 + 5) / 10;
+    // 数值 8 在 0..9 上是 8/9，并且仍然落在主刻度上。
+    let expected = zero + ((max_tick - zero) * 8 + 4) / 9;
     let tick8 = grids
         .iter()
         .copied()
@@ -11113,6 +11115,366 @@ fn clustered_bar_signed_auto_major_uses_step_two() {
     assert!(
         left_pos.abs_diff(tick0) <= 1,
         "C bar should grow from the zero axis; left={left_pos} zero={tick0}"
+    );
+}
+
+fn pt_to_px96(pt: f64) -> f64 {
+    pt * 96.0 / 72.0
+}
+
+fn bar_auto_at(values: &[f64], span_px: f64, label_pt: f64) -> (f64, f64, f64) {
+    let px = pt_to_px96(label_pt) as f32;
+    let face = super::super::chart_gdi::Face::open(px, false).expect("本机应有图表字体");
+    let mut budget = 10i32;
+    loop {
+        let scale = axis::scale_values(
+            values.iter().copied().map(Some),
+            axis::Spec::default(),
+            budget,
+        )
+        .unwrap_or_else(|_| panic!("预算 {budget} 应能生成刻度"));
+        let widths: Vec<f64> = tick_values(scale.min, scale.max, scale.major)
+            .into_iter()
+            .map(|value| face.width(&fmt_tick_with(value, scale.tick_format)))
+            .collect();
+        if axis::horizontal_labels_fit(span_px, &widths, f64::from(px)) || budget <= 1 {
+            return (scale.min, scale.max, scale.major);
+        }
+        budget -= 1;
+    }
+}
+
+fn radial_auto(peak: f64, budget: i32) -> (f64, f64, f64) {
+    let exp = peak.log10().floor() as i32;
+    for mag in (exp - 2)..=(exp + 1) {
+        for nice in [1.0, 2.0, 5.0] {
+            let step = nice * 10f64.powi(mag);
+            let end = (peak / step - 1e-9).ceil() * step;
+            let intervals = (end / step).round() as i32;
+            if intervals >= 1 && intervals <= budget {
+                return (0.0, end, step);
+            }
+        }
+    }
+    panic!("峰值 {peak} 预算 {budget} 没有 1/2/5 步长");
+}
+
+#[test]
+fn excel_bar_auto_labels_follow_plot_width_and_face() {
+    let face = super::super::chart_gdi::Face::open(pt_to_px96(10.0) as f32, false)
+        .expect("本机应有图表字体");
+    let name = face.family_name();
+    if !(name == "等线" || name.eq_ignore_ascii_case("DengXian")) {
+        return;
+    }
+    let peak9 = [4.0, 6.0, 9.0, 7.0, 5.0, 8.0];
+    let width = pt_to_px96;
+    assert_eq!(bar_auto_at(&peak9, width(252.96), 10.0), (0.0, 10.0, 2.0));
+    assert_eq!(bar_auto_at(&peak9, width(123.23), 10.0), (0.0, 10.0, 5.0));
+    assert_eq!(bar_auto_at(&peak9, width(415.13), 10.0), (0.0, 10.0, 1.0));
+    assert_eq!(bar_auto_at(&peak9, width(339.0), 9.0), (0.0, 10.0, 1.0));
+    assert_eq!(bar_auto_at(&peak9, width(437.0), 14.0), (0.0, 10.0, 2.0));
+    assert_eq!(bar_auto_at(&peak9, width(537.0), 14.0), (0.0, 10.0, 1.0));
+    assert_eq!(
+        bar_auto_at(&[0.0, 6.0], width(252.96), 10.0),
+        (0.0, 7.0, 1.0)
+    );
+    assert_eq!(
+        bar_auto_at(&[0.0, 8.0], width(252.96), 10.0),
+        (0.0, 10.0, 2.0)
+    );
+    assert_eq!(
+        bar_auto_at(&[0.0, 12.0], width(252.96), 10.0),
+        (0.0, 14.0, 2.0)
+    );
+    assert_eq!(
+        bar_auto_at(&[0.0, 18.0], width(252.96), 10.0),
+        (0.0, 20.0, 5.0)
+    );
+    assert_eq!(
+        bar_auto_at(&[-8.0, 0.0, 8.0], width(365.0), 10.0),
+        (-10.0, 10.0, 2.0)
+    );
+    assert_eq!(
+        bar_auto_at(&[-8.0, 0.0, 8.0], width(180.0), 10.0),
+        (-10.0, 10.0, 5.0)
+    );
+    let peak8 = [2.0, 5.0, 8.0, 7.0, 5.0, 8.0];
+    assert_eq!(bar_auto_at(&peak8, width(168.62), 10.0), (0.0, 10.0, 5.0));
+    assert_eq!(bar_auto_at(&peak8, width(218.62), 10.0), (0.0, 10.0, 2.0));
+    assert_eq!(bar_auto_at(&peak8, width(347.16), 10.0), (0.0, 9.0, 1.0));
+    let mixed = [-8.0, -4.0, 0.0, 2.0, 6.0, 8.0];
+    assert_eq!(
+        bar_auto_at(&mixed, width(127.09), 10.0),
+        (-10.0, 10.0, 10.0)
+    );
+    assert_eq!(bar_auto_at(&mixed, width(193.09), 10.0), (-10.0, 10.0, 5.0));
+    assert_eq!(bar_auto_at(&mixed, width(323.09), 10.0), (-10.0, 10.0, 5.0));
+    assert_eq!(bar_auto_at(&mixed, width(413.09), 10.0), (-10.0, 10.0, 2.0));
+    let negative = [-9.0, -4.0, -7.0, -2.0, -6.0, -5.0];
+    assert_eq!(
+        bar_auto_at(&negative, width(175.62), 10.0),
+        (-10.0, 0.0, 5.0)
+    );
+    assert_eq!(
+        bar_auto_at(&negative, width(225.62), 10.0),
+        (-10.0, 0.0, 2.0)
+    );
+    assert_eq!(
+        bar_auto_at(&negative, width(351.62), 10.0),
+        (-10.0, 0.0, 2.0)
+    );
+    assert_eq!(
+        bar_auto_at(&negative, width(415.62), 10.0),
+        (-10.0, 0.0, 1.0)
+    );
+    let fixed = axis::Spec {
+        major: Some(1.0),
+        ..axis::Spec::default()
+    };
+    let kept = axis::scale_values(peak9.into_iter().map(Some), fixed, 2).unwrap();
+    assert_eq!((kept.min, kept.max, kept.major), (0.0, 10.0, 1.0));
+}
+
+#[test]
+fn excel_radar_auto_budget_follows_radius_and_face() {
+    let step = |side_pt: f64, font_pt: f64| {
+        let radius = pt_to_px96(side_pt) / 2.0;
+        let label_px = pt_to_px96(font_pt) as f32;
+        let budget = axis::interval_budget_radial(radius, f64::from(label_px), 18.0);
+        radial_auto(8.0, budget)
+    };
+    assert_eq!(step(181.5, 10.0), (0.0, 8.0, 2.0));
+    assert_eq!(step(208.5, 10.0), (0.0, 8.0, 2.0));
+    assert_eq!(step(287.2, 10.0), (0.0, 8.0, 1.0));
+    assert_eq!(step(76.5, 10.0), (0.0, 10.0, 5.0));
+    assert_eq!(step(279.0, 14.0), (0.0, 8.0, 2.0));
+    assert_eq!(step(287.0, 14.0), (0.0, 8.0, 1.0));
+    assert_eq!(step(287.0, 20.0), (0.0, 8.0, 2.0));
+    let fixed = axis::Spec {
+        min: Some(0.0),
+        max: Some(8.0),
+        major: Some(1.0),
+        ..axis::Spec::default()
+    };
+    let kept = axis::scale_values([Some(2.0), Some(8.0)].into_iter(), fixed, 2).unwrap();
+    assert_eq!((kept.min, kept.max, kept.major), (0.0, 8.0, 1.0));
+}
+
+fn bar_grid_count(xml: &str, width: u32, host: ChartHost) -> Vec<u32> {
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    let png = render_rgb_chart(
+        &doc.root,
+        width,
+        336,
+        FALLBACK_ACCENTS,
+        None,
+        host,
+        None,
+        "",
+    )
+    .unwrap_or_else(|err| panic!("条形应能出图: {err}"));
+    let (w, h, rgb) = png_rgb(&png);
+    major_grid_xs(&rgb, w, 40, h.saturating_sub(40), 70)
+}
+
+#[test]
+fn excel_clustered_bar_auto_step_changes_with_canvas_width() {
+    let series = line_ser(
+        0,
+        "S1",
+        &[
+            Some(4.0),
+            Some(6.0),
+            Some(9.0),
+            Some(7.0),
+            Some(5.0),
+            Some(8.0),
+        ],
+        "",
+    );
+    let xml = bar_xml(&series, "", "minMax", Some("bar"));
+    let narrow = bar_grid_count(&xml, 260, ChartHost::Excel);
+    let wide = bar_grid_count(&xml, 860, ChartHost::Excel);
+    assert_eq!(narrow.len(), 3, "窄图应为 0..10 步长 5; grids={narrow:?}");
+    assert_eq!(wide.len(), 11, "宽图应为 0..10 步长 1; grids={wide:?}");
+    let medium = bar_grid_count(&xml, 430, ChartHost::Excel);
+    assert_eq!(
+        medium.len(),
+        6,
+        "中等宽度应为 0..10 步长 2; grids={medium:?}"
+    );
+    let fixed = xml.replace(
+        "<c:majorGridlines/>",
+        "<c:majorGridlines/><c:majorUnit val=\"1\"/>",
+    );
+    let fixed_grids = bar_grid_count(&fixed, 260, ChartHost::Excel);
+    assert_eq!(
+        fixed_grids.len(),
+        11,
+        "显式主单位 1 不参与自动收紧; grids={fixed_grids:?}"
+    );
+    let slide = bar_grid_count(&xml, 280, ChartHost::Slide);
+    let excel = bar_grid_count(&xml, 280, ChartHost::Excel);
+    assert!(
+        slide.len() > excel.len(),
+        "幻灯片仍走原来的水平预算; slide={slide:?} excel={excel:?}"
+    );
+}
+
+fn minor_arm_ink(mark: &str) -> (u32, u32) {
+    let series = line_ser(0, "S1", &[Some(4.0), Some(9.0)], "");
+    let xml = bar_xml(&series, "", "minMax", Some("bar")).replace(
+        "<c:majorGridlines/>",
+        &format!("<c:majorGridlines/><c:minorTickMark val=\"{mark}\"/>"),
+    );
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    let png = render_rgb_chart(
+        &doc.root,
+        576,
+        336,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .unwrap();
+    let (w, h, rgb) = png_rgb(&png);
+    let mut axis_y = 0u32;
+    let mut best = 0u32;
+    for y in (h / 2)..h.saturating_sub(4) {
+        let mut n = 0u32;
+        for x in 40..w.saturating_sub(80) {
+            if near_ink(pixel_rgb(&rgb, w, x, y)) {
+                n += 1;
+            }
+        }
+        if n > best {
+            best = n;
+            axis_y = y;
+        }
+    }
+    let grids = major_grid_xs(&rgb, w, 30, axis_y.saturating_sub(8), 40);
+    let mut above = 0u32;
+    let mut below = 0u32;
+    for x in 40..w.saturating_sub(80) {
+        if grids.iter().any(|grid| x.abs_diff(*grid) <= 1) {
+            continue;
+        }
+        for dy in 1..=2 {
+            if axis_y >= dy && near_ink(pixel_rgb(&rgb, w, x, axis_y - dy)) {
+                above += 1;
+            }
+            if axis_y + dy < h && near_ink(pixel_rgb(&rgb, w, x, axis_y + dy)) {
+                below += 1;
+            }
+        }
+    }
+    (above, below)
+}
+
+#[test]
+fn excel_bar_minor_ticks_follow_mark_and_label_side() {
+    let (none_above, none_below) = minor_arm_ink("none");
+    let (in_above, in_below) = minor_arm_ink("in");
+    let (out_above, out_below) = minor_arm_ink("out");
+    assert!(
+        none_above < 8 && none_below < 8,
+        "none 不画次刻度; above={none_above} below={none_below}"
+    );
+    assert!(
+        in_above > none_above + 8 && in_below <= none_below + 4,
+        "底轴 inside 朝绘图区; in=({in_above},{in_below}) none=({none_above},{none_below})"
+    );
+    assert!(
+        out_below > none_below + 8 && out_above <= none_above + 4,
+        "底轴 outside 朝标签; out=({out_above},{out_below}) none=({none_above},{none_below})"
+    );
+}
+
+fn radar_xml(values: &str, val_extra: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <c:chart>
+    <c:autoTitleDeleted val="1"/>
+    <c:plotArea>
+      <c:radarChart>
+        <c:radarStyle val="marker"/>
+        <c:ser>
+          <c:order val="0"/>
+          <c:tx><c:v>S1</c:v></c:tx>
+          <c:marker><c:symbol val="none"/></c:marker>
+          <c:cat><c:strLit><c:ptCount val="3"/><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt><c:pt idx="2"><c:v>C</c:v></c:pt></c:strLit></c:cat>
+          <c:val><c:numLit><c:ptCount val="3"/>{values}</c:numLit></c:val>
+        </c:ser>
+        <c:axId val="1"/><c:axId val="2"/>
+      </c:radarChart>
+      <c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx>
+      <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>{val_extra}<c:crossAx val="1"/></c:valAx>
+    </c:plotArea>
+    <c:legend><c:legendPos val="r"/></c:legend>
+  </c:chart>
+</c:chartSpace>"#
+    )
+}
+
+fn radar_ring_rows(xml: &str, width: u32, height: u32) -> Vec<u32> {
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    let png = render_rgb_chart(
+        &doc.root,
+        width,
+        height,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .unwrap_or_else(|err| panic!("雷达应能出图: {err}"));
+    let (w, h, rgb) = png_rgb(&png);
+    let gray = |pixel: [u8; 3]| {
+        let max = pixel[0].max(pixel[1]).max(pixel[2]);
+        let min = pixel[0].min(pixel[1]).min(pixel[2]);
+        max < 176 && u16::from(max - min) <= 28
+    };
+    let cx = w / 2;
+    let mut rows = Vec::new();
+    for y in (h / 8)..(h * 7 / 8) {
+        if !gray(pixel_rgb(&rgb, w, cx, y)) {
+            continue;
+        }
+        let mut left = cx;
+        while left > 0 && gray(pixel_rgb(&rgb, w, left - 1, y)) {
+            left -= 1;
+        }
+        let mut right = cx;
+        while right + 1 < w && gray(pixel_rgb(&rgb, w, right + 1, y)) {
+            right += 1;
+        }
+        if right + 1 - left >= 14 && rows.last().is_none_or(|prev| y > prev + 1) {
+            rows.push(y);
+        }
+    }
+    rows
+}
+
+#[test]
+fn excel_radar_ring_count_follows_radius_and_keeps_fixed_major() {
+    let points = r#"<c:pt idx="0"><c:v>2</c:v></c:pt><c:pt idx="1"><c:v>5</c:v></c:pt><c:pt idx="2"><c:v>8</c:v></c:pt>"#;
+    let auto = radar_xml(points, "");
+    let narrow = radar_ring_rows(&auto, 180, 420);
+    let wide = radar_ring_rows(&auto, 720, 420);
+    assert!(
+        wide.len() > narrow.len(),
+        "加宽后径向步长应更细; narrow={narrow:?} wide={wide:?}"
+    );
+    let fixed = radar_xml(points, r#"<c:majorUnit val="1"/>"#);
+    let fixed_rows = radar_ring_rows(&fixed, 180, 420);
+    assert!(
+        fixed_rows.len() > narrow.len(),
+        "显式主单位不被自动预算改掉; fixed={fixed_rows:?} auto={narrow:?}"
     );
 }
 
