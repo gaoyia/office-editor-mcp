@@ -293,6 +293,25 @@ fn paint_smartart_sp_tree(
         }
         let prst = prst.unwrap_or("roundRect");
         let (text, text_anchor, text_align) = dsp_shape_text_layout(el);
+        // Some presets (pie wedges, etc.) place labels in dsp:txXfrm instead of spPr/xfrm.
+        let (tbx, tby, tbw, tbh) = el
+            .child_by_local("txXfrm")
+            .map(|tx| {
+                map_dsp_box(
+                    tx,
+                    ch_off_x,
+                    ch_off_y,
+                    ch_ext_cx,
+                    ch_ext_cy,
+                    frame_x,
+                    frame_y,
+                    frame_w,
+                    frame_h,
+                    dpi,
+                )
+            })
+            .filter(|(_, _, w, h)| *w > 0 && *h > 0)
+            .unwrap_or((bx, by, bw, bh));
         let rot = xfrm.attr("rot");
         let (fill, alpha) = if no_fill {
             (None, 255u8)
@@ -305,7 +324,7 @@ fn paint_smartart_sp_tree(
             ) {
                 if !text.is_empty() {
                     paint_smartart_label(
-                        rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, label_contrast_color(fill),
+                        rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, label_contrast_color(fill),
                         &text_anchor, &text_align,
                     );
                 }
@@ -319,7 +338,7 @@ fn paint_smartart_sp_tree(
                 );
                 if !text.is_empty() {
                     paint_smartart_label(
-                        rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, [0x20, 0x20, 0x20],
+                        rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, [0x20, 0x20, 0x20],
                         &text_anchor, &text_align,
                     );
                 }
@@ -340,14 +359,14 @@ fn paint_smartart_sp_tree(
             // alpha=0 fill: outline only for stroked presets without solid fill
             if !text.is_empty() {
                 paint_smartart_label(
-                    rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, [0x20, 0x20, 0x20],
+                    rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, [0x20, 0x20, 0x20],
                     &text_anchor, &text_align,
                 );
             }
             painted = true;
         } else if !text.is_empty() {
             paint_smartart_label(
-                rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, [0x20, 0x20, 0x20],
+                rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, [0x20, 0x20, 0x20],
                         &text_anchor, &text_align,
                     );
             painted = true;
@@ -895,7 +914,26 @@ fn smartart_paint_preset_fill(
         }
         vec![map_ring(ring)]
     } else if let Some(shape) = preset_shape(prst, w, h, geom) {
-        shape.rings.into_iter().map(map_ring).collect()
+        // Arc and similar presets keep fill rings separate from open stroke paths.
+        let rings: Vec<Vec<(f64, f64)>> = shape.rings.into_iter().map(&map_ring).collect();
+        let strokes: Vec<Vec<(f64, f64)>> = shape.strokes.into_iter().map(&map_ring).collect();
+        let can_fill = alpha > 0 && rings.iter().any(|r| r.len() >= 3);
+        let can_stroke = stroke_px > 0
+            && (strokes.iter().any(|s| s.len() >= 2) || rings.iter().any(|r| r.len() >= 2));
+        if !can_fill && !can_stroke {
+            return false;
+        }
+        if can_fill {
+            fill_rings_rgba(rgb, width, height, &rings, fill, alpha);
+        }
+        if stroke_px > 0 {
+            if strokes.iter().any(|s| s.len() >= 2) {
+                stroke_smartart_open_polylines(rgb, width, height, &strokes, stroke);
+            } else {
+                stroke_smartart_rings(rgb, width, height, &rings, stroke);
+            }
+        }
+        return true;
     } else if let Some(Ok(layers)) =
         super::geom_path::official_preset_layers(prst, w, h, geom)
     {
@@ -922,6 +960,34 @@ fn smartart_paint_preset_fill(
         stroke_smartart_rings(rgb, width, height, &rings, stroke);
     }
     true
+}
+
+fn stroke_smartart_open_polylines(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    paths: &[Vec<(f64, f64)>],
+    color: [u8; 3],
+) {
+    for path in paths {
+        if path.len() < 2 {
+            continue;
+        }
+        for i in 0..path.len() - 1 {
+            let (x0, y0) = path[i];
+            let (x1, y1) = path[i + 1];
+            paint_smartart_line(
+                rgb,
+                width,
+                height,
+                x0.round() as i32,
+                y0.round() as i32,
+                x1.round() as i32,
+                y1.round() as i32,
+                color,
+            );
+        }
+    }
 }
 
 fn stroke_smartart_rings(
