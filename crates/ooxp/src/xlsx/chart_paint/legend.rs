@@ -691,6 +691,17 @@ pub(super) struct Layout<'a> {
 /// bottom), which flips to follow the visual stack. Stacked/percentStacked
 /// column, line, and area flip the same way; stacked bars do not.
 pub(super) fn series_paint_order(chart: &ColumnChart) -> Vec<(usize, &Series)> {
+    if !chart.series.is_empty()
+        && chart
+            .series
+            .iter()
+            .all(|ser| ser.legend_source_order.is_some())
+    {
+        // 未过滤的图例显示位置。Layout 用它查删除项和文字样式，旧路径也用它取色。
+        let mut ordered: Vec<&Series> = chart.series.iter().collect();
+        ordered.sort_by_key(|ser| ser.legend_source_order.unwrap_or(usize::MAX));
+        return ordered.into_iter().enumerate().collect();
+    }
     let mixed_combo = chart.series.iter().any(|ser| ser.plot_kind != chart.kind);
     let bar_minmax_flip =
         chart.kind == PlotKind::ClusteredBar && chart.cats_from_bottom && !mixed_combo;

@@ -35,6 +35,8 @@ mod typography;
 mod view3d;
 
 #[cfg(test)]
+mod bubble_axis_tests;
+#[cfg(test)]
 mod soft_style_tests;
 #[cfg(test)]
 mod tests;

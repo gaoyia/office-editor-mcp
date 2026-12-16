@@ -122,13 +122,24 @@ pub(super) fn paint_scatter(
         canvas,
     );
     let em = text_height(font, label_px).max(gdi.as_ref().map_or(0.0, |f| f.em_box()));
-    // Bubble charts share this frame. Bubbles widen the auto axes by their
-    // radius, which depends on the plot, so the layout runs again with the
-    // extended values (three passes settle the official samples).
+    // 气泡和散点共用这个框。Excel 线性气泡用初次边缘布局的宽，以及不含底部刻度槽的高，
+    // 按全组最大半径各留一份圆面，再取不含贴边补格的刻度。幻灯片气泡仍按半径迭代。
     let bubble = chart.other.as_ref().filter(|o| o.kind == OtherKind::Bubble);
+    let bubble_x_spec = chart.axis_x.unwrap_or(chart.axis);
+    let excel_linear_bubble = bubble.is_some()
+        && chart.excel_workbook
+        && chart.axis.log_base.is_none()
+        && bubble_x_spec.log_base.is_none()
+        && [chart.axis, bubble_x_spec]
+            .iter()
+            .any(|spec| spec.min.is_none() || spec.max.is_none());
     let title_top = canvas.dpi.scale_f(4.0);
     let mut ext: Option<(Vec<Option<f64>>, Vec<Option<f64>>)> = None;
     let mut pass = 1;
+    let mut use_tight = false;
+    let mut bubble_plot_w: Option<f64> = None;
+    let mut bubble_plot_h: Option<f64> = None;
+    let mut bubble_x_budget: Option<i32> = None;
     let (
         y_scale,
         y_ticks,
@@ -150,6 +161,9 @@ pub(super) fn paint_scatter(
     ) = loop {
         let y_budget = axis::interval_budget_dpi(canvas.h, em, canvas.dpi);
         let y_scale = match &ext {
+            Some((ys, _)) if use_tight => {
+                axis::scale_values_tight(ys.iter().copied(), chart.axis, y_budget)?
+            }
             Some((ys, _)) => axis::scale_values(ys.iter().copied(), chart.axis, y_budget)?,
             None => axis::scale(&chart.series, chart.axis, y_budget)?,
         };
@@ -228,8 +242,30 @@ pub(super) fn paint_scatter(
                 .flat_map(|s| s.x_values.iter().copied())
                 .collect(),
         };
-        let x_budget = axis::interval_budget_span(f64::from((plot_r - plot_x).max(1)), em, 3.0);
-        let mut x_scale = axis::scale_values(x_vals.iter().copied(), x_spec, x_budget)?;
+        let edge_span = f64::from((plot_r - plot_x).max(1));
+        if excel_linear_bubble && bubble_plot_w.is_none() {
+            // 横轴移入会释放底部刻度槽。Y 的留白用释放后的高度，避免把这道槽扣两次。
+            // X 固定用这次边缘宽度，轴移入后不再把水平预算放大。
+            let legend_bottom = if chart.legend_spec.legacy {
+                0
+            } else {
+                legend_layout.reserve()[3]
+            };
+            let open_b = canvas.h as i32 - canvas.plot_trailing(INSET_TOP) - legend_bottom;
+            bubble_plot_w = Some(edge_span);
+            bubble_plot_h = Some(f64::from((open_b - plot_y).max(1)));
+            bubble_x_budget = Some(axis::interval_budget_span(edge_span, em, 3.0));
+        }
+        let x_budget = if use_tight {
+            bubble_x_budget.unwrap_or_else(|| axis::interval_budget_span(edge_span, em, 3.0))
+        } else {
+            axis::interval_budget_span(edge_span, em, 3.0)
+        };
+        let mut x_scale = if use_tight {
+            axis::scale_values_tight(x_vals.iter().copied(), x_spec, x_budget)?
+        } else {
+            axis::scale_values(x_vals.iter().copied(), x_spec, x_budget)?
+        };
         // Official PowerPoint 16 Export of scatter x valAx orientation=maxMin
         // or delete=1 is paintable. Excel leftover still rejects those encodings.
         if (x_scale.reversed || x_scale.deleted) && !matches!(host, ChartHost::Slide) {
@@ -246,9 +282,11 @@ pub(super) fn paint_scatter(
             if slim != plot_x {
                 axis_x = slim;
                 plot_x = slim;
-                let x_budget =
-                    axis::interval_budget_span(f64::from((plot_r - plot_x).max(1)), em, 3.0);
-                x_scale = axis::scale_values(x_vals.iter().copied(), x_spec, x_budget)?;
+                if !use_tight {
+                    let widened = f64::from((plot_r - plot_x).max(1));
+                    let x_budget = axis::interval_budget_span(widened, em, 3.0);
+                    x_scale = axis::scale_values(x_vals.iter().copied(), x_spec, x_budget)?;
+                }
             }
         }
         let x_ticks = tick_values(x_scale.min, x_scale.max, x_scale.major);
@@ -303,7 +341,19 @@ pub(super) fn paint_scatter(
             h: f64::from(plot_b - plot_y),
         };
         if let Some(spec) = bubble {
-            if pass < 3 {
+            if excel_linear_bubble && !use_tight {
+                if let (Some(plot_w), Some(plot_h)) = (bubble_plot_w, bubble_plot_h) {
+                    let radii = bubble_radii(canvas, chart, spec, &plot);
+                    if let Some(padded) =
+                        excel_bubble_padded_series(chart, &radii, x_spec, plot_w, plot_h)
+                    {
+                        ext = Some(padded);
+                        use_tight = true;
+                        continue;
+                    }
+                }
+            }
+            if !use_tight && pass < 3 {
                 ext = Some(bubble_extents(
                     canvas, chart, spec, &plot, &x_scale, &y_scale,
                 ));
@@ -1006,12 +1056,9 @@ pub(super) fn paint_bar(
             fill,
         )?;
     }
-    // 数值轴在水平方向，间隔预算按绘图区宽度。占用系数用 1，与竖向数值轴同一套
-    // 行盒口径，上限仍是 10。occupancy=3 是散点 X 轴为较长标签留的余量，在典型
-    // 条形宽度下会把预算压到 9，从而把 Office 对 -8..8 的自动主间隔 2（-10..10
-    // 共 10 格）拒掉，改成间隔 5。短数字标签在 10 格下仍放得下。
-    // Horizontal value-axis labels sit side by side: budget by the widest
-    // tick label plus a gap of 1.8 label font sizes instead of the line box.
+    // 堆积、组合、对数和固定主单位仍用标签宽度加 1.8 个字号的水平预算。
+    // Excel 普通无堆积单数值轴的线性自动主刻度从预算 10 起，按候选刻度实际
+    // 格式化后的标签（含自动端点）缩小，直到这些标签能放进绘图区宽度。
     let widest_value_label = {
         let mut probes: Vec<f64> = vec![0.0];
         if let Some(v) = chart.axis.min {
@@ -1048,7 +1095,42 @@ pub(super) fn paint_bar(
     };
     let budget =
         axis::interval_budget_horizontal_labels(plot.w, widest_value_label, f64::from(val_px));
-    let scale = if chart.axis_secondary.is_some() {
+    let workbook_clustered = chart.excel_workbook
+        && chart.kind == PlotKind::ClusteredBar
+        && chart.stacking == Stacking::Clustered
+        && chart.axis_secondary.is_none()
+        && chart
+            .series
+            .iter()
+            .all(|ser| ser.plot_kind == PlotKind::ClusteredBar);
+    let plain_linear_auto =
+        workbook_clustered && chart.axis.major.is_none() && chart.axis.log_base.is_none();
+    let scale = if plain_linear_auto {
+        let mut candidate = axis::scale(&chart.series, chart.axis, 10)?;
+        for auto_budget in (1..10).rev() {
+            let widths: Vec<f64> = tick_values(candidate.min, candidate.max, candidate.major)
+                .into_iter()
+                .map(|value| {
+                    text_width(
+                        font,
+                        val_gdi,
+                        &fmt_tick_with(value, candidate.tick_format),
+                        val_px,
+                    )
+                })
+                .collect();
+            if axis::horizontal_labels_fit(plot.w, &widths, f64::from(val_px)) {
+                break;
+            }
+            // 极窄的图可能无法再减少间隔，例如跨零的范围至少需要两格。
+            // 这时保留仍能覆盖数据的尺度，避免整张图退回未实现。
+            let Ok(smaller) = axis::scale(&chart.series, chart.axis, auto_budget) else {
+                break;
+            };
+            candidate = smaller;
+        }
+        candidate
+    } else if chart.axis_secondary.is_some() {
         axis::scale_values(
             chart
                 .series
@@ -1134,7 +1216,21 @@ pub(super) fn paint_bar(
             canvas.hline_i(plot_x, plot_r, y, axis_ink(chart.cat_grid_line.as_ref()));
         }
     }
-    if !scale.deleted {
+    // 工作簿普通横条只有一根数值轴，of_plot 会把它的刻度记在 y。
+    let minor_mark = if workbook_clustered {
+        chart.val_ticks.y.minor
+    } else {
+        TickMark::Cross
+    };
+    if !scale.deleted && minor_mark != TickMark::None {
+        let arm = canvas.dpi.scale_px(VAL_MINOR_ARM);
+        let (out, inside) = minor_mark.arms(arm, arm);
+        // 底轴标签在下，顶轴标签在上。in 朝绘图区，out 朝标签。
+        let (y0, y1) = if val_axis_at_top {
+            (axis_y - out, axis_y + inside)
+        } else {
+            (axis_y - inside, axis_y + out)
+        };
         for value in tick_values(axis_min + scale.minor, axis_max, scale.minor) {
             let at_major = (value - axis_min) / step;
             if (at_major - at_major.round()).abs() < 1e-8 {
@@ -1149,12 +1245,7 @@ pub(super) fn paint_bar(
                 scale.reversed,
             )
             .round() as i32;
-            canvas.vline_i(
-                x,
-                axis_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
-                axis_y + canvas.dpi.scale_px(VAL_MINOR_ARM),
-                INK,
-            );
+            canvas.vline_i(x, y0, y1, INK);
         }
     }
     if scale.reversed && chart.series.iter().any(|s| s.value_label.is_some()) {
@@ -2412,18 +2503,23 @@ pub(super) fn paint(
         }
     }
     let parts = step / scale.minor;
+    let minor_arm = canvas.dpi.scale_px(VAL_MINOR_ARM);
+    let (minor_out, minor_in) = chart.val_ticks.y.minor.arms(minor_arm, minor_arm);
     if scale.deleted {
         // Official F20 omits value-axis tick marks along with the axis line.
     } else if log_base.is_some() {
         // Official Excel 16 log axes in this subset have minorTickMark=none.
+    } else if chart.val_ticks.y.minor == TickMark::None {
+        // 主数值轴写了 minorTickMark=none 时不画次刻度。零长度仍会涂到轴线像素，所以直接跳过。
     } else if regular && (parts - parts.round()).abs() < 1e-8 && (1.0..=100.0).contains(&parts) {
-        draw_value_minor_ticks(
+        draw_value_minor_ticks_sided(
             canvas,
             axis_x,
             plot_y,
             plot_b,
             intervals,
             parts.round() as i32,
+            (minor_out, minor_in),
         );
     } else {
         for value in tick_values(axis_min + scale.minor, axis_max, scale.minor) {
@@ -2432,12 +2528,7 @@ pub(super) fn paint(
                 continue;
             }
             let y = y_map(value, axis_min, axis_max, &plot, None, scale.reversed).round() as i32;
-            canvas.hline_i(
-                axis_x - canvas.dpi.scale_px(VAL_MINOR_ARM),
-                axis_x + canvas.dpi.scale_px(VAL_MINOR_ARM),
-                y,
-                INK,
-            );
+            canvas.hline_i(axis_x - minor_out, axis_x + minor_in, y, INK);
         }
     }
     match chart.kind {
@@ -3026,18 +3117,6 @@ pub(super) fn round_half_even(value: f64) -> i32 {
     } else {
         down + 1
     }
-}
-
-pub(super) fn draw_value_minor_ticks(
-    canvas: &mut Canvas,
-    axis_x: i32,
-    plot_y: i32,
-    plot_b: i32,
-    intervals: i32,
-    parts: i32,
-) {
-    let arm = canvas.dpi.scale_px(VAL_MINOR_ARM);
-    draw_value_minor_ticks_sided(canvas, axis_x, plot_y, plot_b, intervals, parts, (arm, arm));
 }
 
 /// Minor ticks with an explicit (outside, inside) arm pair; cross is both.

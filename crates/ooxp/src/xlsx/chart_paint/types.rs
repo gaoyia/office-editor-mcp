@@ -272,6 +272,9 @@ pub(super) struct Series {
     /// Official F21 secondary valAx: this series is in the second wrapper
     /// and is mapped with the secondary scale.
     pub(super) on_secondary: bool,
+    /// Excel 主轴簇状柱加次轴折线时，图例按柱组、折线组内的成功解析序号。
+    /// 其他图表为 None，图例索引仍是系列向量下标。
+    pub(super) legend_source_order: Option<usize>,
     /// Wrapper kind for this series. Same as the chart kind except the official
     /// F21-8 column+line secondary combo, which paints each wrapper with its
     /// own existing path. Not a general F26 combo lock.
@@ -468,6 +471,7 @@ impl Default for Series {
             unavailable_points: Vec::new(),
             span_blanks: false,
             on_secondary: false,
+            legend_source_order: None,
             plot_kind: PlotKind::ClusteredColumn,
             bubble_sizes: Vec::new(),
             smooth: false,
@@ -486,6 +490,8 @@ impl Default for Series {
 }
 
 pub(super) struct ColumnChart {
+    /// Word 内嵌图也使用 Excel 样式的画框，但不采用工作簿专用规则。
+    pub(super) excel_workbook: bool,
     pub(super) categories: Vec<String>,
     pub(super) series: Vec<Series>,
     pub(super) gap_width: f64,
