@@ -228,9 +228,9 @@ impl Face {
             self.draw(text, x, top, color, blend);
             return;
         }
-        self.paint(text, x, top, color, |px, py, color, cov| {
-            let sx = x + (f64::from(px) - x) * scale_x;
-            blend(sx.round() as i32, py, color, cov);
+        self.paint_rows(text, x, top, |gx, skew, gy, row| {
+            let left = x + (gx + skew - x - 0.5) * scale_x + 0.5;
+            scale_coverage_row(row, left, scale_x, |px, cov| blend(px, gy, color, cov));
         });
     }
 
@@ -321,6 +321,23 @@ impl Face {
         color: [u8; 3],
         mut blend: impl FnMut(i32, i32, [u8; 3], u8),
     ) {
+        self.paint_rows(text, x, top, |gx, skew, gy, row| {
+            for (col, &cov) in row.iter().enumerate() {
+                if cov != 0 {
+                    let px = (gx + f64::from(col as u32) + skew).round() as i32;
+                    blend(px, gy, color, cov);
+                }
+            }
+        });
+    }
+
+    fn paint_rows(
+        &self,
+        text: &str,
+        x: f64,
+        top: f64,
+        mut paint_row: impl FnMut(f64, f64, i32, &[u8]),
+    ) {
         if text.is_empty() {
             return;
         }
@@ -333,24 +350,44 @@ impl Face {
         };
         for ch in text.chars() {
             let (metrics, bitmap) = self.font.rasterize(ch, self.px);
-            for &dx in offsets {
-                for row in 0..metrics.height {
-                    for col in 0..metrics.width {
-                        let cov = bitmap[row * metrics.width + col];
-                        if cov == 0 {
-                            continue;
-                        }
-                        let mut gx = cursor + f64::from(metrics.xmin) + dx + f64::from(col as u32);
+            if metrics.width != 0 {
+                for &dx in offsets {
+                    let gx = cursor + f64::from(metrics.xmin) + dx;
+                    for (row, coverage) in bitmap.chunks_exact(metrics.width).enumerate() {
                         let gy = baseline - f64::from(metrics.height as i32 + metrics.ymin)
                             + f64::from(row as u32);
-                        if self.fake_italic {
-                            gx += (baseline - gy) * 0.2126;
-                        }
-                        blend(gx.round() as i32, gy.round() as i32, color, cov);
+                        let skew = if self.fake_italic {
+                            (baseline - gy) * 0.2126
+                        } else {
+                            0.0
+                        };
+                        paint_row(gx, skew, gy.round() as i32, coverage);
                     }
                 }
             }
             cursor += f64::from(metrics.advance_width);
+        }
+    }
+}
+
+// 目标像素 px 覆盖 [px, px+1)。缩放后的每个源像素占 scale 个像素宽，
+// 同一目标像素的贡献先累加，再混色一次，避免缩小时重复混色。
+fn scale_coverage_row(row: &[u8], left: f64, scale: f64, mut paint: impl FnMut(i32, u8)) {
+    let right = left + row.len() as f64 * scale;
+    for px in (left.floor() as i32)..(right.ceil() as i32) {
+        let x = f64::from(px);
+        let end = (((x + 1.0 - left) / scale).ceil() as usize).min(row.len());
+        let first = (((x - left) / scale).floor() as usize).min(end);
+        let mut coverage = 0.0;
+        for (i, &cov) in (first..end).zip(&row[first..end]) {
+            let start = left + i as f64 * scale;
+            let stop = left + (i + 1) as f64 * scale;
+            let overlap = (stop.min(x + 1.0) - start.max(x)).max(0.0);
+            coverage += overlap * f64::from(cov);
+        }
+        let cov = coverage.round() as u8;
+        if cov != 0 {
+            paint(px, cov);
         }
     }
 }
@@ -673,6 +710,55 @@ fn collect_fonts(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn horizontal_scale_integrates_glyph_coverage() {
+        let scale = |row: &[u8], left, factor| {
+            let mut out = Vec::new();
+            scale_coverage_row(row, left, factor, |x, alpha| out.push((x, alpha)));
+            out
+        };
+        assert_eq!(scale(&[255, 0, 128, 255], 0.0, 0.5), [(0, 128), (1, 192)]);
+        assert_eq!(scale(&[255, 0], 0.25, 1.25), [(0, 191), (1, 128)]);
+        assert_eq!(
+            scale(&[255, 255, 0, 255], -1.0, 2.0),
+            [(-1, 255), (0, 255), (1, 255), (2, 255), (5, 255), (6, 255)]
+        );
+    }
+
+    #[test]
+    fn horizontal_scale_keeps_unscaled_pixels_and_glyph_rows() {
+        let face = from_embedded(44.0 * 2.0 / 3.0, false, false, "江城黑体 400W").unwrap();
+        let mut original = Vec::new();
+        face.draw("宽", 8.25, 12.5, [192, 0, 0], |x, y, _, alpha| {
+            original.push((x, y, alpha));
+        });
+        let mut unscaled = Vec::new();
+        face.draw_hscaled("宽", 8.25, 12.5, 1.0, [192, 0, 0], |x, y, _, alpha| {
+            unscaled.push((x, y, alpha));
+        });
+        assert_eq!(unscaled, original);
+
+        let mut wide = Vec::new();
+        face.draw_hscaled("宽", 8.25, 12.5, 2.0, [192, 0, 0], |x, y, _, alpha| {
+            wide.push((x, y, alpha));
+        });
+        let ink_rows = |pixels: &[(i32, i32, u8)]| {
+            pixels
+                .iter()
+                .map(|p| p.1)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert!(!original.is_empty());
+        assert_eq!(ink_rows(&wide), ink_rows(&original));
+        assert!(wide.windows(3).any(|p| {
+            p[0].1 == p[1].1
+                && p[1].1 == p[2].1
+                && p[0].0 + 1 == p[1].0
+                && p[1].0 + 1 == p[2].0
+                && p.iter().all(|p| p.2 >= 128)
+        }));
+    }
 
     fn ink_count(px: f32, name: &str, text: &str) -> usize {
         let face = Face::open_cell(px, false, false, name).expect("soft face should open");

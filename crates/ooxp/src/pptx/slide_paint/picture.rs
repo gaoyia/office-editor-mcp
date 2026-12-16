@@ -383,10 +383,11 @@ fn raster_image(
     #[cfg(not(windows))]
     {
         let source = extract_rgba(image, sx0, sy0, src_w, src_h)?;
-        if !image_is_opaque(&source) {
-            return Err(unsupported());
+        if image_is_opaque(&source) {
+            Ok(raster_nearest(&source, dest_w, dest_h))
+        } else {
+            Ok(scale_transparent_image(&source, dest_w, dest_h))
         }
-        Ok(raster_nearest(&source, dest_w, dest_h))
     }
 }
 
@@ -513,13 +514,14 @@ fn rotate_rgba(
     let (icos, isin) = (cos, -sin);
     let ocx = f64::from(out_w) / 2.0;
     let ocy = f64::from(out_h) / 2.0;
+    let premultiply = cfg!(not(windows)) && src.as_chunks::<4>().0.iter().any(|p| p[3] != 255);
     for y in 0..out_h {
         for x in 0..out_w {
             let dx = f64::from(x) + 0.5 - ocx;
             let dy = f64::from(y) + 0.5 - ocy;
             let sx = cx + dx * icos - dy * isin - 0.5;
             let sy = cy + dx * isin + dy * icos - 0.5;
-            let pix = sample_rgba_at(src, width, height, sx, sy);
+            let pix = sample_image_bilinear(src, width, height, sx, sy, premultiply);
             if pix[3] == 0 {
                 continue;
             }
@@ -531,6 +533,17 @@ fn rotate_rgba(
 }
 
 fn sample_rgba_at(src: &[u8], width: u32, height: u32, x: f64, y: f64) -> [u8; 4] {
+    sample_image_bilinear(src, width, height, x, y, false)
+}
+
+fn sample_image_bilinear(
+    src: &[u8],
+    width: u32,
+    height: u32,
+    x: f64,
+    y: f64,
+    premultiply: bool,
+) -> [u8; 4] {
     if width == 0 || height == 0 {
         return [0, 0, 0, 0];
     }
@@ -544,6 +557,33 @@ fn sample_rgba_at(src: &[u8], width: u32, height: u32, x: f64, y: f64) -> [u8; 4
     let p10 = sample_rgba_clamp(src, width, height, x1, y0);
     let p01 = sample_rgba_clamp(src, width, height, x0, y1);
     let p11 = sample_rgba_clamp(src, width, height, x1, y1);
+    if premultiply {
+        let samples = [
+            (p00, (1.0 - fx) * (1.0 - fy)),
+            (p10, fx * (1.0 - fy)),
+            (p01, (1.0 - fx) * fy),
+            (p11, fx * fy),
+        ];
+        let mut alpha = 0.0;
+        let mut color = [0.0; 3];
+        for (pixel, weight) in samples {
+            let weighted_alpha = f64::from(pixel[3]) * weight;
+            alpha += weighted_alpha;
+            for k in 0..3 {
+                color[k] += f64::from(pixel[k]) * weighted_alpha;
+            }
+        }
+        let a = alpha.round() as u8;
+        if a == 0 {
+            return [0; 4];
+        }
+        return [
+            (color[0] / alpha).round() as u8,
+            (color[1] / alpha).round() as u8,
+            (color[2] / alpha).round() as u8,
+            a,
+        ];
+    }
     let mut out = [0u8; 4];
     for k in 0..4 {
         let v = (1.0 - fx) * (1.0 - fy) * f64::from(p00[k])
@@ -599,6 +639,27 @@ fn crop_window(crop: Option<CropBox>, image: &Rgba) -> CropBox {
 
 fn percent_f(pct: i64, extent: u32) -> f64 {
     (pct as f64) * f64::from(extent) / 100_000.0
+}
+
+// 调用前已经取出整像素裁剪窗口。限制采样中心，避免边缘混入裁掉的颜色或窗外透明像素。
+fn scale_transparent_image(image: &Rgba, dest_w: u32, dest_h: u32) -> Rgba {
+    let mut px = vec![0u8; dest_w as usize * dest_h as usize * 4];
+    let source_center = |i: u32, src: u32, dst: u32| {
+        ((f64::from(i) + 0.5) * f64::from(src) / f64::from(dst) - 0.5)
+            .clamp(0.0, f64::from(src.saturating_sub(1)))
+    };
+    for (row, line) in px.chunks_exact_mut((dest_w as usize * 4).max(1)).enumerate() {
+        let sy = source_center(row as u32, image.h, dest_h);
+        for (col, out) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let sx = source_center(col as u32, image.w, dest_w);
+            *out = sample_image_bilinear(&image.px, image.w, image.h, sx, sy, true);
+        }
+    }
+    Rgba {
+        w: dest_w,
+        h: dest_h,
+        px,
+    }
 }
 
 fn scale_bilinear_window(image: &Rgba, win: CropBox, dest_w: u32, dest_h: u32) -> Rgba {
