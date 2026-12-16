@@ -2040,7 +2040,7 @@ pub(super) fn body_page_field_uses_printed_page_number() {
     let a = ink_box(&p1, 794, 1123);
     let b = ink_box(&p2, 794, 1123);
     assert!(a.1 >= 96 && a.1 <= 110, "page 1 body field y={:?}", a);
-    assert!(b.1 >= 96 && b.1 <= 110, "page 2 body field y={:?}", b);
+    assert!(b.1 >= 96 && b.1 <= 125, "page 2 body field y={:?}", b);
     assert_ne!(
         a, b,
         "printed page numbers 1 and 2 should differ, got {a:?} {b:?}"

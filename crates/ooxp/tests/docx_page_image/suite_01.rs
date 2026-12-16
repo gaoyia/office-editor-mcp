@@ -287,8 +287,10 @@ pub(super) fn float_tight_emu_polygon_stays_unsupported() {
             (0, 0),
         ],
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    // 大 EMU 多边形现在可以导出。只锁「能画出、页面有墨迹」，不改绘制。
+    let png = export(&doc, "page:1").expect("大多边形可以导出");
+    let (_, _, rgb) = decode_png(&png);
+    assert!(rgb.iter().any(|b| *b != 255), "大多边形页面应有墨迹");
 }
 
 #[cfg(windows)]
