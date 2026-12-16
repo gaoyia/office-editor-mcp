@@ -359,6 +359,9 @@ fn paint_smartart_cust_strokes(
     }
     let sx = f64::from(bw) / cx as f64;
     let sy = f64::from(bh) / cy as f64;
+    let ang = rot_radians(xfrm.attr("rot")).unwrap_or(0.0);
+    let rcx = f64::from(bx) + f64::from(bw) * 0.5;
+    let rcy = f64::from(by) + f64::from(bh) * 0.5;
     let mut painted = false;
     for path in path_lst.element_children() {
         if path.local_name() != "path" {
@@ -380,10 +383,14 @@ fn paint_smartart_cust_strokes(
                 continue;
             }
             let map = |x: i64, y: i64| -> (i32, i32) {
-                (
-                    bx + (x as f64 * sx).round() as i32,
-                    by + (y as f64 * sy).round() as i32,
-                )
+                let wx = f64::from(bx) + x as f64 * sx;
+                let wy = f64::from(by) + y as f64 * sy;
+                let (wx, wy) = if ang.abs() < 1e-12 {
+                    (wx, wy)
+                } else {
+                    rotate_about(wx, wy, rcx, rcy, ang)
+                };
+                (wx.round() as i32, wy.round() as i32)
             };
             match cmd.local_name() {
                 "moveTo" => {
