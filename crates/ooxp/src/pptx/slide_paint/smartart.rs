@@ -346,10 +346,28 @@ fn paint_smartart_sp_tree(
                 continue;
             }
             let square = prst == "rect";
-            paint_smartart_node_ex(
-                rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse, square,
-                &text, &fonts,
-            );
+            // Nested Target outer labels use top/left + large bodyPr insets; node_ex always
+            // centers text in the shape box and gets covered by later nested shapes.
+            let needs_text_layout = text_anchor != "ctr" || text_align != "ctr";
+            if needs_text_layout {
+                paint_smartart_node_ex(
+                    rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
+                    square, "", &fonts,
+                );
+                if !text.is_empty() {
+                    let (lbx, lby, lbw, lbh) =
+                        dsp_text_box_with_insets(el, tbx, tby, tbw, tbh, dpi);
+                    paint_smartart_label(
+                        rgb, width, height, dpi, lbx, lby, lbw, lbh, &text, &fonts,
+                        label_contrast_color(fill), &text_anchor, &text_align,
+                    );
+                }
+            } else {
+                paint_smartart_node_ex(
+                    rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
+                    square, &text, &fonts,
+                );
+            }
             painted = true;
         } else if stroke_px > 0
             && smartart_paint_preset_fill(
@@ -774,6 +792,42 @@ fn build_smartart_text_lines(
             line
         })
         .collect()
+}
+
+
+fn dsp_text_box_with_insets(
+    sp: &Element,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    dpi: RenderDpi,
+) -> (i32, i32, i32, i32) {
+    let Some(tx) = sp.child_by_local("txBody") else {
+        return (bx, by, bw, bh);
+    };
+    let Some(bp) = tx.child_by_local("bodyPr") else {
+        return (bx, by, bw, bh);
+    };
+    let l = attr_i64(Some(bp), "lIns")
+        .map(|emu| emu_px(emu, dpi))
+        .unwrap_or(0)
+        .max(0);
+    let t = attr_i64(Some(bp), "tIns")
+        .map(|emu| emu_px(emu, dpi))
+        .unwrap_or(0)
+        .max(0);
+    let r = attr_i64(Some(bp), "rIns")
+        .map(|emu| emu_px(emu, dpi))
+        .unwrap_or(0)
+        .max(0);
+    let b = attr_i64(Some(bp), "bIns")
+        .map(|emu| emu_px(emu, dpi))
+        .unwrap_or(0)
+        .max(0);
+    let nw = (bw - l - r).max(1);
+    let nh = (bh - t - b).max(1);
+    (bx + l, by + t, nw, nh)
 }
 
 fn dsp_shape_text_layout(sp: &Element) -> (String, String, String) {
