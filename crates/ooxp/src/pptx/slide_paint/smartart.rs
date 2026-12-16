@@ -247,14 +247,9 @@ fn paint_smartart_sp_tree(
             painted = true;
             continue;
         }
-        let fill = sp_pr
-            .child_by_local("solidFill")
-            .and_then(|el| solid_or_scheme(pkg, el))
-            .or_else(|| theme_accent1(pkg))
-            .unwrap_or([0x4F, 0x81, 0xBD]);
         let (stroke, stroke_px) = match sp_pr.child_by_local("ln") {
             Some(ln) => {
-                let color = solid_or_scheme(pkg, ln).unwrap_or([255, 255, 255]);
+                let color = solid_or_scheme(pkg, ln).unwrap_or([0x59, 0x59, 0x59]);
                 let w = ln
                     .attr("w")
                     .and_then(|s| s.parse::<i64>().ok())
@@ -262,24 +257,148 @@ fn paint_smartart_sp_tree(
                     .unwrap_or(3);
                 (color, w)
             }
-            None => ([255, 255, 255], 0),
+            None => ([0x59, 0x59, 0x59], 0),
         };
+        let no_fill = sp_pr.child_by_local("noFill").is_some();
         let geom = sp_pr.child_by_local("prstGeom");
-        let prst = geom.and_then(|el| el.attr("prst")).unwrap_or("roundRect");
-        if smartart_paint_arrow_prst(
-            rgb, width, height, bx, by, bw, bh, prst, geom, fill,
-        ) {
+        let prst = geom.and_then(|el| el.attr("prst"));
+        // Org connectors are custGeom + noFill paths; never fill them as node boxes.
+        if sp_pr.child_by_local("custGeom").is_some() || prst.is_none() {
+            if paint_smartart_cust_strokes(
+                sp_pr, xfrm, ch_off_x, ch_off_y, ch_ext_cx, ch_ext_cy, frame_x, frame_y,
+                frame_w, frame_h, dpi, rgb, width, height, stroke,
+            ) {
+                painted = true;
+                continue;
+            }
+            if no_fill || prst.is_none() {
+                continue;
+            }
+        }
+        let prst = prst.unwrap_or("roundRect");
+        let fill = if no_fill {
+            None
+        } else {
+            Some(
+                sp_pr
+                    .child_by_local("solidFill")
+                    .and_then(|el| solid_or_scheme(pkg, el))
+                    .or_else(|| theme_accent1(pkg))
+                    .unwrap_or([0x4F, 0x81, 0xBD]),
+            )
+        };
+        let rot = xfrm.attr("rot");
+        if let Some(fill) = fill {
+            if smartart_paint_arrow_prst(
+                rgb, width, height, bx, by, bw, bh, prst, geom, fill, rot,
+            ) {
+                painted = true;
+                continue;
+            }
+            let ellipse = prst == "ellipse" || prst == "oval";
+            let square = prst == "rect";
+            let text = dsp_shape_text(el);
+            paint_smartart_node_ex(
+                rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, stroke_px, ellipse, square,
+                &text, &fonts,
+            );
             painted = true;
+        }
+    }
+    painted
+}
+
+fn paint_smartart_cust_strokes(
+    sp_pr: &Element,
+    xfrm: &Element,
+    ch_off_x: i64,
+    ch_off_y: i64,
+    ch_ext_cx: i64,
+    ch_ext_cy: i64,
+    frame_x: i32,
+    frame_y: i32,
+    frame_w: i32,
+    frame_h: i32,
+    dpi: RenderDpi,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    color: [u8; 3],
+) -> bool {
+    let Some(cust) = sp_pr.child_by_local("custGeom") else {
+        return false;
+    };
+    let Some(path_lst) = cust.child_by_local("pathLst") else {
+        return false;
+    };
+    let ext = xfrm.child_by_local("ext");
+    let cx = attr_i64(ext, "cx").unwrap_or(0).max(1);
+    let cy = attr_i64(ext, "cy").unwrap_or(0).max(1);
+    let (bx, by, bw, bh) = map_dsp_box(
+        xfrm, ch_off_x, ch_off_y, ch_ext_cx, ch_ext_cy, frame_x, frame_y, frame_w, frame_h, dpi,
+    );
+    if bw <= 0 || bh <= 0 {
+        return false;
+    }
+    let sx = f64::from(bw) / cx as f64;
+    let sy = f64::from(bh) / cy as f64;
+    let mut painted = false;
+    for path in path_lst.element_children() {
+        if path.local_name() != "path" {
             continue;
         }
-        let ellipse = prst == "ellipse" || prst == "oval";
-        let square = prst == "rect";
-        let text = dsp_shape_text(el);
-        paint_smartart_node_ex(
-            rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, stroke_px, ellipse, square,
-            &text, &fonts,
-        );
-        painted = true;
+        let mut cur: Option<(i32, i32)> = None;
+        for cmd in path.element_children() {
+            let pts: Vec<(i64, i64)> = cmd
+                .element_children()
+                .filter(|el| el.local_name() == "pt")
+                .filter_map(|pt| {
+                    Some((
+                        pt.attr("x")?.parse::<i64>().ok()?,
+                        pt.attr("y")?.parse::<i64>().ok()?,
+                    ))
+                })
+                .collect();
+            if pts.is_empty() {
+                continue;
+            }
+            let map = |x: i64, y: i64| -> (i32, i32) {
+                (
+                    bx + (x as f64 * sx).round() as i32,
+                    by + (y as f64 * sy).round() as i32,
+                )
+            };
+            match cmd.local_name() {
+                "moveTo" => {
+                    let (x, y) = pts[0];
+                    cur = Some(map(x, y));
+                }
+                "lnTo" => {
+                    let (x, y) = pts[0];
+                    let (x1, y1) = map(x, y);
+                    if let Some((x0, y0)) = cur {
+                        paint_smartart_line(rgb, width, height, x0, y0, x1, y1, color);
+                        painted = true;
+                    }
+                    cur = Some((x1, y1));
+                }
+                "cubicBezTo" | "quadBezTo" => {
+                    // Approximate bezier as polyline through control points.
+                    if let Some((mut x0, mut y0)) = cur {
+                        for &(x, y) in &pts {
+                            let (x1, y1) = map(x, y);
+                            paint_smartart_line(rgb, width, height, x0, y0, x1, y1, color);
+                            x0 = x1;
+                            y0 = y1;
+                            painted = true;
+                        }
+                        cur = Some((x0, y0));
+                    }
+                }
+                "close" => {}
+                _ => {}
+            }
+        }
     }
     painted
 }
@@ -295,6 +414,7 @@ fn smartart_paint_arrow_prst(
     prst: &str,
     geom: Option<&Element>,
     fill: [u8; 3],
+    rot: Option<&str>,
 ) -> bool {
     if bw <= 0 || bh <= 0 {
         return false;
@@ -320,12 +440,23 @@ fn smartart_paint_arrow_prst(
     if !arrowish {
         return false;
     }
+    let ang = rot_radians(rot).unwrap_or(0.0);
+    let cx = f64::from(bx) + f64::from(bw) * 0.5;
+    let cy = f64::from(by) + f64::from(bh) * 0.5;
     let rings: Vec<Vec<(f64, f64)>> = shape
         .rings
         .into_iter()
         .map(|ring| {
             ring.into_iter()
-                .map(|(x, y)| (x + f64::from(bx), y + f64::from(by)))
+                .map(|(x, y)| {
+                    let wx = x + f64::from(bx);
+                    let wy = y + f64::from(by);
+                    if ang.abs() < 1e-12 {
+                        (wx, wy)
+                    } else {
+                        rotate_about(wx, wy, cx, cy, ang)
+                    }
+                })
                 .collect()
         })
         .collect();
