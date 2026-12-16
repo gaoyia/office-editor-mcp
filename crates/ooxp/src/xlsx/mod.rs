@@ -81,8 +81,9 @@ pub(crate) use sparkline::export_sparkline_image_at;
 
 pub(crate) use chart_gdi::{
     decode_device_raster, ensure_ms_mincho_cloud_font, fill_device_beziers, fill_device_ellipse,
-    fill_device_line, fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
-    fill_device_round_rect, fill_device_stroked_rect, scale_device_rgba_window, Face,
+    fill_device_line, fill_device_opaque_round_rect, fill_device_polyline,
+    fill_device_rotated_rect, fill_device_round_rect, fill_device_stroked_rect,
+    scale_device_rgba_window, Face,
 };
 // 这两个只被幻灯片的 Windows 缩放路径引用。非 Windows 上再导出就会变成未使用导入。
 #[cfg(windows)]
@@ -126,6 +127,8 @@ pub(crate) fn render_clustered_chart_at(
     )
 }
 
+pub(crate) use chart_paint::ChartHost;
+
 pub(crate) fn render_chart_with_blips_at(
     root: &crate::xml::Element,
     width: u32,
@@ -133,9 +136,9 @@ pub(crate) fn render_chart_with_blips_at(
     theme_xml: Option<&[u8]>,
     dpi: RenderDpi,
     blips: &std::collections::BTreeMap<String, Vec<u8>>,
+    host: ChartHost,
 ) -> Result<Vec<u8>, crate::error::Error> {
-    // 与 render_clustered_chart_at 相同的宿主和外框，并带上图表部件图片填充。
-    // Word 与幻灯片页面都走这里，不放行主轴多簇柱。
+    // 页面渲染保留各自的图表规则，不走 Excel 工作表的主轴多簇柱入口。
     let accents = chart_paint::theme_accents(theme_xml);
     chart_paint::render_chart_with_media(
         root,
@@ -143,7 +146,7 @@ pub(crate) fn render_chart_with_blips_at(
         height,
         accents,
         None,
-        chart_paint::ChartHost::Excel,
+        host,
         None,
         "",
         dpi,

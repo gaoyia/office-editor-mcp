@@ -1712,7 +1712,6 @@ fn chartex_alternate_content_prefixes_stay_charts() {
     assert_eq!(back["sheets"][0]["shapeCount"], 0);
 }
 
-
 #[test]
 fn combo_secondary_and_stacked_area() {
     let src = create_book("combo4");

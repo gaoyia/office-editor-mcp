@@ -945,8 +945,8 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 em,
                 outline,
                 outline_width_pt,
-                outline_color,
-                outline_fill_under,
+                outline_color: _,
+                outline_fill_under: _,
                 outline_algn_inset,
                 outline_cmpd_dbl,
                 emboss,
@@ -2226,7 +2226,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
-                        perm_brackets,
+                                    perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2294,7 +2294,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
-                        perm_brackets,
+                                    perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2382,7 +2382,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
-                        perm_brackets,
+                                    perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2450,7 +2450,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
-                        perm_brackets,
+                                    perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2501,7 +2501,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
-                        perm_brackets,
+                                    perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2558,7 +2558,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
-                        perm_brackets,
+                                    perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2846,9 +2846,8 @@ pub(super) fn push_para_parts_with_fields(
                                         match ruby_part(ch, &fonts, color, bold, sz) {
                                             Ok(part) => ruby_after.push(part),
                                             Err(err) => {
-                                                let base = ch
-                                                    .child_by_local("rubyBase")
-                                                    .ok_or_else(|| err)?;
+                                                let base =
+                                                    ch.child_by_local("rubyBase").ok_or(err)?;
                                                 let empty_base =
                                                     base.element_children().next().is_none();
                                                 if !empty_base {
@@ -2913,7 +2912,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
-                        perm_brackets,
+                                    perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -2967,7 +2966,7 @@ pub(super) fn push_para_parts_with_fields(
                                         run_bdr,
                                         ea_layout.vert,
                                         ea_layout.combine,
-                                    perm_brackets,
+                                        perm_brackets,
                                     )?;
                                     saw_text = false;
                                 }
@@ -3015,7 +3014,7 @@ pub(super) fn push_para_parts_with_fields(
                                         run_bdr,
                                         ea_layout.vert,
                                         ea_layout.combine,
-                                    perm_brackets,
+                                        perm_brackets,
                                     )?;
                                     saw_text = false;
                                 }
@@ -3174,7 +3173,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
-                        perm_brackets,
+                                    perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -3305,7 +3304,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
-                        perm_brackets,
+                                    perm_brackets,
                                 )?;
                                 saw_text = false;
                             }
@@ -3656,7 +3655,7 @@ pub(super) fn push_run_parts(
                             run_bdr: None,
                             ea_vert: ea_layout.vert,
                             ea_combine: ea_layout.combine,
-                perm_brackets: false,
+                            perm_brackets: false,
                         });
                     }
                     saw_text = false;
@@ -3724,7 +3723,7 @@ pub(super) fn push_run_parts(
                             run_bdr: None,
                             ea_vert: ea_layout.vert,
                             ea_combine: ea_layout.combine,
-                perm_brackets: false,
+                            perm_brackets: false,
                         });
                     }
                     saw_text = false;
@@ -3773,7 +3772,7 @@ pub(super) fn push_run_parts(
                     run_bdr: None,
                     ea_vert: ea_layout.vert,
                     ea_combine: ea_layout.combine,
-                perm_brackets: false,
+                    perm_brackets: false,
                 });
             }
             // Official (t603): orphan monthLong/… paint local English calendar text.
@@ -3926,7 +3925,7 @@ pub(super) fn push_run_parts(
                             run_bdr,
                             ea_vert: ea_layout.vert,
                             ea_combine: ea_layout.combine,
-                perm_brackets: false,
+                            perm_brackets: false,
                         });
                     }
                     saw_text = false;
@@ -5256,13 +5255,11 @@ pub(super) fn parse_sym(el: &Element) -> Result<(String, char), Error> {
     Ok((font.to_string(), ch))
 }
 
-/// Official ExportAsFixedFormat (t493/t495/t552/t554/t573/t574): `ptab` left + margin|indent +
-/// none|dot|hyphen|underscore|middleDot|heavy ≡ omitted. center|right + margin|indent
-/// + leader=none|heavy: leading promotes paragraph jc; mid-run places the suffix at
-/// center|right of the body (prefix stays left). heavy ≡ none on official
-/// ExportAsFixedFormat (zero-px vs none @11/14/24 center|right|mid|left, t574).
-/// Other non-none leaders fill the gap with the leader glyph at natural typo
-/// advances (t573 official locks).
+/// 官方 ExportAsFixedFormat 样本（t493、t495、t552、t554、t573、t574）的 `ptab` 表现：
+/// - 相对页边距或缩进左对齐时，省略所有前导符。
+/// - 居中或右对齐且前导符为 `none` 或 `heavy` 时，段首的 `ptab` 决定段落对齐方式，
+///   段中的 `ptab` 仅对齐其后的文字。样本中 `heavy` 与 `none` 的像素一致。
+/// - 其余前导符按字形的自然宽度填充间隔。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PtabLeader {
     None,

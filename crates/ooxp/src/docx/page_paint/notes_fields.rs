@@ -3643,7 +3643,8 @@ pub(super) fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
 /// - alpha: Official XPS@96 white-page bake (t605): C' = round(C*(1-a)+255*a),
 ///   a=val/100000. ExportAsFixedFormat treats val as white-mix (not ECMA opacity).
 ///   a50 solid lock (128,128,255); (158,158,255) is ClearType AA, not the solid.
-/// Other transforms stay NI.
+///
+/// 其余变换返回未实现错误。
 pub(super) fn apply_srgb_lum_transforms(mut rgb: [u8; 3], clr: &Element) -> Result<[u8; 3], Error> {
     for child in clr.element_children() {
         match child.local_name() {
@@ -3981,7 +3982,7 @@ fn paint_run_effect<F>(
             q
         } else if r * 2 > denom {
             q + 1
-        } else if q % 2 == 0 {
+        } else if q.is_multiple_of(2) {
             q
         } else {
             q + 1
@@ -5405,6 +5406,105 @@ fn pix_bound(v: f64, limit: i32, floor_edge: bool) -> i32 {
     }
 }
 
+pub(super) fn paint_rotated_text(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    line: &RotatedTextLine,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let ascii = open_run_face(line.sz, dpi, &line.fonts.ascii, line.bold, line.italic)?;
+    let east = if line.fonts.east_asia == line.fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(
+            line.sz,
+            dpi,
+            &line.fonts.east_asia,
+            line.bold,
+            line.italic,
+        )?)
+    };
+    let body_w = f64::from(twip_px_unclamped(line.body_w_twip, dpi)?);
+    if typo_width_mixed(&line.text, &ascii, east.as_ref())
+        + autospace_extra_px(&line.text, line.sz, dpi, AutoSpace::default())
+        > body_w
+    {
+        return Err(unsupported());
+    }
+    let mut x = f64::from(twip_px_unclamped(line.origin_left_twip, dpi)?);
+    let mut y = f64::from(twip_px_unclamped(line.origin_top_twip, dpi)?);
+    let mut buf = String::new();
+    let mut current_is_ea: Option<bool> = None;
+    let deg = line.escapement_deg;
+    let mut paint_buf =
+        |buf: &str, is_ea: Option<bool>, x: &mut f64, y: &mut f64| -> Result<(), Error> {
+            if buf.is_empty() {
+                return Ok(());
+            }
+            let face = if is_ea == Some(true) {
+                east.as_ref().unwrap_or(&ascii)
+            } else {
+                &ascii
+            };
+            let adv = face.typo_width(buf);
+            face.draw_cells_rotated(buf, *x, *y, deg, line.color, |px, py, color, cov| {
+                blend(rgb, width, height, px, py, color, cov);
+            });
+            let rad = deg.to_radians();
+            *x += adv * rad.cos();
+            *y += adv * (-rad.sin());
+            Ok(())
+        };
+    for ch in line.text.chars() {
+        let is_ea = is_east_asia_char(ch);
+        if current_is_ea != Some(is_ea) && !buf.is_empty() {
+            paint_buf(&buf, current_is_ea, &mut x, &mut y)?;
+            buf.clear();
+        }
+        current_is_ea = Some(is_ea);
+        buf.push(ch);
+    }
+    paint_buf(&buf, current_is_ea, &mut x, &mut y)?;
+    Ok(())
+}
+
+/// 官方样本（t580、t583）中的 `w14:styleSet` 和无前缀的 `stylisticSet` 必须带 `u32` 类型的 `id`，
+/// 可带 `val`（`0`、`1`、`false`、`true`、`off` 或 `on`），且无子元素。
+pub(super) fn accept_w14_style_set_attrs(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut saw_id = false;
+    let mut saw_val = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "id" => {
+                if saw_id {
+                    return Err(unsupported());
+                }
+                let _: u32 = value.parse().map_err(|_| unsupported())?;
+                saw_id = true;
+            }
+            "val" => {
+                if saw_val {
+                    return Err(unsupported());
+                }
+                match value.as_str() {
+                    "0" | "1" | "false" | "true" | "off" | "on" => {}
+                    _ => return Err(unsupported()),
+                }
+                saw_val = true;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if !saw_id {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod wave_stroke_tests {
     use super::{stroke_poly_aa, wave_anchor_px, wave_periodic_points};
@@ -5421,7 +5521,7 @@ mod wave_stroke_tests {
         let request = serde_json::json!({ "dpi": 192 });
         let dpi192 = RenderDpi::from_request(request.as_object().unwrap()).unwrap();
         let (_, y192) = wave_anchor_px(2980, 10480, -1.0, dpi192);
-        assert!((y192 - 1397.333_333_333_3).abs() < 1e-9);
+        assert!((y192 - 1_397.333_333_333_3).abs() < 1e-9);
     }
 
     fn paint(w: u32, h: u32, points: &[(f64, f64)]) -> Vec<u8> {
@@ -5702,9 +5802,9 @@ mod wave_stroke_tests {
         assert_strictly_increasing_x(&pts);
 
         // 从后面的整周期起点走，形状与从 0 开始的两波相同，只是平移。
-        let origin = (6_i64 as f64) * half;
-        let base = wave_periodic_points(0.0, (4_i64 as f64) * half, y_low, y_high, period);
-        let shifted = wave_periodic_points(origin, (10_i64 as f64) * half, y_low, y_high, period);
+        let origin = 6.0 * half;
+        let base = wave_periodic_points(0.0, 4.0 * half, y_low, y_high, period);
+        let shifted = wave_periodic_points(origin, 10.0 * half, y_low, y_high, period);
         assert_eq!(base.len(), shifted.len());
         for (a, b) in base.iter().zip(&shifted) {
             let dx = b.0 - a.0 - origin;
@@ -5734,103 +5834,4 @@ mod wave_stroke_tests {
         assert!(wave_periodic_points(0.0, 2.0, 0.0, 1.0, -period).is_empty());
         assert!(wave_periodic_points(0.0, 2.0, 0.0, 1.0, f64::NAN).is_empty());
     }
-}
-
-pub(super) fn paint_rotated_text(
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    line: &RotatedTextLine,
-    dpi: RenderDpi,
-) -> Result<(), Error> {
-    let ascii = open_run_face(line.sz, dpi, &line.fonts.ascii, line.bold, line.italic)?;
-    let east = if line.fonts.east_asia == line.fonts.ascii {
-        None
-    } else {
-        Some(open_run_face(
-            line.sz,
-            dpi,
-            &line.fonts.east_asia,
-            line.bold,
-            line.italic,
-        )?)
-    };
-    let body_w = f64::from(twip_px_unclamped(line.body_w_twip, dpi)?);
-    if typo_width_mixed(&line.text, &ascii, east.as_ref())
-        + autospace_extra_px(&line.text, line.sz, dpi, AutoSpace::default())
-        > body_w
-    {
-        return Err(unsupported());
-    }
-    let mut x = f64::from(twip_px_unclamped(line.origin_left_twip, dpi)?);
-    let mut y = f64::from(twip_px_unclamped(line.origin_top_twip, dpi)?);
-    let mut buf = String::new();
-    let mut current_is_ea: Option<bool> = None;
-    let deg = line.escapement_deg;
-    let mut paint_buf =
-        |buf: &str, is_ea: Option<bool>, x: &mut f64, y: &mut f64| -> Result<(), Error> {
-            if buf.is_empty() {
-                return Ok(());
-            }
-            let face = if is_ea == Some(true) {
-                east.as_ref().unwrap_or(&ascii)
-            } else {
-                &ascii
-            };
-            let adv = face.typo_width(buf);
-            face.draw_cells_rotated(buf, *x, *y, deg, line.color, |px, py, color, cov| {
-                blend(rgb, width, height, px, py, color, cov);
-            });
-            let rad = deg.to_radians();
-            *x += adv * rad.cos();
-            *y += adv * (-rad.sin());
-            Ok(())
-        };
-    for ch in line.text.chars() {
-        let is_ea = is_east_asia_char(ch);
-        if current_is_ea != Some(is_ea) && !buf.is_empty() {
-            paint_buf(&buf, current_is_ea, &mut x, &mut y)?;
-            buf.clear();
-        }
-        current_is_ea = Some(is_ea);
-        buf.push(ch);
-    }
-    paint_buf(&buf, current_is_ea, &mut x, &mut y)?;
-    Ok(())
-}
-
-/// Official (t580/t583): w14 styleSet / bare stylisticSet require id:u32 and
-/// optional val in {0,1,false,true,off,on}; no element children.
-pub(super) fn accept_w14_style_set_attrs(el: &Element) -> Result<(), Error> {
-    if el.element_children().next().is_some() {
-        return Err(unsupported());
-    }
-    let mut saw_id = false;
-    let mut saw_val = false;
-    for (name, value) in el.attrs.iter() {
-        match local_of(name) {
-            "id" => {
-                if saw_id {
-                    return Err(unsupported());
-                }
-                let _: u32 = value.parse().map_err(|_| unsupported())?;
-                saw_id = true;
-            }
-            "val" => {
-                if saw_val {
-                    return Err(unsupported());
-                }
-                match value.as_str() {
-                    "0" | "1" | "false" | "true" | "off" | "on" => {}
-                    _ => return Err(unsupported()),
-                }
-                saw_val = true;
-            }
-            _ => return Err(unsupported()),
-        }
-    }
-    if !saw_id {
-        return Err(unsupported());
-    }
-    Ok(())
 }

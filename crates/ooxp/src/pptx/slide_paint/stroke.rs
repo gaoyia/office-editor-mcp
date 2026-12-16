@@ -1796,7 +1796,7 @@ fn stroke_closed_vertex_discs(
         }
         let (x, y) = cur;
         let key = (x.round() as i32, y.round() as i32);
-        if seen.iter().any(|k| *k == key) {
+        if seen.contains(&key) {
             continue;
         }
         seen.push(key);

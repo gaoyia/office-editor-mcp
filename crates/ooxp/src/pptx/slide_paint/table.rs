@@ -79,9 +79,8 @@ fn paint_chart(
     let bytes = pkg.get(&part).map_err(|_| unsupported())?;
     let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
     let theme = pkg.get("/ppt/theme/theme1.xml").ok();
-    // 还不能画的不完整或未列出图表变体：跳过该图表，继续画其余页面。不改 Excel 合同。
     let blips = load_slide_chart_blips(pkg, &part);
-    // Incomplete / not-yet-supported chart variants: skip this chart, keep painting the slide.
+    // 跳过仍不能画的图表，继续画其余页面。
     let png = match crate::xlsx::render_chart_with_blips_at(
         &doc.root,
         w as u32,
@@ -89,6 +88,7 @@ fn paint_chart(
         theme,
         dpi,
         &blips,
+        crate::xlsx::ChartHost::Slide,
     ) {
         Ok(png) => png,
         Err(_) => return Ok(()),

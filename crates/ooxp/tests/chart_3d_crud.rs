@@ -90,7 +90,9 @@ fn inspect_xlsx_charts(path: &Path) -> Value {
         "scope": { "charts": true }
     })
     .to_string())
-    .unwrap() else { panic!("expected inspect") };
+    .unwrap() else {
+        panic!("expected inspect")
+    };
     tree["sheets"][0]["charts"].clone()
 }
 
@@ -102,7 +104,9 @@ fn inspect_docx_charts(path: &Path) -> Value {
         "scope": { "charts": true }
     })
     .to_string())
-    .unwrap() else { panic!("expected inspect") };
+    .unwrap() else {
+        panic!("expected inspect")
+    };
     tree["charts"].clone()
 }
 
@@ -114,7 +118,9 @@ fn inspect_pptx_charts(path: &Path) -> Value {
         "scope": { "charts": true }
     })
     .to_string())
-    .unwrap() else { panic!("expected inspect") };
+    .unwrap() else {
+        panic!("expected inspect")
+    };
     tree["slides"][0]["charts"].clone()
 }
 
@@ -124,7 +130,12 @@ fn chart_xml(path: &Path) -> String {
     let mut zip = zip::ZipArchive::new(file).unwrap();
     let name = (0..zip.len())
         .map(|i| zip.by_index(i).unwrap().name().to_string())
-        .find(|n| n.contains("charts/chart") && n.ends_with(".xml") && !n.contains("colors") && !n.contains("style"))
+        .find(|n| {
+            n.contains("charts/chart")
+                && n.ends_with(".xml")
+                && !n.contains("colors")
+                && !n.contains("style")
+        })
         .expect("chart part");
     let mut part = zip.by_name(&name).unwrap();
     let mut s = String::new();
@@ -144,7 +155,10 @@ fn pie_series() -> Value {
 }
 
 fn assert_3d_xml(xml: &str, wrap: &str, grouping: Option<&str>, bar_dir: Option<&str>) {
-    assert!(xml.contains(&format!("<c:{wrap}>")), "missing wrapper {wrap}: {xml}");
+    assert!(
+        xml.contains(&format!("<c:{wrap}>")),
+        "missing wrapper {wrap}: {xml}"
+    );
     assert!(xml.contains("view3D"), "missing view3D");
     assert!(xml.contains("floor"), "missing floor");
     if let Some(g) = grouping {
@@ -165,17 +179,77 @@ fn assert_3d_xml(xml: &str, wrap: &str, grouping: Option<&str>, bar_dir: Option<
 #[test]
 fn xlsx_insert_twelve_3d_subtypes() {
     let cases: &[(&str, Option<&str>, &str, Option<&str>, Option<&str>)] = &[
-        ("col", Some("clustered"), "bar3DChart", Some("col"), Some("clustered")),
-        ("col", Some("stacked"), "bar3DChart", Some("col"), Some("stacked")),
-        ("col", Some("percentStacked"), "bar3DChart", Some("col"), Some("percentStacked")),
-        ("col", Some("standard"), "bar3DChart", Some("col"), Some("standard")),
-        ("bar", Some("clustered"), "bar3DChart", Some("bar"), Some("clustered")),
-        ("bar", Some("stacked"), "bar3DChart", Some("bar"), Some("stacked")),
-        ("bar", Some("percentStacked"), "bar3DChart", Some("bar"), Some("percentStacked")),
+        (
+            "col",
+            Some("clustered"),
+            "bar3DChart",
+            Some("col"),
+            Some("clustered"),
+        ),
+        (
+            "col",
+            Some("stacked"),
+            "bar3DChart",
+            Some("col"),
+            Some("stacked"),
+        ),
+        (
+            "col",
+            Some("percentStacked"),
+            "bar3DChart",
+            Some("col"),
+            Some("percentStacked"),
+        ),
+        (
+            "col",
+            Some("standard"),
+            "bar3DChart",
+            Some("col"),
+            Some("standard"),
+        ),
+        (
+            "bar",
+            Some("clustered"),
+            "bar3DChart",
+            Some("bar"),
+            Some("clustered"),
+        ),
+        (
+            "bar",
+            Some("stacked"),
+            "bar3DChart",
+            Some("bar"),
+            Some("stacked"),
+        ),
+        (
+            "bar",
+            Some("percentStacked"),
+            "bar3DChart",
+            Some("bar"),
+            Some("percentStacked"),
+        ),
         ("line", None, "line3DChart", None, Some("standard")),
-        ("area", Some("standard"), "area3DChart", None, Some("standard")),
-        ("area", Some("stacked"), "area3DChart", None, Some("stacked")),
-        ("area", Some("percentStacked"), "area3DChart", None, Some("percentStacked")),
+        (
+            "area",
+            Some("standard"),
+            "area3DChart",
+            None,
+            Some("standard"),
+        ),
+        (
+            "area",
+            Some("stacked"),
+            "area3DChart",
+            None,
+            Some("stacked"),
+        ),
+        (
+            "area",
+            Some("percentStacked"),
+            "area3DChart",
+            None,
+            Some("percentStacked"),
+        ),
         ("pie", None, "pie3DChart", None, None),
     ];
     for (ty, grouping, wrap, bar_dir, expect_g) in cases {
@@ -355,20 +429,25 @@ fn docx_and_pptx_3d_line_render_series_ink() {
             }]
         }
     })
-    .to_string()).unwrap();
+    .to_string())
+    .unwrap();
 
     let src = create_pptx("line3d-slide-base");
-    apply(&src, &pptx, json!([{
-        "op": "insertChart",
-        "id": "slide:1",
-        "type": "line",
-        "is3D": true,
-        "series": data,
-        "x": 914400,
-        "y": 1371600,
-        "cx": 5486400,
-        "cy": 3200400
-    }]));
+    apply(
+        &src,
+        &pptx,
+        json!([{
+            "op": "insertChart",
+            "id": "slide:1",
+            "type": "line",
+            "is3D": true,
+            "series": data,
+            "x": 914400,
+            "y": 1371600,
+            "cx": 5486400,
+            "cy": 3200400
+        }]),
+    );
 
     for (source, action, id) in [
         (docx, "exportPageImage", "page:1"),
@@ -378,7 +457,9 @@ fn docx_and_pptx_3d_line_render_series_ink() {
         run(&json!({
             "schemaVersion": 1, "action": action,
             "path": source.to_string_lossy(), "id": id, "output": output.to_string_lossy()
-        }).to_string()).unwrap();
+        })
+        .to_string())
+        .unwrap();
         let decoder = png::Decoder::new(std::fs::File::open(output).unwrap());
         let mut reader = decoder.read_info().unwrap();
         let mut buf = vec![0; reader.output_buffer_size()];

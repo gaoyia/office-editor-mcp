@@ -376,7 +376,19 @@ pub(super) fn parse_insert_series(
                 format!("ops[{i}].series[{j}]"),
             )
         })?;
-        deny_keys(obj, i, &["name", "categories", "values", "sizes", "type", "axis", "grouping"])?;
+        deny_keys(
+            obj,
+            i,
+            &[
+                "name",
+                "categories",
+                "values",
+                "sizes",
+                "type",
+                "axis",
+                "grouping",
+            ],
+        )?;
         let name = match obj.get("name") {
             None | Some(Value::Null) => None,
             Some(Value::String(s)) => Some(s.clone()),

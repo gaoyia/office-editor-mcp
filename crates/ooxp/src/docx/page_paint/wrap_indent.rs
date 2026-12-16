@@ -220,9 +220,7 @@ pub(super) fn wrap_text_lines(
         // ASCII last_space (e.g. the space before 「90°」) pulls the wrap point
         // back across the whole CJK run and mismatches Word. Same rule as
         // fit_text_chunk (feaa76dc).
-        if i > start
-            && (is_east_asia_char(chars[i]) || is_east_asia_char(chars[i - 1]))
-        {
+        if i > start && (is_east_asia_char(chars[i]) || is_east_asia_char(chars[i - 1])) {
             let line: String = chars[start..i].iter().collect();
             lines.push(line);
             start = i;
@@ -2233,7 +2231,7 @@ pub(super) fn format_page_number(n: i64, fmt: &str) -> Result<String, Error> {
 /// Official (t583): 1st/2nd/3rd/4th; 11/12/13 → th; 21st/22nd/23rd.
 pub(super) fn format_english_ordinal_suffix(n: u32) -> String {
     let mod100 = n % 100;
-    let suffix = if matches!(mod100, 11 | 12 | 13) {
+    let suffix = if matches!(mod100, 11..=13) {
         "th"
     } else {
         match n % 10 {

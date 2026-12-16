@@ -3077,7 +3077,7 @@ fn sole_plot_axis<'a>(plot: &'a Element, name: &str) -> Option<&'a Element> {
 
 /// 分类轴和日期轴合计恰好一条，才当作主分类轴。
 /// 两条分类轴再加一条日期轴时，不能改选那条日期轴。
-pub(super) fn primary_category_axis<'a>(plot: &'a Element) -> Option<&'a Element> {
+pub(super) fn primary_category_axis(plot: &Element) -> Option<&Element> {
     let mut found = None;
     let mut count = 0usize;
     for el in plot.element_children() {
@@ -5379,13 +5379,11 @@ pub(super) fn pie_solid_fill(slot: &Element, accents: &[[u8; 3]; 6]) -> Result<S
                 alpha = ooxml_alpha_to_u8(val.round() as u32);
             }
             "alphaMod" | "alphaOff" => return Err(unsupported()),
-            "lumMod" | "lumOff" | "shade" | "tint" => {
-                // Opaque F07 transforms already resolve through color_of_slot.
-                // Official pie evidence did not lock those transforms with a
-                // non-opaque alpha, so that combination stays NI.
-                if saw_alpha || color_has_non_opaque_alpha(slot) {
-                    return Err(unsupported());
-                }
+            // `color_of_slot` 已处理不透明填充的颜色变换。饼图样本尚未验证这些变换与半透明填充的组合。
+            "lumMod" | "lumOff" | "shade" | "tint"
+                if saw_alpha || color_has_non_opaque_alpha(slot) =>
+            {
+                return Err(unsupported());
             }
             _ => {}
         }

@@ -381,11 +381,7 @@ pub(super) fn layout_text_with_floats(
             start_new_page(pages, y, at_page_top, margin_top);
             let mut mid = peeled.remove(0);
             mid.top_twip = *y;
-            pages
-                .last_mut()
-                .ok_or_else(unsupported)?
-                .texts
-                .push(mid);
+            pages.last_mut().ok_or_else(unsupported)?.texts.push(mid);
             *y = y.saturating_add(adv);
             *at_page_top = false;
         }
@@ -415,11 +411,7 @@ pub(super) fn layout_text_with_floats(
             // Official remnant top = content bottom edge (not page_bottom-adv).
             let top = margin_top.saturating_add(body_h).max(margin_top);
             last.top_twip = top;
-            pages
-                .last_mut()
-                .ok_or_else(unsupported)?
-                .texts
-                .push(last);
+            pages.last_mut().ok_or_else(unsupported)?.texts.push(last);
             *y = top.saturating_add(adv);
             *at_page_top = false;
         }

@@ -116,7 +116,7 @@ jobs:
           stem="ooxp-v${version}-wasm"
           out="dist/${stem}"
           mkdir -p "$out"
-          wasm-bindgen target/wasm32-unknown-unknown/release/ooxp_wasm.wasm --out-dir "$out" --target bundler
+          wasm-bindgen target/wasm32-unknown-unknown/release/ooxp_wasm.wasm --out-dir "$out" --target web
           cp LICENSE "$out/LICENSE"
           python - "$out" "$version" <<'PY'
           import json, pathlib, sys

@@ -453,7 +453,15 @@ pub(super) fn parse_insert_series(
         deny_keys_at(
             obj,
             &format!("{base}.series[{j}]"),
-            &["name", "categories", "values", "sizes", "type", "axis", "grouping"],
+            &[
+                "name",
+                "categories",
+                "values",
+                "sizes",
+                "type",
+                "axis",
+                "grouping",
+            ],
         )?;
         let name = match obj.get("name") {
             None | Some(Value::Null) => None,

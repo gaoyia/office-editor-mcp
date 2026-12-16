@@ -1450,7 +1450,6 @@ fn powerpoint_saved_histogram_choice_is_the_chart() {
     );
 }
 
-
 #[test]
 fn combo_secondary_and_volume_stock() {
     let src = create_deck("combo4");

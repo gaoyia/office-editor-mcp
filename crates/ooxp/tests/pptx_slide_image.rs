@@ -1993,15 +1993,39 @@ fn theme_page_background_follows_the_measured_color() {
     assert_page(&empty_ref, [255, 255, 255]);
 
     let gradient = tmp("theme-grad");
+    let style = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:schemeClr val="phClr"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs></a:gsLst><a:lin ang="0" scaled="0"/></a:gradFill>"#;
     rewrite_named(&base, &gradient, |name, xml| match name {
         "ppt/slides/slide1.xml" => swap(
             xml,
             "<p:cSld>",
             "<p:cSld><p:bg><p:bgRef idx=\"1002\"><a:schemeClr val=\"accent1\"/></p:bgRef></p:bg>",
         ),
+        "ppt/theme/theme1.xml" => {
+            let (before, fills) = xml.split_once("<a:bgFillStyleLst>").unwrap();
+            let (_, after) = fills.split_once("</a:bgFillStyleLst>").unwrap();
+            format!(
+                r#"{before}<a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill>{style}</a:bgFillStyleLst>{after}"#
+            )
+        }
         _ => xml,
     });
-    assert_page(&gradient, [255, 255, 255]);
+    let direct = tmp("theme-grad-direct");
+    let explicit = style.replace(
+        r#"<a:schemeClr val="phClr"/>"#,
+        r#"<a:srgbClr val="4F81BD"/>"#,
+    );
+    rewrite_slide(&base, &direct, |xml| {
+        swap(
+            xml,
+            "<p:cSld>",
+            &format!("<p:cSld><p:bg><p:bgPr>{explicit}</p:bgPr></p:bg>"),
+        )
+    });
+    let (w, h, referenced) = export_background_rgb(&gradient);
+    let (_, _, direct) = export_background_rgb(&direct);
+    assert_eq!((w, h), (1280, 720));
+    assert_ne!(pixel(&direct, w, 0, 0), pixel(&direct, w, w - 1, 0));
+    assert!(referenced == direct, "主题引用应与直接写入渐变的像素相同");
 
     let tinted = tmp("theme-tint");
     rewrite_named(&base, &tinted, |name, xml| {
@@ -7907,6 +7931,14 @@ fn shape_text_alpha_differs_from_opaque_and_black() {
 }
 
 fn assert_page(path: &Path, color: [u8; 3]) {
+    let (w, h, rgb) = export_background_rgb(path);
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 0, 0), color);
+    assert_eq!(pixel(&rgb, w, 640, 360), color);
+    assert_eq!(pixel(&rgb, w, w - 1, h - 1), color);
+}
+
+fn export_background_rgb(path: &Path) -> (u32, u32, Vec<u8>) {
     let out = tmp("theme-png").with_extension("png");
     run_ok(json!({
         "schemaVersion": 1,
@@ -7915,11 +7947,7 @@ fn assert_page(path: &Path, color: [u8; 3]) {
         "id": "slide:1",
         "output": out.to_string_lossy()
     }));
-    let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
-    assert_eq!((w, h), (1280, 720));
-    assert_eq!(pixel(&rgb, w, 0, 0), color);
-    assert_eq!(pixel(&rgb, w, 640, 360), color);
-    assert_eq!(pixel(&rgb, w, w - 1, h - 1), color);
+    decode_png(&std::fs::read(&out).unwrap())
 }
 
 fn swap(xml: String, from: &str, to: &str) -> String {

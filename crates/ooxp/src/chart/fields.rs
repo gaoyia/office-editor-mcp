@@ -450,7 +450,6 @@ pub fn parse_datum_list_at(
     }
 }
 
-
 pub fn parse_series_axis_field(v: Option<&Value>, path: &str) -> Result<bool, Error> {
     match v {
         None | Some(Value::Null) => Ok(false),

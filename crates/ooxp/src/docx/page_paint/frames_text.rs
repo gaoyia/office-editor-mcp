@@ -282,26 +282,6 @@ pub(super) fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error>
         (None, Some("outside")) => (0, FrameXAlign::Outside),
         _ => return Err(unsupported()),
     };
-    match (x_align, h_anchor) {
-        (FrameXAlign::Offset, _)
-        | (FrameXAlign::Center, FrameHAnchor::Margin | FrameHAnchor::Text | FrameHAnchor::Page)
-        | (FrameXAlign::Right, FrameHAnchor::Margin | FrameHAnchor::Page | FrameHAnchor::Text)
-        | (FrameXAlign::Inside | FrameXAlign::Outside, FrameHAnchor::Margin)
-        // Official typo of xAlign=outside + hAnchor=text on first-page LTR
-        // default A4 is typo-identical to hAnchor=margin outside / right.
-        | (FrameXAlign::Outside, FrameHAnchor::Text)
-        // Official typo of xAlign=inside + hAnchor=text on first-page LTR
-        // default A4 is typo-identical to inside/left + margin (x=0 body).
-        | (FrameXAlign::Inside, FrameHAnchor::Text)
-        // Official typo of xAlign=outside + hAnchor=page is typo-identical to
-        // xAlign=right + hAnchor=page (0 PDF px on default A4).
-        | (FrameXAlign::Outside, FrameHAnchor::Page)
-        // Official typo of xAlign=inside + hAnchor=page is typo-identical to
-        // xAlign=left / x=0 + hAnchor=page (typo_left=0; header/left-margin
-        // variants 0/720/1440 matched; left=2880 still 0-px vs left+page).
-        | (FrameXAlign::Inside, FrameHAnchor::Page) => {}
-        _ => return Err(unsupported()),
-    }
     let (y_twip, y_align) = match (y_twip, y_align) {
         (Some(y), None) => (y, FrameYAlign::Offset),
         // Official typo of y=0 + yAlign=top is typo-identical to y.
@@ -432,6 +412,7 @@ pub(super) fn stash_frame_para(
     }
     let typo_left = match (frame.h_anchor, frame.x_align) {
         (FrameHAnchor::Margin | FrameHAnchor::Text, FrameXAlign::Offset | FrameXAlign::Inside) => {
+            // 正文起点的文本锚与页边距锚位置一致，首页的 inside 按左对齐计算。
             margin_left.saturating_add(frame.x_twip)
         }
         (FrameHAnchor::Page, FrameXAlign::Offset) => frame.x_twip,
@@ -471,7 +452,6 @@ pub(super) fn stash_frame_para(
             }
             page_w.saturating_sub(frame_w)
         }
-        _ => return Err(unsupported()),
     };
     let typo_top = match (frame.v_anchor, frame.y_align) {
         (
@@ -753,7 +733,6 @@ pub(super) fn cell_line_box_spaced_for_text(
         Ok(adv)
     }
 }
-
 
 fn face_word_line_ratio(sz: u32, name: &str, bold: bool, italic: bool) -> Option<f64> {
     use std::cell::RefCell;
@@ -1544,7 +1523,7 @@ pub(super) fn threed_run_shade_triplet(color: [u8; 3]) -> ([u8; 3], [u8; 3], [u8
                 if x == 255 && c < 255 {
                     c
                 } else {
-                    x.min(255)
+                    x
                 }
             };
             let mid = c / 2;
@@ -1805,10 +1784,15 @@ fn paint_run_bdr_v(
 }
 
 pub(super) fn text_line_advance_twip(line: &PendingText) -> Result<i64, Error> {
-    Ok(
-        line_advance_spaced_for_text(line.sz, line.line, &line.text, &line.fonts, line.bold, line.italic)?
-            .saturating_add(em_dot_extra_twip(line.sz, line.em)),
-    )
+    Ok(line_advance_spaced_for_text(
+        line.sz,
+        line.line,
+        &line.text,
+        &line.fonts,
+        line.bold,
+        line.italic,
+    )?
+    .saturating_add(em_dot_extra_twip(line.sz, line.em)))
 }
 
 pub(super) fn typo_rows_of_text(
@@ -2032,7 +2016,9 @@ fn place_ea_combine_vert_row(
     // body_w is the line content box (same as combine-only), not one em —
     // paint_text rejects typo_width > body_w (half-sz CJK can exceed sz*10 px).
     for (i, ch) in chars.iter().enumerate() {
-        let top = y.saturating_add(dy0).saturating_add(half_adv.saturating_mul(i as i64));
+        let top = y
+            .saturating_add(dy0)
+            .saturating_add(half_adv.saturating_mul(i as i64));
         page.texts.push(TextLine {
             text: ch.to_string(),
             sz: paint_sz,
@@ -2134,7 +2120,6 @@ fn place_ea_combine_row(
     origin_left: i64,
     content_right: i64,
     y: i64,
-    dpi: RenderDpi,
     first_typo: bool,
     last_typo: bool,
 ) -> Result<(), Error> {
@@ -2233,7 +2218,6 @@ pub(super) fn place_text_row(
             origin_left,
             content_right,
             y,
-            dpi,
             first_typo,
             last_typo,
         );
@@ -2253,10 +2237,8 @@ pub(super) fn place_text_row(
     // with emboss origin at plain underline_single_slot + (0.96pt, 0.96pt) so the
     // final black layer coincides with the plain single slot. Other
     // emboss/imprint/shadow x underline/em/highlight/outline stacks stay NI.
-    let emboss_single_ul = line.emboss
-        && !line.imprint
-        && !line.shadow
-        && line.underline == UnderlineKind::Single;
+    let emboss_single_ul =
+        line.emboss && !line.imprint && !line.shadow && line.underline == UnderlineKind::Single;
     if (line.emboss || line.imprint || line.shadow)
         && (line.outline
             || line.frame.is_some()
@@ -2764,7 +2746,7 @@ pub(super) fn place_text_row(
                 top_twip,
                 content_w,
                 dpi,
-                line.vert_align
+                line.vert_align,
             )?;
         } else {
             place_em_marks(page, line, row, left_twip, y, content_w, dpi)?;
@@ -2827,8 +2809,8 @@ pub(super) fn place_em_marks_on_run(
     dpi: RenderDpi,
     vert_align: VertAlign,
 ) -> Result<(), Error> {
-    let script_comma = matches!(em, EmKind::Comma)
-        && matches!(vert_align, VertAlign::Super | VertAlign::Sub);
+    let script_comma =
+        matches!(em, EmKind::Comma) && matches!(vert_align, VertAlign::Super | VertAlign::Sub);
     if script_comma {
         // Official Super/Sub comma (ExportAsFixedFormat PDF): MS Mincho U+3001,
         // mark_sz_hp = paint_sz - ceil(paint_sz/18), PDF Tm baseline = script
@@ -3034,7 +3016,7 @@ pub(super) fn push_ptab_leader_fill(
         return Ok(());
     }
     let n = usize::try_from(n).map_err(|_| unsupported())?;
-    let text: String = std::iter::repeat(ch).take(n).collect();
+    let text: String = std::iter::repeat_n(ch, n).collect();
     page.texts.push(TextLine {
         text,
         sz: line.sz,
@@ -4368,12 +4350,7 @@ pub(super) fn wrap_mixed_lines(
                                 tw as f64 * dpi.get() / 1440.0
                             };
                             let adv = line_advance_spaced_for_text(
-                                *line_sz,
-                                mixed.line,
-                                &chunk,
-                                fonts,
-                                *bold,
-                                *italic,
+                                *line_sz, mixed.line, &chunk, fonts, *bold, *italic,
                             )?;
                             segs.push(MixedSeg::Text {
                                 text: chunk,
@@ -4575,7 +4552,8 @@ fn body_mixed_size_tops(line: &MixedLine, top_twip: i64, dpi: RenderDpi) -> Opti
             Some(name) => (name, true),
             None => (plan.blank_ascii, false),
         };
-        let (ascent, descent) = cell_ascent_descent_twip(plan.sz, name, plan.bold, plan.italic, dpi)?;
+        let (ascent, descent) =
+            cell_ascent_descent_twip(plan.sz, name, plan.bold, plan.italic, dpi)?;
         if in_box {
             max_ascent = max_ascent.max(ascent);
             max_descent = max_descent.max(descent);

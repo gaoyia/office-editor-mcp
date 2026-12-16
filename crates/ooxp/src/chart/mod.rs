@@ -710,9 +710,7 @@ fn series_line_no_fill(space: &Element) -> bool {
     }
     sers.iter().any(|ser| {
         ser.child_by_local("spPr")
-            .map(|sp| {
-                descendants_local(sp, "ln").any(|ln| ln.child_by_local("noFill").is_some())
-            })
+            .map(|sp| descendants_local(sp, "ln").any(|ln| ln.child_by_local("noFill").is_some()))
             .unwrap_or(false)
     })
 }
@@ -1014,11 +1012,7 @@ pub fn reject_is3d_on_other(ty: ChartType, is3d: Option<bool>, path: &str) -> Re
     Ok(())
 }
 
-pub fn parse_bool_field(
-    v: Option<&Value>,
-    field: &str,
-    path: &str,
-) -> Result<Option<bool>, Error> {
+pub fn parse_bool_field(v: Option<&Value>, field: &str, path: &str) -> Result<Option<bool>, Error> {
     match v {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(b)) => Ok(Some(*b)),
@@ -1051,10 +1045,7 @@ pub fn parse_scatter_style_field(
     }
 }
 
-pub fn parse_radar_style_field(
-    v: Option<&Value>,
-    path: &str,
-) -> Result<Option<RadarStyle>, Error> {
+pub fn parse_radar_style_field(v: Option<&Value>, path: &str) -> Result<Option<RadarStyle>, Error> {
     match v {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => RadarStyle::parse(s)
@@ -1070,7 +1061,11 @@ pub fn parse_radar_style_field(
     }
 }
 
-pub fn reject_marker_on_other(ty: ChartType, marker: Option<bool>, path: &str) -> Result<(), Error> {
+pub fn reject_marker_on_other(
+    ty: ChartType,
+    marker: Option<bool>,
+    path: &str,
+) -> Result<(), Error> {
     if marker.is_some() && ty != ChartType::Line {
         return Err(Error::with_path(ErrorKind::InvalidChartMarker, path));
     }
@@ -1124,9 +1119,15 @@ pub fn parse_chart_extra(
     let grouping_raw = parse_grouping_field(obj.get("grouping"), &format!("{prefix}.grouping"))?;
     let is3d_raw = parse_is3d_field(obj.get("is3D"), &format!("{prefix}.is3D"))?;
     let marker_raw = parse_bool_field(obj.get("marker"), "marker", &format!("{prefix}.marker"))?;
-    let scatter_raw = parse_scatter_style_field(obj.get("scatterStyle"), &format!("{prefix}.scatterStyle"))?;
-    let radar_raw = parse_radar_style_field(obj.get("radarStyle"), &format!("{prefix}.radarStyle"))?;
-    let bubble3d_raw = parse_bool_field(obj.get("bubble3D"), "bubble3D", &format!("{prefix}.bubble3D"))?;
+    let scatter_raw =
+        parse_scatter_style_field(obj.get("scatterStyle"), &format!("{prefix}.scatterStyle"))?;
+    let radar_raw =
+        parse_radar_style_field(obj.get("radarStyle"), &format!("{prefix}.radarStyle"))?;
+    let bubble3d_raw = parse_bool_field(
+        obj.get("bubble3D"),
+        "bubble3D",
+        &format!("{prefix}.bubble3D"),
+    )?;
     reject_stock_on_other(ty, stock_raw, &format!("{prefix}.stockKind"))?;
     reject_surface_on_other(ty, surface_raw, &format!("{prefix}.surfaceKind"))?;
     reject_layout_on_other(ty, layout.as_deref(), &format!("{prefix}.layoutId"))?;
@@ -2171,8 +2172,10 @@ pub fn convert_type(
             set_bar_dir(space, target);
             set_bar_layout(space, target);
         }
-        if matches!(target, ChartType::Bar | ChartType::Col | ChartType::Line | ChartType::Area)
-            && extra.grouping_given
+        if matches!(
+            target,
+            ChartType::Bar | ChartType::Col | ChartType::Line | ChartType::Area
+        ) && extra.grouping_given
         {
             apply_grouping(space, target, extra.grouping);
         }
@@ -2264,8 +2267,8 @@ pub fn convert_type(
             ));
         };
         let (insert_at, mut sers, mut ax_ids) = extract_wrapper_sers(plot);
-        let need3 = target == ChartType::Surface
-            || needs_ser_ax(target, extra.is3d, extra.grouping);
+        let need3 =
+            target == ChartType::Surface || needs_ser_ax(target, extra.is3d, extra.grouping);
         if need3 && ax_ids.len() < 3 {
             if ax_ids.is_empty() {
                 ax_ids.push("1".into());
@@ -2278,7 +2281,18 @@ pub fn convert_type(
         for ser in &mut sers {
             reshape_ser(ser, target);
         }
-        let wrap = build_type_wrapper(target, extra.surface, stock_kind, extra.grouping, extra.is3d, extra.scatter_style, extra.radar_style, sers, &ax_ids, &of_pie);
+        let wrap = build_type_wrapper(
+            target,
+            extra.surface,
+            stock_kind,
+            extra.grouping,
+            extra.is3d,
+            extra.scatter_style,
+            extra.radar_style,
+            sers,
+            &ax_ids,
+            &of_pie,
+        );
         let at = insert_at.unwrap_or(plot.children.len());
         plot.children.insert(at, Node::Element(wrap));
     }
@@ -2548,7 +2562,11 @@ pub fn insert_ser(space: &mut Element, ser_el: Element, series_type: Option<Char
             })
             .unwrap_or_default();
         let mut w = Element::new(format!("c:{}", ty.wrapper()));
-        for p in wrapper_prefix_els(ty, "pie", ChartGrouping::default_for(ty).unwrap_or(ChartGrouping::Clustered)) {
+        for p in wrapper_prefix_els(
+            ty,
+            "pie",
+            ChartGrouping::default_for(ty).unwrap_or(ChartGrouping::Clustered),
+        ) {
             w.push_element(p);
         }
         w.push_element(ser_el);
@@ -2956,7 +2974,6 @@ fn ser_style_for(ty: ChartType, extra: &ChartExtra) -> SerStyleOpts {
     }
 }
 
-
 pub fn data_table_cells(
     ty: ChartType,
     series: &[NewSeries],
@@ -3153,7 +3170,15 @@ fn build_combo_chart_xml(
     } else {
         ax_pair()
     };
-    chart_space_xml(title, &wrappers, &axes, include_external_data, None, false, false)
+    chart_space_xml(
+        title,
+        &wrappers,
+        &axes,
+        include_external_data,
+        None,
+        false,
+        false,
+    )
 }
 
 fn chart_space_xml(
@@ -3226,18 +3251,16 @@ fn wrapper_prefix_xml(
         );
     match ty {
         ChartType::Bar => {
-            let mut s = format!(
-                r#"<c:barDir val="bar"/><c:grouping val="{g}"/><c:varyColors val="0"/>"#
-            );
+            let mut s =
+                format!(r#"<c:barDir val="bar"/><c:grouping val="{g}"/><c:varyColors val="0"/>"#);
             if stacked_overlap {
                 s.push_str(r#"<c:overlap val="100"/>"#);
             }
             s
         }
         ChartType::Col => {
-            let mut s = format!(
-                r#"<c:barDir val="col"/><c:grouping val="{g}"/><c:varyColors val="0"/>"#
-            );
+            let mut s =
+                format!(r#"<c:barDir val="col"/><c:grouping val="{g}"/><c:varyColors val="0"/>"#);
             if stacked_overlap {
                 s.push_str(r#"<c:overlap val="100"/>"#);
             }
@@ -3267,9 +3290,7 @@ fn wrapper_prefix_xml(
 
 fn wrapper_suffix_xml(ty: ChartType, is3d: bool) -> &'static str {
     match ty {
-        ChartType::Bar | ChartType::Col if is3d => {
-            r#"<c:gapWidth val="150"/><c:shape val="box"/>"#
-        }
+        ChartType::Bar | ChartType::Col if is3d => r#"<c:gapWidth val="150"/><c:shape val="box"/>"#,
         ChartType::Doughnut => r#"<c:holeSize val="50"/>"#,
         ChartType::Bubble => r#"<c:bubbleScale val="100"/><c:showNegBubbles val="0"/>"#,
         ChartType::Stock => r#"<c:hiLowLines/>"#,
@@ -3510,7 +3531,6 @@ fn ax_pair_for(ty: ChartType, grouping: ChartGrouping) -> String {
         )
     }
 }
-
 
 fn ax_pair_scatter() -> String {
     r#"<c:valAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:valAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="General" sourceLinked="1"/><c:crossAx val="1"/><c:crosses val="autoZero"/></c:valAx>"#.into()
@@ -3981,7 +4001,6 @@ fn set_bar_layout(space: &mut Element, target: ChartType) {
     }
 }
 
-
 fn strip_chart_3d_extras(space: &mut Element) {
     if let Some(chart) = inner_chart_mut(space) {
         chart.children.retain(|n| match n {
@@ -4158,10 +4177,8 @@ fn apply_style_params(space: &mut Element, target: ChartType, extra: &ChartExtra
                 apply_radar_style(space, extra.radar_style);
             }
         }
-        ChartType::Bubble => {
-            if force || extra.bubble3d_given {
-                for_each_ser_mut(space, |ser| apply_ser_bubble3d(ser, extra.bubble3d));
-            }
+        ChartType::Bubble if force || extra.bubble3d_given => {
+            for_each_ser_mut(space, |ser| apply_ser_bubble3d(ser, extra.bubble3d));
         }
         _ => {}
     }
@@ -4337,8 +4354,10 @@ fn apply_ser_bubble3d(ser: &mut Element, on: bool) {
         .position(|n| matches!(n, Node::Element(e) if e.local_name() == "bubbleSize"))
         .map(|i| i + 1)
         .unwrap_or(ser.children.len());
-    ser.children
-        .insert(at, Node::Element(Element::new("c:bubble3D").with_attr("val", v)));
+    ser.children.insert(
+        at,
+        Node::Element(Element::new("c:bubble3D").with_attr("val", v)),
+    );
 }
 
 fn for_each_ser_mut(space: &mut Element, mut f: impl FnMut(&mut Element)) {
@@ -4408,7 +4427,7 @@ fn apply_grouping(space: &mut Element, target: ChartType, grouping: ChartGroupin
                         Node::Element(Element::new("c:overlap").with_attr("val", "100")),
                     );
                 }
-            } else if let Some(_) = w.child_by_local("overlap") {
+            } else if w.child_by_local("overlap").is_some() {
                 w.children.retain(|n| match n {
                     Node::Element(e) => e.local_name() != "overlap",
                     _ => true,

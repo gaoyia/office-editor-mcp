@@ -866,14 +866,29 @@ mod tests {
     #[test]
     fn soft_fonts_export_official_sales_sheets() {
         let _guard = lock_soft();
-        let dir = std::env::temp_dir().join("ooxp-sheet-font-soft");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("sales.xlsx");
-        let mut req: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../demo/web/samples/xlsx.json")).unwrap();
-        req["path"] = serde_json::Value::String(path.to_string_lossy().into_owned());
-        crate::run(&req.to_string()).unwrap();
-        let bytes = std::fs::read(&path).unwrap();
+        let req = include_str!("../../../../demo/web/samples/xlsx.json");
+        let files: [(&str, &[u8]); 4] = [
+            (
+                "samples/media/xlsx-cart-success.jpg",
+                include_bytes!("../../../../demo/web/samples/media/xlsx-cart-success.jpg"),
+            ),
+            (
+                "samples/media/sticker-trophy.png",
+                include_bytes!("../../../../demo/web/samples/media/sticker-trophy.png"),
+            ),
+            (
+                "samples/media/sticker-rocket.png",
+                include_bytes!("../../../../demo/web/samples/media/sticker-rocket.png"),
+            ),
+            (
+                "samples/media/cloud-ornament.png",
+                include_bytes!("../../../../demo/web/samples/media/cloud-ornament.png"),
+            ),
+        ];
+        let crate::ByteOutput::Bytes { bytes, .. } = crate::run_bytes(req, None, &files).unwrap()
+        else {
+            panic!("创建销售样本时应返回工作簿字节");
+        };
         for id in ["sheet:总览", "sheet:区域明细", "sheet:说明"] {
             let media = crate::xlsx::export_sheet_image(&bytes, id)
                 .unwrap_or_else(|err| panic!("{id} failed: {err}"));

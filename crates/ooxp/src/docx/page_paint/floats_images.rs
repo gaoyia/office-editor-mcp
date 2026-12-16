@@ -1044,6 +1044,7 @@ pub(super) fn try_decode_hosted_chart(
         theme,
         dpi,
         &blips,
+        crate::xlsx::ChartHost::Excel,
     )
     .map_err(|_| unsupported())?;
     let (w, h, rgba) = decode_png(&png)?;
@@ -1586,7 +1587,8 @@ pub(super) fn decode_pic_frame(
     }
     let media = super::super::picture::resolve_embed(pkg, doc_part, &rid)?;
     let bytes = pkg.get(&media)?;
-    let (mut sw, mut sh, mut rgba) = crate::raster::decode_portable_rgba(bytes).ok_or_else(unsupported)?;
+    let (mut sw, mut sh, mut rgba) =
+        crate::raster::decode_portable_rgba(bytes).ok_or_else(unsupported)?;
     if let Some((sx, sy, cw, ch)) = src_rect_window(blip_fill, sw, sh)? {
         rgba = crop_rgba(&rgba, sw, sh, sx, sy, cw, ch)?;
         sw = cw;
@@ -1641,24 +1643,23 @@ pub(super) fn parse_anchor(
     let text_watermark = super::super::watermark::is_watermark_drawing(drawing)
         && find_local_desc(anchor, "pic").is_none()
         && find_local_desc(anchor, "txbxContent").is_some();
-    let (mut cx_emu, mut cy_emu, width_px, height_px, rgba, watermark) =
-        if !text_watermark
-            && (find_local_desc(anchor, "pic").is_some()
-                || find_local_desc(anchor, "graphicData").is_some())
-        {
-            let frame = decode_pic_frame(pkg, doc_part, drawing, anchor, dpi, true)?;
-            (
-                frame.0,
-                frame.1,
-                frame.2,
-                frame.3,
-                frame.4,
-                super::super::watermark::is_watermark_drawing(drawing),
-            )
-        } else {
-            let frame = render_text_watermark(drawing, anchor, dpi)?;
-            (frame.0, frame.1, frame.2, frame.3, frame.4, true)
-        };
+    let (mut cx_emu, mut cy_emu, width_px, height_px, rgba, watermark) = if !text_watermark
+        && (find_local_desc(anchor, "pic").is_some()
+            || find_local_desc(anchor, "graphicData").is_some())
+    {
+        let frame = decode_pic_frame(pkg, doc_part, drawing, anchor, dpi, true)?;
+        (
+            frame.0,
+            frame.1,
+            frame.2,
+            frame.3,
+            frame.4,
+            super::super::watermark::is_watermark_drawing(drawing),
+        )
+    } else {
+        let frame = render_text_watermark(drawing, anchor, dpi)?;
+        (frame.0, frame.1, frame.2, frame.3, frame.4, true)
+    };
     // pic flip/rot already applied in decode_pic_frame.
     let _ = (&mut cx_emu, &mut cy_emu);
     let mut wrap = None;
@@ -2495,7 +2496,6 @@ pub(super) fn polygon_blocked(b: &WrapBox, line_y: i64, line_h: i64) -> (i64, i6
     (l, r)
 }
 
-
 /// Vertical wrap extent in twip: picture box union polygon silhouette mapped
 /// through the fixed 21600 space (MS-OI29500). Vertices beyond 21600 extend
 /// outside the picture and can push the exclusion past the page.
@@ -2557,15 +2557,14 @@ pub(super) fn square_gaps(
         if line_y >= bot || line_y.saturating_add(line_h) <= top {
             continue;
         }
-        let (l, r) =
-            if b.polygon.is_some() && line_y < bot && line_y.saturating_add(line_h) > top {
-                polygon_blocked(b, line_y, line_h)
-            } else {
-                (
-                    b.left.saturating_sub(b.dist_l),
-                    b.right.saturating_add(b.dist_r),
-                )
-            };
+        let (l, r) = if b.polygon.is_some() && line_y < bot && line_y.saturating_add(line_h) > top {
+            polygon_blocked(b, line_y, line_h)
+        } else {
+            (
+                b.left.saturating_sub(b.dist_l),
+                b.right.saturating_add(b.dist_r),
+            )
+        };
         blocked.push((l, r));
         sides.push((b.side, l, r));
     }

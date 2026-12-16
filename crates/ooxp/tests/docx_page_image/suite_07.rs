@@ -1,3 +1,4 @@
+#[cfg(windows)]
 use super::*;
 
 #[cfg(windows)]
@@ -7863,6 +7864,8 @@ pub(super) fn demo_word_pgnum_note_sep_children_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_threed_pure_color_exports() {
     // Official (t595): threeDEmboss/Engrave on pure 0|255-channel colors
     // paint (FF0000/00FF00/0000FF/…); white and black also.
@@ -8095,6 +8098,8 @@ pub(super) fn demo_word_fittext_compress_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_lig_ctx_hist_and_numform_oldstyle_exports() {
     // Official (t588): ligatures contextualHistorical|
     // contextualDiscretional|contextualHistoricalDiscretional ≡ plain "office"
@@ -8338,6 +8343,8 @@ pub(super) fn demo_word_stylistic_set_bare_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_perm_start_empty_edgrp_exports() {
     // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
     // Non-empty edGrp also exports (suite_05 perm_range_edgrp_everyone_exports).

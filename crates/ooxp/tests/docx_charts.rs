@@ -1991,7 +1991,6 @@ fn chart_ops_keep_the_chartex_shell() {
     );
 }
 
-
 #[test]
 fn combo_secondary_and_volume_stock() {
     let path = write_sample("combo4", false);
@@ -2036,16 +2035,24 @@ fn combo_secondary_and_volume_stock() {
     let stock = charts.iter().find(|c| c["type"] == "stock").unwrap();
     assert_eq!(stock["stockKind"], "vhlc");
     assert_ne!(stock["type"], "combo");
-    let stock_xml = ["word/charts/chart2.xml", "word/charts/chart3.xml", "word/charts/chart4.xml"]
-        .iter()
-        .map(|p| part_text(&out, p))
-        .find(|x| x.contains("stockChart") && x.contains("barChart"))
-        .expect("volume stock xml");
+    let stock_xml = [
+        "word/charts/chart2.xml",
+        "word/charts/chart3.xml",
+        "word/charts/chart4.xml",
+    ]
+    .iter()
+    .map(|p| part_text(&out, p))
+    .find(|x| x.contains("stockChart") && x.contains("barChart"))
+    .expect("volume stock xml");
     assert!(stock_xml.contains("barChart") && stock_xml.contains("stockChart"));
-    let combo_xml = ["word/charts/chart2.xml", "word/charts/chart3.xml", "word/charts/chart4.xml"]
-        .iter()
-        .map(|p| part_text(&out, p))
-        .find(|x| x.contains("lineChart") && x.contains("barChart") && !x.contains("stockChart"))
-        .expect("combo xml");
+    let combo_xml = [
+        "word/charts/chart2.xml",
+        "word/charts/chart3.xml",
+        "word/charts/chart4.xml",
+    ]
+    .iter()
+    .map(|p| part_text(&out, p))
+    .find(|x| x.contains("lineChart") && x.contains("barChart") && !x.contains("stockChart"))
+    .expect("combo xml");
     assert!(combo_xml.contains(r#"<c:axId val="3"/>"#));
 }
