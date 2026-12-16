@@ -134,9 +134,19 @@ fn paint_smartart(
         family,
         crate::smartart::PaintFamily::Cycle | crate::smartart::PaintFamily::Radial
     );
+    let square = matches!(
+        family,
+        crate::smartart::PaintFamily::ListSnake
+            | crate::smartart::PaintFamily::ProcessLinear
+            | crate::smartart::PaintFamily::ProcessBend
+            | crate::smartart::PaintFamily::Matrix
+            | crate::smartart::PaintFamily::Pyramid
+            | crate::smartart::PaintFamily::Hierarchy
+    );
     for (node, (bx, by, bw, bh)) in nodes.iter().zip(boxes) {
-        paint_smartart_node(
-            rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, 3, ellipse, &node.text, &fonts,
+        paint_smartart_node_ex(
+            rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, 3, ellipse, square, &node.text,
+            &fonts,
         );
     }
 }
@@ -254,10 +264,14 @@ fn paint_smartart_sp_tree(
             }
             None => ([255, 255, 255], 0),
         };
-        let prst = sp_pr
-            .child_by_local("prstGeom")
-            .and_then(|el| el.attr("prst"))
-            .unwrap_or("roundRect");
+        let geom = sp_pr.child_by_local("prstGeom");
+        let prst = geom.and_then(|el| el.attr("prst")).unwrap_or("roundRect");
+        if smartart_paint_arrow_prst(
+            rgb, width, height, bx, by, bw, bh, prst, geom, fill,
+        ) {
+            painted = true;
+            continue;
+        }
         let ellipse = prst == "ellipse" || prst == "oval";
         let square = prst == "rect";
         let text = dsp_shape_text(el);
@@ -268,6 +282,58 @@ fn paint_smartart_sp_tree(
         painted = true;
     }
     painted
+}
+
+fn smartart_paint_arrow_prst(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    prst: &str,
+    geom: Option<&Element>,
+    fill: [u8; 3],
+) -> bool {
+    if bw <= 0 || bh <= 0 {
+        return false;
+    }
+    let Some(shape) = preset_shape(prst, f64::from(bw), f64::from(bh), geom) else {
+        return false;
+    };
+    // Only treat arrow-like presets specially here; roundRect/rect/ellipse keep node paint.
+    let arrowish = matches!(
+        prst,
+        "rightArrow"
+            | "leftArrow"
+            | "upArrow"
+            | "downArrow"
+            | "leftRightArrow"
+            | "upDownArrow"
+            | "quadArrow"
+            | "notchedRightArrow"
+            | "stripedRightArrow"
+            | "chevron"
+            | "homePlate"
+    );
+    if !arrowish {
+        return false;
+    }
+    let rings: Vec<Vec<(f64, f64)>> = shape
+        .rings
+        .into_iter()
+        .map(|ring| {
+            ring.into_iter()
+                .map(|(x, y)| (x + f64::from(bx), y + f64::from(by)))
+                .collect()
+        })
+        .collect();
+    if rings.iter().all(|r| r.len() < 3) {
+        return false;
+    }
+    fill_rings(rgb, width, height, &rings, fill);
+    true
 }
 
 fn find_local_named<'a>(root: &'a Element, local: &str) -> Option<&'a Element> {
@@ -625,6 +691,33 @@ struct SmartArtNode {
     asst: bool,
 }
 
+
+fn smartart_dgm_text(t: &Element) -> String {
+    let mut out = String::new();
+    for n in &t.children {
+        if let crate::xml::Node::Element(e) = n {
+            smartart_collect_t_br(e, &mut out);
+        }
+    }
+    out
+}
+
+fn smartart_collect_t_br(el: &Element, out: &mut String) {
+    match el.local_name() {
+        "t" => {
+            out.push_str(&el.text_content());
+            return;
+        }
+        "br" => out.push('\n'),
+        _ => {}
+    }
+    for n in &el.children {
+        if let crate::xml::Node::Element(e) = n {
+            smartart_collect_t_br(e, out);
+        }
+    }
+}
+
 fn smartart_nodes(root: &Element) -> Vec<SmartArtNode> {
     let mut out = Vec::new();
     for pt in ink_descendants(root) {
@@ -638,12 +731,11 @@ fn smartart_nodes(root: &Element) -> Vec<SmartArtNode> {
         let Some(model_id) = pt.attr("modelId") else {
             continue;
         };
-        let mut text = String::new();
-        for el in ink_descendants(pt) {
-            if el.local_name() == "t" {
-                text.push_str(&el.text_content());
-            }
-        }
+        // dgm:t 的 local name 也是 t，不能和 a:t 一起收，否则每个字会重复一遍。
+        let text = pt
+            .child_by_local("t")
+            .map(smartart_dgm_text)
+            .unwrap_or_default();
         out.push(SmartArtNode {
             model_id: model_id.to_string(),
             parent: None,
