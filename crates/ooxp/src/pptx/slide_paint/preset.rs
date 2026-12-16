@@ -1071,8 +1071,9 @@ fn preset_polygon(prst: &str, w: f64, h: f64, geom: Option<&Element>) -> Option<
             vec![(x, 0.0), (w, 0.0), (w - x, h), (0.0, h)]
         }
         "trapezoid" => {
-            // Official @96 (t559u): adj fraction of ss, not w (top 156..420 not 191..384).
-            let adj = pin(av_val(geom, "adj", 25_000), 0, 50_000) as f64 / 100_000.0;
+            // adj is fraction of ss; keep raw guide up to 100000 and cap by w/2.
+            // Some diagram drawings store adj above the preset guide max 50000.
+            let adj = pin(av_val(geom, "adj", 25_000), 0, 100_000) as f64 / 100_000.0;
             let x = (ss * adj).min(w / 2.0);
             vec![(x, 0.0), (w - x, 0.0), (w, h), (0.0, h)]
         }

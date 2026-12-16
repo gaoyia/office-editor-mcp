@@ -262,7 +262,7 @@ fn paint_smartart_sp_tree(
         let no_fill = sp_pr.child_by_local("noFill").is_some();
         let geom = sp_pr.child_by_local("prstGeom");
         let prst = geom.and_then(|el| el.attr("prst"));
-        // Org connectors are custGeom + noFill paths; never fill them as node boxes.
+        // Org connectors are custGeom paths; never fill them as node boxes.
         if sp_pr.child_by_local("custGeom").is_some() || prst.is_none() {
             if paint_smartart_cust_strokes(
                 sp_pr, xfrm, ch_off_x, ch_off_y, ch_ext_cx, ch_ext_cy, frame_x, frame_y,
@@ -271,42 +271,59 @@ fn paint_smartart_sp_tree(
                 painted = true;
                 continue;
             }
-            if no_fill || prst.is_none() {
+            if prst.is_none() {
                 continue;
             }
         }
         let prst = prst.unwrap_or("roundRect");
-        let fill = if no_fill {
-            None
-        } else {
-            Some(
-                sp_pr
-                    .child_by_local("solidFill")
-                    .and_then(|el| solid_or_scheme(pkg, el))
-                    .or_else(|| theme_accent1(pkg))
-                    .unwrap_or([0x4F, 0x81, 0xBD]),
-            )
-        };
+        let text = dsp_shape_text(el);
         let rot = xfrm.attr("rot");
+        let (fill, alpha) = if no_fill {
+            (None, 255u8)
+        } else {
+            smartart_solid_fill(pkg, sp_pr)
+        };
         if let Some(fill) = fill {
-            if smartart_paint_arrow_prst(
-                rgb, width, height, bx, by, bw, bh, prst, geom, fill, rot,
+            if smartart_paint_preset_fill(
+                rgb, width, height, bx, by, bw, bh, prst, geom, fill, alpha, rot,
             ) {
+                if !text.is_empty() {
+                    paint_smartart_label(
+                        rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, [255, 255, 255],
+                    );
+                }
                 painted = true;
                 continue;
             }
             let ellipse = prst == "ellipse" || prst == "oval";
+            if ellipse && alpha < 255 {
+                paint_smartart_ellipse_alpha(
+                    rgb, width, height, bx, by, bw, bh, fill, alpha, stroke, stroke_px,
+                );
+                if !text.is_empty() {
+                    paint_smartart_label(
+                        rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, [0x20, 0x20, 0x20],
+                    );
+                }
+                painted = true;
+                continue;
+            }
             let square = prst == "rect";
-            let text = dsp_shape_text(el);
             paint_smartart_node_ex(
                 rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, stroke_px, ellipse, square,
                 &text, &fonts,
+            );
+            painted = true;
+        } else if !text.is_empty() {
+            paint_smartart_label(
+                rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, [0x20, 0x20, 0x20],
             );
             painted = true;
         }
     }
     painted
 }
+
 
 fn paint_smartart_cust_strokes(
     sp_pr: &Element,
@@ -403,7 +420,147 @@ fn paint_smartart_cust_strokes(
     painted
 }
 
-fn smartart_paint_arrow_prst(
+
+fn smartart_solid_fill(pkg: &Package, sp_pr: &Element) -> (Option<[u8; 3]>, u8) {
+    let Some(solid) = sp_pr.child_by_local("solidFill") else {
+        return (theme_accent1(pkg).or(Some([0x4F, 0x81, 0xBD])), 255);
+    };
+    let alpha = scheme_alpha(solid).unwrap_or(255);
+    let mut color = solid_or_scheme(pkg, solid)
+        .or_else(|| theme_accent1(pkg))
+        .unwrap_or([0x4F, 0x81, 0xBD]);
+    if let Some(tint) = scheme_tint(solid) {
+        color = apply_tint(color, tint);
+    }
+    (Some(color), alpha)
+}
+
+fn scheme_alpha(solid: &Element) -> Option<u8> {
+    let clr = solid
+        .child_by_local("schemeClr")
+        .or_else(|| solid.child_by_local("srgbClr"))?;
+    let raw = clr
+        .element_children()
+        .find(|c| c.local_name() == "alpha")?
+        .attr("val")?;
+    let v: i64 = raw.parse().ok()?;
+    Some(((v.clamp(0, 100_000) as f64) * 255.0 / 100_000.0).round() as u8)
+}
+
+fn scheme_tint(solid: &Element) -> Option<i64> {
+    let clr = solid.child_by_local("schemeClr")?;
+    let raw = clr
+        .element_children()
+        .find(|c| c.local_name() == "tint")?
+        .attr("val")?;
+    raw.parse().ok()
+}
+
+fn apply_tint(color: [u8; 3], tint: i64) -> [u8; 3] {
+    let t = (tint.clamp(0, 100_000) as f64) / 100_000.0;
+    [
+        (f64::from(color[0]) * t + 255.0 * (1.0 - t)).round() as u8,
+        (f64::from(color[1]) * t + 255.0 * (1.0 - t)).round() as u8,
+        (f64::from(color[2]) * t + 255.0 * (1.0 - t)).round() as u8,
+    ]
+}
+
+fn paint_smartart_label(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    text: &str,
+    fonts: &MinorFonts,
+    color: [u8; 3],
+) {
+    if text.is_empty() || bw <= 0 || bh <= 0 {
+        return;
+    }
+    let pad = ((bh.min(bw) as f64) * 0.18).round() as i32;
+    let pad = pad.max(2);
+    let inner_w = (bw - pad * 2).max(1);
+    let inner_h = (bh - pad * 2).max(1);
+    let mut pt = 28.0_f64;
+    let mut line = smartart_text_line(text, pt, dpi, fonts);
+    line.color = color;
+    while pt > 8.0 {
+        if piece_width(&line, text) <= f64::from(inner_w) && line_em(&line) <= f64::from(inner_h) {
+            break;
+        }
+        pt -= 1.0;
+        line = smartart_text_line(text, pt, dpi, fonts);
+        line.color = color;
+    }
+    paint_text_block(
+        &[line],
+        bx + pad,
+        by + pad,
+        bx + bw - pad,
+        by + bh - pad,
+        "ctr",
+        false,
+        rgb,
+        width,
+        height,
+    );
+}
+
+fn paint_smartart_ellipse_alpha(
+    rgb: &mut [u8],
+    width: u32,
+    _height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    fill: [u8; 3],
+    alpha: u8,
+    stroke: [u8; 3],
+    stroke_px: i32,
+) {
+    let cx = f64::from(x) + f64::from(w) * 0.5;
+    let cy = f64::from(y) + f64::from(h) * 0.5;
+    let rx = f64::from(w) * 0.5;
+    let ry = f64::from(h) * 0.5;
+    if rx <= 0.0 || ry <= 0.0 {
+        return;
+    }
+    let inner_rx = (rx - f64::from(stroke_px.max(0))).max(0.0);
+    let inner_ry = (ry - f64::from(stroke_px.max(0))).max(0.0);
+    for py in y..y + h {
+        for px in x..x + w {
+            let dx = (f64::from(px) + 0.5 - cx) / rx;
+            let dy = (f64::from(py) + 0.5 - cy) / ry;
+            if dx * dx + dy * dy > 1.0 {
+                continue;
+            }
+            let idx = ((py as u32 * width + px as u32) * 3) as usize;
+            if idx + 2 >= rgb.len() {
+                continue;
+            }
+            let inside = if inner_rx > 0.0 && inner_ry > 0.0 {
+                let idx2 = (f64::from(px) + 0.5 - cx) / inner_rx;
+                let idy2 = (f64::from(py) + 0.5 - cy) / inner_ry;
+                idx2 * idx2 + idy2 * idy2 <= 1.0
+            } else {
+                false
+            };
+            let color = if inside { fill } else { stroke };
+            let a = if inside { alpha } else { 255u8 };
+            let inv = 255u16.saturating_sub(a as u16);
+            rgb[idx] = ((rgb[idx] as u16 * inv + color[0] as u16 * a as u16) / 255) as u8;
+            rgb[idx + 1] = ((rgb[idx + 1] as u16 * inv + color[1] as u16 * a as u16) / 255) as u8;
+            rgb[idx + 2] = ((rgb[idx + 2] as u16 * inv + color[2] as u16 * a as u16) / 255) as u8;
+        }
+    }
+}
+
+fn smartart_paint_preset_fill(
     rgb: &mut [u8],
     width: u32,
     height: u32,
@@ -414,32 +571,18 @@ fn smartart_paint_arrow_prst(
     prst: &str,
     geom: Option<&Element>,
     fill: [u8; 3],
+    alpha: u8,
     rot: Option<&str>,
 ) -> bool {
     if bw <= 0 || bh <= 0 {
         return false;
     }
+    if matches!(prst, "rect" | "ellipse" | "oval" | "roundRect") {
+        return false;
+    }
     let Some(shape) = preset_shape(prst, f64::from(bw), f64::from(bh), geom) else {
         return false;
     };
-    // Only treat arrow-like presets specially here; roundRect/rect/ellipse keep node paint.
-    let arrowish = matches!(
-        prst,
-        "rightArrow"
-            | "leftArrow"
-            | "upArrow"
-            | "downArrow"
-            | "leftRightArrow"
-            | "upDownArrow"
-            | "quadArrow"
-            | "notchedRightArrow"
-            | "stripedRightArrow"
-            | "chevron"
-            | "homePlate"
-    );
-    if !arrowish {
-        return false;
-    }
     let ang = rot_radians(rot).unwrap_or(0.0);
     let cx = f64::from(bx) + f64::from(bw) * 0.5;
     let cy = f64::from(by) + f64::from(bh) * 0.5;
@@ -463,9 +606,10 @@ fn smartart_paint_arrow_prst(
     if rings.iter().all(|r| r.len() < 3) {
         return false;
     }
-    fill_rings(rgb, width, height, &rings, fill);
+    fill_rings_rgba(rgb, width, height, &rings, fill, alpha);
     true
 }
+
 
 fn find_local_named<'a>(root: &'a Element, local: &str) -> Option<&'a Element> {
     if root.local_name() == local {
