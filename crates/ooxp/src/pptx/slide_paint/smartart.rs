@@ -291,7 +291,7 @@ fn paint_smartart_sp_tree(
             }
         }
         let prst = prst.unwrap_or("roundRect");
-        let text = dsp_shape_text(el);
+        let (text, text_anchor, text_align) = dsp_shape_text_layout(el);
         let rot = xfrm.attr("rot");
         let (fill, alpha) = if no_fill {
             (None, 255u8)
@@ -305,6 +305,7 @@ fn paint_smartart_sp_tree(
                 if !text.is_empty() {
                     paint_smartart_label(
                         rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, label_contrast_color(fill),
+                        &text_anchor, &text_align,
                     );
                 }
                 painted = true;
@@ -318,6 +319,7 @@ fn paint_smartart_sp_tree(
                 if !text.is_empty() {
                     paint_smartart_label(
                         rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, [0x20, 0x20, 0x20],
+                        &text_anchor, &text_align,
                     );
                 }
                 painted = true;
@@ -332,7 +334,8 @@ fn paint_smartart_sp_tree(
         } else if !text.is_empty() {
             paint_smartart_label(
                 rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, [0x20, 0x20, 0x20],
-            );
+                        &text_anchor, &text_align,
+                    );
             painted = true;
         }
     }
@@ -644,17 +647,20 @@ fn paint_smartart_label(
     text: &str,
     fonts: &MinorFonts,
     color: [u8; 3],
+    anchor: &str,
+    align: &str,
 ) {
     if text.is_empty() || bw <= 0 || bh <= 0 {
         return;
     }
-    let pad = ((bh.min(bw) as f64) * 0.18).round() as i32;
+    let pad = ((bh.min(bw) as f64) * 0.12).round() as i32;
     let pad = pad.max(2);
     let inner_w = (bw - pad * 2).max(1);
     let inner_h = (bh - pad * 2).max(1);
     let mut pt = 28.0_f64;
     let mut line = smartart_text_line(text, pt, dpi, fonts);
     line.color = color;
+    line.align = align.to_string();
     while pt > 8.0 {
         if piece_width(&line, text) <= f64::from(inner_w) && line_em(&line) <= f64::from(inner_h) {
             break;
@@ -662,19 +668,45 @@ fn paint_smartart_label(
         pt -= 1.0;
         line = smartart_text_line(text, pt, dpi, fonts);
         line.color = color;
+        line.align = align.to_string();
     }
+    let v_anchor = match anchor {
+        "ctr" | "just" | "dist" => "ctr",
+        "b" => "b",
+        _ => "t",
+    };
     paint_text_block(
         &[line],
         bx + pad,
         by + pad,
         bx + bw - pad,
         by + bh - pad,
-        "ctr",
+        v_anchor,
         false,
         rgb,
         width,
         height,
     );
+}
+
+fn dsp_shape_text_layout(sp: &Element) -> (String, String, String) {
+    let text = dsp_shape_text(sp);
+    let Some(tx) = sp.child_by_local("txBody") else {
+        return (text, "ctr".to_string(), "ctr".to_string());
+    };
+    let anchor = tx
+        .child_by_local("bodyPr")
+        .and_then(|el| el.attr("anchor"))
+        .unwrap_or("ctr")
+        .to_string();
+    let align = tx
+        .element_children()
+        .find(|el| el.local_name() == "p")
+        .and_then(|p| p.child_by_local("pPr"))
+        .and_then(|el| el.attr("algn"))
+        .unwrap_or("ctr")
+        .to_string();
+    (text, anchor, align)
 }
 
 fn paint_smartart_ellipse_alpha(
@@ -747,29 +779,37 @@ fn smartart_paint_preset_fill(
     if matches!(prst, "rect" | "ellipse" | "oval" | "roundRect") {
         return false;
     }
-    let Some(shape) = preset_shape(prst, f64::from(bw), f64::from(bh), geom) else {
-        return false;
-    };
     let ang = rot_radians(rot).unwrap_or(0.0);
     let cx = f64::from(bx) + f64::from(bw) * 0.5;
     let cy = f64::from(by) + f64::from(bh) * 0.5;
-    let rings: Vec<Vec<(f64, f64)>> = shape
-        .rings
-        .into_iter()
-        .map(|ring| {
-            ring.into_iter()
-                .map(|(x, y)| {
-                    let wx = x + f64::from(bx);
-                    let wy = y + f64::from(by);
-                    if ang.abs() < 1e-12 {
-                        (wx, wy)
-                    } else {
-                        rotate_about(wx, wy, cx, cy, ang)
-                    }
-                })
-                .collect()
-        })
-        .collect();
+    let map_ring = |ring: Vec<(f64, f64)>| -> Vec<(f64, f64)> {
+        ring.into_iter()
+            .map(|(x, y)| {
+                let wx = x + f64::from(bx);
+                let wy = y + f64::from(by);
+                if ang.abs() < 1e-12 {
+                    (wx, wy)
+                } else {
+                    rotate_about(wx, wy, cx, cy, ang)
+                }
+            })
+            .collect()
+    };
+    let rings: Vec<Vec<(f64, f64)>> = if let Some(shape) =
+        preset_shape(prst, f64::from(bw), f64::from(bh), geom)
+    {
+        shape.rings.into_iter().map(map_ring).collect()
+    } else if let Some(Ok(layers)) =
+        super::geom_path::official_preset_layers(prst, f64::from(bw), f64::from(bh), geom)
+    {
+        layers
+            .into_iter()
+            .filter(|layer| layer.fill != super::geom_path::FillShade::None)
+            .flat_map(|layer| layer.rings.into_iter().map(map_ring))
+            .collect()
+    } else {
+        return false;
+    };
     if rings.iter().all(|r| r.len() < 3) {
         return false;
     }
