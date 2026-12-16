@@ -151,17 +151,17 @@ fn paint_image_covered(
         }
         #[cfg(not(windows))]
         {
-            // 非 Windows 没有 GDI+ 对照路径。不透明图沿用原来的最近邻，不声称与 Office 差 0。
-            // 带透明像素的放大不能静默用最近邻冒充成功。
-            let Some(source) = crop_rgba(image, sx0, sy0, src_w, src_h) else {
-                return Err(unsupported());
-            };
-            if !image_is_opaque(&source) {
-                return Err(unsupported());
+            let source = extract_rgba(image, sx0, sy0, src_w, src_h)?;
+            if image_is_opaque(&source) {
+                blit_image_nearest(
+                    rgb, width, height, dest_x, dest_y, dest_w, dest_h, &source, cover,
+                );
+            } else {
+                let scaled = scale_transparent_image(&source, dest_w, dest_h);
+                blit_image_window(
+                    rgb, width, height, dest_x, dest_y, dest_w, dest_h, &scaled, 0, 0, cover,
+                );
             }
-            blit_image_nearest(
-                rgb, width, height, dest_x, dest_y, dest_w, dest_h, &source, cover,
-            );
         }
         return Ok(());
     }
@@ -174,28 +174,6 @@ fn paint_image_covered(
 
 fn image_is_opaque(image: &Rgba) -> bool {
     image.px.as_chunks::<4>().0.iter().all(|px| px[3] == 255)
-}
-
-#[cfg(not(windows))]
-fn crop_rgba(image: &Rgba, sx: u32, sy: u32, sw: u32, sh: u32) -> Option<Rgba> {
-    if sx.checked_add(sw).is_none_or(|end| end > image.w)
-        || sy.checked_add(sh).is_none_or(|end| end > image.h)
-    {
-        return None;
-    }
-    if sx == 0 && sy == 0 && sw == image.w && sh == image.h {
-        return Some(Rgba {
-            w: image.w,
-            h: image.h,
-            px: image.px.clone(),
-        });
-    }
-    let mut px = Vec::with_capacity((sw as usize) * (sh as usize) * 4);
-    for row in 0..sh {
-        let i = (((sy + row) as usize) * (image.w as usize) + sx as usize) * 4;
-        px.extend_from_slice(&image.px[i..i + (sw as usize) * 4]);
-    }
-    Some(Rgba { w: sw, h: sh, px })
 }
 
 fn blit_image_window(

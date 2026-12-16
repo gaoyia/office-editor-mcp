@@ -1,6 +1,49 @@
     use super::*;
 
     #[test]
+    fn transparent_resize_uses_alpha_weighted_color_and_keeps_source_edges() {
+        let image = Rgba {
+            w: 2,
+            h: 1,
+            px: vec![255, 0, 0, 255, 0, 0, 255, 0],
+        };
+        let wide = scale_transparent_image(&image, 3, 1);
+        assert_eq!(wide.px, [255, 0, 0, 255, 255, 0, 0, 128, 0, 0, 0, 0]);
+        let reduced = scale_transparent_image(&image, 1, 3);
+        assert_eq!(reduced.px, [255, 0, 0, 128].repeat(3));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn transparent_crop_resizes_in_both_picture_paths() {
+        let image = Rgba {
+            w: 3,
+            h: 1,
+            px: vec![0, 255, 0, 255, 255, 0, 0, 255, 0, 0, 255, 0],
+        };
+        let crop = Some(CropBox::from_whole(1, 0, 2, 1));
+        let mut frame = raster_image(&image, crop, 1, 0, 3, 1).unwrap();
+        assert_eq!(frame.px, [255, 0, 0, 255, 255, 0, 0, 128, 0, 0, 0, 0]);
+        let mut rgb = [255; 15];
+        paint_image(&mut rgb, 5, 1, 1, 0, 3, 1, &image, crop).unwrap();
+        assert_eq!(
+            rgb,
+            [255, 255, 255, 255, 0, 0, 255, 127, 127, 255, 255, 255, 255, 255, 255]
+        );
+        flip_rgba(&mut frame, true, false);
+        assert_eq!(&frame.px[..4], &[0; 4]);
+        let (_, _, turned) = rotate_rgba(&frame.px, frame.w, frame.h, 30.0).unwrap();
+        assert!(turned.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+        assert!(
+            turned
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[3] == 0 || p[..3] == [255, 0, 0])
+        );
+    }
+
+    #[test]
     fn flipped_solid_rect_keeps_the_same_box() {
         let xml = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm flipH="1" flipV="1"><a:off x="1828800" y="914400"/><a:ext cx="914400" cy="457200"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
         let doc = crate::xml::parse(xml.as_bytes()).unwrap();
