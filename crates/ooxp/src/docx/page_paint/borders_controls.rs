@@ -363,7 +363,7 @@ pub(super) fn laid_out_table(
                 *g = (*g).max(right_ex);
             }
         }
-        for (col, grow) in cols.iter_mut().zip(col_grow.into_iter()) {
+        for (col, grow) in cols.iter_mut().zip(col_grow) {
             if grow > 0 {
                 *col = col.saturating_add(grow);
             }
@@ -732,12 +732,10 @@ pub(super) fn parse_plain_table(
     {
         let mut any_tc_shadow = false;
         for row in &cell_borders {
-            for cell in row {
-                if let Some(sides) = cell {
-                    for edge in [sides.top, sides.left, sides.bottom, sides.right] {
-                        if edge.map(|e| e.shadow).unwrap_or(false) {
-                            any_tc_shadow = true;
-                        }
+            for sides in row.iter().flatten() {
+                for edge in [sides.top, sides.left, sides.bottom, sides.right] {
+                    if edge.map(|e| e.shadow).unwrap_or(false) {
+                        any_tc_shadow = true;
                     }
                 }
             }
@@ -2070,7 +2068,6 @@ pub(super) fn tc_solid_shadow_box(
     Some(outer)
 }
 
-
 /// Official ExportAsFixedFormat (hmerge-tcborders noborder-* / conflict):
 /// tblBorders off; one or more cells carry partial solid|dashed tcBorders
 /// with no shadow (single left/bottom/shared edge, or right=nil vs left=single
@@ -2091,8 +2088,8 @@ fn tc_partial_plain_noshadow(sides: &CellBorderSides) -> bool {
             return false;
         }
     }
-    let diag_on = sides.tl2br.map(|e| e.on).unwrap_or(false)
-        || sides.tr2bl.map(|e| e.on).unwrap_or(false);
+    let diag_on =
+        sides.tl2br.map(|e| e.on).unwrap_or(false) || sides.tr2bl.map(|e| e.on).unwrap_or(false);
     any && !diag_on
 }
 
@@ -6625,5 +6622,3 @@ pub(super) fn push_block_sdt(
     }
     Ok(())
 }
-
-

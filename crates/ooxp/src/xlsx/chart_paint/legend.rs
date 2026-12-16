@@ -561,14 +561,13 @@ impl TextStyle {
                         return Err(unsupported());
                     }
                 }
-                "cs"
-                    if !unhandled_attrs(fill, &["typeface"])
-                        && fill.attr_local("typeface").is_some_and(|name| {
-                            Some(name) == latin.or(ea)
-                                || (name.starts_with('+')
-                                    && latin.is_some_and(|n| n.starts_with('+'))
-                                    && ea.is_none_or(|n| n.starts_with('+')))
-                        }) => {}
+                "cs" if !unhandled_attrs(fill, &["typeface"])
+                    && fill.attr_local("typeface").is_some_and(|name| {
+                        Some(name) == latin.or(ea)
+                            || (name.starts_with('+')
+                                && latin.is_some_and(|n| n.starts_with('+'))
+                                && ea.is_none_or(|n| n.starts_with('+')))
+                    }) => {}
                 "latin" | "ea" | "extLst" => (),
                 "effectLst" | "effectDag" if fill.element_children().next().is_none() => (),
                 _ => return Err(unsupported()),

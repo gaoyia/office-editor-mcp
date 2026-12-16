@@ -293,9 +293,8 @@ fn chart_has_gridlines(root: &Element) -> bool {
     else {
         return false;
     };
-    plot.element_children().any(|ax| {
-        ax.local_name() == "axis" && ax.child_by_local("majorGridlines").is_some()
-    })
+    plot.element_children()
+        .any(|ax| ax.local_name() == "axis" && ax.child_by_local("majorGridlines").is_some())
 }
 
 fn open_frame(
@@ -1033,7 +1032,7 @@ fn render_cx_columns(
     if let Some(line) = line {
         // ChartEx paretoLine stores percent points 0..100; without a separate
         // percent axis they paint as fractions on the primary value scale.
-let mut pts: Vec<(f64, f64)> = Vec::new();
+        let mut pts: Vec<(f64, f64)> = Vec::new();
         for (i, value) in line.values.iter().enumerate() {
             let Some(value) = *value else {
                 continue;
@@ -1054,7 +1053,7 @@ let mut pts: Vec<(f64, f64)> = Vec::new();
                 .stroke_segment(w[0].0, w[0].1, w[1].0, w[1].1, 1.5, frame.accents[1]);
         }
         // No markers on the cumulative line for these ChartEx packages.
-}
+    }
     frame.canvas.encode_png()
 }
 

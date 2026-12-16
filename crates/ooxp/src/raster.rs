@@ -16,7 +16,7 @@ pub(crate) fn decode_portable_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> 
 }
 
 pub(crate) fn is_straight_opaque(rgba: &[u8]) -> bool {
-    rgba.len() % 4 == 0 && rgba.chunks_exact(4).all(|px| px[3] == 255)
+    rgba.len().is_multiple_of(4) && rgba.chunks_exact(4).all(|px| px[3] == 255)
 }
 
 fn portable_format(bytes: &[u8]) -> Option<image::ImageFormat> {

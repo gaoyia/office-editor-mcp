@@ -147,10 +147,7 @@ fn xlsx_insert_line_percent_stacked_writes_and_inspects() {
         }]),
     );
     let xml = chart_xml(&out);
-    assert!(
-        xml.contains(r#"grouping val="percentStacked""#),
-        "{xml}"
-    );
+    assert!(xml.contains(r#"grouping val="percentStacked""#), "{xml}");
     let charts = inspect_charts(&out);
     assert_eq!(charts[0]["type"], "line");
     assert_eq!(charts[0]["grouping"], "percentStacked");

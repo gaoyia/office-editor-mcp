@@ -314,7 +314,11 @@ fn chartsheet_standard_area_png_matches_chart_image_and_stacked_exports() {
     let mut pngs = Vec::new();
     for (action, id, tag) in [
         ("exportSheetImage", "sheet:Chart1", "cs-stacked-sheet"),
-        ("exportChartImage", "sheet:Chart1/chart:2", "cs-stacked-chart"),
+        (
+            "exportChartImage",
+            "sheet:Chart1/chart:2",
+            "cs-stacked-chart",
+        ),
     ] {
         let out = tmp(tag).with_extension("png");
         run(&json!({
@@ -328,7 +332,10 @@ fn chartsheet_standard_area_png_matches_chart_image_and_stacked_exports() {
         .unwrap_or_else(|e| panic!("{action} stacked area should export: {e}"));
         pngs.push(std::fs::read(&out).unwrap());
     }
-    assert_eq!(pngs[0], pngs[1], "sheet and chart stacked area exports match");
+    assert_eq!(
+        pngs[0], pngs[1],
+        "sheet and chart stacked area exports match"
+    );
     let (_, _, rgb) = decode_rgb(&pngs[0]);
     assert!(count_color(&rgb, ACCENT1, 18) >= 40);
     assert!(count_color(&rgb, ACCENT2, 18) >= 40);

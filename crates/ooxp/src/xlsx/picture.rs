@@ -3104,14 +3104,12 @@ fn read_pic_locks(pic: &Element) -> (bool, bool) {
         .and_then(|cnv| cnv.child_by_local("picLocks"))
         .map(|locks| xfrm_flag(locks.attr("noChangeAspect")))
         .unwrap_or(false);
-    let prefer = match pic
-        .child_by_local("nvPicPr")
-        .and_then(|nv| nv.child_by_local("cNvPicPr"))
-        .and_then(|cnv| cnv.attr("preferRelativeResize"))
-    {
-        Some(v) if v == "0" || v.eq_ignore_ascii_case("false") => false,
-        _ => true,
-    };
+    let prefer = !matches!(
+        pic.child_by_local("nvPicPr")
+            .and_then(|nv| nv.child_by_local("cNvPicPr"))
+            .and_then(|cnv| cnv.attr("preferRelativeResize")),
+        Some(v) if v == "0" || v.eq_ignore_ascii_case("false")
+    );
     (aspect, prefer)
 }
 
@@ -3145,7 +3143,7 @@ fn update_crop(root: &mut Element, search: &PicSearch<'_>, crop: &PictureCrop) -
 pub(crate) fn apply_pic_crop(host: &mut Element, crop: &PictureCrop, clear_defaults: bool) {
     let edges = [crop.src_l, crop.src_t, crop.src_r, crop.src_b];
     let write_on = edges.iter().any(|n| n.is_some_and(|v| v != 0));
-    let clear_on = clear_defaults && edges.iter().any(|n| *n == Some(0));
+    let clear_on = clear_defaults && edges.contains(&Some(0));
     if !write_on && !clear_on {
         return;
     }
@@ -3248,7 +3246,7 @@ fn update_fill(root: &mut Element, search: &PicSearch<'_>, fill: &PictureFill) -
 pub(crate) fn apply_pic_fill(host: &mut Element, fill: &PictureFill, clear_defaults: bool) {
     let edges = [fill.fill_l, fill.fill_t, fill.fill_r, fill.fill_b];
     let write_on = edges.iter().any(|n| n.is_some_and(|v| v != 0));
-    let clear_on = clear_defaults && edges.iter().any(|n| *n == Some(0));
+    let clear_on = clear_defaults && edges.contains(&Some(0));
     if !write_on && !clear_on {
         return;
     }

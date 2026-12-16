@@ -2787,6 +2787,7 @@ fn blue_top(doc: &std::path::Path, id: &str, dpi: u32) -> u32 {
     color_top(&rgb, w, h, 1)
 }
 
+#[cfg(windows)]
 fn gap_tops(doc: &std::path::Path, id: &str, dpi: u32) -> (u32, u32, u32, u32) {
     let (w, h, rgb) = decode_png(&export_dpi(doc, id, dpi).unwrap());
     (

@@ -224,7 +224,19 @@ mod tests {
 
     #[test]
     fn demo_showcase_writes_three_formats() {
-        let host = Host::boot();
+        let mut host = Host::boot();
+        let demo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo/web");
+        for name in [
+            "xlsx-cart-success.jpg",
+            "word-growth-chart.jpg",
+            "ppt-crystal-stage.jpg",
+            "sticker-rocket.png",
+            "sticker-trophy.png",
+            "cloud-ornament.png",
+        ] {
+            let path = format!("samples/media/{name}");
+            host.put_file(&path, &std::fs::read(demo_root.join(&path)).unwrap());
+        }
         let cases = [
             (
                 include_str!("../../../demo/web/samples/xlsx.json"),

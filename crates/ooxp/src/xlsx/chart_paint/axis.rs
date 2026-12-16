@@ -447,7 +447,8 @@ pub(super) fn interval_budget(height: u32, label_em: f64) -> i32 {
 
 pub(super) fn interval_budget_dpi(height: u32, label_em: f64, dpi: RenderDpi) -> i32 {
     interval_budget_span(
-        f64::from(height) - f64::from(dpi.px96_to_px_native(INSET_TOP) + dpi.px96_to_px_native(INSET_BOTTOM)),
+        f64::from(height)
+            - f64::from(dpi.px96_to_px_native(INSET_TOP) + dpi.px96_to_px_native(INSET_BOTTOM)),
         label_em,
         1.0,
     )
@@ -459,7 +460,11 @@ pub(super) fn interval_budget_dpi(height: u32, label_em: f64, dpi: RenderDpi) ->
 /// against official Excel and PowerPoint exports of percent-stacked and
 /// stacked bars at several chart sizes: percent bars step 50% / 20% / 10%
 /// and stacked bars step 50 / 20 / 10 as the plot gets wider.
-pub(super) fn interval_budget_horizontal_labels(span: f64, widest_label: f64, label_px: f64) -> i32 {
+pub(super) fn interval_budget_horizontal_labels(
+    span: f64,
+    widest_label: f64,
+    label_px: f64,
+) -> i32 {
     let slot = widest_label.max(1.0) + 1.8 * label_px.max(1.0);
     (span.max(1.0) / slot).floor().clamp(1.0, 10.0) as i32
 }
@@ -1566,7 +1571,10 @@ mod tests {
         let got = scale_contour(&series, spec).unwrap();
         assert_eq!((got.min, got.max, got.major), (-8.0, 8.0, 2.0));
         let mirrored = scale_contour(&series, Spec::default()).unwrap();
-        assert_eq!((mirrored.min, mirrored.max, mirrored.major), (-5.0, 5.0, 5.0));
+        assert_eq!(
+            (mirrored.min, mirrored.max, mirrored.major),
+            (-5.0, 5.0, 5.0)
+        );
     }
 
     fn check(label_em: f64, emit: bool) {
@@ -1687,11 +1695,7 @@ mod tests {
         // 2026-12-15 official Excel Axes scalars at budget 10 (std chart sizes).
         let cases: &[(&str, &[f64], (f64, f64, f64))] = &[
             ("max8", &[0.0, 8.0], (0.0, 9.0, 1.0)),
-            (
-                "max9",
-                &[4.0, 6.0, 9.0, 7.0, 5.0, 8.0],
-                (0.0, 10.0, 1.0),
-            ),
+            ("max9", &[4.0, 6.0, 9.0, 7.0, 5.0, 8.0], (0.0, 10.0, 1.0)),
             ("max14", &[0.0, 14.0], (0.0, 16.0, 2.0)),
             ("max16", &[0.0, 16.0], (0.0, 18.0, 2.0)),
             ("max18", &[0.0, 18.0], (0.0, 20.0, 2.0)),
@@ -1747,10 +1751,12 @@ mod tests {
         );
         // Explicit percent min/max may prefer 10 only when the budget allows.
         let values = [Some(0.2), Some(0.4), Some(0.5)];
-        let mut spec = Spec::default();
-        spec.min = Some(0.0);
-        spec.max = Some(1.0);
-        spec.tick_format = TickFormat::Percent;
+        let spec = Spec {
+            min: Some(0.0),
+            max: Some(1.0),
+            tick_format: TickFormat::Percent,
+            ..Spec::default()
+        };
         let fine = scale_values(values.into_iter(), spec, 10).unwrap();
         assert_eq!((fine.min, fine.max, fine.major), (0.0, 1.0, 0.1));
         let coarse = scale_values(values.into_iter(), spec, 8).unwrap();

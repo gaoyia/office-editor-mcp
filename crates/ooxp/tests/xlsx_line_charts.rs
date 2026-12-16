@@ -325,7 +325,10 @@ fn chartsheet_stacked_line_exports_on_both_entries() {
         .unwrap_or_else(|e| panic!("{action} stacked line should export: {e}"));
         pngs.push(std::fs::read(&out).unwrap());
     }
-    assert_eq!(pngs[0], pngs[1], "sheet and chart stacked line exports match");
+    assert_eq!(
+        pngs[0], pngs[1],
+        "sheet and chart stacked line exports match"
+    );
     let (_, _, rgb) = decode_rgb(&pngs[0]);
     assert!(count_color(&rgb, ACCENT1, 18) >= 10);
     assert!(count_color(&rgb, ACCENT2, 18) >= 10);

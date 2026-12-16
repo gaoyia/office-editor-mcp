@@ -7146,12 +7146,12 @@ fn legend_filled_key_gap_keeps_96_and_natives_at_106() {
     );
     let dpi106 =
         RenderDpi::from_request(serde_json::json!({"dpi": 106}).as_object().unwrap()).unwrap();
-    assert_eq!(legend_filled_key_gap(dpi106), dpi106.px96_to_px_native(LEGEND_GAP));
-    assert_eq!(legend_filled_key_gap(dpi106), 7);
     assert_eq!(
-        legend_key_gap(PlotKind::ClusteredColumn, dpi106),
-        7
+        legend_filled_key_gap(dpi106),
+        dpi106.px96_to_px_native(LEGEND_GAP)
     );
+    assert_eq!(legend_filled_key_gap(dpi106), 7);
+    assert_eq!(legend_key_gap(PlotKind::ClusteredColumn, dpi106), 7);
     // Line keys stay on the existing 1.5pt rule at both DPIs.
     assert_eq!(
         legend_key_gap(PlotKind::StandardLine, RenderDpi::DEFAULT),
@@ -17354,7 +17354,14 @@ fn stacked_and_percent_stacked_bars_accumulate_in_series_order() {
     );
     let bad_doc = crate::xml::parse(bad_overlap.as_bytes()).unwrap();
     assert!(
-        read_chart(&bad_doc.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT).is_err(),
+        read_chart(
+            &bad_doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "",
+            RenderDpi::DEFAULT
+        )
+        .is_err(),
         "stacked with non-100 overlap stays NI"
     );
 }
@@ -18181,12 +18188,10 @@ fn percent_stacked_general_auto_axis_and_marked_line_paint_on_excel_host() {
     assert_eq!(chart.axis.min, Some(0.0));
     assert_eq!(chart.axis.max, Some(1.0));
     assert_eq!(chart.axis.tick_format, super::axis::TickFormat::Percent);
-    assert!(
-        chart
-            .series
-            .iter()
-            .any(|s| !matches!(s.marker, super::MarkerKind::None))
-    );
+    assert!(chart
+        .series
+        .iter()
+        .any(|s| !matches!(s.marker, super::MarkerKind::None)));
     render_rgb_chart(
         &doc.root,
         424,
@@ -19125,7 +19130,9 @@ fn three_d_chart_area_frame_follows_host_rules() {
                 None,
                 "",
             )
-            .unwrap_or_else(|err| panic!("{kind} {width}×{height} {corners}{line} {edge:?}: {err}"));
+            .unwrap_or_else(|err| {
+                panic!("{kind} {width}×{height} {corners}{line} {edge:?}: {err}")
+            });
             let (w, h, stride, buf) = decode_rgba(&png);
             let pixel = |x, y| {
                 let i = (y * w + x) * stride;
@@ -19526,10 +19533,8 @@ fn hlc_close_uses_the_package_marker_in_the_plot_and_legend() {
 
 #[test]
 fn hlc_high_low_line_includes_a_hidden_close_outside_the_range() {
-    let source = official_like_stock_xml().replace(
-        r#"<c:symbol val="circle"/>"#,
-        r#"<c:symbol val="none"/>"#,
-    );
+    let source = official_like_stock_xml()
+        .replace(r#"<c:symbol val="circle"/>"#, r#"<c:symbol val="none"/>"#);
     for (endpoints, extended, new_close) in [
         ("20,25,30,28", "15,25,30,28", "15,35,40,36"),
         ("40,45,50,48", "40,55,50,48", "30,55,40,36"),
@@ -19597,7 +19602,8 @@ fn leftover_f25_variants_without_official_gold_stay_not_implemented() {
         ),
     ];
     for (name, xml) in now_ok {
-        let png = render_line(&xml).unwrap_or_else(|err| panic!("{name} must export; got {:?} {}", err.code(), err));
+        let png = render_line(&xml)
+            .unwrap_or_else(|err| panic!("{name} must export; got {:?} {}", err.code(), err));
         let (_w, _h, rgb) = png_rgb(&png);
         let ink = count_nonwhite_rgb(&rgb);
         assert!(ink >= 80, "{name} must paint ink, got {ink}");

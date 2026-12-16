@@ -90,7 +90,9 @@ fn inspect_xlsx_charts(path: &Path) -> Value {
         "scope": { "charts": true }
     })
     .to_string())
-    .unwrap() else { panic!("expected inspect") };
+    .unwrap() else {
+        panic!("expected inspect")
+    };
     tree["sheets"][0]["charts"].clone()
 }
 
@@ -102,7 +104,9 @@ fn inspect_docx_charts(path: &Path) -> Value {
         "scope": { "charts": true }
     })
     .to_string())
-    .unwrap() else { panic!("expected inspect") };
+    .unwrap() else {
+        panic!("expected inspect")
+    };
     tree["charts"].clone()
 }
 
@@ -114,7 +118,9 @@ fn inspect_pptx_charts(path: &Path) -> Value {
         "scope": { "charts": true }
     })
     .to_string())
-    .unwrap() else { panic!("expected inspect") };
+    .unwrap() else {
+        panic!("expected inspect")
+    };
     tree["slides"][0]["charts"].clone()
 }
 
@@ -124,7 +130,12 @@ fn chart_xml(path: &Path) -> String {
     let mut zip = zip::ZipArchive::new(file).unwrap();
     let name = (0..zip.len())
         .map(|i| zip.by_index(i).unwrap().name().to_string())
-        .find(|n| n.contains("charts/chart") && n.ends_with(".xml") && !n.contains("colors") && !n.contains("style"))
+        .find(|n| {
+            n.contains("charts/chart")
+                && n.ends_with(".xml")
+                && !n.contains("colors")
+                && !n.contains("style")
+        })
         .expect("chart part");
     let mut part = zip.by_name(&name).unwrap();
     let mut s = String::new();
@@ -170,7 +181,10 @@ fn assert_scatter_xml(xml: &str, style: &str) {
                 "marker-only still writes lineMarker: {xml}"
             );
             assert!(xml.contains("noFill"), "marker-only needs ln noFill: {xml}");
-            assert!(!xml.contains(r#"symbol val="none""#), "marker-only should show markers");
+            assert!(
+                !xml.contains(r#"symbol val="none""#),
+                "marker-only should show markers"
+            );
             assert!(xml.contains(r#"smooth val="0""#), "marker-only smooth=0");
         }
         "lineMarker" => {
@@ -184,7 +198,10 @@ fn assert_scatter_xml(xml: &str, style: &str) {
             assert!(xml.contains(r#"scatterStyle val="lineMarker""#));
             assert!(xml.contains(r#"symbol val="none""#));
             assert!(xml.contains(r#"smooth val="0""#));
-            assert!(!xml.contains(r#"<a:noFill/>"#), "line style should draw lines");
+            assert!(
+                !xml.contains(r#"<a:noFill/>"#),
+                "line style should draw lines"
+            );
         }
         "smoothMarker" => {
             assert!(xml.contains(r#"scatterStyle val="smoothMarker""#));
@@ -220,7 +237,11 @@ fn assert_radar_xml(xml: &str, style: &str) {
 
 fn assert_bubble_xml(xml: &str, bubble3d: bool) {
     assert!(xml.contains("bubbleChart"));
-    let want = if bubble3d { r#"bubble3D val="1""# } else { r#"bubble3D val="0""# };
+    let want = if bubble3d {
+        r#"bubble3D val="1""#
+    } else {
+        r#"bubble3D val="0""#
+    };
     assert!(xml.contains(want), "missing {want}: {xml}");
 }
 

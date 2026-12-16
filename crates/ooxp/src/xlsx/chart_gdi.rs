@@ -190,7 +190,9 @@ mod win {
 
     fn find_ms_mincho_cloud_font_file() -> Option<std::path::PathBuf> {
         let local = std::env::var_os("LOCALAPPDATA")?;
-        let cache = std::path::PathBuf::from(local).join("Microsoft").join("FontCache");
+        let cache = std::path::PathBuf::from(local)
+            .join("Microsoft")
+            .join("FontCache");
         let entries = std::fs::read_dir(&cache).ok()?;
         // FontCache/<ver>/CloudFonts/MS Mincho/*.ttf — do not hard-code the
         // numeric cloud filename; confirm the name table says MS Mincho.
@@ -250,7 +252,8 @@ mod win {
             }
             return Vec::new();
         }
-        if magic != &[0u8, 1, 0, 0][..] && magic != b"OTTO" && magic != b"true" && magic != b"typ1" {
+        if magic != &[0u8, 1, 0, 0][..] && magic != b"OTTO" && magic != b"true" && magic != b"typ1"
+        {
             return Vec::new();
         }
         ttf_family_names_sfnt(data)
@@ -269,18 +272,14 @@ mod win {
                 break;
             }
             if &data[o..o + 4] == b"name" {
-                name_off = Some(u32::from_be_bytes([
-                    data[o + 8],
-                    data[o + 9],
-                    data[o + 10],
-                    data[o + 11],
-                ]) as usize);
-                name_len = u32::from_be_bytes([
-                    data[o + 12],
-                    data[o + 13],
-                    data[o + 14],
-                    data[o + 15],
-                ]) as usize;
+                name_off =
+                    Some(
+                        u32::from_be_bytes([data[o + 8], data[o + 9], data[o + 10], data[o + 11]])
+                            as usize,
+                    );
+                name_len =
+                    u32::from_be_bytes([data[o + 12], data[o + 13], data[o + 14], data[o + 15]])
+                        as usize;
                 break;
             }
         }
@@ -331,7 +330,6 @@ mod win {
         }
         out
     }
-
 
     impl Face {
         /// 按顺序找本机有的字体。图里没写字体时，Excel 16.0 用「等线」。
@@ -1320,7 +1318,6 @@ mod win {
             }
             true
         }
-
 
         fn draw_gray8_hscaled(
             &self,
@@ -3736,9 +3733,9 @@ mod win {
 #[cfg(windows)]
 pub use win::{
     decode_device_raster, ensure_ms_mincho_cloud_font, fill_device_beziers, fill_device_ellipse,
-    fill_device_line, fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
-    fill_device_round_rect, fill_device_stroked_rect, render_metafile_rgba, scale_device_rgba,
-    scale_device_rgba_window, scale_device_rgba_window_f,
+    fill_device_line, fill_device_opaque_round_rect, fill_device_polyline,
+    fill_device_rotated_rect, fill_device_round_rect, fill_device_stroked_rect,
+    render_metafile_rgba, scale_device_rgba, scale_device_rgba_window, scale_device_rgba_window_f,
 };
 
 #[cfg(not(windows))]

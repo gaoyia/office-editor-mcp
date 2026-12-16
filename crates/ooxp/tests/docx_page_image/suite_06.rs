@@ -2666,7 +2666,10 @@ pub(super) fn shadow_plus_single_strike_exports() {
         )
     });
     let (_, _, emboss_ul_rgb) = decode_png(&export(&emboss_ul, "page:1").unwrap());
-    assert_ne!(emboss_ul_rgb, plain_rgb, "emboss+Single underline should paint");
+    assert_ne!(
+        emboss_ul_rgb, plain_rgb,
+        "emboss+Single underline should paint"
+    );
     for (tag, rpr) in [
         ("emboss-strike", r#"<w:emboss/><w:strike/>"#),
         ("imprint-strike", r#"<w:imprint/><w:strike/>"#),
