@@ -4,12 +4,6 @@ fn run_rpr(para: &Element) -> Option<&Element> {
         .child_by_local("rPr")
 }
 
-fn sp_prst(sp: &Element) -> Option<&str> {
-    sp.child_by_local("spPr")?
-        .child_by_local("prstGeom")?
-        .attr("prst")
-}
-
 /// OOXML presetShapeDefinitions `ellipse` text rect width:
 /// `il = wd2 * 29289 / 100000` → content width = w/√2.
 /// Official PowerPoint (t325/t544 seq badges): that width (minus bodyPr
@@ -28,6 +22,28 @@ fn ellipse_text_box(x: i32, y: i32, w: i32, h: i32) -> Option<(i32, i32, i32, i3
     Some((x.checked_add(il as i32)?, y, tw as i32, h))
 }
 
+fn shape_text_box(
+    sp_pr: Option<&Element>,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Option<(i32, i32, i32, i32)> {
+    let prst = sp_pr
+        .and_then(|el| el.child_by_local("prstGeom"))
+        .and_then(|el| el.attr("prst"));
+    match (prst, sp_pr) {
+        (Some("ellipse"), _) => ellipse_text_box(x, y, w, h),
+        (Some("roundRect"), Some(sp_pr)) => {
+            // 预设文字矩形的四个角落在圆弧的 45 度位置；此内缩不替代正文内边距。
+            let radius = round_radius_f(sp_pr, f64::from(w), f64::from(h));
+            let inset = (radius * 29_289.0 / 100_000.0).round() as i32;
+            Some((x.checked_add(inset)?, y.checked_add(inset)?, w - 2 * inset, h - 2 * inset))
+        }
+        _ => Some((x, y, w, h)),
+    }
+}
+
 fn paint_tx(
     pkg: &Package,
     part: &str,
@@ -44,13 +60,8 @@ fn paint_tx(
     let Some(tx) = sp.child_by_local("txBody") else {
         return;
     };
-    let (x, y, w, h) = if sp_prst(sp) == Some("ellipse") {
-        match ellipse_text_box(x, y, w, h) {
-            Some(box_) => box_,
-            None => return,
-        }
-    } else {
-        (x, y, w, h)
+    let Some((x, y, w, h)) = shape_text_box(sp.child_by_local("spPr"), x, y, w, h) else {
+        return;
     };
     let body = tx.child_by_local("bodyPr");
     let inset = |name: &str, default: i64| {
@@ -482,6 +493,12 @@ fn para_lines(
     let space_before = para_spc_px(ppr, lst, "spcBef", dpi);
     let space_after = para_spc_px(ppr, lst, "spcAft", dpi);
     let (margin_left, first_indent) = typo_para_indent(ppr, lst, dpi);
+    let had_text = para.element_children().any(|child| {
+        matches!(child.local_name(), "r" | "fld")
+            && child
+                .child_by_local("t")
+                .is_some_and(|t| !t.text_content().trim().is_empty())
+    });
     let mut lines = Vec::new();
     // Official typo-prepend of buChar (no added space) on a short unwrapped
     // text-box line that is not hanging. Official buChar + hanging paints the
@@ -494,7 +511,7 @@ fn para_lines(
     } else {
         String::new()
     };
-    let mut text = if !hang_bullet.is_empty() {
+    let mut text = if !had_text || !hang_bullet.is_empty() {
         String::new()
     } else if allow_autonum {
         bu_autonum_prefix(ppr)
@@ -506,22 +523,18 @@ fn para_lines(
         bullet_char_prefix(ppr).unwrap_or_default()
     };
     let mut rpr: Option<&Element> = None;
-    let mut flush = |text: &mut String, rpr: &mut Option<&Element>| {
-        if text.trim().is_empty() {
-            text.clear();
-            *rpr = None;
-            return;
-        }
-        lines.push(text_line(
-            std::mem::take(text),
-            rpr.take(),
+    let fallback = typo_def_rpr(ppr, lst);
+    let make_line = |text: String, props: Option<&Element>| {
+        text_line(
+            text,
+            props,
             align.clone(),
             dpi,
             pkg,
             part,
             default_color,
-            typo_def_rpr(ppr, lst),
-        ));
+            fallback,
+        )
     };
     for child in para.element_children() {
         match child.local_name() {
@@ -548,36 +561,27 @@ fn para_lines(
                     text.push_str(&t.text_content());
                 }
             }
-            "br" => flush(&mut text, &mut rpr),
+            "br" => {
+                let run_props = rpr.take();
+                let line = if text.trim().is_empty() {
+                    // 连续换行也推进基线。空行使用换行属性，不沿用前一行的 run。
+                    text.clear();
+                    make_line(String::new(), child.child_by_local("rPr"))
+                } else {
+                    make_line(std::mem::take(&mut text), run_props)
+                };
+                lines.push(line);
+            }
             _ => {}
         }
     }
-    flush(&mut text, &mut rpr);
-    // An empty paragraph still occupies one line, but PowerPoint does not
-    // paint its bullet. sample.pptx slide 2 ends with an empty bulleted
-    // paragraph that official export leaves blank.
-    let had_text = para.element_children().any(|child| {
-        matches!(child.local_name(), "r" | "fld")
-            && child
-                .child_by_local("t")
-                .is_some_and(|t| !t.text_content().trim().is_empty())
-    });
-    if !had_text {
-        lines.clear();
-    }
-    // An empty paragraph still occupies one line. SampleShow keeps a blank
-    // paragraph between the subtitle and the italic green line.
-    if lines.is_empty() {
-        let end = para.child_by_local("endParaRPr");
-        lines.push(text_line(
+    if !text.trim().is_empty() {
+        lines.push(make_line(text, rpr));
+    } else {
+        // 空段落和末尾换行后的空行都占一行；空段落不画项目符号。
+        lines.push(make_line(
             String::new(),
-            end,
-            align.clone(),
-            dpi,
-            pkg,
-            part,
-            default_color,
-            typo_def_rpr(ppr, lst),
+            para.child_by_local("endParaRPr"),
         ));
     }
     if let Some(first) = lines.first_mut() {
@@ -1054,15 +1058,40 @@ fn is_break_space(ch: char) -> bool {
     ch == ' ' || ch == '\u{00a0}'
 }
 
+fn is_cjk_break_char(ch: char) -> bool {
+    matches!(ch, '\u{3000}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}'
+        | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}' | '\u{f900}'..='\u{faff}'
+        | '\u{ff01}'..='\u{ff60}' | '\u{20000}'..='\u{323af}')
+}
+
+fn can_break_between(before: char, after: char) -> bool {
+    const OPEN: &str = "（〔［｛〈《「『【〖〘〚“‘([{";
+    const CLOSE: &str = "、。，；：！？％）〕］｝〉》」』】〗〙〛”’…,.!?;:%)]}";
+    if OPEN.contains(before) || CLOSE.contains(after) {
+        return false;
+    }
+    is_break_space(before)
+        || ((is_cjk_break_char(before) || is_cjk_break_char(after))
+            && !is_break_space(after))
+}
+
 fn push_wrapped_overflow(lines: &mut Vec<String>, cur: &mut String, ch: char) {
-    // Latin words stay together. Break at the last space when one exists;
-    // otherwise break between characters, which is also the CJK case.
+    // 空格和中文字符边界同时参与断行；能放进一行的拉丁单词不拆开。
     if is_break_space(ch) {
         lines.push(cur.trim_end().to_string());
         cur.clear();
         return;
     }
-    if let Some(idx) = cur.rfind(|c: char| is_break_space(c)) {
+    let mut after = ch;
+    let mut boundary = None;
+    for (idx, before) in cur.char_indices().rev() {
+        if can_break_between(before, after) {
+            boundary = Some(idx + before.len_utf8());
+            break;
+        }
+        after = before;
+    }
+    if let Some(idx) = boundary {
         let head = cur[..idx].trim_end().to_string();
         let tail = cur[idx..].trim_start().to_string();
         if !head.is_empty() {

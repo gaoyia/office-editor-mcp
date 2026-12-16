@@ -4,7 +4,7 @@ use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use ooxp::{run, ErrorCode, RunOutput};
+use ooxp::{run, run_bytes, ByteOutput, ErrorCode, RunOutput};
 use serde_json::json;
 
 static SEQ: AtomicU32 = AtomicU32::new(0);
@@ -102,6 +102,41 @@ fn decode_rgb(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
         out.extend_from_slice(&px[..3]);
     }
     (w, h, out)
+}
+
+#[test]
+fn round_rect_hairline_matches_a_one_pixel_outline() {
+    let render = |line: serde_json::Value| {
+        let create = json!({
+            "action":"create", "path":"hairline.pptx",
+            "presentation":{"slides":[{"shapes":[{
+                "prst":"roundRect", "x":720000, "y":3050000, "cx":3350000, "cy":2400000,
+                "fill":"FFFFFF", "line":line
+            }]}]}
+        });
+        let ByteOutput::Bytes { bytes: deck, .. } =
+            run_bytes(&create.to_string(), None, &[]).unwrap()
+        else {
+            panic!("应生成演示文稿");
+        };
+        let export = json!({
+            "action":"exportSlideImage", "path":"hairline.pptx", "id":"slide:1", "output":"slide.png"
+        });
+        let ByteOutput::Bytes { bytes, .. } =
+            run_bytes(&export.to_string(), Some(&deck), &[]).unwrap()
+        else {
+            panic!("应生成幻灯片图片");
+        };
+        decode_rgb(&bytes).2
+    };
+    let thin = render(json!({"color":"E3E7F0", "width":1}));
+    let full = render(json!({"color":"E3E7F0", "width":9525}));
+    let hidden = render(json!({"color":null, "width":1}));
+    assert_eq!(thin, full);
+    // PowerPoint 16.0 的直边采样点。禁止细线退化成与 noFill 一样的白边。
+    assert_eq!(pixel(&thin, 1280, 76, 430), [227, 231, 240]);
+    assert_eq!(pixel(&thin, 1280, 235, 572), [227, 231, 240]);
+    assert_eq!(pixel(&hidden, 1280, 76, 430), [255, 255, 255]);
 }
 
 #[test]
