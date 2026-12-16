@@ -103,28 +103,31 @@ fn paint_smartart(
         .unwrap_or(crate::smartart::PaintFamily::ListSnake);
     let boxes = match family {
         crate::smartart::PaintFamily::Hierarchy => smartart_org_boxes(&nodes, x, y, w, h),
-        crate::smartart::PaintFamily::Cycle | crate::smartart::PaintFamily::Radial => {
-            smartart_cycle_boxes(nodes.len(), x, y, w, h)
-        }
+        crate::smartart::PaintFamily::Cycle => smartart_cycle_boxes(nodes.len(), x, y, w, h),
+        crate::smartart::PaintFamily::Radial => smartart_radial_boxes(nodes.len(), x, y, w, h),
         crate::smartart::PaintFamily::ProcessLinear => {
             smartart_process_boxes(nodes.len(), x, y, w, h)
         }
+        crate::smartart::PaintFamily::ProcessBend => {
+            smartart_bend_boxes(nodes.len(), x, y, w, h)
+        }
         crate::smartart::PaintFamily::Pyramid => smartart_pyramid_boxes(nodes.len(), x, y, w, h),
         crate::smartart::PaintFamily::Matrix => smartart_matrix_boxes(nodes.len(), x, y, w, h),
-        crate::smartart::PaintFamily::ListSnake | crate::smartart::PaintFamily::ProcessBend => {
-            smartart_snake_boxes(nodes.len(), x, y, w, h)
-        }
+        crate::smartart::PaintFamily::ListSnake => smartart_snake_boxes(nodes.len(), x, y, w, h),
     };
     if matches!(family, crate::smartart::PaintFamily::Hierarchy) {
         paint_smartart_org_links(rgb, width, height, &nodes, &boxes, fill);
     }
-    if matches!(
-        family,
-        crate::smartart::PaintFamily::Cycle | crate::smartart::PaintFamily::Radial
-    ) {
+    if matches!(family, crate::smartart::PaintFamily::Cycle) {
         paint_smartart_cycle_arrows(rgb, width, height, &boxes, fill);
     }
-    if matches!(family, crate::smartart::PaintFamily::ProcessLinear) {
+    if matches!(family, crate::smartart::PaintFamily::Radial) {
+        paint_smartart_radial_links(rgb, width, height, &boxes, fill);
+    }
+    if matches!(
+        family,
+        crate::smartart::PaintFamily::ProcessLinear | crate::smartart::PaintFamily::ProcessBend
+    ) {
         paint_smartart_process_links(rgb, width, height, &boxes, fill);
     }
     let ellipse = matches!(
@@ -669,6 +672,78 @@ fn smartart_nodes(root: &Element) -> Vec<SmartArtNode> {
     out
 }
 
+
+
+fn smartart_radial_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let pad = ((w.min(h) as f64) * 0.08).round() as i32;
+    let hub = (((w.min(h) as f64) * 0.30).round() as i32).max(10);
+    let leaf = (((w.min(h) as f64) * 0.22).round() as i32).max(8);
+    let cx = f64::from(x) + f64::from(w) * 0.5;
+    let cy = f64::from(y) + f64::from(h) * 0.5;
+    let mut out = Vec::with_capacity(n);
+    // first node as hub in the center; remaining nodes around it
+    out.push((
+        (cx - f64::from(hub) * 0.5).round() as i32,
+        (cy - f64::from(hub) * 0.5).round() as i32,
+        hub,
+        hub,
+    ));
+    let leaf_n = n.saturating_sub(1);
+    if leaf_n == 0 {
+        return out;
+    }
+    let radius = (f64::from(w.min(h)) * 0.5 - f64::from(leaf) * 0.5 - f64::from(pad)).max(0.0);
+    for i in 0..leaf_n {
+        let ang = -std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU * (i as f64) / (leaf_n as f64);
+        let bx = (cx + radius * ang.cos() - f64::from(leaf) * 0.5).round() as i32;
+        let by = (cy + radius * ang.sin() - f64::from(leaf) * 0.5).round() as i32;
+        out.push((bx, by, leaf, leaf));
+    }
+    out
+}
+
+fn paint_smartart_radial_links(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    boxes: &[(i32, i32, i32, i32)],
+    color: [u8; 3],
+) {
+    if boxes.len() < 2 {
+        return;
+    }
+    let (hx, hy, hw, hh) = boxes[0];
+    let hx = hx + hw / 2;
+    let hy = hy + hh / 2;
+    for &(bx, by, bw, bh) in &boxes[1..] {
+        let lx = bx + bw / 2;
+        let ly = by + bh / 2;
+        paint_smartart_line(rgb, width, height, hx, hy, lx, ly, color);
+    }
+}
+
+fn smartart_bend_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    // S-curve / bending process: alternate top and bottom rows while advancing left-to-right.
+    let pad = ((w.min(h) as f64) * 0.06).round() as i32;
+    let gap = ((w as f64) * 0.04).round() as i32;
+    let box_w = ((((w - pad * 2 - gap * (n as i32 - 1).max(0)) as f64) / n as f64).round() as i32).max(8);
+    let box_h = (((h as f64) * 0.34).round() as i32).max(8);
+    let top_y = y + pad;
+    let bot_y = y + h - pad - box_h;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let bx = x + pad + i as i32 * (box_w + gap);
+        let by = if i % 2 == 0 { top_y } else { bot_y };
+        out.push((bx, by, box_w, box_h));
+    }
+    out
+}
 
 fn smartart_process_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
     if n == 0 || w <= 0 || h <= 0 {
