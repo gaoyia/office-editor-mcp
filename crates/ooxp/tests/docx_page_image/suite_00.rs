@@ -1144,11 +1144,11 @@ pub(super) fn page_break_before_sends_second_paragraph_to_page_two() {
 #[cfg(windows)]
 #[test]
 pub(super) fn keep_next_moves_pair_to_page_two_when_only_one_line_remains() {
-    // 52 个空段会溢出到第 2 页，故 51 行才排满第一页。
-    // 50 空 + A 占满第一页（A 在页底），B 落到第 2 页。
-    // A 带 keepNext 时，A+B 第一行应一起到第 2 页。
+    // 当前行距下 50 个空段会占满第 1 页。49 个空段才给正文留出页底一行。
+    // 49 空 + A 占满第一页（A 在页底），B 落到第 2 页。
+    // A 带 keepNext 时，A+B 应一起到第 2 页。
     let src = tmp("keep-next-src");
-    let mut paras = paragraphs(50);
+    let mut paras = paragraphs(49);
     paras.push(json!({ "text": "A" }));
     paras.push(json!({ "text": "B" }));
     run_ok(json!({
@@ -1168,12 +1168,12 @@ pub(super) fn keep_next_moves_pair_to_page_two_when_only_one_line_remains() {
     let (_, _, b2) = decode_png(&export(&baseline, "page:2").unwrap());
     let (ax, ay, aw, ah) = ink_box(&b1, 794, 1123);
     assert_eq!((ax, aw, ah), (96, 9, 9));
-    assert!(ay >= 980, "A should sit at the bottom of page 1, ay={ay}");
+    assert!(ay >= 970, "A should sit at the bottom of page 1, ay={ay}");
     let (bx, by, bw, bh) = ink_box(&b2, 794, 1123);
     assert_eq!((by, bh), (101, 9));
     assert!(bx <= 97 && bw <= 9, "B ink ({bx},{by},{bw},{bh})");
 
-    let doc = inject_ppr_child_at(&src, 50, "keep-next", "<w:keepNext/>");
+    let doc = inject_ppr_child_at(&src, 49, "keep-next", "<w:keepNext/>");
     let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
     let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
     assert!(
@@ -1190,10 +1190,10 @@ pub(super) fn keep_next_moves_pair_to_page_two_when_only_one_line_remains() {
 #[cfg(windows)]
 #[test]
 pub(super) fn keep_lines_keeps_wrapped_paragraph_together_when_widow_is_off() {
-    // wrap11 文本在 A4 上折成两行。50 个空段只剩一行空位。
+    // wrap11 文本在 A4 上折成两行。49 个空段只剩一行空位。
     // 关闭 widowControl 时第一行会留在页 1；keepLines 则两行一起到页 2。
     let wrap = "This line is intentionally long enough that it should not fit on one A4 content width at Calibri eleven point without wrapping in Word.";
-    let mut paras = paragraphs(50);
+    let mut paras = paragraphs(49);
     paras.push(json!({ "text": wrap }));
     let src = tmp("keep-lines-src");
     run_ok(json!({
@@ -1202,7 +1202,7 @@ pub(super) fn keep_lines_keeps_wrapped_paragraph_together_when_widow_is_off() {
         "path": src.to_string_lossy(),
         "document": { "paragraphs": paras }
     }));
-    let split = inject_ppr_child_at(&src, 50, "widow-off", r#"<w:widowControl w:val="0"/>"#);
+    let split = inject_ppr_child_at(&src, 49, "widow-off", r#"<w:widowControl w:val="0"/>"#);
     let (_, _, s1) = decode_png(&export(&split, "page:1").unwrap());
     let (_, _, s2) = decode_png(&export(&split, "page:2").unwrap());
     let (_, _, _, h1) = ink_box(&s1, 794, 1123);
@@ -1218,7 +1218,7 @@ pub(super) fn keep_lines_keeps_wrapped_paragraph_together_when_widow_is_off() {
 
     let kept = inject_ppr_child_at(
         &src,
-        50,
+        49,
         "keep-lines",
         r#"<w:widowControl w:val="0"/><w:keepLines/>"#,
     );

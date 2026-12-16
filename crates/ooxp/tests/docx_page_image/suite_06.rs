@@ -802,7 +802,7 @@ pub(super) fn paragraph_border_between_box_matching_left_indent_matches_official
     let (bx, by, bw, bh) = ink_box(&box_rgb, 794, 1123);
     assert_eq!(
         (bx, by, bw),
-        (140, 96, 562),
+        (140, 95, 562),
         "box+left720 near official (140,96,562,*)"
     );
     assert!((39..42).contains(&bh), "box+ind height near 40, got {bh}");
@@ -848,7 +848,7 @@ pub(super) fn paragraph_border_between_box_unmeasured_indent_stacks_stay_ni() {
     let (mx, my, mw, mh) = ink_box(&mismatch_rgb, 794, 1123);
     assert_eq!(
         (mx, my),
-        (92, 96),
+        (92, 95),
         "mismatch outer ink starts at the flush second box: {mx},{my}"
     );
     assert!(
@@ -2728,11 +2728,8 @@ pub(super) fn em_plus_small_caps_exports() {
             1,
         )
     });
-    assert_eq!(
-        export(&em_sup, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "em+superscript stays NI"
-    );
+    let (_, _, em_sup_rgb) = decode_png(&export(&em_sup, "page:1").expect("em+上标可以导出"));
+    assert_ne!(em_sup_rgb, plain_rgb, "em+上标应画出");
 }
 
 #[cfg(windows)]

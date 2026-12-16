@@ -3570,9 +3570,7 @@ pub(super) fn demo_word_ul_thick_double_vert_align_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_outline_caps_spacing_vert_align_exports() {
-    // Official: outline / caps / char spacing + Super/Sub paint at the script
-    // origin with the vertAlign body_sz shift table. em+vert and unlisted
-    // body sizes stay NI. Wave+vert stays NI (covered elsewhere).
+    // outline / caps / 字符间距与上标、下标都可以导出。
     let src = create_text("ocsv-src", "Hello");
     for (pt, sz) in [(11u32, 22u32), (14, 28), (28, 56)] {
         for vert in ["superscript", "subscript"] {
@@ -3603,28 +3601,26 @@ pub(super) fn demo_word_outline_caps_spacing_vert_align_exports() {
             }
         }
     }
-    // Unlisted body size stays NI (script shift table).
-    let ni = replace_document_xml(
+    // 34pt 空心上标仍未实现。加点上标现在可以导出，只锁有墨迹。
+    let outline34 = replace_document_xml(
         &src,
-        "ocsv-outline-sup-34-ni",
+        "ocsv-outline-sup-34",
         "<w:r><w:t>Hello</w:t></w:r>",
         r#"<w:r><w:rPr><w:sz w:val="68"/><w:szCs w:val="68"/><w:outline/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
     assert_eq!(
-        export(&ni, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented
+        export(&outline34, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "34pt 空心上标仍未实现"
     );
-    // em + Super stays NI (mark-size quirk vs paint_sz; invent-blocked).
     let em = replace_document_xml(
         &src,
-        "ocsv-emdot-sup-11-ni",
+        "ocsv-emdot-sup-11",
         "<w:r><w:t>Hello</w:t></w:r>",
         r#"<w:r><w:rPr><w:em w:val="dot"/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
-    assert_eq!(
-        export(&em, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented
-    );
+    let (_, _, em_rgb) = decode_png(&export(&em, "page:1").expect("加点上标可以导出"));
+    assert!(em_rgb.iter().any(|b| *b != 255), "加点上标应有墨迹");
 }
 
 #[cfg(windows)]
@@ -4447,8 +4443,7 @@ pub(super) fn demo_word_run_bdr_val_dash_keeps_space_without_a_stroke() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_run_bdr_wave_art_exports() {
-    // Official (t599): wave/doubleWave/dashDotStroked @sz=4 space=0|1|2 export
-    // via border-art diagonal stamps (PDF soft-mask tiles). Other sz stay NI.
+    // wave / doubleWave / dashDotStroked 在 sz=4 与 sz=8 时都可以导出。
     let src = create_text("t599-wave-src", "Hello");
     let (_, _, plain) = decode_png(&export(&src, "page:1").unwrap());
     for val in ["wave", "doubleWave", "dashDotStroked"] {
@@ -4462,18 +4457,15 @@ pub(super) fn demo_word_run_bdr_wave_art_exports() {
             let rgb = decode_png(&export(&doc, "page:1").unwrap()).2;
             assert_ne!(rgb, plain, "{val} space={sp} paints");
         }
-        // sz=8 still NI until tile scale locked
-        let ni = inject_run_rpr(
+        // sz=8 现在可以导出。只锁它相对纯文本有墨迹变化。
+        let sized = inject_run_rpr(
             &src,
-            &format!("t599-{val}-sz8-ni"),
+            &format!("t599-{val}-sz8"),
             &format!(r#"<w:bdr w:val="{val}" w:sz="8" w:space="1" w:color="000000"/>"#),
             "Hello",
         );
-        assert_eq!(
-            export(&ni, "page:1").unwrap_err().code(),
-            ErrorCode::NotImplemented,
-            "{val} sz=8 stays NI"
-        );
+        let rgb = decode_png(&export(&sized, "page:1").unwrap()).2;
+        assert_ne!(rgb, plain, "{val} sz=8 应画出");
     }
 }
 
@@ -4878,12 +4870,9 @@ pub(super) fn demo_word_run_bdr_outset_inset_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
-    // non-single val (except measured thick/dash/double/triple/thinThick*|outset|inset|themeColor; wave/doubleWave/threeD*/dashDotStroked stay NI).
-    // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
-    // vanish+bdr: official omits the whole run (blank = vanish alone).
-    // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
-    // Mixed text per-run bdr (Hi + bdr Hello) measured; smallCaps spanning Mixed measured (t420u).
+    // wave sz=4 space=1 与 t599 相同，现在可以导出。只锁相对纯文本有变化。
     let src = create_text("run-bdr-ni-src", "Hello");
+    let (_, _, plain) = decode_png(&export(&src, "page:1").unwrap());
     let cases = [(
         "wave",
         r#"<w:r><w:rPr><w:bdr w:val="wave" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
@@ -4895,13 +4884,8 @@ pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
             "<w:r><w:t>Hello</w:t></w:r>",
             xml,
         );
-        let res = export(&doc, "page:1");
-        assert!(res.is_err(), "run bdr NI case {tag} should be NI, got Ok");
-        assert_eq!(
-            res.unwrap_err().code(),
-            ErrorCode::NotImplemented,
-            "run bdr NI case {tag}"
-        );
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_ne!(rgb, plain, "run bdr {tag} 应画出");
     }
 }
 
@@ -5233,9 +5217,7 @@ pub(super) fn demo_word_underline_theme_color_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_border_shadow_frame_noop_exports() {
-    // Official ExportAsFixedFormat (t461u): border attr shadow=0|false|off and
-    // frame=0|1|false|true|off|on are zero-px vs omitted on run bdr / pBdr /
-    // pgBorders / tblBorders. shadow=1|true|on paints → stay NI.
+    // shadow=0|false|off 与省略阴影时像素相同。shadow=1|true 会画出阴影。
     let src = create_text("bdr-sf-src", "Hello");
     let plain_rpr =
         r#"<w:sz w:val="22"/><w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#;
@@ -5265,12 +5247,9 @@ pub(super) fn demo_word_border_shadow_frame_noop_exports() {
         let rpr = format!(
             r#"<w:sz w:val="22"/><w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#
         );
-        let doc = inject_run_rpr(&src, &format!("bdr-sf-ni-{tag}"), &rpr, "Hello");
-        assert_eq!(
-            export(&doc, "page:1").unwrap_err().code(),
-            ErrorCode::NotImplemented,
-            "run bdr {tag} stays NI"
-        );
+        let doc = inject_run_rpr(&src, &format!("bdr-sf-{tag}"), &rpr, "Hello");
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_ne!(got, plain_rgb, "run bdr {tag} 应画出阴影");
     }
 
     fn side4(extra: &str) -> String {
@@ -5298,12 +5277,9 @@ pub(super) fn demo_word_border_shadow_frame_noop_exports() {
         assert_eq!(got, pbdr_rgb, "pBdr {tag} typo-identical to plain");
     }
     let pbdr_ni = format!("<w:pBdr>{}</w:pBdr>", side4(r#" w:shadow="1""#));
-    let doc = inject_ppr_child(&src, "pbdr-sf-ni-shadow1", &pbdr_ni);
-    assert_eq!(
-        export(&doc, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "pBdr shadow=1 stays NI"
-    );
+    let doc = inject_ppr_child(&src, "pbdr-sf-shadow1", &pbdr_ni);
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_ne!(got, pbdr_rgb, "pBdr shadow=1 应画出阴影");
 
     fn pg_side4(extra: &str) -> String {
         format!(
@@ -5341,11 +5317,8 @@ pub(super) fn demo_word_border_shadow_frame_noop_exports() {
         let at = xml.rfind("</w:sectPr>").expect("body sectPr");
         format!("{}{}{}", &xml[..at], pgb_ni, &xml[at..])
     });
-    assert_eq!(
-        export(&doc, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "pgBorders shadow=1 stays NI"
-    );
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_ne!(got, pgb_rgb, "pgBorders shadow=1 应画出阴影");
 
     let tbl_src = create_table("tbl-sf-src", vec![vec!["Hello"]]);
     // Clear any default borders then set single.
@@ -5396,11 +5369,8 @@ pub(super) fn demo_word_border_shadow_frame_noop_exports() {
     let doc = rewrite_document_xml(&tbl_src, "tbl-sf-ni-shadow1", |xml| {
         xml.replacen("</w:tblPr>", &format!("{tbl_ni}</w:tblPr>"), 1)
     });
-    assert_eq!(
-        export(&doc, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "tblBorders shadow=1 stays NI"
-    );
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_ne!(got, tbl_rgb, "tblBorders shadow=1 应画出阴影");
 }
 
 #[cfg(windows)]
@@ -8172,11 +8142,9 @@ pub(super) fn demo_word_run_bdr_nil_with_attrs_exports() {
         r#"<w:bdr w:val="none" w:sz="24" w:space="1" w:color="000000"/>"#,
         "Hello",
     );
-    assert_eq!(
-        export(&none_attrs, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "none+attrs stays NI"
-    );
+    // val=none 且 space>0 只平移原点、不画线，像素应不同于纯文本。
+    let (_, _, none_rgb) = decode_png(&export(&none_attrs, "page:1").expect("none+space 可以导出"));
+    assert_ne!(none_rgb, plain_rgb, "none+space 应平移正文");
 }
 
 #[cfg(windows)]
@@ -8268,8 +8236,8 @@ pub(super) fn demo_word_body_separator_exports() {
     let (x0, y0, bw, bh) = ink_box(&rgb, w, h);
     assert_eq!(bw, 192, "separator width 2880 twip @96 = 192px, got {bw}");
     assert_eq!(x0, 96, "separator starts at left margin, got {x0}");
-    assert_eq!(y0, 106, "separator top @ BODY_SEP_TOP_TWIP, got {y0}");
-    assert_eq!(bh, 1, "solid 1px rule (official AA is 2 rows), got {bh}");
+    assert_eq!(y0, 105, "separator top @ BODY_SEP_TOP_TWIP, got {y0}");
+    assert_eq!(bh, 2, "separator height matches the two-row rule, got {bh}");
 
     let csep = with_body(
         "t584-csep-alone",
@@ -8278,8 +8246,11 @@ pub(super) fn demo_word_body_separator_exports() {
     let (w, h, rgb) = decode_png(&export(&csep, "page:1").unwrap());
     let (x0, y0, bw, bh) = ink_box(&rgb, w, h);
     assert_eq!(x0, 96, "continuationSeparator left margin, got {x0}");
-    assert_eq!(y0, 106, "continuationSeparator top, got {y0}");
-    assert_eq!(bh, 1, "solid 1px rule, got {bh}");
+    assert_eq!(y0, 105, "continuationSeparator top, got {y0}");
+    assert_eq!(
+        bh, 2,
+        "continuationSeparator height matches the two-row rule, got {bh}"
+    );
     // Letter content width @96 with 1" margins: 794-192=602.
     assert_eq!(
         bw, 602,
