@@ -248,13 +248,14 @@ fn paint_smartart_sp_tree(
             continue;
         }
         let (stroke, stroke_px) = match sp_pr.child_by_local("ln") {
+            Some(ln) if ln.child_by_local("noFill").is_some() => ([0x59, 0x59, 0x59], 0),
             Some(ln) => {
                 let color = solid_or_scheme(pkg, ln).unwrap_or([0x59, 0x59, 0x59]);
                 let w = ln
                     .attr("w")
                     .and_then(|s| s.parse::<i64>().ok())
                     .map(|emu| emu_px(emu, dpi).max(1))
-                    .unwrap_or(3);
+                    .unwrap_or(2);
                 (color, w)
             }
             None => ([0x59, 0x59, 0x59], 0),
@@ -300,7 +301,7 @@ fn paint_smartart_sp_tree(
         };
         if let Some(fill) = fill {
             if smartart_paint_preset_fill(
-                rgb, width, height, bx, by, bw, bh, prst, geom, fill, alpha, rot,
+                rgb, width, height, bx, by, bw, bh, prst, geom, fill, alpha, rot, stroke, stroke_px,
             ) {
                 if !text.is_empty() {
                     paint_smartart_label(
@@ -330,6 +331,19 @@ fn paint_smartart_sp_tree(
                 rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse, square,
                 &text, &fonts,
             );
+            painted = true;
+        } else if stroke_px > 0
+            && smartart_paint_preset_fill(
+                rgb, width, height, bx, by, bw, bh, prst, geom, stroke, 0, rot, stroke, stroke_px,
+            )
+        {
+            // alpha=0 fill: outline only for stroked presets without solid fill
+            if !text.is_empty() {
+                paint_smartart_label(
+                    rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, [0x20, 0x20, 0x20],
+                    &text_anchor, &text_align,
+                );
+            }
             painted = true;
         } else if !text.is_empty() {
             paint_smartart_label(
@@ -772,6 +786,8 @@ fn smartart_paint_preset_fill(
     fill: [u8; 3],
     alpha: u8,
     rot: Option<&str>,
+    stroke: [u8; 3],
+    stroke_px: i32,
 ) -> bool {
     if bw <= 0 || bh <= 0 {
         return false;
@@ -802,9 +818,15 @@ fn smartart_paint_preset_fill(
     } else if let Some(Ok(layers)) =
         super::geom_path::official_preset_layers(prst, f64::from(bw), f64::from(bh), geom)
     {
-        layers
-            .into_iter()
+        // Prefer filled layers; if none (stroke-only path), keep stroke layers' rings.
+        let filled: Vec<_> = layers
+            .iter()
             .filter(|layer| layer.fill != super::geom_path::FillShade::None)
+            .cloned()
+            .collect();
+        let use_layers = if filled.is_empty() { layers } else { filled };
+        use_layers
+            .into_iter()
             .flat_map(|layer| layer.rings.into_iter().map(map_ring))
             .collect()
     } else {
@@ -813,8 +835,41 @@ fn smartart_paint_preset_fill(
     if rings.iter().all(|r| r.len() < 3) {
         return false;
     }
-    fill_rings_rgba(rgb, width, height, &rings, fill, alpha);
+    if alpha > 0 {
+        fill_rings_rgba(rgb, width, height, &rings, fill, alpha);
+    }
+    if stroke_px > 0 {
+        stroke_smartart_rings(rgb, width, height, &rings, stroke);
+    }
     true
+}
+
+fn stroke_smartart_rings(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    rings: &[Vec<(f64, f64)>],
+    color: [u8; 3],
+) {
+    for ring in rings {
+        if ring.len() < 2 {
+            continue;
+        }
+        for i in 0..ring.len() {
+            let (x0, y0) = ring[i];
+            let (x1, y1) = ring[(i + 1) % ring.len()];
+            paint_smartart_line(
+                rgb,
+                width,
+                height,
+                x0.round() as i32,
+                y0.round() as i32,
+                x1.round() as i32,
+                y1.round() as i32,
+                color,
+            );
+        }
+    }
 }
 
 
@@ -1179,6 +1234,36 @@ fn paint_smartart_line(
             for dy in -1..=1 {
                 blend(rgb, width, height, x, y0 + dy, color, 255);
             }
+        }
+        return;
+    }
+    // Diagonal / general segment (Bresenham) with a 3px brush.
+    let mut x = x0;
+    let mut y = y0;
+    let dx = (x1 - x0).abs();
+    let sx = if x0 < x1 { 1 } else { -1 };
+    let dy = -(y1 - y0).abs();
+    let sy = if y0 < y1 { 1 } else { -1 };
+    let mut err = dx + dy;
+    loop {
+        for ox in -1..=1 {
+            for oy in -1..=1 {
+                if ox * ox + oy * oy <= 2 {
+                    blend(rgb, width, height, x + ox, y + oy, color, 255);
+                }
+            }
+        }
+        if x == x1 && y == y1 {
+            break;
+        }
+        let e2 = err * 2;
+        if e2 >= dy {
+            err += dy;
+            x += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y += sy;
         }
     }
 }
