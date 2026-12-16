@@ -93,25 +93,44 @@ fn paint_smartart(
     let fill = theme_accent1(pkg).unwrap_or([0x4F, 0x81, 0xBD]);
     let stroke = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
     let fonts = minor_fonts(pkg);
-    let layout = ids
+    let uid = ids
         .lo
         .as_deref()
-        .and_then(|lo| crate::smartart::unique_id_of(pkg, slide_part, lo))
+        .and_then(|lo| crate::smartart::unique_id_of(pkg, slide_part, lo));
+    let family = uid
         .as_deref()
-        .and_then(crate::smartart::family_of)
-        .unwrap_or(crate::smartart::LayoutKind::List);
-    let boxes = match layout {
-        crate::smartart::LayoutKind::Org => smartart_org_boxes(&nodes, x, y, w, h),
-        crate::smartart::LayoutKind::Cycle => smartart_cycle_boxes(nodes.len(), x, y, w, h),
-        crate::smartart::LayoutKind::List => smartart_snake_boxes(nodes.len(), x, y, w, h),
+        .map(crate::smartart::paint_family_of)
+        .unwrap_or(crate::smartart::PaintFamily::ListSnake);
+    let boxes = match family {
+        crate::smartart::PaintFamily::Hierarchy => smartart_org_boxes(&nodes, x, y, w, h),
+        crate::smartart::PaintFamily::Cycle | crate::smartart::PaintFamily::Radial => {
+            smartart_cycle_boxes(nodes.len(), x, y, w, h)
+        }
+        crate::smartart::PaintFamily::ProcessLinear => {
+            smartart_process_boxes(nodes.len(), x, y, w, h)
+        }
+        crate::smartart::PaintFamily::Pyramid => smartart_pyramid_boxes(nodes.len(), x, y, w, h),
+        crate::smartart::PaintFamily::Matrix => smartart_matrix_boxes(nodes.len(), x, y, w, h),
+        crate::smartart::PaintFamily::ListSnake | crate::smartart::PaintFamily::ProcessBend => {
+            smartart_snake_boxes(nodes.len(), x, y, w, h)
+        }
     };
-    if matches!(layout, crate::smartart::LayoutKind::Org) {
+    if matches!(family, crate::smartart::PaintFamily::Hierarchy) {
         paint_smartart_org_links(rgb, width, height, &nodes, &boxes, fill);
     }
-    if matches!(layout, crate::smartart::LayoutKind::Cycle) {
+    if matches!(
+        family,
+        crate::smartart::PaintFamily::Cycle | crate::smartart::PaintFamily::Radial
+    ) {
         paint_smartart_cycle_arrows(rgb, width, height, &boxes, fill);
     }
-    let ellipse = matches!(layout, crate::smartart::LayoutKind::Cycle);
+    if matches!(family, crate::smartart::PaintFamily::ProcessLinear) {
+        paint_smartart_process_links(rgb, width, height, &boxes, fill);
+    }
+    let ellipse = matches!(
+        family,
+        crate::smartart::PaintFamily::Cycle | crate::smartart::PaintFamily::Radial
+    );
     for (node, (bx, by, bw, bh)) in nodes.iter().zip(boxes) {
         paint_smartart_node(
             rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, 3, ellipse, &node.text, &fonts,
@@ -646,6 +665,97 @@ fn smartart_nodes(root: &Element) -> Vec<SmartArtNode> {
     }
     for node in &mut out {
         node.parent = parent_of.get(&node.model_id).cloned();
+    }
+    out
+}
+
+
+fn smartart_process_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let gap = ((w as f64) * 0.04).round() as i32;
+    let arrow = ((w as f64) * 0.03).round() as i32;
+    let pad_y = ((h as f64) * 0.18).round() as i32;
+    let box_h = (h - pad_y * 2).max(8);
+    let total_gap = (gap + arrow) * (n as i32 - 1).max(0);
+    let box_w = (((w - total_gap) as f64) / n as f64).round() as i32;
+    let box_w = box_w.max(8);
+    let mut out = Vec::with_capacity(n);
+    let mut cx = x;
+    for _ in 0..n {
+        let by = y + pad_y;
+        out.push((cx, by, box_w, box_h));
+        cx += box_w + gap + arrow;
+    }
+    out
+}
+
+fn paint_smartart_process_links(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    boxes: &[(i32, i32, i32, i32)],
+    color: [u8; 3],
+) {
+    if boxes.len() < 2 {
+        return;
+    }
+    for i in 0..boxes.len() - 1 {
+        let (ax, ay, aw, ah) = boxes[i];
+        let (bx, by, _bw, bh) = boxes[i + 1];
+        let y = ay + ah / 2;
+        let x0 = ax + aw;
+        let x1 = bx;
+        if x1 <= x0 {
+            continue;
+        }
+        paint_smartart_line(rgb, width, height, x0, y, x1, y, color);
+        // simple arrow head
+        let head = ((x1 - x0).min(14)).max(6);
+        paint_smartart_line(rgb, width, height, x1, y, x1 - head, y - head / 2, color);
+        paint_smartart_line(rgb, width, height, x1, y, x1 - head, y + head / 2, color);
+        let _ = (by, bh);
+    }
+}
+
+fn smartart_pyramid_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let gap = ((h as f64) * 0.04).round() as i32;
+    let row_h = (((h - gap * (n as i32 - 1).max(0)) as f64) / n as f64).round() as i32;
+    let row_h = row_h.max(8);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = (i as f64 + 1.0) / n as f64;
+        let bw = ((w as f64) * (0.35 + 0.65 * t)).round() as i32;
+        let bw = bw.min(w).max(8);
+        let bx = x + (w - bw) / 2;
+        let by = y + i as i32 * (row_h + gap);
+        out.push((bx, by, bw, row_h));
+    }
+    out
+}
+
+fn smartart_matrix_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let cols = if n <= 4 { 2 } else { (n as f64).sqrt().ceil() as usize }.max(1);
+    let rows = n.div_ceil(cols);
+    let gap = ((w.min(h) as f64) * 0.05).round() as i32;
+    let box_w = (((w - gap * (cols as i32 - 1).max(0)) as f64) / cols as f64).round() as i32;
+    let box_h = (((h - gap * (rows as i32 - 1).max(0)) as f64) / rows as f64).round() as i32;
+    let box_w = box_w.max(8);
+    let box_h = box_h.max(8);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let r = i / cols;
+        let c = i % cols;
+        let bx = x + c as i32 * (box_w + gap);
+        let by = y + r as i32 * (box_h + gap);
+        out.push((bx, by, box_w, box_h));
     }
     out
 }
