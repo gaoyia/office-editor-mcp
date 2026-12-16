@@ -363,10 +363,28 @@ fn paint_smartart_sp_tree(
                     );
                 }
             } else {
-                paint_smartart_node_ex(
-                    rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
-                    square, &text, &fonts,
-                );
+                // An off-centre dsp:txXfrm text box (e.g. stacked circles) places the label
+                // away from the shape centre; centring it in the shape lets later shapes cover it.
+                // Only an off-centre text box moves the label; a concentric inset box keeps
+                // the node-centred sizing that already matches.
+                let tx_box_off_centre = el.child_by_local("txXfrm").is_some()
+                    && (((2 * tbx + tbw) - (2 * bx + bw)).abs() > 4
+                        || ((2 * tby + tbh) - (2 * by + bh)).abs() > 4);
+                if tx_box_off_centre && !text.is_empty() {
+                    paint_smartart_node_ex(
+                        rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
+                        square, "", &fonts,
+                    );
+                    paint_smartart_label(
+                        rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts,
+                        label_contrast_color(fill), &text_anchor, &text_align,
+                    );
+                } else {
+                    paint_smartart_node_ex(
+                        rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
+                        square, &text, &fonts,
+                    );
+                }
             }
             painted = true;
         } else if stroke_px > 0
