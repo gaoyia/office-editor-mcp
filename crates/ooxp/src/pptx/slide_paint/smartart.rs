@@ -718,6 +718,9 @@ fn split_smartart_label_paras(text: &str) -> Vec<(String, String)> {
             let first = chars.next();
             if first == Some('\u{2022}') {
                 let rest = chars.as_str().trim_start();
+                if rest.is_empty() {
+                    return None;
+                }
                 Some(("\u{2022}".to_string(), rest.to_string()))
             } else {
                 Some((String::new(), raw.to_string()))
@@ -1060,7 +1063,8 @@ fn dsp_shape_text(sp: &Element) -> String {
                 _ => {}
             }
         }
-        if body.is_empty() && bullet.is_none() {
+        // Empty paragraphs may still carry buChar; do not paint orphan bullets.
+        if body.trim().is_empty() {
             continue;
         }
         if !text.is_empty() {
@@ -1068,9 +1072,7 @@ fn dsp_shape_text(sp: &Element) -> String {
         }
         if let Some(bu) = bullet {
             text.push_str(&bu);
-            if !body.is_empty() {
-                text.push(' ');
-            }
+            text.push(' ');
         }
         text.push_str(&body);
     }
