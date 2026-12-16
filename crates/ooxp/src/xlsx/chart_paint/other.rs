@@ -408,10 +408,26 @@ pub(super) fn paint_radar(
     let r_max = side / 2.0;
     let cx = rx0 + rw / 2.0;
     let cy = ry0 + rh / 2.0;
-    // Major unit budget uses the radius before the horizontal label band
-    // (long category names shrink the square but keep the 0..9 step 1 scale).
+    // 其他宿主或写明 min/max/major 的图仍沿用旧预算，不扣除左右类别带。
     let r_scale = rw.min(rh - 2.0 * by) / 2.0;
-    let budget = axis::interval_budget_span(r_scale, em, 1.0);
+    let legacy_budget = axis::interval_budget_span(r_scale, em, 1.0);
+    // 只改径向数字的字号。类别标签继续用原来的 10 磅字体和几何。
+    let val_tick = chart
+        .excel_workbook
+        .then(|| open_explicit_tick(dpi, chart.val_label_pt))
+        .flatten();
+    let (val_px, val_gdi) = resolve_tick_face(&val_tick, label_px, gdi.as_ref());
+    let auto_ends = chart.axis.min.is_none()
+        && chart.axis.max.is_none()
+        && chart.axis.major.is_none()
+        && chart.axis.log_base.is_none();
+    let budget = if chart.excel_workbook && auto_ends {
+        // 小字号仍给一整行默认文字和网格留空间，放大字号后按显式字号排布。
+        let min_slot = em + dpi.scale_f(2.0);
+        axis::interval_budget_radial(r_max, f64::from(val_px), min_slot)
+    } else {
+        legacy_budget
+    };
     let mut scale = axis::scale(&chart.series, chart.axis, budget)?;
     let values: Vec<Option<f64>> = chart
         .series
@@ -559,18 +575,23 @@ pub(super) fn paint_radar(
         );
     }
     if scale.value_labels_visible() {
+        let radial_th = if val_tick.is_some() {
+            text_height(font, val_px)
+        } else {
+            th
+        };
         for t in &ticks {
             let r = r_of(*t);
             let s = fmt_tick_with(*t, scale.tick_format);
-            let w = text_width(font, gdi.as_ref(), &s, label_px);
+            let w = text_width(font, val_gdi, &s, val_px);
             draw_text(
                 canvas,
                 font,
-                gdi.as_ref(),
+                val_gdi,
                 &s,
                 cx - w - dpi.pt_to_px_font(4.0),
-                cy - r - th / 2.0,
-                label_px,
+                cy - r - radial_th / 2.0,
+                val_px,
                 [0, 0, 0],
             );
         }
@@ -774,6 +795,154 @@ pub(super) fn bubble_extents(
         }
     }
     (ys, xs)
+}
+
+/// 1/2/5 序列上不小于 `span` 的最小跨度。6、7、9 都落到 10，不另写阈值。
+pub(super) fn nice_ceiling_span(span: f64) -> f64 {
+    if !span.is_finite() || span <= 0.0 {
+        return 0.0;
+    }
+    let exp = span.log10().floor() as i32;
+    let mut best = f64::INFINITY;
+    for mag in (exp - 1)..=(exp + 2) {
+        for nice in [1.0, 2.0, 5.0] {
+            let value = nice * 10f64.powi(mag);
+            if value * (1.0 + 1e-9) >= span && value < best {
+                best = value;
+            }
+        }
+    }
+    if best.is_finite() {
+        best
+    } else {
+        0.0
+    }
+}
+
+/// 零包含原始跨度的漂亮上包络。没有有限坐标时为 0。
+pub(super) fn bubble_envelope_span(values: &[Option<f64>]) -> f64 {
+    let mut raw_min = f64::INFINITY;
+    let mut raw_max = f64::NEG_INFINITY;
+    for value in values
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|value| value.is_finite())
+    {
+        raw_min = raw_min.min(value);
+        raw_max = raw_max.max(value);
+    }
+    if !raw_min.is_finite() {
+        return 0.0;
+    }
+    nice_ceiling_span(raw_max.max(0.0) - raw_min.min(0.0))
+}
+
+/// 全组里实际画出的最大半径。半径 0 的点不抬高这个值，但坐标仍另计。
+pub(super) fn widest_bubble_radius(radii: &[Vec<f64>]) -> f64 {
+    radii
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|radius| radius.is_finite() && *radius > 0.0)
+        .fold(0.0, f64::max)
+}
+
+/// 圆面在数据单位上的留白：`d = S * r / (P - 2r)`。
+/// 半径、图幅或跨度退化时返回 `None`，调用方保持原端点。
+pub(super) fn bubble_axis_margin(envelope: f64, radius_px: f64, plot_px: f64) -> Option<f64> {
+    if !envelope.is_finite() || !radius_px.is_finite() || !plot_px.is_finite() {
+        return None;
+    }
+    if envelope <= 0.0 || radius_px <= 0.0 || plot_px <= 0.0 {
+        return None;
+    }
+    let denom = plot_px - 2.0 * radius_px;
+    if denom <= 0.0 {
+        return None;
+    }
+    let margin = envelope * radius_px / denom;
+    if margin.is_finite() && margin >= 0.0 {
+        Some(margin)
+    } else {
+        None
+    }
+}
+
+/// 把自动端点各外推 `margin`。显式上下界保持不动。非有限留白时原样返回。
+pub(super) fn expand_bubble_ends(
+    values: impl IntoIterator<Item = Option<f64>>,
+    spec: axis::Spec,
+    margin: f64,
+) -> Vec<Option<f64>> {
+    let mut out: Vec<_> = values.into_iter().collect();
+    if !margin.is_finite() || margin <= 0.0 || spec.log_base.is_some() {
+        return out;
+    }
+    let mut raw_min = f64::INFINITY;
+    let mut raw_max = f64::NEG_INFINITY;
+    for value in out
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|value| value.is_finite())
+    {
+        raw_min = raw_min.min(value);
+        raw_max = raw_max.max(value);
+    }
+    if !raw_min.is_finite() {
+        return out;
+    }
+    if spec.min.is_none() {
+        let end = raw_min - margin;
+        if end.is_finite() {
+            out.push(Some(end));
+        }
+    }
+    if spec.max.is_none() {
+        let end = raw_max + margin;
+        if end.is_finite() {
+            out.push(Some(end));
+        }
+    }
+    out
+}
+
+/// Excel 线性气泡的圆面留白。半径不是正数，或图幅无效时返回 `None`，沿用旧路径。
+/// `plot_w` 是边缘布局的初始宽度，`plot_h` 是尚未扣除底部刻度槽的可用高度。
+pub(super) fn excel_bubble_padded_series(
+    chart: &ColumnChart,
+    radii: &[Vec<f64>],
+    x_spec: axis::Spec,
+    plot_w: f64,
+    plot_h: f64,
+) -> Option<(Vec<Option<f64>>, Vec<Option<f64>>)> {
+    let radius = widest_bubble_radius(radii);
+    if !radius.is_finite()
+        || radius <= 0.0
+        || !plot_w.is_finite()
+        || !plot_h.is_finite()
+        || plot_w <= 0.0
+        || plot_h <= 0.0
+    {
+        return None;
+    }
+    let ys: Vec<Option<f64>> = chart
+        .series
+        .iter()
+        .flat_map(|series| series.values.iter().copied())
+        .collect();
+    let xs: Vec<Option<f64>> = chart
+        .series
+        .iter()
+        .flat_map(|series| series.x_values.iter().copied())
+        .collect();
+    let y_margin = bubble_axis_margin(bubble_envelope_span(&ys), radius, plot_h).unwrap_or(0.0);
+    let x_margin = bubble_axis_margin(bubble_envelope_span(&xs), radius, plot_w).unwrap_or(0.0);
+    Some((
+        expand_bubble_ends(ys, chart.axis, y_margin),
+        expand_bubble_ends(xs, x_spec, x_margin),
+    ))
 }
 
 /// Official bubble3D shading, fitted on Chart.Export pixels of two lone

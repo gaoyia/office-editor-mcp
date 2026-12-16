@@ -561,8 +561,9 @@ pub(super) fn read_chart(
     sheet: &str,
     dpi: RenderDpi,
 ) -> Result<ColumnChart, Error> {
-    // Excel / unit-test path keeps the existing official-gold thresholds.
-    read_chart_hosted(root, accents, cells, sheet, dpi, ChartHost::Excel)
+    // Excel 工作表和单元测试走这里，并沿用既有官方阈值。
+    // excel_workbook 为真时才允许主轴多簇柱；Word 与幻灯片页面出图传假。
+    read_chart_hosted(root, accents, cells, sheet, dpi, ChartHost::Excel, true)
 }
 
 pub(super) fn read_chart_hosted(
@@ -572,6 +573,7 @@ pub(super) fn read_chart_hosted(
     sheet: &str,
     dpi: RenderDpi,
     host: ChartHost,
+    excel_workbook: bool,
 ) -> Result<ColumnChart, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let slide = matches!(host, ChartHost::Slide);
@@ -1426,6 +1428,7 @@ pub(super) fn read_chart_hosted(
     if chart3d.is_some() && locked_secondary.is_some() {
         return Err(unsupported());
     }
+    let mut source_group_legend = false;
     if let Some(sec) = &locked_secondary {
         // Official F21 still-NI gold: same-type clustered bar, standard area
         // (midCat already opened by F16), omitted min/max, and one official
@@ -1596,12 +1599,36 @@ pub(super) fn read_chart_hosted(
             }
         }
         let volume_stock_sec = official_like_volume_stock_combo(&wrappers);
+        // 两个包装各占一根值轴。柱包装实际占用主轴时，折线必在次轴，图例才按源分组。
+        let mut any_primary = false;
+        let mut any_secondary = false;
         for wrap in &wrappers {
+            let (mut uses_primary, mut uses_secondary) = (false, false);
+            for id in wrap
+                .element_children()
+                .filter(|el| el.local_name() == "axId")
+                .filter_map(|el| el.attr_local("val"))
+            {
+                uses_primary |= id == sec.primary_val_id;
+                uses_secondary |= id == sec.secondary_val_id;
+            }
+            if uses_primary == uses_secondary {
+                return Err(unsupported());
+            }
+            let allow_primary_clusters = excel_workbook
+                && !slide
+                && wrappers.len() == 2
+                && official_col_line_combo
+                && uses_primary
+                && wrap.local_name() == "barChart";
+            source_group_legend |= allow_primary_clusters;
+            any_primary |= uses_primary;
+            any_secondary |= uses_secondary;
             let nser = wrap
                 .element_children()
                 .filter(|el| el.local_name() == "ser")
                 .count();
-            // Volume stock: barChart has 1 series; stockChart has 3 (HLC) or 4 (OHLC).
+            // 成交量股价：柱包装 1 条系列，股价包装 3 条（HLC）或 4 条（OHLC）。
             if volume_stock_sec {
                 if wrap.local_name() == "barChart" && nser != 1 {
                     return Err(unsupported());
@@ -1610,41 +1637,17 @@ pub(super) fn read_chart_hosted(
                     return Err(unsupported());
                 }
             } else if official_col_line_combo || official_bar_line_combo {
-                // Clustered col/bar + secondary line: non-line wrappers keep one
-                // series; the line wrapper may carry multiple secondary series.
                 if wrap.local_name() == "lineChart" {
                     if !(1..=6).contains(&nser) {
                         return Err(unsupported());
                     }
-                } else if nser != 1 {
+                } else if nser == 0 || (nser > 1 && !allow_primary_clusters) {
                     return Err(unsupported());
                 }
             } else if nser != 1 {
                 return Err(unsupported());
             }
-            let ids: Vec<_> = wrap
-                .element_children()
-                .filter(|el| el.local_name() == "axId")
-                .filter_map(|el| el.attr_local("val"))
-                .collect();
-            let uses_primary = ids.contains(&sec.primary_val_id.as_str());
-            let uses_secondary = ids.contains(&sec.secondary_val_id.as_str());
-            if uses_primary == uses_secondary {
-                return Err(unsupported());
-            }
         }
-        let any_primary = wrappers.iter().any(|wrap| {
-            wrap.element_children()
-                .filter(|el| el.local_name() == "axId")
-                .filter_map(|el| el.attr_local("val"))
-                .any(|id| id == sec.primary_val_id.as_str())
-        });
-        let any_secondary = wrappers.iter().any(|wrap| {
-            wrap.element_children()
-                .filter(|el| el.local_name() == "axId")
-                .filter_map(|el| el.attr_local("val"))
-                .any(|id| id == sec.secondary_val_id.as_str())
-        });
         if !any_primary || !any_secondary {
             return Err(unsupported());
         }
@@ -1681,6 +1684,17 @@ pub(super) fn read_chart_hosted(
         vec![wrapper]
     };
     let chart_kind = kind;
+    let mut legend_source_at = 0usize;
+    let workbook_bubble = excel_workbook
+        && other
+            .as_ref()
+            .is_some_and(|spec| spec.kind == OtherKind::Bubble)
+        && !plot.element_children().any(|el| {
+            el.local_name() == "valAx"
+                && el
+                    .child_by_local("scaling")
+                    .is_some_and(|scaling| scaling.child_by_local("logBase").is_some())
+        });
     for wrap in &ser_wrappers {
         let kind = match wrap.local_name() {
             "barChart" => {
@@ -1726,13 +1740,18 @@ pub(super) fn read_chart_hosted(
                     (values, Vec::new())
                 } else if matches!(kind, PlotKind::Scatter { .. }) {
                     let ys = series_numbers(ser.child_by_local("yVal"), sheet, cells);
-                    let mut xs = series_numbers(ser.child_by_local("xVal"), sheet, cells);
-                    // Official F25 bubble xVal is a strRef of numeric strings (plus a
-                    // non-numeric header). Parse those as numbers; skip non-numeric
-                    // cells. Close-enough, not a unique official-matrix lock.
-                    if !xs.iter().any(|v| v.is_some_and(|n| n.is_finite())) {
-                        xs = cache_numeric_strings(ser.child_by_local("xVal"));
-                    }
+                    let x_val = ser.child_by_local("xVal");
+                    let xs = workbook_bubble
+                        .then(|| bubble_category_positions(x_val, ys.len()))
+                        .flatten()
+                        .unwrap_or_else(|| {
+                            let values = series_numbers(x_val, sheet, cells);
+                            if values.iter().any(|v| v.is_some_and(|n| n.is_finite())) {
+                                values
+                            } else {
+                                cache_numeric_strings(x_val)
+                            }
+                        });
                     if xs.is_empty() && ys.is_empty() {
                         continue;
                     }
@@ -2159,6 +2178,11 @@ pub(super) fn read_chart_hosted(
                 }
                 visibility.deleted
             };
+            let legend_source_order = source_group_legend.then(|| {
+                let index = legend_source_at;
+                legend_source_at += 1;
+                index
+            });
             series[order] = Series {
                 name,
                 values,
@@ -2201,6 +2225,7 @@ pub(super) fn read_chart_hosted(
                         .and_then(|el| el.attr_local("val"))
                         == Some("span"),
                 on_secondary,
+                legend_source_order,
                 plot_kind: kind,
                 bubble_sizes: if matches!(other.as_ref().map(|o| o.kind), Some(OtherKind::Bubble)) {
                     series_numbers(ser.child_by_local("bubbleSize"), sheet, cells)
@@ -2861,7 +2886,75 @@ pub(super) fn read_chart_hosted(
     if matches!(kind, PlotKind::ClusteredBar) && matches!(val_ax_crosses, axis::CatCrosses::Max) {
         return Err(unsupported());
     }
+    // 二维竖向主绘制的主数值轴刻度按配对 valAx 的 id 读取。
+    // 横条、散点、饼图、雷达和三维仍用 of_plot 里先出现的竖向轴。
+    let val_ticks = {
+        let mut ticks = ValTicks::of_plot(plot);
+        let vertical_primary = chart3d.is_none()
+            && other.is_none()
+            && !matches!(
+                kind,
+                PlotKind::Scatter { .. } | PlotKind::ClusteredBar | PlotKind::Pie
+            );
+        if let Some(id) = locked_secondary
+            .as_ref()
+            .filter(|_| vertical_primary)
+            .map(|sec| sec.primary_val_id.as_str())
+        {
+            if let Some(ax) = plot.element_children().find(|el| {
+                el.local_name() == "valAx"
+                    && el
+                        .child_by_local("axId")
+                        .and_then(|node| node.attr_local("val"))
+                        == Some(id)
+            }) {
+                ticks.y = AxisTicks::of(Some(ax));
+            }
+        }
+        ticks
+    };
+    let combo_cat_axis = locked_secondary
+        .as_ref()
+        .filter(|sec| {
+            excel_workbook
+                && matches!(host, ChartHost::Excel)
+                && kind == PlotKind::ClusteredColumn
+                && !sec.line_on_right
+                && !hi_low_lines
+                && !up_down_bars
+                && !drop_lines
+                && column_secondary_line_series(&series)
+        })
+        .and_then(|sec| primary_cat_axis(plot, &sec.primary_val_id));
+    let cat_ticks = AxisTicks::of(combo_cat_axis.or_else(|| {
+        plot.child_by_local("catAx")
+            .or_else(|| plot.child_by_local("dateAx"))
+    }));
+    let title = chart_title(chart, || {
+        let supported = match other.as_ref().map(|spec| spec.kind) {
+            Some(OtherKind::Radar) => kind == PlotKind::StandardLine,
+            None => matches!(kind, PlotKind::ClusteredBar | PlotKind::Scatter { .. }),
+            _ => false,
+        };
+        if !matches!(host, ChartHost::Excel) || !excel_workbook || !supported || chart3d.is_some() {
+            return None;
+        }
+        // 只读唯一一条源系列的名字，不使用绘制层的默认图例名。
+        let [wrap] = wrappers.as_slice() else {
+            return None;
+        };
+        let mut sources = wrap
+            .element_children()
+            .filter(|el| el.local_name() == "ser");
+        let source = sources.next()?;
+        if sources.next().is_some() {
+            return None;
+        }
+        series_name(source, sheet, cells)
+    });
+    let title_typo = title_typography(chart, title.is_some())?;
     Ok(ColumnChart {
+        excel_workbook,
         categories,
         series,
         gap_width,
@@ -2879,8 +2972,8 @@ pub(super) fn read_chart_hosted(
             .as_ref()
             .is_some_and(|sec| sec.line_on_right),
         cats_from_bottom,
-        title: title_text(chart),
-        title_typo: title_typography(chart)?,
+        title,
+        title_typo,
         cat_label_pt: primary_category_axis(plot).and_then(axis_tick_label_pt),
         val_label_pt: sole_plot_axis(plot, "valAx").and_then(axis_tick_label_pt),
         cat_axis_title: axis_titles_of_plot(plot).0,
@@ -2920,11 +3013,9 @@ pub(super) fn read_chart_hosted(
         val_axis_line,
         cat_axis_line,
         val_ax_crosses,
-        val_ticks: ValTicks::of_plot(plot),
-        cat_ticks: AxisTicks::of(
-            plot.child_by_local("catAx")
-                .or_else(|| plot.child_by_local("dateAx")),
-        ),
+        val_ticks,
+        cat_ticks,
+        workbook_combo_category_ticks: combo_cat_axis.is_some(),
         series_axis: plot.child_by_local("serAx").and_then(SeriesAxis::read),
         val_grid_line,
         cat_grid,
@@ -2933,6 +3024,40 @@ pub(super) fn read_chart_hosted(
         cat_ax_deleted,
         col_midcat,
         bar_midcat,
+    })
+}
+
+fn column_secondary_line_series(series: &[Series]) -> bool {
+    let mut primary = false;
+    let mut secondary = false;
+    for ser in series {
+        match (ser.on_secondary, ser.plot_kind) {
+            (false, PlotKind::ClusteredColumn) => primary = true,
+            (true, PlotKind::StandardLine) => secondary = true,
+            _ => return false,
+        }
+    }
+    primary && secondary
+}
+
+/// 按主数值轴的 `crossAx` 绑定主分类轴，隐藏的次轴即使排在前面也不使用。
+fn primary_cat_axis<'a>(plot: &'a Element, primary_val_id: &str) -> Option<&'a Element> {
+    let primary_val = plot.element_children().find(|el| {
+        el.local_name() == "valAx"
+            && el
+                .child_by_local("axId")
+                .and_then(|node| node.attr_local("val"))
+                == Some(primary_val_id)
+    })?;
+    let primary_cat_id = primary_val
+        .child_by_local("crossAx")
+        .and_then(|node| node.attr_local("val"))?;
+    plot.element_children().find(|el| {
+        el.local_name() == "catAx"
+            && el
+                .child_by_local("axId")
+                .and_then(|node| node.attr_local("val"))
+                == Some(primary_cat_id)
     })
 }
 
@@ -5970,6 +6095,33 @@ pub(super) fn cache_numbers(parent: Option<&Element>) -> Vec<Option<f64>> {
         return Vec::new();
     };
     points_to_values(&read_pts(cache), parse_chart_number)
+}
+
+/// Excel 气泡的 xVal 若是 strRef/strLit，且含非空非数字文字，则整组用一基位置。
+/// 数值缓存（含缺口）返回 None，让调用方继续用数字。
+fn bubble_category_positions(
+    parent: Option<&Element>,
+    value_len: usize,
+) -> Option<Vec<Option<f64>>> {
+    let parent = parent?;
+    let cache = parent
+        .child_by_local("strRef")
+        .and_then(|reference| reference.child_by_local("strCache"))
+        .or_else(|| parent.child_by_local("strLit"))?;
+    let pts = read_pts(cache);
+    if !pts.iter().any(|(idx, text)| {
+        let text = text.trim();
+        *idx < value_len && !text.is_empty() && parse_chart_number(text).is_none()
+    }) {
+        return None;
+    }
+    let mut out = vec![None; value_len];
+    for (idx, _) in pts {
+        if let Some(value) = out.get_mut(idx) {
+            *value = Some(idx as f64 + 1.0);
+        }
+    }
+    Some(out)
 }
 
 /// Parse numeric text from a strCache/strLit (or numCache) as numbers.

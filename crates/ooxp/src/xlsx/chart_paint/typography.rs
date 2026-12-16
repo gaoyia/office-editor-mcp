@@ -5,13 +5,6 @@ use crate::xml::Element;
 
 use super::*;
 
-pub(super) fn title_text(chart: &Element) -> Option<String> {
-    if flag(chart, "autoTitleDeleted").unwrap_or(false) {
-        return None;
-    }
-    titled_text(chart.child_by_local("title")?)
-}
-
 /// Axis `c:title` text. Empty or missing titles stay omitted.
 pub(super) fn axis_title_text(axis: &Element) -> Option<String> {
     titled_text(axis.child_by_local("title")?)
@@ -33,8 +26,28 @@ fn titled_text(title: &Element) -> Option<String> {
     None
 }
 
-pub(super) fn title_typography(chart: &Element) -> Result<Option<TitleTypo>, Error> {
-    if title_text(chart).is_none() {
+/// 显式 `c:tx` 优先。空文本和只有 `strRef` 的标题都不改写成系列名。
+pub(super) fn chart_title(
+    chart: &Element,
+    automatic_name: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if flag(chart, "autoTitleDeleted").unwrap_or(false) {
+        return None;
+    }
+    let title = chart.child_by_local("title")?;
+    if title.child_by_local("tx").is_some() {
+        titled_text(title)
+    } else {
+        automatic_name()
+    }
+}
+
+pub(super) fn title_typography(
+    chart: &Element,
+    has_title: bool,
+) -> Result<Option<TitleTypo>, Error> {
+    // 自动标题没有原来的显式文字，但仍解析已支持的 txPr。
+    if !has_title {
         return Ok(None);
     }
     let Some(title) = chart.child_by_local("title") else {
@@ -768,5 +781,250 @@ pub(super) fn draw_chart_title(
             title_px,
             INK,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        read_chart, read_chart_hosted, ChartHost, ColumnChart, OtherKind, PlotKind, RenderDpi,
+        TitleTypo, FALLBACK_ACCENTS,
+    };
+
+    fn read_workbook(xml: &str) -> ColumnChart {
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        read_chart(
+            &doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "Sheet1",
+            RenderDpi::DEFAULT,
+        )
+        .unwrap_or_else(|err| panic!("工作簿图应能读入: {err}"))
+    }
+
+    fn read_hosted(xml: &str, host: ChartHost, excel_workbook: bool) -> ColumnChart {
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        read_chart_hosted(
+            &doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "Sheet1",
+            RenderDpi::DEFAULT,
+            host,
+            excel_workbook,
+        )
+        .unwrap_or_else(|err| panic!("图应能读入: {err}"))
+    }
+
+    fn val_ser(order: usize, name: Option<&str>) -> String {
+        let tx = match name {
+            Some(name) => format!("<c:tx><c:v>{name}</c:v></c:tx>"),
+            None => String::new(),
+        };
+        format!(
+            r#"<c:ser><c:idx val="{order}"/><c:order val="{order}"/>{tx}<c:cat><c:strLit><c:pt idx="0"><c:v>A</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:pt idx="0"><c:v>4</c:v></c:pt></c:numLit></c:val></c:ser>"#
+        )
+    }
+
+    fn cartesian(dir: &str, head: &str, series: &str) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <c:chart>
+    {head}
+    <c:plotArea>
+      <c:barChart>
+        <c:barDir val="{dir}"/>
+        <c:grouping val="clustered"/>
+        <c:varyColors val="0"/>
+        {series}
+        <c:axId val="1"/><c:axId val="2"/>
+      </c:barChart>
+      <c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:catAx>
+      <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:majorGridlines/><c:crossAx val="1"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>
+    </c:plotArea>
+  </c:chart>
+</c:chartSpace>"#
+        )
+    }
+
+    fn overlay(inner: &str) -> String {
+        format!(r#"<c:autoTitleDeleted val="0"/><c:title>{inner}<c:overlay val="0"/></c:title>"#)
+    }
+
+    fn radar(head: &str) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <c:chart>
+    {head}
+    <c:plotArea>
+      <c:radarChart>
+        <c:radarStyle val="marker"/>
+        <c:ser>
+          <c:order val="0"/>
+          <c:tx><c:v>S1</c:v></c:tx>
+          <c:marker><c:symbol val="none"/></c:marker>
+          <c:cat><c:strLit><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt></c:strLit></c:cat>
+          <c:val><c:numLit><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>7</c:v></c:pt></c:numLit></c:val>
+        </c:ser>
+        <c:axId val="1"/><c:axId val="2"/>
+      </c:radarChart>
+      <c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx>
+      <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:crossAx val="1"/></c:valAx>
+    </c:plotArea>
+  </c:chart>
+</c:chartSpace>"#
+        )
+    }
+
+    fn scatter(head: &str) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <c:chart>
+    {head}
+    <c:plotArea>
+      <c:scatterChart>
+        <c:scatterStyle val="lineMarker"/>
+        <c:varyColors val="0"/>
+        <c:ser>
+          <c:order val="0"/>
+          <c:tx><c:strRef><c:f>Sheet1!$B$1</c:f><c:strCache><c:pt idx="0"><c:v>Y</c:v></c:pt></c:strCache></c:strRef></c:tx>
+          <c:xVal><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>6</c:v></c:pt></c:numLit></c:xVal>
+          <c:yVal><c:numLit><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>9</c:v></c:pt></c:numLit></c:yVal>
+        </c:ser>
+        <c:axId val="1"/><c:axId val="2"/>
+      </c:scatterChart>
+      <c:valAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:crosses val="autoZero"/></c:valAx>
+      <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:majorGridlines/><c:crosses val="autoZero"/></c:valAx>
+    </c:plotArea>
+  </c:chart>
+</c:chartSpace>"#
+        )
+    }
+
+    #[test]
+    fn auto_title_fills_bar_radar_and_scatter_from_the_only_series() {
+        let bar = read_workbook(&cartesian("bar", &overlay(""), &val_ser(0, Some("S1"))));
+        assert!(matches!(bar.kind, PlotKind::ClusteredBar));
+        assert_eq!(bar.series.len(), 1);
+        assert_eq!(bar.title.as_deref(), Some("S1"));
+        assert_eq!(bar.title_typo, None);
+
+        let with_shell = read_workbook(&cartesian(
+            "bar",
+            &overlay(""),
+            &format!(
+                r#"{}<c:ser><c:idx val="1"/><c:order val="1"/></c:ser>"#,
+                val_ser(0, Some("S1"))
+            ),
+        ));
+        assert_eq!(with_shell.series.len(), 1);
+        assert_eq!(with_shell.title, None);
+
+        let radar_chart = read_workbook(&radar(&overlay("")));
+        assert_eq!(
+            radar_chart.other.as_ref().map(|spec| spec.kind),
+            Some(OtherKind::Radar)
+        );
+        assert_eq!(radar_chart.title.as_deref(), Some("S1"));
+
+        let scatter_chart = read_workbook(&scatter(&overlay("")));
+        assert!(matches!(scatter_chart.kind, PlotKind::Scatter { .. }));
+        assert_eq!(scatter_chart.series[0].name, "Y");
+        assert_eq!(scatter_chart.title.as_deref(), Some("Y"));
+    }
+
+    #[test]
+    fn auto_title_keeps_supported_txpr_without_explicit_text() {
+        let txpr = r#"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1800" b="1"/></a:pPr></a:p></c:txPr>"#;
+        let chart = read_workbook(&cartesian("bar", &overlay(txpr), &val_ser(0, Some("S1"))));
+        assert_eq!(chart.title.as_deref(), Some("S1"));
+        assert_eq!(
+            chart.title_typo,
+            Some(TitleTypo {
+                pt: 18.0,
+                bold: true,
+                italic: false,
+                name: None,
+            })
+        );
+    }
+
+    #[test]
+    fn auto_title_keeps_explicit_text() {
+        let txpr = r#"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1400"/></a:pPr></a:p></c:txPr>"#;
+        let head = overlay(&format!("<c:tx><c:v>Kept</c:v></c:tx>{txpr}"));
+        let chart = read_workbook(&cartesian("bar", &head, &val_ser(0, Some("S1"))));
+        assert_eq!(chart.title.as_deref(), Some("Kept"));
+        assert_eq!(
+            chart.title_typo,
+            Some(TitleTypo {
+                pt: 14.0,
+                bold: false,
+                italic: false,
+                name: None,
+            })
+        );
+    }
+
+    #[test]
+    fn auto_title_skips_absent_deleted_empty_unnamed_and_strref() {
+        let named = val_ser(0, Some("S1"));
+        let absent = read_workbook(&cartesian(
+            "bar",
+            r#"<c:autoTitleDeleted val="0"/>"#,
+            &named,
+        ));
+        assert_eq!(absent.title, None);
+
+        let deleted = read_workbook(&cartesian(
+            "bar",
+            r#"<c:autoTitleDeleted val="1"/><c:title><c:overlay val="0"/></c:title>"#,
+            &named,
+        ));
+        assert_eq!(deleted.title, None);
+
+        let empty = read_workbook(&cartesian(
+            "bar",
+            &overlay("<c:tx><c:v></c:v></c:tx>"),
+            &named,
+        ));
+        assert_eq!(empty.title, None);
+
+        let unnamed = read_workbook(&cartesian("bar", &overlay(""), &val_ser(0, None)));
+        assert_eq!(unnamed.series[0].name, "系列1");
+        assert_eq!(unnamed.title, None);
+
+        let reference = overlay(
+            r#"<c:tx><c:strRef><c:f>Sheet1!$A$1</c:f><c:strCache><c:pt idx="0"><c:v>FromRef</c:v></c:pt></c:strCache></c:strRef></c:tx>"#,
+        );
+        let str_ref = read_workbook(&cartesian("bar", &reference, &named));
+        assert_eq!(str_ref.series[0].name, "S1");
+        assert_eq!(str_ref.title, None);
+    }
+
+    #[test]
+    fn auto_title_skips_multi_series_column_word_and_slide() {
+        let two = format!("{}{}", val_ser(0, Some("S1")), val_ser(1, Some("S2")));
+        let multi = read_workbook(&cartesian("bar", &overlay(""), &two));
+        assert_eq!(multi.series.len(), 2);
+        assert_eq!(multi.title, None);
+
+        let column = read_workbook(&cartesian("col", &overlay(""), &val_ser(0, Some("S1"))));
+        assert!(matches!(column.kind, PlotKind::ClusteredColumn));
+        assert_eq!(column.title, None);
+
+        let bar = cartesian("bar", &overlay(""), &val_ser(0, Some("S1")));
+        let word = read_hosted(&bar, ChartHost::Excel, false);
+        assert!(!word.excel_workbook);
+        assert_eq!(word.series[0].name, "S1");
+        assert_eq!(word.title, None);
+
+        let slide = read_hosted(&bar, ChartHost::Slide, false);
+        assert_eq!(slide.series[0].name, "S1");
+        assert_eq!(slide.title, None);
     }
 }

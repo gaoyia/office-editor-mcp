@@ -2186,6 +2186,7 @@ pub(crate) fn export_chart_image_at(
         theme_xml,
         None,
         Some(&blips),
+        true,
     )?;
     Ok(super::ExportedMedia {
         bytes: png,
@@ -2227,6 +2228,7 @@ pub(crate) fn render_anchored_chart_png(
         theme_xml,
         None,
         Some(&blips),
+        true,
     )
 }
 

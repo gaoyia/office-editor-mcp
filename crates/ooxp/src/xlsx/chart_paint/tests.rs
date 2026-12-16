@@ -6757,6 +6757,7 @@ fn chart_area_stretch_blip_exports_when_media_is_present() {
         None,
         None,
         Some(&blips),
+        true,
     )
     .unwrap();
     let (w, h, rgb) = decode_rgb(&png);
@@ -6901,6 +6902,7 @@ fn close_enough_frame_fills_export_instead_of_rejecting() {
         None,
         None,
         Some(&blips),
+        true,
     )
     .expect("tiled blip with media must export");
 }
@@ -7326,7 +7328,16 @@ fn frame_is_rounded_and_category_ticks_drop() {
     assert_eq!(px(20, 0), (0x89, 0x89, 0x89));
     let mut canvas = Canvas::new(200, 40);
     draw_cat_ticks(&mut canvas, 2, 10.0, 190.0, 8);
-    draw_value_minor_ticks(&mut canvas, 20, 0, 25, 1, VAL_MINOR_PARTS);
+    let minor_arm = canvas.dpi.scale_px(VAL_MINOR_ARM);
+    draw_value_minor_ticks_sided(
+        &mut canvas,
+        20,
+        0,
+        25,
+        1,
+        VAL_MINOR_PARTS,
+        TickMark::Cross.arms(minor_arm, minor_arm),
+    );
     let ink = |x: i32, y: i32| {
         let i = (y as usize * canvas.w as usize + x as usize) * 3;
         canvas.px[i] < 40
@@ -11016,15 +11027,17 @@ fn clustered_bar_value_edge_lands_on_its_tick() {
     assert_eq!((w, h), (576, 336));
     // Skip the top value-axis band and the bottom gutter; grids run through the plot.
     let grids = major_grid_xs(&rgb, w, 50, 300, 80);
+    // 默认画布绘图区约 487px。峰值 8 的自动刻度是 0..9、步长 1，共 10 条竖网格。
+    // 这条断言在改密度之前就已经是 10 条，不是这次收紧新引入的。
     assert_eq!(
         grids.len(),
-        6,
-        "t196u looser auto 0..10/2 should draw 6 vertical grids; grids={grids:?}"
+        10,
+        "宽绘图区自动刻度 0..9 步长 1 应有 10 条竖网格; grids={grids:?}"
     );
     let zero = *grids.first().expect("zero / min tick");
     let max_tick = *grids.last().expect("max tick");
-    // Auto 0..10 step 2, value 8 is 8/10 of the axis and still a major tick.
-    let expected = zero + ((max_tick - zero) * 8 + 5) / 10;
+    // 数值 8 在 0..9 上是 8/9，并且仍然落在主刻度上。
+    let expected = zero + ((max_tick - zero) * 8 + 4) / 9;
     let tick8 = grids
         .iter()
         .copied()
@@ -11102,6 +11115,366 @@ fn clustered_bar_signed_auto_major_uses_step_two() {
     assert!(
         left_pos.abs_diff(tick0) <= 1,
         "C bar should grow from the zero axis; left={left_pos} zero={tick0}"
+    );
+}
+
+fn pt_to_px96(pt: f64) -> f64 {
+    pt * 96.0 / 72.0
+}
+
+fn bar_auto_at(values: &[f64], span_px: f64, label_pt: f64) -> (f64, f64, f64) {
+    let px = pt_to_px96(label_pt) as f32;
+    let face = super::super::chart_gdi::Face::open(px, false).expect("本机应有图表字体");
+    let mut budget = 10i32;
+    loop {
+        let scale = axis::scale_values(
+            values.iter().copied().map(Some),
+            axis::Spec::default(),
+            budget,
+        )
+        .unwrap_or_else(|_| panic!("预算 {budget} 应能生成刻度"));
+        let widths: Vec<f64> = tick_values(scale.min, scale.max, scale.major)
+            .into_iter()
+            .map(|value| face.width(&fmt_tick_with(value, scale.tick_format)))
+            .collect();
+        if axis::horizontal_labels_fit(span_px, &widths, f64::from(px)) || budget <= 1 {
+            return (scale.min, scale.max, scale.major);
+        }
+        budget -= 1;
+    }
+}
+
+fn radial_auto(peak: f64, budget: i32) -> (f64, f64, f64) {
+    let exp = peak.log10().floor() as i32;
+    for mag in (exp - 2)..=(exp + 1) {
+        for nice in [1.0, 2.0, 5.0] {
+            let step = nice * 10f64.powi(mag);
+            let end = (peak / step - 1e-9).ceil() * step;
+            let intervals = (end / step).round() as i32;
+            if intervals >= 1 && intervals <= budget {
+                return (0.0, end, step);
+            }
+        }
+    }
+    panic!("峰值 {peak} 预算 {budget} 没有 1/2/5 步长");
+}
+
+#[test]
+fn excel_bar_auto_labels_follow_plot_width_and_face() {
+    let face = super::super::chart_gdi::Face::open(pt_to_px96(10.0) as f32, false)
+        .expect("本机应有图表字体");
+    let name = face.family_name();
+    if !(name == "等线" || name.eq_ignore_ascii_case("DengXian")) {
+        return;
+    }
+    let peak9 = [4.0, 6.0, 9.0, 7.0, 5.0, 8.0];
+    let width = pt_to_px96;
+    assert_eq!(bar_auto_at(&peak9, width(252.96), 10.0), (0.0, 10.0, 2.0));
+    assert_eq!(bar_auto_at(&peak9, width(123.23), 10.0), (0.0, 10.0, 5.0));
+    assert_eq!(bar_auto_at(&peak9, width(415.13), 10.0), (0.0, 10.0, 1.0));
+    assert_eq!(bar_auto_at(&peak9, width(339.0), 9.0), (0.0, 10.0, 1.0));
+    assert_eq!(bar_auto_at(&peak9, width(437.0), 14.0), (0.0, 10.0, 2.0));
+    assert_eq!(bar_auto_at(&peak9, width(537.0), 14.0), (0.0, 10.0, 1.0));
+    assert_eq!(
+        bar_auto_at(&[0.0, 6.0], width(252.96), 10.0),
+        (0.0, 7.0, 1.0)
+    );
+    assert_eq!(
+        bar_auto_at(&[0.0, 8.0], width(252.96), 10.0),
+        (0.0, 10.0, 2.0)
+    );
+    assert_eq!(
+        bar_auto_at(&[0.0, 12.0], width(252.96), 10.0),
+        (0.0, 14.0, 2.0)
+    );
+    assert_eq!(
+        bar_auto_at(&[0.0, 18.0], width(252.96), 10.0),
+        (0.0, 20.0, 5.0)
+    );
+    assert_eq!(
+        bar_auto_at(&[-8.0, 0.0, 8.0], width(365.0), 10.0),
+        (-10.0, 10.0, 2.0)
+    );
+    assert_eq!(
+        bar_auto_at(&[-8.0, 0.0, 8.0], width(180.0), 10.0),
+        (-10.0, 10.0, 5.0)
+    );
+    let peak8 = [2.0, 5.0, 8.0, 7.0, 5.0, 8.0];
+    assert_eq!(bar_auto_at(&peak8, width(168.62), 10.0), (0.0, 10.0, 5.0));
+    assert_eq!(bar_auto_at(&peak8, width(218.62), 10.0), (0.0, 10.0, 2.0));
+    assert_eq!(bar_auto_at(&peak8, width(347.16), 10.0), (0.0, 9.0, 1.0));
+    let mixed = [-8.0, -4.0, 0.0, 2.0, 6.0, 8.0];
+    assert_eq!(
+        bar_auto_at(&mixed, width(127.09), 10.0),
+        (-10.0, 10.0, 10.0)
+    );
+    assert_eq!(bar_auto_at(&mixed, width(193.09), 10.0), (-10.0, 10.0, 5.0));
+    assert_eq!(bar_auto_at(&mixed, width(323.09), 10.0), (-10.0, 10.0, 5.0));
+    assert_eq!(bar_auto_at(&mixed, width(413.09), 10.0), (-10.0, 10.0, 2.0));
+    let negative = [-9.0, -4.0, -7.0, -2.0, -6.0, -5.0];
+    assert_eq!(
+        bar_auto_at(&negative, width(175.62), 10.0),
+        (-10.0, 0.0, 5.0)
+    );
+    assert_eq!(
+        bar_auto_at(&negative, width(225.62), 10.0),
+        (-10.0, 0.0, 2.0)
+    );
+    assert_eq!(
+        bar_auto_at(&negative, width(351.62), 10.0),
+        (-10.0, 0.0, 2.0)
+    );
+    assert_eq!(
+        bar_auto_at(&negative, width(415.62), 10.0),
+        (-10.0, 0.0, 1.0)
+    );
+    let fixed = axis::Spec {
+        major: Some(1.0),
+        ..axis::Spec::default()
+    };
+    let kept = axis::scale_values(peak9.into_iter().map(Some), fixed, 2).unwrap();
+    assert_eq!((kept.min, kept.max, kept.major), (0.0, 10.0, 1.0));
+}
+
+#[test]
+fn excel_radar_auto_budget_follows_radius_and_face() {
+    let step = |side_pt: f64, font_pt: f64| {
+        let radius = pt_to_px96(side_pt) / 2.0;
+        let label_px = pt_to_px96(font_pt) as f32;
+        let budget = axis::interval_budget_radial(radius, f64::from(label_px), 18.0);
+        radial_auto(8.0, budget)
+    };
+    assert_eq!(step(181.5, 10.0), (0.0, 8.0, 2.0));
+    assert_eq!(step(208.5, 10.0), (0.0, 8.0, 2.0));
+    assert_eq!(step(287.2, 10.0), (0.0, 8.0, 1.0));
+    assert_eq!(step(76.5, 10.0), (0.0, 10.0, 5.0));
+    assert_eq!(step(279.0, 14.0), (0.0, 8.0, 2.0));
+    assert_eq!(step(287.0, 14.0), (0.0, 8.0, 1.0));
+    assert_eq!(step(287.0, 20.0), (0.0, 8.0, 2.0));
+    let fixed = axis::Spec {
+        min: Some(0.0),
+        max: Some(8.0),
+        major: Some(1.0),
+        ..axis::Spec::default()
+    };
+    let kept = axis::scale_values([Some(2.0), Some(8.0)].into_iter(), fixed, 2).unwrap();
+    assert_eq!((kept.min, kept.max, kept.major), (0.0, 8.0, 1.0));
+}
+
+fn bar_grid_count(xml: &str, width: u32, host: ChartHost) -> Vec<u32> {
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    let png = render_rgb_chart(
+        &doc.root,
+        width,
+        336,
+        FALLBACK_ACCENTS,
+        None,
+        host,
+        None,
+        "",
+    )
+    .unwrap_or_else(|err| panic!("条形应能出图: {err}"));
+    let (w, h, rgb) = png_rgb(&png);
+    major_grid_xs(&rgb, w, 40, h.saturating_sub(40), 70)
+}
+
+#[test]
+fn excel_clustered_bar_auto_step_changes_with_canvas_width() {
+    let series = line_ser(
+        0,
+        "S1",
+        &[
+            Some(4.0),
+            Some(6.0),
+            Some(9.0),
+            Some(7.0),
+            Some(5.0),
+            Some(8.0),
+        ],
+        "",
+    );
+    let xml = bar_xml(&series, "", "minMax", Some("bar"));
+    let narrow = bar_grid_count(&xml, 260, ChartHost::Excel);
+    let wide = bar_grid_count(&xml, 860, ChartHost::Excel);
+    assert_eq!(narrow.len(), 3, "窄图应为 0..10 步长 5; grids={narrow:?}");
+    assert_eq!(wide.len(), 11, "宽图应为 0..10 步长 1; grids={wide:?}");
+    let medium = bar_grid_count(&xml, 430, ChartHost::Excel);
+    assert_eq!(
+        medium.len(),
+        6,
+        "中等宽度应为 0..10 步长 2; grids={medium:?}"
+    );
+    let fixed = xml.replace(
+        "<c:majorGridlines/>",
+        "<c:majorGridlines/><c:majorUnit val=\"1\"/>",
+    );
+    let fixed_grids = bar_grid_count(&fixed, 260, ChartHost::Excel);
+    assert_eq!(
+        fixed_grids.len(),
+        11,
+        "显式主单位 1 不参与自动收紧; grids={fixed_grids:?}"
+    );
+    let slide = bar_grid_count(&xml, 280, ChartHost::Slide);
+    let excel = bar_grid_count(&xml, 280, ChartHost::Excel);
+    assert!(
+        slide.len() > excel.len(),
+        "幻灯片仍走原来的水平预算; slide={slide:?} excel={excel:?}"
+    );
+}
+
+fn minor_arm_ink(mark: &str) -> (u32, u32) {
+    let series = line_ser(0, "S1", &[Some(4.0), Some(9.0)], "");
+    let xml = bar_xml(&series, "", "minMax", Some("bar")).replace(
+        "<c:majorGridlines/>",
+        &format!("<c:majorGridlines/><c:minorTickMark val=\"{mark}\"/>"),
+    );
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    let png = render_rgb_chart(
+        &doc.root,
+        576,
+        336,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .unwrap();
+    let (w, h, rgb) = png_rgb(&png);
+    let mut axis_y = 0u32;
+    let mut best = 0u32;
+    for y in (h / 2)..h.saturating_sub(4) {
+        let mut n = 0u32;
+        for x in 40..w.saturating_sub(80) {
+            if near_ink(pixel_rgb(&rgb, w, x, y)) {
+                n += 1;
+            }
+        }
+        if n > best {
+            best = n;
+            axis_y = y;
+        }
+    }
+    let grids = major_grid_xs(&rgb, w, 30, axis_y.saturating_sub(8), 40);
+    let mut above = 0u32;
+    let mut below = 0u32;
+    for x in 40..w.saturating_sub(80) {
+        if grids.iter().any(|grid| x.abs_diff(*grid) <= 1) {
+            continue;
+        }
+        for dy in 1..=2 {
+            if axis_y >= dy && near_ink(pixel_rgb(&rgb, w, x, axis_y - dy)) {
+                above += 1;
+            }
+            if axis_y + dy < h && near_ink(pixel_rgb(&rgb, w, x, axis_y + dy)) {
+                below += 1;
+            }
+        }
+    }
+    (above, below)
+}
+
+#[test]
+fn excel_bar_minor_ticks_follow_mark_and_label_side() {
+    let (none_above, none_below) = minor_arm_ink("none");
+    let (in_above, in_below) = minor_arm_ink("in");
+    let (out_above, out_below) = minor_arm_ink("out");
+    assert!(
+        none_above < 8 && none_below < 8,
+        "none 不画次刻度; above={none_above} below={none_below}"
+    );
+    assert!(
+        in_above > none_above + 8 && in_below <= none_below + 4,
+        "底轴 inside 朝绘图区; in=({in_above},{in_below}) none=({none_above},{none_below})"
+    );
+    assert!(
+        out_below > none_below + 8 && out_above <= none_above + 4,
+        "底轴 outside 朝标签; out=({out_above},{out_below}) none=({none_above},{none_below})"
+    );
+}
+
+fn radar_xml(values: &str, val_extra: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <c:chart>
+    <c:autoTitleDeleted val="1"/>
+    <c:plotArea>
+      <c:radarChart>
+        <c:radarStyle val="marker"/>
+        <c:ser>
+          <c:order val="0"/>
+          <c:tx><c:v>S1</c:v></c:tx>
+          <c:marker><c:symbol val="none"/></c:marker>
+          <c:cat><c:strLit><c:ptCount val="3"/><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt><c:pt idx="2"><c:v>C</c:v></c:pt></c:strLit></c:cat>
+          <c:val><c:numLit><c:ptCount val="3"/>{values}</c:numLit></c:val>
+        </c:ser>
+        <c:axId val="1"/><c:axId val="2"/>
+      </c:radarChart>
+      <c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx>
+      <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>{val_extra}<c:crossAx val="1"/></c:valAx>
+    </c:plotArea>
+    <c:legend><c:legendPos val="r"/></c:legend>
+  </c:chart>
+</c:chartSpace>"#
+    )
+}
+
+fn radar_ring_rows(xml: &str, width: u32, height: u32) -> Vec<u32> {
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    let png = render_rgb_chart(
+        &doc.root,
+        width,
+        height,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .unwrap_or_else(|err| panic!("雷达应能出图: {err}"));
+    let (w, h, rgb) = png_rgb(&png);
+    let gray = |pixel: [u8; 3]| {
+        let max = pixel[0].max(pixel[1]).max(pixel[2]);
+        let min = pixel[0].min(pixel[1]).min(pixel[2]);
+        max < 176 && u16::from(max - min) <= 28
+    };
+    let cx = w / 2;
+    let mut rows = Vec::new();
+    for y in (h / 8)..(h * 7 / 8) {
+        if !gray(pixel_rgb(&rgb, w, cx, y)) {
+            continue;
+        }
+        let mut left = cx;
+        while left > 0 && gray(pixel_rgb(&rgb, w, left - 1, y)) {
+            left -= 1;
+        }
+        let mut right = cx;
+        while right + 1 < w && gray(pixel_rgb(&rgb, w, right + 1, y)) {
+            right += 1;
+        }
+        if right + 1 - left >= 14 && rows.last().is_none_or(|prev| y > prev + 1) {
+            rows.push(y);
+        }
+    }
+    rows
+}
+
+#[test]
+fn excel_radar_ring_count_follows_radius_and_keeps_fixed_major() {
+    let points = r#"<c:pt idx="0"><c:v>2</c:v></c:pt><c:pt idx="1"><c:v>5</c:v></c:pt><c:pt idx="2"><c:v>8</c:v></c:pt>"#;
+    let auto = radar_xml(points, "");
+    let narrow = radar_ring_rows(&auto, 180, 420);
+    let wide = radar_ring_rows(&auto, 720, 420);
+    assert!(
+        wide.len() > narrow.len(),
+        "加宽后径向步长应更细; narrow={narrow:?} wide={wide:?}"
+    );
+    let fixed = radar_xml(points, r#"<c:majorUnit val="1"/>"#);
+    let fixed_rows = radar_ring_rows(&fixed, 180, 420);
+    assert!(
+        fixed_rows.len() > narrow.len(),
+        "显式主单位不被自动预算改掉; fixed={fixed_rows:?} auto={narrow:?}"
     );
 }
 
@@ -13680,6 +14053,7 @@ fn cat_axis_crosses_at_grows_bars_from_the_crossing_on_slide() {
         "",
         RenderDpi::DEFAULT,
         ChartHost::Slide,
+        false,
     )
     .unwrap();
     assert_eq!(chart.axis.crosses_at, Some(2.0));
@@ -15055,6 +15429,78 @@ fn secondary_pair_xml(kind: &str, s1: &[f64], s2: &[f64], auto: bool) -> String 
     )
 }
 
+fn secondary_primary_cluster_xml(
+    columns: &[&[f64]],
+    line: &[f64],
+    columns_on_primary: bool,
+    line_count: usize,
+) -> String {
+    let n = columns
+        .iter()
+        .map(|vals| vals.len())
+        .find(|len| *len > 0)
+        .unwrap_or(line.len());
+    let cats = (0..n)
+        .map(|i| {
+            format!(
+                r#"<c:pt idx="{i}"><c:v>{}</c:v></c:pt>"#,
+                (b'A' + i as u8) as char
+            )
+        })
+        .collect::<String>();
+    let nums = |vals: &[f64]| {
+        vals.iter()
+            .enumerate()
+            .map(|(i, v)| format!(r#"<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>"#))
+            .collect::<String>()
+    };
+    let any_neg = columns
+        .iter()
+        .flat_map(|vals| vals.iter())
+        .any(|v| *v < 0.0);
+    let scale_p = if any_neg {
+        r#"<c:min val="-8"/><c:max val="8"/>"#
+    } else {
+        r#"<c:min val="0"/><c:max val="10"/>"#
+    };
+    let (col_cat, col_val, line_cat, line_val) = if columns_on_primary {
+        ("1", "2", "3", "4")
+    } else {
+        ("3", "4", "1", "2")
+    };
+    let mut col_sers = String::new();
+    for (si, vals) in columns.iter().enumerate() {
+        col_sers.push_str(&format!(
+            r#"<c:ser><c:order val="{si}"/><c:tx><c:v>C{si}</c:v></c:tx><c:invertIfNegative val="0"/><c:cat><c:strLit><c:ptCount val="{n}"/>{cats}</c:strLit></c:cat><c:val><c:numLit><c:ptCount val="{n}"/>{pts}</c:numLit></c:val></c:ser>"#,
+            pts = nums(vals),
+        ));
+    }
+    let mut line_sers = String::new();
+    for si in 0..line_count {
+        let order = columns.len() + si;
+        line_sers.push_str(&format!(
+            r#"<c:ser><c:order val="{order}"/><c:tx><c:v>L{si}</c:v></c:tx><c:cat><c:strLit><c:ptCount val="{n}"/>{cats}</c:strLit></c:cat><c:val><c:numLit><c:ptCount val="{n}"/>{pts}</c:numLit></c:val></c:ser>"#,
+            pts = nums(line),
+        ));
+    }
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+  <c:chart>
+    <c:plotArea>
+      <c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>{col_sers}<c:gapWidth val="150"/><c:axId val="{col_cat}"/><c:axId val="{col_val}"/></c:barChart>
+      <c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>{line_sers}<c:axId val="{line_cat}"/><c:axId val="{line_val}"/></c:lineChart>
+      <c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:catAx>
+      <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/>{scale_p}</c:scaling><c:majorUnit val="2"/><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:crossAx val="1"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>
+      <c:valAx><c:axId val="4"/><c:scaling><c:orientation val="minMax"/><c:min val="0"/><c:max val="100"/></c:scaling><c:majorUnit val="20"/><c:delete val="0"/><c:axPos val="r"/><c:crossAx val="3"/><c:crosses val="max"/><c:crossBetween val="between"/></c:valAx>
+      <c:catAx><c:axId val="3"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/><c:axPos val="b"/><c:crossAx val="4"/></c:catAx>
+    </c:plotArea>
+    <c:legend><c:legendPos val="r"/><c:overlay val="0"/></c:legend>
+  </c:chart>
+</c:chartSpace>"#
+    )
+}
+
 fn two_series_primary_xml(s1: &[f64], s2: &[f64]) -> String {
     let n = s1.len();
     let cats = (0..n)
@@ -15407,6 +15853,1063 @@ fn secondary_val_axis_maps_own_scale_and_overlaps_same_type_columns() {
     assert!(
         combo_right > 10,
         "combo secondary valAx still places tick labels on the right; ink={combo_right}"
+    );
+}
+
+#[test]
+fn excel_primary_cluster_columns_keep_secondary_line() {
+    let col0 = [6.0, -6.0, 4.0, -2.0];
+    let col1 = [-4.0, 5.0, -3.0, 3.0];
+    let line = [20.0, 80.0, 40.0, 60.0];
+    let columns: [&[f64]; 2] = [&col0, &col1];
+    let xml = secondary_primary_cluster_xml(&columns, &line, true, 1);
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    let chart = read_chart(&doc.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT)
+        .expect("主轴两条簇状柱加次轴折线应出图");
+    assert!(chart.axis_secondary.is_some());
+    assert_eq!(chart.axis.min, Some(-8.0));
+    assert_eq!(chart.axis.max, Some(8.0));
+    assert_eq!(chart.series.len(), 3);
+    assert!(matches!(
+        chart.series[0].plot_kind,
+        PlotKind::ClusteredColumn
+    ));
+    assert!(matches!(
+        chart.series[1].plot_kind,
+        PlotKind::ClusteredColumn
+    ));
+    assert!(matches!(chart.series[2].plot_kind, PlotKind::StandardLine));
+    assert!(!chart.series[0].on_secondary && !chart.series[1].on_secondary);
+    assert!(chart.series[2].on_secondary);
+    assert!(!chart.series[0].invert_if_negative);
+    assert!(chart.series[2].line_visible);
+    assert!(
+        matches!(
+            chart.series[2].marker,
+            MarkerKind::Shaped {
+                symbol: MarkerSymbol::Triangle,
+                ..
+            }
+        ),
+        "省略标记应按系列次序使用自动样式"
+    );
+    let sec = chart.axis_secondary.unwrap();
+    assert_eq!(sec.min, Some(0.0));
+    assert_eq!(sec.max, Some(100.0));
+
+    let png = render_rgb_chart(
+        &doc.root,
+        424,
+        265,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .expect("主轴多簇柱与次轴折线应画出");
+    let (w, h, rgb) = png_rgb(&png);
+    let a0 = FALLBACK_ACCENTS[0];
+    let a1 = FALLBACK_ACCENTS[1];
+    let a2 = FALLBACK_ACCENTS[2];
+    let plot_runs = |accent: [u8; 3]| {
+        accent_x_runs(&rgb, w, h, accent)
+            .into_iter()
+            .filter(|(start, _)| *start < w * 4 / 5)
+            .collect::<Vec<_>>()
+    };
+    let r0 = plot_runs(a0);
+    let r1 = plot_runs(a1);
+    assert_eq!(r0.len(), 4, "第一柱色应占四个类别，got {r0:?}");
+    assert_eq!(r1.len(), 4, "第二柱色应占四个类别，got {r1:?}");
+    for i in 0..4 {
+        assert!(
+            r0[i].0 < r1[i].0 && r0[i].1 < r1[i].1 && r0[i].1 < r1[i].0 + 3,
+            "每个类别里两柱按系列次序并排；{r0:?} {r1:?}"
+        );
+        if i + 1 < 4 {
+            assert!(r1[i].1 < r0[i + 1].0, "相邻类别的柱簇应分开；{r0:?} {r1:?}");
+        }
+    }
+    let mean_y = |run: (u32, u32), accent: [u8; 3]| {
+        let mut sum = 0u64;
+        let mut n = 0u64;
+        for x in run.0..=run.1 {
+            for y in 0..h {
+                let i = (y as usize * w as usize + x as usize) * 3;
+                if near([rgb[i], rgb[i + 1], rgb[i + 2]], accent, 16) {
+                    sum += u64::from(y);
+                    n += 1;
+                }
+            }
+        }
+        assert!(n > 0, "柱内应有色块");
+        sum / n
+    };
+    let gap = u64::from(h / 8);
+    assert!(
+        mean_y(r0[0], a0) + gap < mean_y(r0[1], a0),
+        "第一系列的正柱应在负柱上方"
+    );
+    assert!(
+        mean_y(r1[1], a1) + gap < mean_y(r1[0], a1),
+        "第二系列的正柱应在负柱上方"
+    );
+    let mut line_n = 0u32;
+    let mut line_min = h;
+    let mut line_max = 0u32;
+    for y in 0..h {
+        for x in 0..w * 5 / 8 {
+            let i = (y as usize * w as usize + x as usize) * 3;
+            if near([rgb[i], rgb[i + 1], rgb[i + 2]], a2, 16) {
+                line_n += 1;
+                line_min = line_min.min(y);
+                line_max = line_max.max(y);
+            }
+        }
+    }
+    assert!(line_n > 20, "次轴折线与标记应画出，像素={line_n}");
+    assert!(
+        line_min < h / 2 && line_max > h / 2,
+        "次轴折线应按 0–100 拉开，而不是夹到主轴顶端；y={line_min}..{line_max}"
+    );
+    let mut right = 0u32;
+    for y in h / 6..(h * 5) / 6 {
+        for x in (w * 5) / 8..(w * 7) / 8 {
+            let i = (y as usize * w as usize + x as usize) * 3;
+            if rgb[i] < 40 && rgb[i + 1] < 40 && rgb[i + 2] < 40 {
+                right += 1;
+            }
+        }
+    }
+    assert!(right > 10, "次轴刻度仍应在右侧，ink={right}");
+
+    let swapped = secondary_primary_cluster_xml(&columns, &line, false, 1);
+    let swapped_doc = crate::xml::parse(swapped.as_bytes()).unwrap();
+    assert!(
+        read_chart(
+            &swapped_doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "",
+            RenderDpi::DEFAULT
+        )
+        .is_err(),
+        "只把多柱改到次轴、折线改到主轴时仍不放行"
+    );
+    assert!(
+        read_chart_hosted(
+            &doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "",
+            RenderDpi::DEFAULT,
+            ChartHost::Slide,
+            true,
+        )
+        .is_err(),
+        "幻灯片宿主不放行主轴多簇柱"
+    );
+    assert!(
+        read_chart_hosted(
+            &doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "",
+            RenderDpi::DEFAULT,
+            ChartHost::Excel,
+            false,
+        )
+        .is_err(),
+        "Word 与幻灯片页面签名不放行主轴多簇柱"
+    );
+    let bars = xml.replacen(r#"barDir val="col""#, r#"barDir val="bar""#, 1);
+    let bars_doc = crate::xml::parse(bars.as_bytes()).unwrap();
+    assert!(
+        read_chart(
+            &bars_doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "",
+            RenderDpi::DEFAULT
+        )
+        .is_err(),
+        "横条多系列组合仍不放行"
+    );
+    let stacked = xml.replacen(
+        r#"grouping val="clustered""#,
+        r#"grouping val="stacked""#,
+        1,
+    );
+    let stacked_doc = crate::xml::parse(stacked.as_bytes()).unwrap();
+    assert!(
+        read_chart(
+            &stacked_doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "",
+            RenderDpi::DEFAULT
+        )
+        .is_err(),
+        "堆积柱多系列组合仍不放行"
+    );
+    let three = xml.replacen(
+        "<c:catAx>",
+        r#"<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/><c:ser><c:order val="9"/><c:tx><c:v>X</c:v></c:tx><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser><c:axId val="3"/><c:axId val="4"/></c:lineChart><c:catAx>"#,
+        1,
+    );
+    let three_doc = crate::xml::parse(three.as_bytes()).unwrap();
+    assert!(
+        read_chart(
+            &three_doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "",
+            RenderDpi::DEFAULT
+        )
+        .is_err(),
+        "三个包装仍不放行"
+    );
+    let six = secondary_primary_cluster_xml(&columns, &line, true, 6);
+    let six_doc = crate::xml::parse(six.as_bytes()).unwrap();
+    let six_chart = read_chart(
+        &six_doc.root,
+        FALLBACK_ACCENTS,
+        None,
+        "",
+        RenderDpi::DEFAULT,
+    )
+    .expect("次轴折线 6 条仍应放行");
+    assert_eq!(
+        six_chart
+            .series
+            .iter()
+            .filter(|ser| ser.plot_kind == PlotKind::StandardLine)
+            .count(),
+        6
+    );
+    let seven = secondary_primary_cluster_xml(&columns, &line, true, 7);
+    let seven_doc = crate::xml::parse(seven.as_bytes()).unwrap();
+    assert!(
+        read_chart(
+            &seven_doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "",
+            RenderDpi::DEFAULT
+        )
+        .is_err(),
+        "次轴折线超过 6 条仍不放行"
+    );
+}
+
+#[test]
+fn primary_value_minor_ticks_follow_mark_and_paired_axis() {
+    let base = secondary_pair_xml(
+        "combo",
+        &[2.0, 4.0, 6.0, 8.0],
+        &[20.0, 40.0, 80.0, 60.0],
+        false,
+    );
+    let with_mark = |xml: &str, ax_id: &str, mark: &str| {
+        let needle = format!(r#"<c:valAx><c:axId val="{ax_id}"/>"#);
+        let out = xml.replacen(
+            &needle,
+            &format!(r#"{needle}<c:minorTickMark val="{mark}"/>"#),
+            1,
+        );
+        assert_ne!(out, xml, "轴 {ax_id} 没有写上次刻度 {mark}");
+        out
+    };
+    let swap_val_axes = |xml: &str| {
+        let start = xml.find("<c:valAx>").expect("第一根数值轴");
+        let first_end =
+            xml[start..].find("</c:valAx>").expect("第一根数值轴结束") + start + "</c:valAx>".len();
+        let second = xml[first_end..].find("<c:valAx>").expect("第二根数值轴") + first_end;
+        let second_end = xml[second..].find("</c:valAx>").expect("第二根数值轴结束")
+            + second
+            + "</c:valAx>".len();
+        let mut out = String::new();
+        out.push_str(&xml[..start]);
+        out.push_str(&xml[second..second_end]);
+        out.push_str(&xml[first_end..second]);
+        out.push_str(&xml[start..first_end]);
+        out.push_str(&xml[second_end..]);
+        assert!(
+            out[out.find("<c:valAx>").unwrap()..].starts_with(r#"<c:valAx><c:axId val="4"/>"#),
+            "交换后次轴应先出现"
+        );
+        out
+    };
+    let read_minors = |xml: &str| {
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let chart = read_chart(&doc.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT)
+            .expect("组合图应读出主轴次刻度");
+        (chart.val_ticks.y.minor, chart.val_ticks.x.minor)
+    };
+    let paint = |xml: &str| {
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let png = render_rgb_chart(
+            &doc.root,
+            424,
+            265,
+            FALLBACK_ACCENTS,
+            None,
+            ChartHost::Excel,
+            None,
+            "",
+        )
+        .expect("组合图应画出主轴次刻度");
+        png_rgb(&png)
+    };
+    let dark = |rgb: &[u8], w: u32, x: i32, y: i32| {
+        if x < 0 || y < 0 || x >= w as i32 {
+            return false;
+        }
+        let i = ((y as u32) * w + x as u32) as usize * 3;
+        rgb[i] < 40 && rgb[i + 1] < 40 && rgb[i + 2] < 40
+    };
+    let axis_x = |rgb: &[u8], w: u32, h: u32, x0: i32, x1: i32| {
+        let mut best_x = x0;
+        let mut best = 0u32;
+        for x in x0..x1 {
+            let mut n = 0u32;
+            for y in 0..h as i32 {
+                if dark(rgb, w, x, y) {
+                    n += 1;
+                }
+            }
+            if n > best {
+                best = n;
+                best_x = x;
+            }
+        }
+        assert!(best > h / 3, "没有找到数值轴 x={best_x} 墨点={best}");
+        best_x
+    };
+    #[derive(Clone, Copy, Debug)]
+    struct Sides {
+        outside: usize,
+        inside: usize,
+        grids: usize,
+        right_outside: usize,
+        right_inside: usize,
+    }
+    let sides = |rgb: &[u8], w: u32, h: u32| {
+        let left = axis_x(rgb, w, h, 0, w as i32 / 2);
+        let right = axis_x(rgb, w, h, w as i32 / 2, w as i32);
+        let mut sides = Sides {
+            outside: 0,
+            inside: 0,
+            grids: 0,
+            right_outside: 0,
+            right_inside: 0,
+        };
+        for y in 0..h as i32 {
+            let mut span = 0;
+            for x in (left + 8)..(left + 48).min(w as i32) {
+                if dark(rgb, w, x, y) {
+                    span += 1;
+                }
+            }
+            if span >= 12 {
+                sides.grids += 1;
+                continue;
+            }
+            if dark(rgb, w, left - 1, y) || dark(rgb, w, left - 2, y) {
+                sides.outside += 1;
+            }
+            if dark(rgb, w, left + 1, y) || dark(rgb, w, left + 2, y) {
+                sides.inside += 1;
+            }
+            if dark(rgb, w, right - 1, y) || dark(rgb, w, right - 2, y) {
+                sides.right_outside += 1;
+            }
+            if dark(rgb, w, right + 1, y) || dark(rgb, w, right + 2, y) {
+                sides.right_inside += 1;
+            }
+        }
+        sides
+    };
+    let measure = |xml: &str| {
+        let (w, h, rgb) = paint(xml);
+        sides(&rgb, w, h)
+    };
+
+    let omitted = measure(&base);
+    let none = with_mark(&base, "2", "none");
+    let inside = with_mark(&base, "2", "in");
+    let outside = with_mark(&base, "2", "out");
+    let cross = with_mark(&base, "2", "cross");
+    assert_eq!(read_minors(&base).0, TickMark::Cross);
+    assert_eq!(read_minors(&none).0, TickMark::None);
+    assert_eq!(read_minors(&inside).0, TickMark::In);
+    assert_eq!(read_minors(&outside).0, TickMark::Out);
+    assert_eq!(read_minors(&cross).0, TickMark::Cross);
+    for xml in [&base, &none, &inside, &outside, &cross] {
+        assert_eq!(read_minors(xml).1, TickMark::Cross, "横轴刻度不应被改写");
+    }
+
+    let none_px = measure(&none);
+    let in_px = measure(&inside);
+    let out_px = measure(&outside);
+    let cross_px = measure(&cross);
+    assert_eq!(none_px.outside, 0, "none 仍画出外侧次刻度 {none_px:?}");
+    assert_eq!(none_px.inside, 0, "none 仍画出内侧次刻度 {none_px:?}");
+    assert_eq!(in_px.outside, 0, "in 画出了外侧 {in_px:?}");
+    assert!(in_px.inside > 0, "in 没有内侧次刻度 {in_px:?}");
+    assert!(out_px.outside > 0, "out 没有外侧次刻度 {out_px:?}");
+    assert_eq!(out_px.inside, 0, "out 画出了内侧 {out_px:?}");
+    assert!(
+        cross_px.outside > 0 && cross_px.inside > 0,
+        "cross 应两侧都有 {cross_px:?}"
+    );
+    assert!(
+        omitted.outside > 0 && omitted.inside > 0,
+        "省略次刻度应保持两侧 {omitted:?}"
+    );
+    assert_eq!(
+        omitted.outside, cross_px.outside,
+        "省略与 cross 的外侧长度应相同"
+    );
+    assert_eq!(
+        omitted.inside, cross_px.inside,
+        "省略与 cross 的内侧长度应相同"
+    );
+    assert_eq!(none_px.grids, omitted.grids, "none 不应改变主网格");
+    assert_eq!(in_px.grids, omitted.grids, "in 不应改变主网格");
+    assert_eq!(out_px.grids, omitted.grids, "out 不应改变主网格");
+    assert_eq!(cross_px.grids, omitted.grids, "cross 不应改变主网格");
+    assert!(omitted.grids >= 4, "主网格应仍在 {omitted:?}");
+    for px in [none_px, in_px, out_px, cross_px] {
+        assert_eq!(
+            (px.right_outside, px.right_inside),
+            (omitted.right_outside, omitted.right_inside),
+            "主轴次刻度不应改变次轴一侧的像素 {px:?} 对照 {omitted:?}"
+        );
+    }
+
+    let swapped = swap_val_axes(&base);
+    let secondary_first_none = with_mark(&with_mark(&swapped, "4", "cross"), "2", "none");
+    assert_eq!(
+        read_minors(&secondary_first_none).0,
+        TickMark::None,
+        "次轴先出现时仍应按主轴 id 读取 none"
+    );
+    let swapped_none_px = measure(&secondary_first_none);
+    assert_eq!(
+        swapped_none_px.outside, 0,
+        "次轴的 cross 被画到了左轴 {swapped_none_px:?}"
+    );
+    assert_eq!(
+        swapped_none_px.inside, 0,
+        "次轴的 cross 被画到了左轴 {swapped_none_px:?}"
+    );
+    assert_eq!(swapped_none_px.grids, omitted.grids, "换轴序不应改变主网格");
+    let secondary_first_out = with_mark(&with_mark(&swapped, "4", "in"), "2", "out");
+    assert_eq!(read_minors(&secondary_first_out).0, TickMark::Out);
+    let swapped_out_px = measure(&secondary_first_out);
+    assert!(
+        swapped_out_px.outside > 0,
+        "主轴 out 没有画在左轴 {swapped_out_px:?}"
+    );
+    assert_eq!(
+        swapped_out_px.inside, 0,
+        "次轴的 in 被画到了左轴 {swapped_out_px:?}"
+    );
+    assert_eq!(
+        (swapped_none_px.right_outside, swapped_none_px.right_inside),
+        (omitted.right_outside, omitted.right_inside),
+        "次轴声明 cross 时右轴仍不应多出次刻度"
+    );
+    assert_eq!(
+        (swapped_out_px.right_outside, swapped_out_px.right_inside),
+        (omitted.right_outside, omitted.right_inside),
+        "次轴声明 in 时右轴仍不应多出次刻度"
+    );
+
+    let uneven = base.replacen(
+        r#"<c:majorUnit val="2"/>"#,
+        r#"<c:majorUnit val="2"/><c:minorUnit val="0.7"/>"#,
+        1,
+    );
+    assert_ne!(uneven, base, "不整齐次单位没有写上");
+    let uneven_none = with_mark(&uneven, "2", "none");
+    let uneven_cross = with_mark(&uneven, "2", "cross");
+    let uneven_none_px = measure(&uneven_none);
+    let uneven_cross_px = measure(&uneven_cross);
+    assert_eq!(uneven_none_px.outside, 0, "不整齐网格的 none 仍画了次刻度");
+    assert_eq!(uneven_none_px.inside, 0, "不整齐网格的 none 仍画了次刻度");
+    assert_eq!(uneven_none_px.grids, omitted.grids, "次单位不应改变主网格");
+    assert_eq!(uneven_cross_px.grids, omitted.grids, "次单位不应改变主网格");
+    assert!(
+        uneven_cross_px.outside > 0 && uneven_cross_px.inside > 0,
+        "不整齐次刻度应两侧都有 {uneven_cross_px:?}"
+    );
+    assert_ne!(
+        uneven_cross_px.outside, cross_px.outside,
+        "不整齐次刻度不应落在整齐五等分上"
+    );
+}
+
+#[test]
+fn workbook_column_line_category_tick_arms_follow_primary_mark() {
+    let axis_y = 20;
+    let paint = |major: TickMark, minor: TickMark| {
+        let mut canvas = Canvas::new(200, 48);
+        draw_cat_ticks_marked(
+            &mut canvas,
+            2,
+            10.0,
+            190.0,
+            axis_y,
+            AxisTicks { major, minor },
+        );
+        canvas
+    };
+    let dark = |canvas: &Canvas, x: i32, y: i32| {
+        let i = (y as usize * canvas.w as usize + x as usize) * 3;
+        canvas.px[i] < 40
+    };
+    let major_xs = [10, 100, 190];
+    let minor_xs = [55, 145];
+    let none = paint(TickMark::None, TickMark::None);
+    for x in major_xs.into_iter().chain(minor_xs) {
+        for y in (axis_y - 4)..=(axis_y + 5) {
+            assert!(!dark(&none, x, y), "none 仍画出刻度 x={x} y={y}");
+        }
+    }
+    let outside = paint(TickMark::Out, TickMark::None);
+    let inside = paint(TickMark::In, TickMark::None);
+    let cross = paint(TickMark::Cross, TickMark::None);
+    for x in major_xs {
+        assert!(dark(&outside, x, axis_y + 1), "out 没有外臂 x={x}");
+        assert!(
+            dark(&outside, x, axis_y + CAT_MAJOR),
+            "out 外臂短于 {CAT_MAJOR} x={x}"
+        );
+        assert!(
+            !dark(&outside, x, axis_y + CAT_MAJOR + 1),
+            "out 外臂长于 {CAT_MAJOR} x={x}"
+        );
+        assert!(!dark(&outside, x, axis_y - 1), "out 画出了内臂 x={x}");
+        assert!(!dark(&inside, x, axis_y + 1), "in 画出了外臂 x={x}");
+        assert!(dark(&inside, x, axis_y - 1), "in 没有内臂 x={x}");
+        assert!(
+            dark(&inside, x, axis_y - CAT_MAJOR_IN),
+            "in 内臂短于 {CAT_MAJOR_IN} x={x}"
+        );
+        assert!(
+            !dark(&inside, x, axis_y - CAT_MAJOR_IN - 1),
+            "in 内臂长于 {CAT_MAJOR_IN} x={x}"
+        );
+        assert!(dark(&cross, x, axis_y + CAT_MAJOR), "cross 没有外臂 x={x}");
+        assert!(
+            dark(&cross, x, axis_y - CAT_MAJOR_IN),
+            "cross 没有内臂 x={x}"
+        );
+        assert!(
+            !dark(&cross, x, axis_y + CAT_MAJOR + 1),
+            "cross 外臂过长 x={x}"
+        );
+        assert!(
+            !dark(&cross, x, axis_y - CAT_MAJOR_IN - 1),
+            "cross 内臂过长 x={x}"
+        );
+    }
+    for x in minor_xs {
+        for y in (axis_y - CAT_MINOR_IN)..=(axis_y + CAT_MINOR) {
+            assert!(
+                !dark(&outside, x, y),
+                "minor=none 仍画了中心次刻度 x={x} y={y}"
+            );
+            assert!(
+                !dark(&inside, x, y),
+                "minor=none 仍画了中心次刻度 x={x} y={y}"
+            );
+            assert!(
+                !dark(&cross, x, y),
+                "minor=none 仍画了中心次刻度 x={x} y={y}"
+            );
+        }
+    }
+    let minor_cross = paint(TickMark::Out, TickMark::Cross);
+    for x in minor_xs {
+        assert!(
+            dark(&minor_cross, x, axis_y - CAT_MINOR_IN),
+            "次刻度 cross 没有内臂 x={x}"
+        );
+        assert!(
+            dark(&minor_cross, x, axis_y + CAT_MINOR),
+            "次刻度 cross 没有外臂 x={x}"
+        );
+        assert!(
+            !dark(&minor_cross, x, axis_y - CAT_MINOR_IN - 1),
+            "次刻度内臂过长 x={x}"
+        );
+        assert!(
+            !dark(&minor_cross, x, axis_y + CAT_MINOR + 1),
+            "次刻度外臂过长 x={x}"
+        );
+    }
+    let mut legacy = Canvas::new(200, 48);
+    draw_cat_ticks(&mut legacy, 2, 10.0, 190.0, axis_y);
+    let kept = paint(TickMark::Cross, TickMark::Cross);
+    assert_eq!(legacy.px, kept.px, "缺省 cross 应与原来的双侧分类刻度相同");
+
+    let mut half = Canvas::new(16, 24);
+    draw_cat_ticks_marked(
+        &mut half,
+        2,
+        0.0,
+        5.0,
+        8,
+        AxisTicks {
+            major: TickMark::Out,
+            minor: TickMark::None,
+        },
+    );
+    let half_dark = |x: i32| {
+        let i = (8usize * half.w as usize + x as usize) * 3;
+        half.px[i] < 40
+    };
+    assert!(half_dark(2), "2.5 应半偶舍入到偶数 2");
+    assert!(!half_dark(3), "半偶舍入不应落到 3");
+}
+
+#[test]
+fn workbook_column_line_category_ticks_use_primary_axis_pixels() {
+    let base = secondary_pair_xml(
+        "combo",
+        &[2.0, 4.0, 6.0, 8.0],
+        &[20.0, 40.0, 80.0, 60.0],
+        false,
+    );
+    let with_cat = |xml: &str, ax_id: &str, major: &str, minor: &str| {
+        let needle = format!(r#"<c:catAx><c:axId val="{ax_id}"/>"#);
+        let out = xml.replacen(
+            &needle,
+            &format!(r#"{needle}<c:majorTickMark val="{major}"/><c:minorTickMark val="{minor}"/>"#),
+            1,
+        );
+        assert_ne!(out, *xml, "分类轴 {ax_id} 没有写上刻线");
+        out
+    };
+    let swap_cat_axes = |xml: &str| {
+        let start = xml.find("<c:catAx>").expect("第一根分类轴");
+        let first_end =
+            xml[start..].find("</c:catAx>").expect("第一根分类轴结束") + start + "</c:catAx>".len();
+        let second = xml[first_end..].find("<c:catAx>").expect("第二根分类轴") + first_end;
+        let second_end = xml[second..].find("</c:catAx>").expect("第二根分类轴结束")
+            + second
+            + "</c:catAx>".len();
+        let mut out = String::new();
+        out.push_str(&xml[..start]);
+        out.push_str(&xml[second..second_end]);
+        out.push_str(&xml[first_end..second]);
+        out.push_str(&xml[start..first_end]);
+        out.push_str(&xml[second_end..]);
+        assert!(
+            out[out.find("<c:catAx>").unwrap()..].starts_with(r#"<c:catAx><c:axId val="3"/>"#),
+            "交换后次分类轴应先出现"
+        );
+        out
+    };
+    let read_ticks = |xml: &str| {
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let chart = read_chart(&doc.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT)
+            .expect("组合图应读出分类刻度");
+        chart.cat_ticks
+    };
+    let render = |xml: &str, host: ChartHost| {
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let png = render_rgb_chart(&doc.root, 424, 265, FALLBACK_ACCENTS, None, host, None, "")
+            .expect("图应画出");
+        png_rgb(&png)
+    };
+    let dark = |rgb: &[u8], w: u32, x: i32, y: i32| {
+        if x < 0 || y < 0 || x >= w as i32 {
+            return false;
+        }
+        let i = ((y as u32) * w + x as u32) as usize * 3;
+        rgb[i] < 40 && rgb[i + 1] < 40 && rgb[i + 2] < 40
+    };
+    let axis_y_of = |rgb: &[u8], w: u32, h: u32| {
+        let mut found = None;
+        for y in (h as i32 / 2)..(h as i32 - 2) {
+            let mut run = 0u32;
+            let mut best = 0u32;
+            for x in 8..(w as i32 - 8) {
+                if dark(rgb, w, x, y) {
+                    run += 1;
+                    best = best.max(run);
+                } else {
+                    run = 0;
+                }
+            }
+            if best >= 30 {
+                found = Some(y);
+            }
+        }
+        found.expect("没有找到分类轴")
+    };
+    let added = |base: &[u8], marked: &[u8], w: u32, h: u32, axis_y: i32| {
+        let mut above = 0u32;
+        let mut below = 0u32;
+        let mut outside = 0u32;
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                if dark(marked, w, x, y) == dark(base, w, x, y) {
+                    continue;
+                }
+                if !(axis_y - CAT_MAJOR_IN..=axis_y + CAT_MAJOR).contains(&y) {
+                    outside += 1;
+                }
+                if dark(marked, w, x, y) && !dark(base, w, x, y) {
+                    if y < axis_y {
+                        above += 1;
+                    } else if y > axis_y {
+                        below += 1;
+                    }
+                }
+            }
+        }
+        (above, below, outside)
+    };
+
+    assert_eq!(
+        read_ticks(&base),
+        AxisTicks::default(),
+        "省略刻线仍应为 cross"
+    );
+    let explicit_cross = with_cat(&base, "1", "cross", "cross");
+    assert_eq!(read_ticks(&explicit_cross), AxisTicks::default());
+    let (w, h, omitted_rgb) = render(&base, ChartHost::Excel);
+    let (_, _, cross_rgb) = render(&explicit_cross, ChartHost::Excel);
+    assert_eq!(omitted_rgb, cross_rgb, "显式 cross 应与省略刻线的像素相同");
+
+    let cleared = with_cat(&base, "1", "none", "none");
+    let inward = with_cat(&base, "1", "in", "none");
+    let outward = with_cat(&base, "1", "out", "none");
+    let both = with_cat(&base, "1", "cross", "none");
+    let outward_minor = with_cat(&base, "1", "out", "cross");
+    assert_eq!(read_ticks(&cleared).major, TickMark::None);
+    assert_eq!(read_ticks(&cleared).minor, TickMark::None);
+    assert_eq!(read_ticks(&inward).major, TickMark::In);
+    assert_eq!(read_ticks(&outward).major, TickMark::Out);
+    assert_eq!(read_ticks(&outward).minor, TickMark::None);
+    assert_eq!(read_ticks(&both).major, TickMark::Cross);
+    assert_eq!(read_ticks(&outward_minor).minor, TickMark::Cross);
+
+    let (cw, ch, clear_rgb) = render(&cleared, ChartHost::Excel);
+    assert_eq!((cw, ch), (w, h));
+    let axis_y = axis_y_of(&clear_rgb, w, h);
+    for (label, xml) in [
+        ("in", &inward),
+        ("out", &outward),
+        ("cross", &both),
+        ("minor", &outward_minor),
+    ] {
+        let (_, _, rgb) = render(xml, ChartHost::Excel);
+        assert_eq!(axis_y_of(&rgb, w, h), axis_y, "{label} 不应改动分类轴位置");
+        let (_, _, outside) = added(&clear_rgb, &rgb, w, h, axis_y);
+        assert_eq!(outside, 0, "{label} 改到了刻度带以外的像素");
+    }
+    let (in_above, in_below, _) = added(
+        &clear_rgb,
+        &render(&inward, ChartHost::Excel).2,
+        w,
+        h,
+        axis_y,
+    );
+    let (out_above, out_below, _) = added(
+        &clear_rgb,
+        &render(&outward, ChartHost::Excel).2,
+        w,
+        h,
+        axis_y,
+    );
+    let (cross_above, cross_below, _) =
+        added(&clear_rgb, &render(&both, ChartHost::Excel).2, w, h, axis_y);
+    assert_eq!(
+        in_below, 0,
+        "in 画出了外臂 above={in_above} below={in_below}"
+    );
+    assert!(in_above > 0, "in 没有内臂");
+    assert_eq!(out_above, 0, "out 画出了内臂 above={out_above}");
+    assert!(out_below > 0, "out 没有外臂");
+    assert!(cross_above > 0 && cross_below > 0, "cross 应两侧都有");
+    let out_rgb = render(&outward, ChartHost::Excel).2;
+    let minor_rgb = render(&outward_minor, ChartHost::Excel).2;
+    let (minor_above, minor_below, minor_outside) = added(&out_rgb, &minor_rgb, w, h, axis_y);
+    assert_eq!(minor_outside, 0, "中心次刻度改到了刻度带以外");
+    assert!(
+        minor_above > 0 && minor_below > 0,
+        "次刻度 cross 应在类目中心画出两侧 above={minor_above} below={minor_below}"
+    );
+    let (removed_above, removed_below, _) = added(&minor_rgb, &out_rgb, w, h, axis_y);
+    assert_eq!(
+        (removed_above, removed_below),
+        (0, 0),
+        "minor=none 仍比 cross 多画了中心次刻度"
+    );
+
+    let swapped = with_cat(
+        &with_cat(&swap_cat_axes(&base), "3", "in", "cross"),
+        "1",
+        "out",
+        "none",
+    );
+    assert_eq!(
+        read_ticks(&swapped),
+        read_ticks(&outward),
+        "次分类轴排在前面时仍应读取主分类轴"
+    );
+    assert_ne!(
+        read_ticks(&swapped).major,
+        TickMark::In,
+        "不能改用先出现的次分类轴"
+    );
+    assert_eq!(
+        render(&swapped, ChartHost::Excel).2,
+        out_rgb,
+        "次分类轴排在前面时像素仍应跟主分类轴"
+    );
+
+    let columns = [2.0, 4.0, 6.0, 8.0];
+    let line = [20.0, 40.0, 80.0, 60.0];
+    let clustered = secondary_primary_cluster_xml(&[&columns, &columns], &line, true, 1);
+    let clustered_swapped = with_cat(
+        &with_cat(&swap_cat_axes(&clustered), "3", "in", "cross"),
+        "1",
+        "out",
+        "none",
+    );
+    assert_eq!(
+        read_ticks(&clustered_swapped).major,
+        TickMark::Out,
+        "主轴多簇柱仍应按主分类轴读取"
+    );
+    assert_eq!(read_ticks(&clustered_swapped).minor, TickMark::None);
+
+    let plain = two_series_primary_xml(&[2.0, 4.0, 6.0], &[3.0, 5.0, 7.0]);
+    let plain_marked = plain.replacen(
+        "<c:catAx>",
+        r#"<c:catAx><c:majorTickMark val="out"/><c:minorTickMark val="none"/>"#,
+        1,
+    );
+    assert_ne!(plain_marked, plain);
+    assert_eq!(
+        render(&plain, ChartHost::Excel).2,
+        render(&plain_marked, ChartHost::Excel).2,
+        "普通柱不应改分类刻度方向"
+    );
+    let bar = secondary_pair_xml(
+        "bar",
+        &[2.0, 4.0, 6.0, 8.0],
+        &[20.0, 40.0, 80.0, 60.0],
+        false,
+    );
+    let bar_marked = with_cat(&bar, "1", "out", "none");
+    assert_eq!(
+        render(&bar, ChartHost::Excel).2,
+        render(&bar_marked, ChartHost::Excel).2,
+        "横条不应改分类刻度方向"
+    );
+    assert_eq!(
+        render(&base, ChartHost::Slide).2,
+        render(&outward, ChartHost::Slide).2,
+        "幻灯片宿主不应启用这套分类刻度"
+    );
+}
+
+#[test]
+fn combo_legend_follows_source_groups_not_global_order() {
+    let c0 = [2.0, 4.0, 6.0, 8.0];
+    let c1 = [1.0, 3.0, 5.0, 7.0];
+    let line = [20.0, 40.0, 80.0, 60.0];
+    let columns: [&[f64]; 2] = [&c0, &c1];
+    let xml = secondary_primary_cluster_xml(&columns, &line, true, 1)
+        .replacen(
+            r#"<c:order val="0"/><c:tx><c:v>C0</c:v>"#,
+            r#"<c:order val="2"/><c:tx><c:v>S1</c:v>"#,
+            1,
+        )
+        .replacen(
+            r#"<c:order val="1"/><c:tx><c:v>C1</c:v>"#,
+            r#"<c:order val="0"/><c:tx><c:v>S3</c:v>"#,
+            1,
+        )
+        .replacen(
+            r#"<c:order val="2"/><c:tx><c:v>L0</c:v>"#,
+            r#"<c:order val="1"/><c:tx><c:v>S2</c:v>"#,
+            1,
+        );
+    let read = |xml: &str| {
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        read_chart(&doc.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT).expect("组合图应读出")
+    };
+    let chart = read(&xml);
+    assert_eq!(
+        chart
+            .series
+            .iter()
+            .map(|ser| ser.name.as_str())
+            .collect::<Vec<_>>(),
+        ["S3", "S2", "S1"]
+    );
+    assert_eq!(
+        chart.series.iter().map(|ser| ser.slot).collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+    assert_eq!(
+        chart
+            .series
+            .iter()
+            .map(|ser| ser.legend_source_order)
+            .collect::<Vec<_>>(),
+        [Some(1), Some(2), Some(0)]
+    );
+    let legend = legend::series_paint_order(&chart);
+    assert_eq!(
+        legend
+            .iter()
+            .map(|(idx, ser)| (*idx, ser.name.as_str()))
+            .collect::<Vec<_>>(),
+        [(0, "S1"), (1, "S3"), (2, "S2")]
+    );
+    assert!(chart.legend_spec.legacy);
+    let paint = |xml: &str| {
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let png = render_rgb_chart(
+            &doc.root,
+            424,
+            265,
+            FALLBACK_ACCENTS,
+            None,
+            ChartHost::Excel,
+            None,
+            "",
+        )
+        .expect("组合图例应画出");
+        png_rgb(&png)
+    };
+    let rows = |rgb: &[u8], w: u32, h: u32, color: [u8; 3], x0: u32| {
+        let mut ys = Vec::new();
+        for y in 0..h {
+            let mut n = 0u32;
+            for x in x0..w {
+                let i = (y as usize * w as usize + x as usize) * 3;
+                if near([rgb[i], rgb[i + 1], rgb[i + 2]], color, 16) {
+                    n += 1;
+                }
+            }
+            if n >= 2 {
+                ys.push(y);
+            }
+        }
+        ys
+    };
+    let (w, h, rgb) = paint(&xml);
+    let legend_x = w * 3 / 4;
+    let band = |color: [u8; 3]| {
+        let ys = rows(&rgb, w, h, color, legend_x);
+        assert!(!ys.is_empty(), "图例缺少颜色 {color:?}");
+        ys[ys.len() / 2]
+    };
+    let blue = FALLBACK_ACCENTS[0];
+    let orange = FALLBACK_ACCENTS[1];
+    let green = FALLBACK_ACCENTS[2];
+    let (green_y, blue_y, orange_y) = (band(green), band(blue), band(orange));
+    assert!(
+        green_y < blue_y && blue_y < orange_y,
+        "图例应为绿柱、蓝柱、橙线，得到 {green_y},{blue_y},{orange_y}"
+    );
+    let plot_blue = accent_x_runs(&rgb, w, h, blue);
+    let plot_green = accent_x_runs(&rgb, w, h, green);
+    assert!(
+        plot_blue.len() >= 4 && plot_green.len() >= 4 && plot_blue[0].0 < plot_green[0].0,
+        "绘制仍按全局 order：蓝柱在绿柱左侧 {plot_blue:?} {plot_green:?}"
+    );
+
+    let hidden = xml.replacen(
+        "</c:legend>",
+        r#"<c:legendEntry><c:idx val="1"/><c:delete val="1"/></c:legendEntry></c:legend>"#,
+        1,
+    );
+    let hidden_chart = read(&hidden);
+    assert!(!hidden_chart.legend_spec.legacy, "显式删除应离开旧图例直画");
+    let (hw, hh, hrgb) = paint(&hidden);
+    assert!(
+        rows(&hrgb, hw, hh, blue, hw * 3 / 4).is_empty(),
+        "idx=1 应隐藏第二项蓝柱图例"
+    );
+    assert!(!rows(&hrgb, hw, hh, green, hw * 3 / 4).is_empty());
+    assert!(!rows(&hrgb, hw, hh, orange, hw * 3 / 4).is_empty());
+    assert!(
+        accent_x_runs(&hrgb, hw, hh, blue).len() >= 4,
+        "隐藏图例不应去掉蓝柱绘制"
+    );
+
+    let styled = xml.replacen(
+        "</c:legend>",
+        r#"<c:legendEntry><c:idx val="1"/><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr><a:solidFill><a:srgbClr val="FF00FF"/></a:solidFill></a:defRPr></a:pPr></a:p></c:txPr></c:legendEntry></c:legend>"#,
+        1,
+    );
+    let styled_chart = read(&styled);
+    assert!(
+        styled_chart.legend_spec.legacy,
+        "仅改文字颜色仍走旧图例直画"
+    );
+    assert_eq!(
+        styled_chart.legend_spec.entry_text_color(1),
+        [0xFF, 0x00, 0xFF]
+    );
+    let (sw, sh, srgb) = paint(&styled);
+    let magenta = rows(&srgb, sw, sh, [0xFF, 0x00, 0xFF], sw * 3 / 4);
+    assert!(!magenta.is_empty(), "第二项文字应变为品红");
+    let text_y = magenta[magenta.len() / 2];
+    let dist = |y: u32| (text_y as i32 - y as i32).abs();
+    assert!(
+        dist(blue_y) < dist(green_y) && dist(blue_y) < dist(orange_y),
+        "品红文字应落在第二项蓝柱，y={text_y} 对照 {green_y},{blue_y},{orange_y}"
+    );
+
+    let plain = two_series_primary_xml(&[2.0, 4.0, 6.0, 8.0], &[1.0, 3.0, 5.0, 7.0]);
+    let plain_chart = read(&plain);
+    assert!(plain_chart
+        .series
+        .iter()
+        .all(|ser| ser.legend_source_order.is_none()));
+    assert_eq!(
+        legend::series_paint_order(&plain_chart)
+            .iter()
+            .map(|(idx, ser)| (*idx, ser.name.as_str()))
+            .collect::<Vec<_>>(),
+        [(0, "S1"), (1, "S2")]
+    );
+    let reversed = secondary_primary_cluster_xml(&[&c0], &line, false, 1)
+        .replacen(
+            r#"<c:order val="0"/><c:tx><c:v>C0</c:v>"#,
+            r#"<c:order val="1"/><c:tx><c:v>S1</c:v>"#,
+            1,
+        )
+        .replacen(
+            r#"<c:order val="1"/><c:tx><c:v>L0</c:v>"#,
+            r#"<c:order val="0"/><c:tx><c:v>S2</c:v>"#,
+            1,
+        );
+    let reversed_chart = read(&reversed);
+    assert!(reversed_chart
+        .series
+        .iter()
+        .all(|ser| ser.legend_source_order.is_none()));
+    assert_eq!(
+        legend::series_paint_order(&reversed_chart)
+            .iter()
+            .map(|(idx, ser)| (*idx, ser.name.as_str()))
+            .collect::<Vec<_>>(),
+        [(0, "S2"), (1, "S1")]
     );
 }
 

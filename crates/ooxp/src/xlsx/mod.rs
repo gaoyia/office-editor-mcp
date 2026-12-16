@@ -105,12 +105,11 @@ pub(crate) fn render_clustered_chart_at(
     theme_xml: Option<&[u8]>,
     dpi: RenderDpi,
 ) -> Result<Vec<u8>, crate::error::Error> {
-    // Word-hosted c:chart (docx page paint). Official Word ExportAsFixedFormat of
-    // chartSpace without c:spPr/a:ln uses the same default as Excel: roundedCorners
-    // default true and a 1px gray outer border (read_frame_with). ChartHost::Slide
-    // skips that frame for PPT transparency and must not be used here.
+    // Word 页面出图。没有 c:spPr/a:ln 时，圆角和外框与 Excel 相同，
+    // 所以宿主仍是 ChartHost::Excel。ChartHost::Slide 会丢掉这圈外框，不能用在这里。
+    // 主轴多簇柱只从 Excel 工作表入口放行，这条页面签名传 false。
     let accents = chart_paint::theme_accents(theme_xml);
-    chart_paint::render_chart_at(
+    chart_paint::render_chart_with_media(
         root,
         width,
         height,
@@ -120,6 +119,10 @@ pub(crate) fn render_clustered_chart_at(
         None,
         "",
         dpi,
+        None,
+        None,
+        None,
+        false,
     )
 }
 
@@ -131,8 +134,8 @@ pub(crate) fn render_chart_with_blips_at(
     dpi: RenderDpi,
     blips: &std::collections::BTreeMap<String, Vec<u8>>,
 ) -> Result<Vec<u8>, crate::error::Error> {
-    // Same host and font path as render_clustered_chart_at, plus chart-part
-    // picture fills (chartSpace / plotArea blipFill).
+    // 与 render_clustered_chart_at 相同的宿主和外框，并带上图表部件图片填充。
+    // Word 与幻灯片页面都走这里，不放行主轴多簇柱。
     let accents = chart_paint::theme_accents(theme_xml);
     chart_paint::render_chart_with_media(
         root,
@@ -147,6 +150,7 @@ pub(crate) fn render_chart_with_blips_at(
         theme_xml,
         None,
         Some(blips),
+        false,
     )
 }
 
