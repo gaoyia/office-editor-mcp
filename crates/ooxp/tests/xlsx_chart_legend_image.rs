@@ -142,9 +142,19 @@ fn valid_unimplemented_complex_text_is_not_silently_ignored() {
         "<a:bodyPr lIns='10000'/><a:p/>",
         "<a:p><a:pPr><a:lnSpc><a:spcPct val='150000'/></a:lnSpc></a:pPr></a:p>",
         "<a:p><a:pPr><a:defRPr><a:solidFill><a:srgbClr val='FF0000'><a:alphaMod val='50000'/></a:srgbClr></a:solidFill></a:defRPr></a:pPr></a:p>",
-        "<a:p><a:pPr><a:defRPr><a:solidFill><a:schemeClr val='tx1'/></a:solidFill></a:defRPr></a:pPr></a:p>",
         "<a:p><a:pPr><a:defRPr><a:highlight><a:srgbClr val='FFFF00'/></a:highlight></a:defRPr></a:pPr></a:p>",
     ] { assert!(bytes(&format!("<c:legend><c:txPr>{content}</c:txPr></c:legend>")).is_err(), "{content}"); }
+
+    // tx1 解析成黑色，与显式 srgb 黑相同。tx2 不是黑色，像素必须和默认图例不同。
+    let scheme = |slot| {
+        format!("<c:legend><c:txPr><a:p><a:pPr><a:defRPr><a:solidFill><a:schemeClr val='{slot}'/></a:solidFill></a:defRPr></a:pPr></a:p></c:txPr></c:legend>")
+    };
+    let black = "<c:legend><c:txPr><a:p><a:pPr><a:defRPr><a:solidFill><a:srgbClr val='000000'/></a:solidFill></a:defRPr></a:pPr></a:p></c:txPr></c:legend>";
+    assert_eq!(bytes(&scheme("tx1")).unwrap(), bytes(black).unwrap());
+    assert_ne!(
+        bytes(&scheme("tx2")).unwrap(),
+        bytes("<c:legend><c:legendPos val='r'/></c:legend>").unwrap()
+    );
 
     assert!(bytes(
         "<c:legend><c:txPr><a:p><a:pPr><a:defRPr u='wavy'/></a:pPr></a:p></c:txPr></c:legend>"
