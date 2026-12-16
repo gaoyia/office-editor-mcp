@@ -262,6 +262,21 @@ fn paint_smartart_sp_tree(
         let no_fill = sp_pr.child_by_local("noFill").is_some();
         let geom = sp_pr.child_by_local("prstGeom");
         let prst = geom.and_then(|el| el.attr("prst"));
+        // Straight connectors use prst=line; stroke the box diagonal/axis even when noFill.
+        if prst == Some("line") {
+            let (x0, y0, x1, y1) = if bw >= bh {
+                (bx, by + bh / 2, bx + bw, by + bh / 2)
+            } else {
+                (bx + bw / 2, by, bx + bw / 2, by + bh)
+            };
+            if stroke_px > 0 {
+                paint_smartart_line(rgb, width, height, x0, y0, x1, y1, stroke);
+            } else {
+                paint_smartart_line(rgb, width, height, x0, y0, x1, y1, stroke);
+            }
+            painted = true;
+            continue;
+        }
         // Org connectors are custGeom paths; never fill them as node boxes.
         if sp_pr.child_by_local("custGeom").is_some() || prst.is_none() {
             if paint_smartart_cust_strokes(
@@ -362,61 +377,86 @@ fn paint_smartart_cust_strokes(
     let ang = rot_radians(xfrm.attr("rot")).unwrap_or(0.0);
     let rcx = f64::from(bx) + f64::from(bw) * 0.5;
     let rcy = f64::from(by) + f64::from(bh) * 0.5;
+    let map_xy = |x: f64, y: f64| -> (i32, i32) {
+        let wx = f64::from(bx) + x * sx;
+        let wy = f64::from(by) + y * sy;
+        let (wx, wy) = if ang.abs() < 1e-12 {
+            (wx, wy)
+        } else {
+            rotate_about(wx, wy, rcx, rcy, ang)
+        };
+        (wx.round() as i32, wy.round() as i32)
+    };
     let mut painted = false;
+    let mut last_seg: Option<((i32, i32), (i32, i32))> = None;
     for path in path_lst.element_children() {
         if path.local_name() != "path" {
             continue;
         }
-        let mut cur: Option<(i32, i32)> = None;
+        let mut cur_local: Option<(f64, f64)> = None;
+        let mut cur_px: Option<(i32, i32)> = None;
         for cmd in path.element_children() {
-            let pts: Vec<(i64, i64)> = cmd
-                .element_children()
-                .filter(|el| el.local_name() == "pt")
-                .filter_map(|pt| {
-                    Some((
-                        pt.attr("x")?.parse::<i64>().ok()?,
-                        pt.attr("y")?.parse::<i64>().ok()?,
-                    ))
-                })
-                .collect();
-            if pts.is_empty() {
-                continue;
-            }
-            let map = |x: i64, y: i64| -> (i32, i32) {
-                let wx = f64::from(bx) + x as f64 * sx;
-                let wy = f64::from(by) + y as f64 * sy;
-                let (wx, wy) = if ang.abs() < 1e-12 {
-                    (wx, wy)
-                } else {
-                    rotate_about(wx, wy, rcx, rcy, ang)
-                };
-                (wx.round() as i32, wy.round() as i32)
-            };
             match cmd.local_name() {
                 "moveTo" => {
-                    let (x, y) = pts[0];
-                    cur = Some(map(x, y));
+                    let Some(pt) = cmd.child_by_local("pt") else { continue };
+                    let x = attr_f64(Some(pt), "x").unwrap_or(0.0);
+                    let y = attr_f64(Some(pt), "y").unwrap_or(0.0);
+                    cur_local = Some((x, y));
+                    cur_px = Some(map_xy(x, y));
                 }
                 "lnTo" => {
-                    let (x, y) = pts[0];
-                    let (x1, y1) = map(x, y);
-                    if let Some((x0, y0)) = cur {
+                    let Some(pt) = cmd.child_by_local("pt") else { continue };
+                    let x = attr_f64(Some(pt), "x").unwrap_or(0.0);
+                    let y = attr_f64(Some(pt), "y").unwrap_or(0.0);
+                    let (x1, y1) = map_xy(x, y);
+                    if let Some((x0, y0)) = cur_px {
                         paint_smartart_line(rgb, width, height, x0, y0, x1, y1, color);
+                        last_seg = Some(((x0, y0), (x1, y1)));
                         painted = true;
                     }
-                    cur = Some((x1, y1));
+                    cur_local = Some((x, y));
+                    cur_px = Some((x1, y1));
+                }
+                "arcTo" => {
+                    let wr = cmd.attr("wR").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+                    let hr = cmd.attr("hR").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+                    let st = cmd.attr("stAng").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+                    let sw = cmd.attr("swAng").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+                    let Some((sx0, sy0)) = cur_local else { continue };
+                    let mut local_pts = vec![(sx0, sy0)];
+                    smartart_append_arc(&mut local_pts, wr, hr, st, sw);
+                    let mut prev = cur_px;
+                    for &(lx, ly) in local_pts.iter().skip(1) {
+                        let (x1, y1) = map_xy(lx, ly);
+                        if let Some((x0, y0)) = prev {
+                            paint_smartart_line(rgb, width, height, x0, y0, x1, y1, color);
+                            last_seg = Some(((x0, y0), (x1, y1)));
+                            painted = true;
+                        }
+                        prev = Some((x1, y1));
+                    }
+                    if let Some(&(lx, ly)) = local_pts.last() {
+                        cur_local = Some((lx, ly));
+                        cur_px = prev;
+                    }
                 }
                 "cubicBezTo" | "quadBezTo" => {
-                    // Approximate bezier as polyline through control points.
-                    if let Some((mut x0, mut y0)) = cur {
+                    let pts: Vec<(f64, f64)> = cmd
+                        .element_children()
+                        .filter(|el| el.local_name() == "pt")
+                        .filter_map(|pt| Some((attr_f64(Some(pt), "x")?, attr_f64(Some(pt), "y")?)))
+                        .collect();
+                    if let Some((mut x0, mut y0)) = cur_px {
                         for &(x, y) in &pts {
-                            let (x1, y1) = map(x, y);
+                            let (x1, y1) = map_xy(x, y);
                             paint_smartart_line(rgb, width, height, x0, y0, x1, y1, color);
+                            last_seg = Some(((x0, y0), (x1, y1)));
                             x0 = x1;
                             y0 = y1;
                             painted = true;
+                            cur_local = Some((x, y));
                         }
-                        cur = Some((x0, y0));
+                        cur_px = Some((x0, y0));
                     }
                 }
                 "close" => {}
@@ -424,7 +464,94 @@ fn paint_smartart_cust_strokes(
             }
         }
     }
+    if painted {
+        if let Some(ln) = sp_pr.child_by_local("ln") {
+            let arrow = ln.child_by_local("tailEnd").and_then(|e| e.attr("type"))
+                == Some("arrow")
+                || ln.child_by_local("headEnd").and_then(|e| e.attr("type")) == Some("arrow");
+            if arrow {
+                if let Some(((x0, y0), (x1, y1))) = last_seg {
+                    paint_smartart_line_arrow_head(rgb, width, height, x0, y0, x1, y1, color);
+                }
+            }
+        }
+    }
     painted
+}
+
+fn attr_f64(el: Option<&Element>, name: &str) -> Option<f64> {
+    el.and_then(|e| e.attr(name))?.parse().ok()
+}
+
+fn smartart_emu_rad(ang: f64) -> f64 {
+    ang * std::f64::consts::PI / 10_800_000.0
+}
+
+fn smartart_ellipse_offset(rx: f64, ry: f64, ang: f64) -> (f64, f64) {
+    if rx.abs() < 1e-12 && ry.abs() < 1e-12 {
+        return (0.0, 0.0);
+    }
+    let (s, c) = smartart_emu_rad(ang).sin_cos();
+    let wt = rx * s;
+    let ht = ry * c;
+    let hyp = (ht * ht + wt * wt).sqrt();
+    if hyp < 1e-12 {
+        (0.0, 0.0)
+    } else {
+        (rx * ht / hyp, ry * wt / hyp)
+    }
+}
+
+fn smartart_append_arc(pts: &mut Vec<(f64, f64)>, rx: f64, ry: f64, st: f64, sw: f64) {
+    let Some(&(sx, sy)) = pts.last() else {
+        return;
+    };
+    if rx.abs() < 1e-9 && ry.abs() < 1e-9 {
+        return;
+    }
+    let (dx, dy) = smartart_ellipse_offset(rx, ry, st);
+    let cx = sx - dx;
+    let cy = sy - dy;
+    let r = rx.abs().max(ry.abs()).max(1.0);
+    let len = r * smartart_emu_rad(sw).abs();
+    let n = (len / 1.25).ceil().clamp(8.0, 128.0) as usize;
+    for i in 1..=n {
+        let a = st + sw * (i as f64) / (n as f64);
+        let (ox, oy) = smartart_ellipse_offset(rx, ry, a);
+        pts.push((cx + ox, cy + oy));
+    }
+}
+
+fn paint_smartart_line_arrow_head(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    color: [u8; 3],
+) {
+    let dx = f64::from(x1 - x0);
+    let dy = f64::from(y1 - y0);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1e-3 {
+        return;
+    }
+    let ux = dx / len;
+    let uy = dy / len;
+    let px = -uy;
+    let py = ux;
+    let tip = (x1, y1);
+    let back = 10.0_f64;
+    let half = 5.0_f64;
+    let bx = f64::from(x1) - ux * back;
+    let by = f64::from(y1) - uy * back;
+    let l = ((bx + px * half).round() as i32, (by + py * half).round() as i32);
+    let r = ((bx - px * half).round() as i32, (by - py * half).round() as i32);
+    paint_smartart_line(rgb, width, height, tip.0, tip.1, l.0, l.1, color);
+    paint_smartart_line(rgb, width, height, tip.0, tip.1, r.0, r.1, color);
+    paint_smartart_line(rgb, width, height, l.0, l.1, r.0, r.1, color);
 }
 
 
