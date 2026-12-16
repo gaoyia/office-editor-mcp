@@ -193,7 +193,7 @@ fn insert_standard_pie_export_keeps_package_and_paints_slice_colors() {
 }
 
 #[test]
-fn read_existing_pie_chart_part_exports_and_unsupported_details_stay_ni() {
+fn read_existing_pie_and_doughnut_chart_parts_export() {
     let book = insert_pie("read");
     let part = chart_part(&book);
     let xml = part_text(&book, &part);
@@ -244,7 +244,17 @@ fn read_existing_pie_chart_part_exports_and_unsupported_details_stay_ni() {
     );
     let doughnut_path = tmp("read-doughnut");
     rewrite_part(&book, &doughnut_path, &part, &doughnut);
-    let err = export_chart_png(&doughnut_path, "sheet:Sheet1/chart:1", "doughnut-png").unwrap_err();
+    let png = export_chart_png(&doughnut_path, "sheet:Sheet1/chart:1", "doughnut-png").unwrap();
+    let (dw, dh, ring) = decode_rgb(&std::fs::read(png).unwrap());
+    assert_eq!((dw, dh), (w, h));
+    assert!(count_color(&ring, ACCENT1, 18) >= 80);
+    assert!(count_color(&ring, ACCENT2, 18) >= 80);
+    assert_ne!(ring, rgb);
+
+    let invalid_path = tmp("read-invalid-doughnut");
+    let invalid = doughnut.replace(r#"holeSize val="5""#, r#"holeSize val="91""#);
+    rewrite_part(&book, &invalid_path, &part, &invalid);
+    let err = export_chart_png(&invalid_path, "sheet:Sheet1/chart:1", "invalid-png").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 
     let exploded = if decorated.contains("<c:explosion") {
@@ -275,7 +285,7 @@ fn read_existing_pie_chart_part_exports_and_unsupported_details_stay_ni() {
 }
 
 #[test]
-fn chartsheet_standard_pie_png_matches_chart_image_and_unsupported_stays_ni() {
+fn chartsheet_pie_and_doughnut_png_match_chart_image() {
     let src = create_book("cs");
     let pie = tmp("cs-pie");
     apply(
@@ -340,19 +350,26 @@ fn chartsheet_standard_pie_png_matches_chart_image_and_unsupported_stays_ni() {
     );
     let doughnut_path = tmp("cs-doughnut");
     rewrite_part(&pie, &doughnut_path, &chart_part(&pie), &doughnut);
-    for (action, id, tag) in [
-        ("exportSheetImage", "sheet:Chart1", "cs-sheet-ni"),
-        ("exportChartImage", "sheet:Chart1/chart:2", "cs-chart-ni"),
-    ] {
-        let err = run(&json!({
+    let source = std::fs::read(&doughnut_path).unwrap();
+    let export = |action, id, tag| {
+        let output = tmp(tag).with_extension("png");
+        run(&json!({
             "schemaVersion": 1,
             "action": action,
             "path": doughnut_path.to_string_lossy(),
             "id": id,
-            "output": tmp(tag).with_extension("png").to_string_lossy()
+            "output": output.to_string_lossy()
         })
         .to_string())
-        .unwrap_err();
-        assert_eq!(err.code(), ErrorCode::NotImplemented, "{action}");
-    }
+        .unwrap();
+        std::fs::read(output).unwrap()
+    };
+    let sheet = export("exportSheetImage", "sheet:Chart1", "cs-ring-sheet");
+    let chart = export("exportChartImage", "sheet:Chart1/chart:2", "cs-ring-chart");
+    assert_eq!(sheet, chart);
+    let (dw, dh, ring) = decode_rgb(&chart);
+    assert_eq!((dw, dh), (w, h));
+    assert!(count_color(&ring, ACCENT1, 18) >= 80);
+    assert_ne!(ring, rgb);
+    assert_eq!(std::fs::read(&doughnut_path).unwrap(), source);
 }

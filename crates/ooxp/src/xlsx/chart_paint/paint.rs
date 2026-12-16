@@ -1140,6 +1140,8 @@ pub(super) fn paint_bar(
             chart.axis,
             budget,
         )?
+    } else if chart.stacking == Stacking::Stacked && chart.axis.log_base.is_some() {
+        stacked_log_scale(chart, budget)?
     } else if chart.stacking == Stacking::Stacked {
         // Official stacked Chart.Export auto bounds include the zero baseline.
         // Pinning min=0 skips scale_values' tight-cluster NI (raw_min in the
@@ -2243,6 +2245,8 @@ pub(super) fn paint(
             chart.axis,
             budget,
         )?
+    } else if chart.stacking == Stacking::Stacked && chart.axis.log_base.is_some() {
+        stacked_log_scale(chart, budget)?
     } else if chart.stacking == Stacking::Stacked {
         let extents = if matches!(chart.kind, PlotKind::StandardLine | PlotKind::StandardArea) {
             cumulative_extent_values(&chart.series)
@@ -5696,6 +5700,23 @@ pub(super) fn draw_bar_value(
 /// from zero, independently. Omitted or non-finite points are skipped and
 /// later series pack onto the running total. percentStacked uses value/sum
 /// of all (required positive finite) points in the category.
+fn stacked_log_scale(chart: &ColumnChart, budget: i32) -> Result<axis::Scale, Error> {
+    if chart
+        .series
+        .iter()
+        .flat_map(|series| series.values.iter().flatten())
+        .any(|value| *value <= 0.0)
+    {
+        return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+    }
+    // 对数轴不从零开始。只用实际堆叠端点定范围，零基线裁到轴的下限。
+    axis::scale_values(
+        cumulative_extent_values(&chart.series).into_iter(),
+        chart.axis,
+        budget,
+    )
+}
+
 /// Per-category positive and negative stack totals for auto scale. Official
 /// F22-6 omits min/max/major; feeding raw point values would clip the stack
 /// (max 40 vs stacked 70). Reuses scale_values, not a unique official lock.

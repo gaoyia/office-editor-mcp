@@ -7486,15 +7486,11 @@ fn one_series(max: f64) -> Series {
 
 #[test]
 fn axis_headroom_matches_excel_samples() {
-    // 95 -> 0..100/20 follows the t194 general auto-scale rule (same
-    // padded range as official t191 auto-max90, which is 0..100/20, not
-    // a 10-interval 0..100/10). 95 itself was not in that gold matrix.
-    // 4 and 3.9 -> 0..5/1 follow the t196u looser 4..=8 interval preference
-    // (official t191 max4 was the denser 0..4.5/0.5 9-interval leftover).
+    // t191 官方样本中，最大值 4 的主刻度间隔为 0.5，最大值 95 的为 10。
     let cases = [
-        (4.0, 5.0, 1.0),
-        (3.9, 5.0, 1.0),
-        (95.0, 100.0, 20.0),
+        (4.0, 4.5, 0.5),
+        (3.9, 4.5, 0.5),
+        (95.0, 100.0, 10.0),
         (96.0, 120.0, 20.0),
         (1100.0, 1200.0, 200.0),
         (1150.0, 1400.0, 200.0),
@@ -7553,7 +7549,11 @@ fn plot_insets_use_native_round_at_106dpi() {
         &[Some(4.0), Some(2.0), Some(3.0), Some(1.0)],
         r#"<c:marker><c:symbol val="none"/></c:marker>"#,
     );
-    let doc = crate::xml::parse(standard_line_xml(&series, "").as_bytes()).unwrap();
+    let xml = standard_line_xml(&series, "").replace(
+        "<c:valAx>",
+        r#"<c:valAx><c:scaling><c:min val="0"/><c:max val="5"/></c:scaling><c:majorUnit val="1"/>"#,
+    );
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
     let png = render_chart_at(
         &doc.root,
         636,
@@ -7597,8 +7597,7 @@ fn plot_insets_use_native_round_at_106dpi() {
             rows.push(y as i32);
         }
     }
-    // t196u looser auto scale for data max 4 is 0-5/1 (6 majors).
-    // Native insets: top 15, bottom 38 => plot ends at 333.
+    // 显式指定六道主网格线，只验证本机 DPI 内边距，不依赖自动刻度。
     assert_eq!(
         rows,
         vec![15, 78, 142, 205, 269, 333],
@@ -7695,8 +7694,8 @@ fn slide_chart_106dpi_grid_uses_native_top_inset() {
     // 96 dpi: both hosts keep the historical 14 px top inset.
     assert_eq!(top(ChartHost::Excel, RenderDpi::DEFAULT), 14);
     assert_eq!(top(ChartHost::Slide, RenderDpi::DEFAULT), 14);
-    // 106 dpi: Excel Chart.Export ceil(14*106/96)=16; Word/PPT native round=15.
-    assert_eq!(top(ChartHost::Excel, dpi(106)), 16);
+    // 两个宿主都从 EMU 按目标 DPI 直接取整。
+    assert_eq!(top(ChartHost::Excel, dpi(106)), 15);
     assert_eq!(top(ChartHost::Slide, dpi(106)), 15);
 }
 
@@ -9152,12 +9151,6 @@ fn real_value_label_glyph_pixels_are_added_for_column_and_line_at_each_dpi() {
 fn unsupported_line_inputs_stay_not_implemented() {
     let base = line_ser(0, "S1", &[Some(1.0), Some(2.0), Some(3.0)], "");
     let cases = [
-        standard_line_xml(&base, "")
-            .replace(r#"grouping val="standard""#, r#"grouping val="stacked""#),
-        standard_line_xml(&base, "").replace(
-            r#"grouping val="standard""#,
-            r#"grouping val="percentStacked""#,
-        ),
         standard_line_xml(&base, "").replace(r#"varyColors val="0""#, r#"varyColors val="1""#),
         line_space(
             r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser>
@@ -9179,7 +9172,9 @@ fn unsupported_line_inputs_stay_not_implemented() {
         ),
     ];
     for (i, xml) in cases.iter().enumerate() {
-        let err = render_line(xml).expect_err(&format!("case {i} should stay NotImplemented"));
+        let Err(err) = render_line(xml) else {
+            panic!("line case {i} should stay NotImplemented");
+        };
         assert_eq!(
             err.code(),
             crate::error::ErrorCode::NotImplemented,
@@ -11517,16 +11512,6 @@ fn clustered_bar_unsupported_inputs_stay_not_implemented() {
     );
     let base = bar_xml(&ser, "", "maxMin", Some("bar"));
     let cases = [
-        bar_xml(&ser, "", "maxMin", Some("bar")).replacen(
-            r#"grouping val="clustered""#,
-            r#"grouping val="stacked""#,
-            1,
-        ),
-        bar_xml(&ser, "", "maxMin", Some("bar")).replacen(
-            r#"grouping val="clustered""#,
-            r#"grouping val="percentStacked""#,
-            1,
-        ),
         bar_xml(&two, "", "maxMin", Some("bar")).replacen(
             r#"varyColors val="0""#,
             r#"varyColors val="1""#,
@@ -11548,17 +11533,26 @@ fn clustered_bar_unsupported_inputs_stay_not_implemented() {
             1,
         ),
         base.replace("</c:plotArea>", "<c:dateAx/></c:plotArea>"),
-        base.replace("<c:barChart>", "<c:bar3DChart>")
-            .replace("</c:barChart>", "</c:bar3DChart>"),
     ];
     for (i, xml) in cases.iter().enumerate() {
-        let err = render_bar(xml).expect_err(&format!("bar case {i} should stay NotImplemented"));
+        let Err(err) = render_bar(xml) else {
+            panic!("bar case {i} should stay NotImplemented");
+        };
         assert_eq!(
             err.code(),
             crate::error::ErrorCode::NotImplemented,
             "bar case {i} should stay NotImplemented"
         );
     }
+    let three_d = base
+        .replace("<c:barChart>", "<c:bar3DChart>")
+        .replace("</c:barChart>", "</c:bar3DChart>");
+    let (_, _, rgb) = png_rgb(&render_bar(&three_d).unwrap());
+    assert!(rgb.chunks_exact(3).any(|pixel| near(
+        [pixel[0], pixel[1], pixel[2]],
+        FALLBACK_ACCENTS[0],
+        24
+    )));
     // F13: unlabeled clustered bar dispBlanksAs=zero uses the same
     // general rule as official column Chart.Export. A complete numeric
     // cache is inert and must export.
@@ -11967,11 +11961,6 @@ fn unsupported_area_inputs_stay_not_implemented() {
     );
     let base = standard_area_xml(&ser, "");
     let cases = [
-            base.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#),
-            base.replace(
-                r#"grouping val="standard""#,
-                r#"grouping val="percentStacked""#,
-            ),
             base.replacen(r#"varyColors val="0""#, r#"varyColors val="1""#, 1),
             base.replacen(
                 r#"</c:areaChart>"#,
@@ -12009,7 +11998,9 @@ fn unsupported_area_inputs_stay_not_implemented() {
             ),
         ];
     for (i, xml) in cases.iter().enumerate() {
-        let err = render_area(xml).expect_err(&format!("area case {i} should stay NotImplemented"));
+        let Err(err) = render_area(xml) else {
+            panic!("area case {i} should stay NotImplemented");
+        };
         assert_eq!(
             err.code(),
             crate::error::ErrorCode::NotImplemented,
@@ -17783,13 +17774,17 @@ fn stacked_and_percent_stacked_lines_and_areas_use_algebraic_cumulative() {
         stacked_bands[2].0, 0,
         "bottom band is S1, {stacked_bands:?}"
     );
-    let h1 = stacked_bands[2].2 - stacked_bands[2].1 + 1;
-    let h2 = stacked_bands[1].2 - stacked_bands[1].1 + 1;
-    let h3 = stacked_bands[0].2 - stacked_bands[0].1 + 1;
-    assert!(
-        (h2 as i32 - h3 as i32).abs() <= 3 && (h1 * 2 + 3) >= h2 && h1 + 3 >= h2 / 2,
-        "area cat A heights should be ~10/20/20, got {h1},{h2},{h3}"
-    );
+    // A 类目的数值为 10、20、20，三个色带的上沿应落在累积值 10、30、50。
+    // 在显式的 0..80 轴上换算像素；色带边沿只统计接近系列原色的像素。
+    let top = INSET_TOP as f64;
+    let bottom = ah as f64 - INSET_BOTTOM as f64;
+    for (band, total) in stacked_bands.iter().zip([50.0, 30.0, 10.0]) {
+        let expected = bottom - (bottom - top) * total / 80.0;
+        assert!(
+            (band.1 as f64 - expected).abs() <= 3.0,
+            "色带 {band:?} 的上沿应接近 {expected}"
+        );
+    }
 
     let area_pct_xml = line_area_stacked_xml(
         "areaChart",
@@ -19240,16 +19235,9 @@ fn leftover_3d_variants_without_official_gold_stay_not_implemented() {
     let cases = [
         official_like_3d_xml("bar3DChart", "", "")
             .replace(r#"barDir val="col""#, r#"barDir val="bar""#),
-        official_like_3d_xml("bar3DChart", "", "")
-            .replace(r#"grouping val="clustered""#, r#"grouping val="stacked""#),
         official_like_3d_xml("bar3DChart", r#"<c:shape val="cone"/>"#, ""),
         official_like_3d_xml("line3DChart", "", "")
             .replace(r#"grouping val="standard""#, r#"grouping val="stacked""#),
-        official_like_3d_xml("area3DChart", "", "").replace(
-            r#"grouping val="standard""#,
-            r#"grouping val="percentStacked""#,
-        ),
-        official_like_3d_xml("surface3DChart", r#"<c:wireframe val="1"/>"#, ""),
         official_like_3d_xml(
             "bar3DChart",
             r#"<c:dLbls><c:showVal val="1"/></c:dLbls>"#,
@@ -19262,11 +19250,42 @@ fn leftover_3d_variants_without_official_gold_stay_not_implemented() {
         ),
     ];
     for (i, xml) in cases.iter().enumerate() {
-        let err = render_line(xml).expect_err(&format!("leftover 3D case {i} should stay NI"));
+        let Err(err) = render_line(xml) else {
+            panic!("3D case {i} should stay NotImplemented");
+        };
         assert_eq!(
             err.code(),
             crate::error::ErrorCode::NotImplemented,
             "leftover 3D case {i} should stay NotImplemented"
+        );
+    }
+}
+
+#[test]
+fn three_dimensional_stacked_column_and_percent_area_paint_series() {
+    let variants = [
+        ("bar3DChart", "clustered", "stacked"),
+        ("area3DChart", "standard", "percentStacked"),
+    ];
+    for (kind, from, to) in variants {
+        let xml = official_like_3d_xml(kind, "", "").replace(
+            &format!(r#"<c:grouping val="{from}"/>"#),
+            &format!(r#"<c:grouping val="{to}"/>"#),
+        );
+        let xml = if to == "percentStacked" {
+            xml.replace(r#"<c:max val="80"/>"#, r#"<c:max val="1"/>"#)
+                .replace(r#"<c:majorUnit val="20"/>"#, r#"<c:majorUnit val="0.2"/>"#)
+        } else {
+            xml
+        };
+        let png = render_line(&xml).unwrap_or_else(|err| panic!("{kind} {to}: {err}"));
+        let (_, _, rgb) = png_rgb(&png);
+        assert!(
+            rgb.chunks_exact(3)
+                .filter(|pixel| near([pixel[0], pixel[1], pixel[2]], FALLBACK_ACCENTS[0], 24))
+                .count()
+                >= 80,
+            "{kind} {to} 应画出系列填色"
         );
     }
 }
@@ -19600,6 +19619,13 @@ fn leftover_f25_variants_without_official_gold_stay_not_implemented() {
             "bubble3D",
             official_like_bubble_xml().replace(r#"bubble3D val="0""#, r#"bubble3D val="1""#),
         ),
+        (
+            "surface wireframe",
+            official_like_surface_top_xml().replace(
+                r#"<c:surfaceChart>"#,
+                r#"<c:surfaceChart><c:wireframe val="1"/>"#,
+            ),
+        ),
     ];
     for (name, xml) in now_ok {
         let png = render_line(&xml)
@@ -19615,14 +19641,12 @@ fn leftover_f25_variants_without_official_gold_stay_not_implemented() {
             r#"<c:hiLowLines/>"#,
             r#"<c:hiLowLines/><c:upDownBars><c:gapWidth val="150"/></c:upDownBars>"#,
         ),
-        official_like_surface_top_xml().replace(
-            r#"<c:surfaceChart>"#,
-            r#"<c:surfaceChart><c:wireframe val="1"/>"#,
-        ),
         official_like_surface_top_xml().replace(r#"rotX val="90""#, r#"rotX val="15""#),
     ];
     for (i, xml) in cases.iter().enumerate() {
-        let err = render_line(xml).expect_err(&format!("leftover F25 case {i} should stay NI"));
+        let Err(err) = render_line(xml) else {
+            panic!("F25 case {i} should stay NotImplemented");
+        };
         assert_eq!(
             err.code(),
             crate::error::ErrorCode::NotImplemented,

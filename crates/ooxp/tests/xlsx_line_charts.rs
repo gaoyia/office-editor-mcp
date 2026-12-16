@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use ooxp::{run, ErrorCode, RunOutput};
+use ooxp::{run, RunOutput};
 use serde_json::json;
 
 static SEQ: AtomicU32 = AtomicU32::new(0);
@@ -228,7 +228,7 @@ fn insert_line_writes_explicit_smooth_off() {
 }
 
 #[test]
-fn read_existing_line_chart_part_exports_and_unsupported_details_stay_ni() {
+fn read_existing_standard_and_stacked_line_chart_parts_export() {
     let book = insert_line("read");
     let part = chart_part(&book);
     let xml = part_text(&book, &part);
@@ -259,8 +259,10 @@ fn read_existing_line_chart_part_exports_and_unsupported_details_stay_ni() {
     let stacked = xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#);
     let stacked_path = tmp("read-stacked");
     rewrite_part(&book, &stacked_path, &part, &stacked);
-    let err = export_chart_png(&stacked_path, "sheet:Sheet1/chart:1", "stacked-png").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let png = export_chart_png(&stacked_path, "sheet:Sheet1/chart:1", "stacked-png").unwrap();
+    let (sw, sh, rgb) = decode_rgb(&std::fs::read(png).unwrap());
+    assert_eq!((sw, sh), (w, h));
+    assert!(count_color(&rgb, ACCENT1, 18) >= 40);
 
     let percent = xml.replace(
         r#"grouping val="standard""#,
@@ -268,8 +270,10 @@ fn read_existing_line_chart_part_exports_and_unsupported_details_stay_ni() {
     );
     let percent_path = tmp("read-percent");
     rewrite_part(&book, &percent_path, &part, &percent);
-    let err = export_chart_png(&percent_path, "sheet:Sheet1/chart:1", "percent-png").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let png = export_chart_png(&percent_path, "sheet:Sheet1/chart:1", "percent-png").unwrap();
+    let (pw, ph, rgb) = decode_rgb(&std::fs::read(png).unwrap());
+    assert_eq!((pw, ph), (w, h));
+    assert!(count_color(&rgb, ACCENT1, 18) >= 40);
 }
 
 #[test]

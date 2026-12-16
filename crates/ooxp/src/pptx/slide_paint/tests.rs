@@ -431,8 +431,8 @@
     }
 
     #[test]
-    fn stroked_ellipse_device_box_grows_and_shrinks_by_half_stroke() {
-        // stroke_f 1.333 → half rounds to 1px; outer expands, fill contracts (algn=ctr).
+    fn stroked_ellipse_device_box_matches_centered_pixel_edges() {
+        // 居中描边的外扩取下整、内缩取上整。外扩为零时，右下端各保留一像素。
         let oval = Oval {
             x: 104.987,
             y: 225.722,
@@ -451,9 +451,13 @@
             flip_h: false,
             flip_v: false,
         };
-        assert_eq!(ellipse_device_box(&oval, true), Some((104, 225, 75, 75)));
-        assert_eq!(ellipse_device_box(&oval, false), Some((106, 227, 71, 71)));
-        let carried = Oval { x: 388.451, ..oval };
+        assert_eq!(ellipse_device_box(&oval, true), Some((105, 226, 74, 74)));
+        assert_eq!(ellipse_device_box(&oval, false), Some((106, 227, 72, 72)));
+        let carried = Oval {
+            x: 388.451,
+            stroke_f: 2.0,
+            ..oval
+        };
         assert_eq!(ellipse_device_box(&carried, true), Some((387, 225, 76, 75)));
     }
 

@@ -1037,9 +1037,16 @@ pub(super) fn try_decode_hosted_chart(
     let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
     let theme = pkg.get("/word/theme/theme1.xml").ok();
     let blips = load_word_chart_blips(pkg, &part);
-    let png =
-        crate::xlsx::render_chart_with_blips_at(&doc.root, width_px, height_px, theme, dpi, &blips)
-            .map_err(|_| unsupported())?;
+    let png = crate::xlsx::render_chart_with_blips_at(
+        &doc.root,
+        width_px,
+        height_px,
+        theme,
+        dpi,
+        &blips,
+        crate::xlsx::ChartHost::Excel,
+    )
+    .map_err(|_| unsupported())?;
     let (w, h, rgba) = decode_png(&png)?;
     if w != width_px || h != height_px {
         return Err(unsupported());

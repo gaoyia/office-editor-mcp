@@ -422,7 +422,7 @@ fn read_existing_bar_part_exports_and_unsupported_details_stay_ni() {
     let (sw, sh, _) = decode_rgb(&std::fs::read(span_png).unwrap());
     assert_eq!((sw, sh), (w, h));
 
-    let cases: [(&str, String); 3] = [
+    let cases = [
         (
             "stacked",
             xml.replace(r#"grouping val="clustered""#, r#"grouping val="stacked""#),
@@ -434,21 +434,27 @@ fn read_existing_bar_part_exports_and_unsupported_details_stay_ni() {
                 r#"grouping val="percentStacked""#,
             ),
         ),
-        (
-            "column-axes",
-            xml.replace(r#"<c:axPos val="l"/>"#, r#"<c:axPos val="__cat__"/>"#)
-                .replace(r#"<c:axPos val="b"/>"#, r#"<c:axPos val="l"/>"#)
-                .replace(r#"<c:axPos val="__cat__"/>"#, r#"<c:axPos val="b"/>"#),
-        ),
     ];
-    // The last case has the double-replace problem. Fix below after write? We'll patch.
     for (tag, next) in cases {
-        let ni_path = tmp(tag);
-        rewrite_part(&book, &ni_path, &part, &next);
-        let err =
-            export_chart_png(&ni_path, "sheet:Sheet1/chart:1", &format!("{tag}-png")).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::NotImplemented, "{tag}");
+        let variant = tmp(tag);
+        rewrite_part(&book, &variant, &part, &next);
+        let source = std::fs::read(&variant).unwrap();
+        let png =
+            export_chart_png(&variant, "sheet:Sheet1/chart:1", &format!("{tag}-png")).unwrap();
+        let (vw, vh, rgb) = decode_rgb(&std::fs::read(png).unwrap());
+        assert_eq!((vw, vh), (w, h), "{tag}");
+        assert!(count_color(&rgb, ACCENT1, 18) >= 80, "{tag}");
+        assert_eq!(std::fs::read(&variant).unwrap(), source);
     }
+
+    let invalid_axes = xml
+        .replace(r#"<c:axPos val="l"/>"#, r#"<c:axPos val="__cat__"/>"#)
+        .replace(r#"<c:axPos val="b"/>"#, r#"<c:axPos val="l"/>"#)
+        .replace(r#"<c:axPos val="__cat__"/>"#, r#"<c:axPos val="b"/>"#);
+    let ni_path = tmp("column-axes");
+    rewrite_part(&book, &ni_path, &part, &invalid_axes);
+    let err = export_chart_png(&ni_path, "sheet:Sheet1/chart:1", "column-axes-png").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
 
 #[test]

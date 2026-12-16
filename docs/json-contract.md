@@ -2993,7 +2993,14 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 
 ## exportChartImage
 
-按图表 id 把工作表或图表工作表上的簇状柱形图、簇状条形图、普通（非堆积、非百分比）折线图、带标记的散点图、普通（非堆积、非百分比）面积图或普通饼图画成 PNG，写到本地。只读。不改源包，不把像素放进 inspect。
+按图表 id 把工作表或图表工作表上的受支持图表画成 PNG，写到本地。
+此动作只读，不改源包，也不把像素放进 `inspect`。
+
+- 二维柱形图和条形图支持簇状、堆积及百分比堆积。
+- 二维折线图和面积图支持普通、堆积及百分比堆积。
+- 散点图支持 `marker` 和 `lineMarker`，省略 `scatterStyle` 时按 `lineMarker` 处理。
+- 支持单系列普通饼图。单系列圆环图的 `holeSize` 可取 1 至 90。
+- 这些变体能否出图与是否通过官方逐像素对照是两项不同的验收结果。
 
 ``json
 {
@@ -3012,7 +3019,9 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 | `output` | 是 | 本地目标路径。缺了报 `MissingField`。不得默认写成源 `path` |
 | `format` | 否 | 可省略，从 `path` 扩展名推断 |
 
-- 只画簇状柱形图，簇状条形图（`barChart` 且 `barDir` 为 `bar` 或省略、grouping 为 clustered 或省略），grouping 为 standard 或省略的 `lineChart`，scatterStyle 为 marker 或 lineMarker（缺省按 lineMarker）的 `scatterChart`，grouping 为 standard 或省略的 `areaChart`，以及恰好一条系列的 `pieChart`。系列、类目和系列名优先用图里的 `numCache`、`strCache` 或字面量。没有这些缓存时，公式必须是本簿一张表上的连续区域或单个格子，点用格子里已有的缓存。不算公式。区域对不上，或两边都没有缓存，报 `NotImplemented`
+- 系列、类目和系列名优先用图里的 `numCache`、`strCache` 或字面量。
+  没有这些缓存时，公式必须是本簿一张表上的连续区域或单个格子，点用格子里已有的缓存。
+  不算公式。区域对不上，或两边都没有缓存，报 `NotImplemented`。
 - 宽高跟 Excel 16.0 的 `Chart.Export`。`twoCell` 按起止格的列宽和行高累加，不用占位的 `a:ext`
 - 每一列、每一行先换成本次出图 DPI 的像素，未指定时用 96 DPI。再乘工作表 `zoomScale`（缺省 100）后四舍五入，然后相加
 - 独立图表 PNG 的 `twoCell` 水平锚点按本次 DPI 的像素定位。
@@ -3081,8 +3090,15 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - 旧缺省右图例仍保留已有像素基线。新样式布局修复不代表 106 DPI 官方图与库 96 DPI 整图像素验收已过。
 - 右侧图例的系列名整段留在图内。名字比缺省右边距宽时，绘图区右缘向左让。短名字仍用原来的边距
 - 这段留白用 GDI+ 默认排版宽度，截掉小数。字形前进宽度更窄，用它会把类目槽撑宽，柱越往右越偏
-- 面积图按与折线相同的类目槽公式定位，用不透明纯色填到数值轴交叉（`autoZero` 为零，零在轴外时取较近端）。正值在交叉之上、负值在下，相邻异号在交叉处剖开。系列按 `order` 先画后盖。缺值按缺口断开填充，不跨空点相连。有写出的实线描边才画上沿线，不默认画标记。填充带透明、堆积、百分比堆积、三维、可见数据标签、空值按零或连线、标记、组合图报 `NotImplemented`。官方 Excel 16.0 `Chart.Export` / `Slide.Export` 对照尚未做，不把本片自测当成官方通过。
-- 普通饼图只画单系列 `pieChart`，没有坐标轴。`firstSliceAng` 缺省为 0，按从正上方起顺时针计量，360 与 0 相同。只给有限正值扇区，角度按正值之和比例分配；空值跳过扇区与图例项，零值不占角度但仍可出现在图例。`varyColors` 省略时视为开启，扇区按 accent 循环，`dPt` 上的不透明纯色可覆盖；关闭时用系列纯色。图例只画缺省右侧类目名，或没有图例。饼是绘图区内接圆。负值或没有有限正值、多系列、三维饼、圆环、复合饼、非零爆炸、可见数据标签、空值按零或连线、半透明或非纯色扇区、可见扇区描边、非缺省右侧类目图例报 `NotImplemented`。官方 Excel 16.0 `Chart.Export` / `Slide.Export` 对照尚未做，不把本片自测当成官方通过。
+- 普通面积图按与折线相同的类目槽公式定位，用不透明纯色填到数值轴交叉。
+  `autoZero` 为零，零在轴外时取较近端。正值在交叉之上，负值在下，相邻异号在交叉处剖开。
+  系列按 `order` 先画后盖。缺值按缺口断开填充，不跨空点相连。
+  有写出的实线描边才画上沿线，不默认画标记。
+  系列上的标记仍报 `NotImplemented`。
+- 普通饼图和圆环图没有坐标轴。`firstSliceAng` 缺省为 0，从正上方顺时针计量，360 与 0 相同。
+  只给有限正值分配扇区，角度按正值之和的比例计算。空值跳过扇区和图例项，零值不占角度。
+  `varyColors` 省略时视为开启，扇区按 accent 循环，`dPt` 上的不透明纯色可覆盖；关闭时用系列纯色。
+  饼是绘图区内接圆。多系列或没有有限正值的饼图报 `NotImplemented`。
 - 不是上述已支持的类型，或类目图的 `crossBetween` 不是 `between`，报 `NotImplemented`
 - docx 与 pptx 报 `InvalidField`
 - 找不到图报 `IdNotFound`。id 不是图表 id 报 `InvalidId`
@@ -3277,7 +3293,9 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - 本页没有这张表时用版式的，再没有就用母版 `clrMap`。`bg1` 先换成表里的名字，再到主题里取 `srgbClr` 或 `sysClr/@lastClr`
 - `bgRef` 的 `idx` 为 `0` 或 `1000` 时铺白，不再继承更下层
 - `idx` 从 `1001` 起指向 `bgFillStyleLst`，`1` 到 `999` 指向 `fillStyleLst`。那一档必须是没有变换的 `phClr` 纯色，再用 `bgRef` 上的颜色代替
-- 半透明、带颜色变换的主题色、渐变页底仍不认。这一层已经写了页底但画不成时铺白，不改用更下层
+- `p:bgRef` 引用不透明的线性渐变时，用引用颜色替换样式中的 `phClr`，再应用渐变停点的颜色变换。
+- 半透明页底、无法解析的填充或带颜色变换的纯色主题引用仍不认。
+  这一层已经写了页底但画不成时铺白，不改用更下层。
 - 没有旋转、没有裁剪、没有 `fillRect` 偏移、拉伸铺满或基本平铺（`a:tile` 且 `flip` 为 `none` 或省略）的不透明嵌入 PNG 页底，在 Windows 上按与图片放大同一套公开 GDI+（`InterpolationMode.HighQualityBicubic`、`WrapMode.TileFlipXY`、`PixelOffsetMode.Half`）画到整页，**包括源与页同尺寸的 1:1**，不走 `p:pic` 的逐字节拷贝。关系从拥有该页底的部件（本页、版式或母版）解析。官方 `pptx-preview-page-bg-image` 覆盖 1280×720 与 960×720 页、1:1 / 2× / 4×、版式与母版继承、矩形与图片遮盖，均为 `differ=0`、`maxDelta=0`（2026-11-17 03:59:14–04:00:04 Asia/Shanghai）。透明、平铺、裁剪、缩小或不透明条件不满足的图片页底铺白，不把 t93u 残差接受扩到页底。非 Windows 没有这条 GDI+ 对照路径，不声称与 Office 差 0
 - 位置和尺寸用 `a:off` 与 `a:ext`，与页画布同一套请求 DPI。后画的盖住先画的，超出页面的部分裁掉
 - `p:pic` 和形状 `blipFill` 里的嵌入 PNG。目标宽高都等于源像素时原样拷贝。没有 `srcRect` 时，目标与源不等（放大、缩小或单轴缩放）在 Windows 上按 GDI+ `InterpolationMode.HighQualityBicubic`、`WrapMode.TileFlipXY`、`PixelOffsetMode.Half` 缩放。放大路径仍与既有对照对齐；缩小或单轴缩放靠近 Office，残差不自动标通过。不透明图（全部 alpha=255）官方对照多种源尺寸、整数与非整数倍率、不均匀拉伸、形状填充和左缘裁切，均为 `differ=0`、`maxDelta=0`
