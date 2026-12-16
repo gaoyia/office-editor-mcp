@@ -1305,6 +1305,16 @@ fn paint_round(
     let Some(mut round) = round_box(pkg, part, sp, sp_pr, chain, dpi)? else {
         return Ok(());
     };
+    // PowerPoint 16.0 把圆角矩形的简单不透明亚像素线宽提到一个设备像素。
+    if round.stroke.is_some()
+        && (0.0..1.0).contains(&round.stroke_f)
+        && round.stroke_f > 0.0
+        && sp_pr
+            .child_by_local("ln")
+            .is_some_and(|ln| !ln_needs_styled_polyline(ln))
+    {
+        round.stroke_f = 1.0;
+    }
     // Fancy/dash/compound and thick solid outlines paint via overlay_round_line
     // polyline (official algn=ctr expands outside the path). Clear round.stroke
     // so stroke_round / paint_round_corners do not lay a solid inward ring under it.

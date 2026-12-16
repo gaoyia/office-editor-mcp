@@ -746,6 +746,64 @@
     }
 
     #[test]
+    fn para_lines_keep_blank_break_metrics() {
+        let xml = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+            <a:r><a:rPr sz="1700"/><a:t>A</a:t></a:r><a:br/>
+            <a:r><a:rPr sz="1700"/><a:t/></a:r><a:br/>
+            <a:br><a:rPr sz="2400"/></a:br>
+            <a:r><a:rPr sz="1700"/><a:t>B</a:t></a:r><a:br/>
+            <a:endParaRPr sz="2100"/>
+        </a:p>"#;
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let lines = para_lines(
+            &Package::create(),
+            "ppt/slides/slide1.xml",
+            &doc.root,
+            RenderDpi::DEFAULT,
+            None,
+            None,
+            false,
+        );
+        assert_eq!(
+            lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>(),
+            ["A", "", "", "B", ""]
+        );
+        assert_eq!((lines[1].px, lines[2].px, lines[4].px), (24.0, 32.0, 28.0));
+    }
+
+    #[test]
+    fn mixed_cjk_wraps_at_character_boundaries_without_splitting_latin_words() {
+        let width = |s: &str| s.chars().count() as f64;
+        assert_eq!(wrap_text("AI 中文示例", 6.0, width), ["AI 中文示", "例"]);
+        assert_eq!(wrap_text("AI 中文。", 5.0, width), ["AI 中", "文。"]);
+        assert_eq!(wrap_text("中文 PowerPoint", 11.0, width), ["中文", "PowerPoint"]);
+    }
+
+    #[test]
+    fn round_rect_text_box_uses_the_adjusted_radius() {
+        let shape = |adjustment| {
+            crate::xml::parse(
+                format!(
+                    r#"<spPr><prstGeom prst="roundRect"><avLst>{adjustment}</avLst></prstGeom></spPr>"#
+                )
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            shape_text_box(Some(&shape("").root), 76, 131, 682, 493),
+            Some((100, 155, 634, 445))
+        );
+        assert_eq!(
+            shape_text_box(
+                Some(&shape(r#"<gd name="adj" fmla="val 50000"/>"#).root),
+                10, 20, 200, 100,
+            ),
+            Some((25, 35, 170, 70))
+        );
+    }
+
+    #[test]
     fn text_line_italic_and_cap_all_and_field_text() {
         let italic = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1800" i="1"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>HHHHHH</a:t></a:r></a:p>"#;
         let cap = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1800" cap="all"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>hhhhhh</a:t></a:r></a:p>"#;
