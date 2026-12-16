@@ -667,30 +667,34 @@ fn paint_smartart_label(
     if text.is_empty() || bw <= 0 || bh <= 0 {
         return;
     }
+    let paras = split_smartart_label_paras(text);
+    if paras.is_empty() {
+        return;
+    }
     let pad = ((bh.min(bw) as f64) * 0.12).round() as i32;
     let pad = pad.max(2);
     let inner_w = (bw - pad * 2).max(1);
     let inner_h = (bh - pad * 2).max(1);
     let mut pt = 28.0_f64;
-    let mut line = smartart_text_line(text, pt, dpi, fonts);
-    line.color = color;
-    line.align = align.to_string();
-    while pt > 8.0 {
-        if piece_width(&line, text) <= f64::from(inner_w) && line_em(&line) <= f64::from(inner_h) {
-            break;
+    let lines = loop {
+        let built = build_smartart_text_lines(&paras, pt, dpi, fonts, color, align);
+        let max_w = built
+            .iter()
+            .map(|line| piece_width(line, &line.text))
+            .fold(0.0_f64, f64::max);
+        let total_h = built.iter().map(line_em).sum::<f64>();
+        if (max_w <= f64::from(inner_w) && total_h <= f64::from(inner_h)) || pt <= 8.0 {
+            break built;
         }
         pt -= 1.0;
-        line = smartart_text_line(text, pt, dpi, fonts);
-        line.color = color;
-        line.align = align.to_string();
-    }
+    };
     let v_anchor = match anchor {
         "ctr" | "just" | "dist" => "ctr",
         "b" => "b",
         _ => "t",
     };
     paint_text_block(
-        &[line],
+        &lines,
         bx + pad,
         by + pad,
         bx + bw - pad,
@@ -701,6 +705,53 @@ fn paint_smartart_label(
         width,
         height,
     );
+}
+
+fn split_smartart_label_paras(text: &str) -> Vec<(String, String)> {
+    text.split('\n')
+        .filter_map(|raw| {
+            let raw = raw.trim_end_matches('\r');
+            if raw.is_empty() {
+                return None;
+            }
+            let mut chars = raw.chars();
+            let first = chars.next();
+            if first == Some('\u{2022}') {
+                let rest = chars.as_str().trim_start();
+                Some(("\u{2022}".to_string(), rest.to_string()))
+            } else {
+                Some((String::new(), raw.to_string()))
+            }
+        })
+        .collect()
+}
+
+fn build_smartart_text_lines(
+    paras: &[(String, String)],
+    pt: f64,
+    dpi: RenderDpi,
+    fonts: &MinorFonts,
+    color: [u8; 3],
+    align: &str,
+) -> Vec<TextLine> {
+    let bullet_indent = dpi.pt_to_px_font(pt) as f64 * 1.15;
+    paras
+        .iter()
+        .map(|(bullet, body)| {
+            let has_bullet = !bullet.is_empty();
+            let mut line = smartart_text_line(body, pt, dpi, fonts);
+            line.color = color;
+            if has_bullet {
+                line.align = "l".to_string();
+                line.hang_bullet = bullet.clone();
+                line.margin_left = bullet_indent;
+                line.first_indent = -bullet_indent;
+            } else {
+                line.align = align.to_string();
+            }
+            line
+        })
+        .collect()
 }
 
 fn dsp_shape_text_layout(sp: &Element) -> (String, String, String) {
@@ -792,9 +843,6 @@ fn smartart_paint_preset_fill(
     if bw <= 0 || bh <= 0 {
         return false;
     }
-    if matches!(prst, "rect" | "ellipse" | "oval" | "roundRect") {
-        return false;
-    }
     let ang = rot_radians(rot).unwrap_or(0.0);
     let cx = f64::from(bx) + f64::from(bw) * 0.5;
     let cy = f64::from(by) + f64::from(bh) * 0.5;
@@ -811,14 +859,43 @@ fn smartart_paint_preset_fill(
             })
             .collect()
     };
-    let rings: Vec<Vec<(f64, f64)>> = if let Some(shape) =
-        preset_shape(prst, f64::from(bw), f64::from(bh), geom)
-    {
+    // Axis-aligned rect/ellipse/roundRect keep the fast fill path unless rotated.
+    if matches!(prst, "rect" | "ellipse" | "oval" | "roundRect") && ang.abs() < 1e-12 {
+        return false;
+    }
+    let w = f64::from(bw);
+    let h = f64::from(bh);
+    let rings: Vec<Vec<(f64, f64)>> = if matches!(prst, "rect") && ang.abs() >= 1e-12 {
+        vec![map_ring(vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)])]
+    } else if matches!(prst, "roundRect") && ang.abs() >= 1e-12 {
+        if let Some(Ok(layers)) =
+            super::geom_path::official_preset_layers(prst, w, h, geom)
+        {
+            let filled: Vec<_> = layers
+                .iter()
+                .filter(|layer| layer.fill != super::geom_path::FillShade::None)
+                .cloned()
+                .collect();
+            let use_layers = if filled.is_empty() { layers } else { filled };
+            use_layers
+                .into_iter()
+                .flat_map(|layer| layer.rings.into_iter().map(map_ring))
+                .collect()
+        } else {
+            vec![map_ring(vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)])]
+        }
+    } else if matches!(prst, "ellipse" | "oval") && ang.abs() >= 1e-12 {
+        let mut ring = Vec::with_capacity(48);
+        for i in 0..48 {
+            let t = std::f64::consts::TAU * (i as f64) / 48.0;
+            ring.push((w * 0.5 * (1.0 + t.cos()), h * 0.5 * (1.0 + t.sin())));
+        }
+        vec![map_ring(ring)]
+    } else if let Some(shape) = preset_shape(prst, w, h, geom) {
         shape.rings.into_iter().map(map_ring).collect()
     } else if let Some(Ok(layers)) =
-        super::geom_path::official_preset_layers(prst, f64::from(bw), f64::from(bh), geom)
+        super::geom_path::official_preset_layers(prst, w, h, geom)
     {
-        // Prefer filled layers; if none (stroke-only path), keep stroke layers' rings.
         let filled: Vec<_> = layers
             .iter()
             .filter(|layer| layer.fill != super::geom_path::FillShade::None)
@@ -970,15 +1047,48 @@ fn dsp_shape_text(sp: &Element) -> String {
         return String::new();
     };
     let mut text = String::new();
-    for el in ink_descendants(tx) {
-        if el.local_name() == "t" {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(&el.text_content());
+    for p in tx.element_children() {
+        if p.local_name() != "p" {
+            continue;
         }
+        let bullet = paragraph_bullet_char(p);
+        let mut body = String::new();
+        for el in ink_descendants(p) {
+            match el.local_name() {
+                "t" => body.push_str(&el.text_content()),
+                "br" => body.push('\n'),
+                _ => {}
+            }
+        }
+        if body.is_empty() && bullet.is_none() {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        if let Some(bu) = bullet {
+            text.push_str(&bu);
+            if !body.is_empty() {
+                text.push(' ');
+            }
+        }
+        text.push_str(&body);
     }
     text
+}
+
+fn paragraph_bullet_char(p: &Element) -> Option<String> {
+    let p_pr = p.child_by_local("pPr")?;
+    if p_pr.child_by_local("buNone").is_some() {
+        return None;
+    }
+    if let Some(ch) = p_pr.child_by_local("buChar").and_then(|el| el.attr("char")) {
+        return Some(ch.to_string());
+    }
+    if p_pr.child_by_local("buAutoNum").is_some() {
+        return Some("\u{2022}".to_string());
+    }
+    None
 }
 
 fn paint_smartart_node(
@@ -1075,19 +1185,30 @@ fn paint_smartart_node_ex(
     let inner_w = (bw - pad * 2).max(1);
     let inner_h = (bh - pad * 2).max(1);
     let label = label_contrast_color(fill);
+    let paras = split_smartart_label_paras(text);
+    if paras.is_empty() {
+        return;
+    }
+    let align = if paras.iter().any(|(b, _)| !b.is_empty()) {
+        "l"
+    } else {
+        "ctr"
+    };
     let mut pt = 65.0_f64;
-    let mut line = smartart_text_line(text, pt, dpi, fonts);
-    line.color = label;
-    while pt > 8.0 {
-        if piece_width(&line, text) <= f64::from(inner_w) && line_em(&line) <= f64::from(inner_h) {
-            break;
+    let lines = loop {
+        let built = build_smartart_text_lines(&paras, pt, dpi, fonts, label, align);
+        let max_w = built
+            .iter()
+            .map(|line| piece_width(line, &line.text))
+            .fold(0.0_f64, f64::max);
+        let total_h = built.iter().map(line_em).sum::<f64>();
+        if (max_w <= f64::from(inner_w) && total_h <= f64::from(inner_h)) || pt <= 8.0 {
+            break built;
         }
         pt -= 1.0;
-        line = smartart_text_line(text, pt, dpi, fonts);
-        line.color = label;
-    }
+    };
     paint_text_block(
-        &[line],
+        &lines,
         bx + pad,
         by + pad,
         bx + bw - pad,
@@ -1099,7 +1220,6 @@ fn paint_smartart_node_ex(
         height,
     );
 }
-
 fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -> TextLine {
     TextLine {
         text: text.to_string(),
