@@ -16353,6 +16353,377 @@ fn primary_value_minor_ticks_follow_mark_and_paired_axis() {
 }
 
 #[test]
+fn workbook_column_line_category_tick_arms_follow_primary_mark() {
+    let axis_y = 20;
+    let paint = |major: TickMark, minor: TickMark| {
+        let mut canvas = Canvas::new(200, 48);
+        draw_cat_ticks_marked(
+            &mut canvas,
+            2,
+            10.0,
+            190.0,
+            axis_y,
+            AxisTicks { major, minor },
+        );
+        canvas
+    };
+    let dark = |canvas: &Canvas, x: i32, y: i32| {
+        let i = (y as usize * canvas.w as usize + x as usize) * 3;
+        canvas.px[i] < 40
+    };
+    let major_xs = [10, 100, 190];
+    let minor_xs = [55, 145];
+    let none = paint(TickMark::None, TickMark::None);
+    for x in major_xs.into_iter().chain(minor_xs) {
+        for y in (axis_y - 4)..=(axis_y + 5) {
+            assert!(!dark(&none, x, y), "none 仍画出刻度 x={x} y={y}");
+        }
+    }
+    let outside = paint(TickMark::Out, TickMark::None);
+    let inside = paint(TickMark::In, TickMark::None);
+    let cross = paint(TickMark::Cross, TickMark::None);
+    for x in major_xs {
+        assert!(dark(&outside, x, axis_y + 1), "out 没有外臂 x={x}");
+        assert!(
+            dark(&outside, x, axis_y + CAT_MAJOR),
+            "out 外臂短于 {CAT_MAJOR} x={x}"
+        );
+        assert!(
+            !dark(&outside, x, axis_y + CAT_MAJOR + 1),
+            "out 外臂长于 {CAT_MAJOR} x={x}"
+        );
+        assert!(!dark(&outside, x, axis_y - 1), "out 画出了内臂 x={x}");
+        assert!(!dark(&inside, x, axis_y + 1), "in 画出了外臂 x={x}");
+        assert!(dark(&inside, x, axis_y - 1), "in 没有内臂 x={x}");
+        assert!(
+            dark(&inside, x, axis_y - CAT_MAJOR_IN),
+            "in 内臂短于 {CAT_MAJOR_IN} x={x}"
+        );
+        assert!(
+            !dark(&inside, x, axis_y - CAT_MAJOR_IN - 1),
+            "in 内臂长于 {CAT_MAJOR_IN} x={x}"
+        );
+        assert!(dark(&cross, x, axis_y + CAT_MAJOR), "cross 没有外臂 x={x}");
+        assert!(
+            dark(&cross, x, axis_y - CAT_MAJOR_IN),
+            "cross 没有内臂 x={x}"
+        );
+        assert!(
+            !dark(&cross, x, axis_y + CAT_MAJOR + 1),
+            "cross 外臂过长 x={x}"
+        );
+        assert!(
+            !dark(&cross, x, axis_y - CAT_MAJOR_IN - 1),
+            "cross 内臂过长 x={x}"
+        );
+    }
+    for x in minor_xs {
+        for y in (axis_y - CAT_MINOR_IN)..=(axis_y + CAT_MINOR) {
+            assert!(
+                !dark(&outside, x, y),
+                "minor=none 仍画了中心次刻度 x={x} y={y}"
+            );
+            assert!(
+                !dark(&inside, x, y),
+                "minor=none 仍画了中心次刻度 x={x} y={y}"
+            );
+            assert!(
+                !dark(&cross, x, y),
+                "minor=none 仍画了中心次刻度 x={x} y={y}"
+            );
+        }
+    }
+    let minor_cross = paint(TickMark::Out, TickMark::Cross);
+    for x in minor_xs {
+        assert!(
+            dark(&minor_cross, x, axis_y - CAT_MINOR_IN),
+            "次刻度 cross 没有内臂 x={x}"
+        );
+        assert!(
+            dark(&minor_cross, x, axis_y + CAT_MINOR),
+            "次刻度 cross 没有外臂 x={x}"
+        );
+        assert!(
+            !dark(&minor_cross, x, axis_y - CAT_MINOR_IN - 1),
+            "次刻度内臂过长 x={x}"
+        );
+        assert!(
+            !dark(&minor_cross, x, axis_y + CAT_MINOR + 1),
+            "次刻度外臂过长 x={x}"
+        );
+    }
+    let mut legacy = Canvas::new(200, 48);
+    draw_cat_ticks(&mut legacy, 2, 10.0, 190.0, axis_y);
+    let kept = paint(TickMark::Cross, TickMark::Cross);
+    assert_eq!(legacy.px, kept.px, "缺省 cross 应与原来的双侧分类刻度相同");
+
+    let mut half = Canvas::new(16, 24);
+    draw_cat_ticks_marked(
+        &mut half,
+        2,
+        0.0,
+        5.0,
+        8,
+        AxisTicks {
+            major: TickMark::Out,
+            minor: TickMark::None,
+        },
+    );
+    let half_dark = |x: i32| {
+        let i = (8usize * half.w as usize + x as usize) * 3;
+        half.px[i] < 40
+    };
+    assert!(half_dark(2), "2.5 应半偶舍入到偶数 2");
+    assert!(!half_dark(3), "半偶舍入不应落到 3");
+}
+
+#[test]
+fn workbook_column_line_category_ticks_use_primary_axis_pixels() {
+    let base = secondary_pair_xml(
+        "combo",
+        &[2.0, 4.0, 6.0, 8.0],
+        &[20.0, 40.0, 80.0, 60.0],
+        false,
+    );
+    let with_cat = |xml: &str, ax_id: &str, major: &str, minor: &str| {
+        let needle = format!(r#"<c:catAx><c:axId val="{ax_id}"/>"#);
+        let out = xml.replacen(
+            &needle,
+            &format!(r#"{needle}<c:majorTickMark val="{major}"/><c:minorTickMark val="{minor}"/>"#),
+            1,
+        );
+        assert_ne!(out, *xml, "分类轴 {ax_id} 没有写上刻线");
+        out
+    };
+    let swap_cat_axes = |xml: &str| {
+        let start = xml.find("<c:catAx>").expect("第一根分类轴");
+        let first_end =
+            xml[start..].find("</c:catAx>").expect("第一根分类轴结束") + start + "</c:catAx>".len();
+        let second = xml[first_end..].find("<c:catAx>").expect("第二根分类轴") + first_end;
+        let second_end = xml[second..].find("</c:catAx>").expect("第二根分类轴结束")
+            + second
+            + "</c:catAx>".len();
+        let mut out = String::new();
+        out.push_str(&xml[..start]);
+        out.push_str(&xml[second..second_end]);
+        out.push_str(&xml[first_end..second]);
+        out.push_str(&xml[start..first_end]);
+        out.push_str(&xml[second_end..]);
+        assert!(
+            out[out.find("<c:catAx>").unwrap()..].starts_with(r#"<c:catAx><c:axId val="3"/>"#),
+            "交换后次分类轴应先出现"
+        );
+        out
+    };
+    let read_ticks = |xml: &str| {
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let chart = read_chart(&doc.root, FALLBACK_ACCENTS, None, "", RenderDpi::DEFAULT)
+            .expect("组合图应读出分类刻度");
+        chart.cat_ticks
+    };
+    let render = |xml: &str, host: ChartHost| {
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let png = render_rgb_chart(&doc.root, 424, 265, FALLBACK_ACCENTS, None, host, None, "")
+            .expect("图应画出");
+        png_rgb(&png)
+    };
+    let dark = |rgb: &[u8], w: u32, x: i32, y: i32| {
+        if x < 0 || y < 0 || x >= w as i32 {
+            return false;
+        }
+        let i = ((y as u32) * w + x as u32) as usize * 3;
+        rgb[i] < 40 && rgb[i + 1] < 40 && rgb[i + 2] < 40
+    };
+    let axis_y_of = |rgb: &[u8], w: u32, h: u32| {
+        let mut found = None;
+        for y in (h as i32 / 2)..(h as i32 - 2) {
+            let mut run = 0u32;
+            let mut best = 0u32;
+            for x in 8..(w as i32 - 8) {
+                if dark(rgb, w, x, y) {
+                    run += 1;
+                    best = best.max(run);
+                } else {
+                    run = 0;
+                }
+            }
+            if best >= 30 {
+                found = Some(y);
+            }
+        }
+        found.expect("没有找到分类轴")
+    };
+    let added = |base: &[u8], marked: &[u8], w: u32, h: u32, axis_y: i32| {
+        let mut above = 0u32;
+        let mut below = 0u32;
+        let mut outside = 0u32;
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                if dark(marked, w, x, y) == dark(base, w, x, y) {
+                    continue;
+                }
+                if !(axis_y - CAT_MAJOR_IN..=axis_y + CAT_MAJOR).contains(&y) {
+                    outside += 1;
+                }
+                if dark(marked, w, x, y) && !dark(base, w, x, y) {
+                    if y < axis_y {
+                        above += 1;
+                    } else if y > axis_y {
+                        below += 1;
+                    }
+                }
+            }
+        }
+        (above, below, outside)
+    };
+
+    assert_eq!(
+        read_ticks(&base),
+        AxisTicks::default(),
+        "省略刻线仍应为 cross"
+    );
+    let explicit_cross = with_cat(&base, "1", "cross", "cross");
+    assert_eq!(read_ticks(&explicit_cross), AxisTicks::default());
+    let (w, h, omitted_rgb) = render(&base, ChartHost::Excel);
+    let (_, _, cross_rgb) = render(&explicit_cross, ChartHost::Excel);
+    assert_eq!(omitted_rgb, cross_rgb, "显式 cross 应与省略刻线的像素相同");
+
+    let cleared = with_cat(&base, "1", "none", "none");
+    let inward = with_cat(&base, "1", "in", "none");
+    let outward = with_cat(&base, "1", "out", "none");
+    let both = with_cat(&base, "1", "cross", "none");
+    let outward_minor = with_cat(&base, "1", "out", "cross");
+    assert_eq!(read_ticks(&cleared).major, TickMark::None);
+    assert_eq!(read_ticks(&cleared).minor, TickMark::None);
+    assert_eq!(read_ticks(&inward).major, TickMark::In);
+    assert_eq!(read_ticks(&outward).major, TickMark::Out);
+    assert_eq!(read_ticks(&outward).minor, TickMark::None);
+    assert_eq!(read_ticks(&both).major, TickMark::Cross);
+    assert_eq!(read_ticks(&outward_minor).minor, TickMark::Cross);
+
+    let (cw, ch, clear_rgb) = render(&cleared, ChartHost::Excel);
+    assert_eq!((cw, ch), (w, h));
+    let axis_y = axis_y_of(&clear_rgb, w, h);
+    for (label, xml) in [
+        ("in", &inward),
+        ("out", &outward),
+        ("cross", &both),
+        ("minor", &outward_minor),
+    ] {
+        let (_, _, rgb) = render(xml, ChartHost::Excel);
+        assert_eq!(axis_y_of(&rgb, w, h), axis_y, "{label} 不应改动分类轴位置");
+        let (_, _, outside) = added(&clear_rgb, &rgb, w, h, axis_y);
+        assert_eq!(outside, 0, "{label} 改到了刻度带以外的像素");
+    }
+    let (in_above, in_below, _) = added(
+        &clear_rgb,
+        &render(&inward, ChartHost::Excel).2,
+        w,
+        h,
+        axis_y,
+    );
+    let (out_above, out_below, _) = added(
+        &clear_rgb,
+        &render(&outward, ChartHost::Excel).2,
+        w,
+        h,
+        axis_y,
+    );
+    let (cross_above, cross_below, _) =
+        added(&clear_rgb, &render(&both, ChartHost::Excel).2, w, h, axis_y);
+    assert_eq!(
+        in_below, 0,
+        "in 画出了外臂 above={in_above} below={in_below}"
+    );
+    assert!(in_above > 0, "in 没有内臂");
+    assert_eq!(out_above, 0, "out 画出了内臂 above={out_above}");
+    assert!(out_below > 0, "out 没有外臂");
+    assert!(cross_above > 0 && cross_below > 0, "cross 应两侧都有");
+    let out_rgb = render(&outward, ChartHost::Excel).2;
+    let minor_rgb = render(&outward_minor, ChartHost::Excel).2;
+    let (minor_above, minor_below, minor_outside) = added(&out_rgb, &minor_rgb, w, h, axis_y);
+    assert_eq!(minor_outside, 0, "中心次刻度改到了刻度带以外");
+    assert!(
+        minor_above > 0 && minor_below > 0,
+        "次刻度 cross 应在类目中心画出两侧 above={minor_above} below={minor_below}"
+    );
+    let (removed_above, removed_below, _) = added(&minor_rgb, &out_rgb, w, h, axis_y);
+    assert_eq!(
+        (removed_above, removed_below),
+        (0, 0),
+        "minor=none 仍比 cross 多画了中心次刻度"
+    );
+
+    let swapped = with_cat(
+        &with_cat(&swap_cat_axes(&base), "3", "in", "cross"),
+        "1",
+        "out",
+        "none",
+    );
+    assert_eq!(
+        read_ticks(&swapped),
+        read_ticks(&outward),
+        "次分类轴排在前面时仍应读取主分类轴"
+    );
+    assert_ne!(
+        read_ticks(&swapped).major,
+        TickMark::In,
+        "不能改用先出现的次分类轴"
+    );
+    assert_eq!(
+        render(&swapped, ChartHost::Excel).2,
+        out_rgb,
+        "次分类轴排在前面时像素仍应跟主分类轴"
+    );
+
+    let columns = [2.0, 4.0, 6.0, 8.0];
+    let line = [20.0, 40.0, 80.0, 60.0];
+    let clustered = secondary_primary_cluster_xml(&[&columns, &columns], &line, true, 1);
+    let clustered_swapped = with_cat(
+        &with_cat(&swap_cat_axes(&clustered), "3", "in", "cross"),
+        "1",
+        "out",
+        "none",
+    );
+    assert_eq!(
+        read_ticks(&clustered_swapped).major,
+        TickMark::Out,
+        "主轴多簇柱仍应按主分类轴读取"
+    );
+    assert_eq!(read_ticks(&clustered_swapped).minor, TickMark::None);
+
+    let plain = two_series_primary_xml(&[2.0, 4.0, 6.0], &[3.0, 5.0, 7.0]);
+    let plain_marked = plain.replacen(
+        "<c:catAx>",
+        r#"<c:catAx><c:majorTickMark val="out"/><c:minorTickMark val="none"/>"#,
+        1,
+    );
+    assert_ne!(plain_marked, plain);
+    assert_eq!(
+        render(&plain, ChartHost::Excel).2,
+        render(&plain_marked, ChartHost::Excel).2,
+        "普通柱不应改分类刻度方向"
+    );
+    let bar = secondary_pair_xml(
+        "bar",
+        &[2.0, 4.0, 6.0, 8.0],
+        &[20.0, 40.0, 80.0, 60.0],
+        false,
+    );
+    let bar_marked = with_cat(&bar, "1", "out", "none");
+    assert_eq!(
+        render(&bar, ChartHost::Excel).2,
+        render(&bar_marked, ChartHost::Excel).2,
+        "横条不应改分类刻度方向"
+    );
+    assert_eq!(
+        render(&base, ChartHost::Slide).2,
+        render(&outward, ChartHost::Slide).2,
+        "幻灯片宿主不应启用这套分类刻度"
+    );
+}
+
+#[test]
 fn combo_legend_follows_source_groups_not_global_order() {
     let c0 = [2.0, 4.0, 6.0, 8.0];
     let c1 = [1.0, 3.0, 5.0, 7.0];

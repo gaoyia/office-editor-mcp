@@ -2932,6 +2932,16 @@ pub(super) fn paint(
                     INK,
                 );
             }
+        } else if chart.workbook_combo_category_ticks {
+            // 只有工作簿纵向柱加次轴折线按主分类轴刻线方向画臂。
+            draw_cat_ticks_marked(
+                canvas,
+                chart.categories.len(),
+                f64::from(axis_x),
+                f64::from(plot_r + 1),
+                category_y,
+                chart.cat_ticks,
+            );
         } else {
             draw_cat_ticks(
                 canvas,
@@ -3076,28 +3086,57 @@ pub(super) fn paint(
 }
 
 pub(super) fn draw_cat_ticks(canvas: &mut Canvas, n: usize, x0: f64, x1: f64, axis_y: i32) {
+    draw_cat_ticks_marked(canvas, n, x0, x1, axis_y, AxisTicks::default());
+}
+
+/// 工作簿纵向柱加次轴折线：主分类轴 `majorTickMark` / `minorTickMark` 决定臂向。
+/// 外臂朝标签，内臂朝绘图区。主刻度仍在类目分界，次刻度仍在类目正中，横坐标仍半偶舍入。
+/// 缺省 `AxisTicks` 是 cross，与原来的双侧刻度相同。`none` 不画，避免零长度涂到轴线像素。
+pub(super) fn draw_cat_ticks_marked(
+    canvas: &mut Canvas,
+    n: usize,
+    x0: f64,
+    x1: f64,
+    axis_y: i32,
+    ticks: AxisTicks,
+) {
     let n = n.max(1);
     let slot = (x1 - x0) / n as f64;
     if slot <= 0.0 {
         return;
     }
-    for i in 0..=n {
-        let x = round_half_even(x0 + slot * i as f64);
-        canvas.vline_i(
-            x,
-            axis_y - canvas.dpi.scale_px(CAT_MAJOR_IN),
-            axis_y + canvas.dpi.scale_px(CAT_MAJOR),
-            INK,
-        );
+    stroke_cat_arms(
+        canvas,
+        axis_y,
+        ticks.major.arms(
+            canvas.dpi.scale_px(CAT_MAJOR),
+            canvas.dpi.scale_px(CAT_MAJOR_IN),
+        ),
+        (0..=n).map(|i| round_half_even(x0 + slot * i as f64)),
+    );
+    stroke_cat_arms(
+        canvas,
+        axis_y,
+        ticks.minor.arms(
+            canvas.dpi.scale_px(CAT_MINOR),
+            canvas.dpi.scale_px(CAT_MINOR_IN),
+        ),
+        (0..n).map(|i| round_half_even(x0 + slot * (i as f64 + 0.5))),
+    );
+}
+
+fn stroke_cat_arms(
+    canvas: &mut Canvas,
+    axis_y: i32,
+    arms: (i32, i32),
+    xs: impl Iterator<Item = i32>,
+) {
+    let (out, inside) = arms;
+    if out == 0 && inside == 0 {
+        return;
     }
-    for i in 0..n {
-        let x = round_half_even(x0 + slot * (i as f64 + 0.5));
-        canvas.vline_i(
-            x,
-            axis_y - canvas.dpi.scale_px(CAT_MINOR_IN),
-            axis_y + canvas.dpi.scale_px(CAT_MINOR),
-            INK,
-        );
+    for x in xs {
+        canvas.vline_i(x, axis_y - inside, axis_y + out, INK);
     }
 }
 

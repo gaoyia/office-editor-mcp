@@ -89,7 +89,17 @@ pub(super) fn marker_x(
             zoom,
         );
     }
-    Ok(px + zoomed(emu_px(off, geometry.dpi()), zoom))
+    let mut offset_px = emu_px(off, geometry.dpi());
+    if offset_px > 0 {
+        let col_px = geometry
+            .column_px(sheet, col)
+            .map_err(|_| Error::with_path(ErrorKind::ChartImageUnsupported, "id"))?;
+        if col_px > 0 {
+            // Excel 将超出可见列宽的水平偏移限制在该列右缘的设备像素。
+            offset_px = offset_px.min(i64::from(col_px));
+        }
+    }
+    Ok(px + zoomed(offset_px, zoom))
 }
 
 pub(super) fn marker_y(sheet: &Element, row: u32, off: i64, zoom: u32, dpi: RenderDpi) -> i64 {
@@ -148,4 +158,27 @@ pub(super) fn first_positive_ext(cands: [Option<&Element>; 2]) -> Option<&Elemen
             (Some(cx), Some(cy)) if cx > 0 && cy > 0
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::xlsx::geometry::GeometryContext;
+
+    #[test]
+    fn two_cell_horizontal_marker_stops_at_its_visible_column_edge() {
+        let sheet = crate::xml::parse(
+            br#"<worksheet><cols><col min="2" max="2" width="12"/>
+                  <col min="3" max="3" hidden="1"/></cols></worksheet>"#,
+        )
+        .unwrap();
+        let geometry = GeometryContext::calibri11();
+        for zoom in [75, 100, 150] {
+            let x = |col, offset| marker_x(&sheet.root, col, offset, zoom, &geometry).unwrap();
+            let before = x(2, 0);
+            assert_eq!(x(2, 2 * 9525), before + zoomed(2, zoom));
+            assert_eq!(x(2, 1_270_000), x(3, 0));
+            assert_eq!(x(3, 2 * 9525), x(3, 0) + zoomed(2, zoom));
+        }
+    }
 }

@@ -614,8 +614,10 @@ pub(super) struct ColumnChart {
     /// Y). An omitted element is the ECMA default cross, which official Excel
     /// Chart.Export paints as cross.
     pub(super) val_ticks: ValTicks,
-    /// 主分类轴的刻线样式，供三维绘图使用。
+    /// 主分类轴的刻线样式，供三维绘图和工作簿的柱与次轴折线组合使用。
     pub(super) cat_ticks: AxisTicks,
+    /// 此二维组合的刻线已绑定到主分类轴，可按标记方向绘制。
+    pub(super) workbook_combo_category_ticks: bool,
     /// 三维系列轴的刻线及标签可见性。缺少系列轴或轴被删除时为空。
     pub(super) series_axis: Option<SeriesAxis>,
     /// Slide-only official-like solid a:ln on valAx majorGridlines.

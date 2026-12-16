@@ -2913,6 +2913,46 @@ pub(super) fn read_chart_hosted(
         }
         ticks
     };
+    let combo_cat_axis = locked_secondary
+        .as_ref()
+        .filter(|sec| {
+            excel_workbook
+                && matches!(host, ChartHost::Excel)
+                && kind == PlotKind::ClusteredColumn
+                && !sec.line_on_right
+                && !hi_low_lines
+                && !up_down_bars
+                && !drop_lines
+                && column_secondary_line_series(&series)
+        })
+        .and_then(|sec| primary_cat_axis(plot, &sec.primary_val_id));
+    let cat_ticks = AxisTicks::of(combo_cat_axis.or_else(|| {
+        plot.child_by_local("catAx")
+            .or_else(|| plot.child_by_local("dateAx"))
+    }));
+    let title = chart_title(chart, || {
+        let supported = match other.as_ref().map(|spec| spec.kind) {
+            Some(OtherKind::Radar) => kind == PlotKind::StandardLine,
+            None => matches!(kind, PlotKind::ClusteredBar | PlotKind::Scatter { .. }),
+            _ => false,
+        };
+        if !matches!(host, ChartHost::Excel) || !excel_workbook || !supported || chart3d.is_some() {
+            return None;
+        }
+        // 只读唯一一条源系列的名字，不使用绘制层的默认图例名。
+        let [wrap] = wrappers.as_slice() else {
+            return None;
+        };
+        let mut sources = wrap
+            .element_children()
+            .filter(|el| el.local_name() == "ser");
+        let source = sources.next()?;
+        if sources.next().is_some() {
+            return None;
+        }
+        series_name(source, sheet, cells)
+    });
+    let title_typo = title_typography(chart, title.is_some())?;
     Ok(ColumnChart {
         excel_workbook,
         categories,
@@ -2932,8 +2972,8 @@ pub(super) fn read_chart_hosted(
             .as_ref()
             .is_some_and(|sec| sec.line_on_right),
         cats_from_bottom,
-        title: title_text(chart),
-        title_typo: title_typography(chart)?,
+        title,
+        title_typo,
         cat_label_pt: primary_category_axis(plot).and_then(axis_tick_label_pt),
         val_label_pt: sole_plot_axis(plot, "valAx").and_then(axis_tick_label_pt),
         cat_axis_title: axis_titles_of_plot(plot).0,
@@ -2974,10 +3014,8 @@ pub(super) fn read_chart_hosted(
         cat_axis_line,
         val_ax_crosses,
         val_ticks,
-        cat_ticks: AxisTicks::of(
-            plot.child_by_local("catAx")
-                .or_else(|| plot.child_by_local("dateAx")),
-        ),
+        cat_ticks,
+        workbook_combo_category_ticks: combo_cat_axis.is_some(),
         series_axis: plot.child_by_local("serAx").and_then(SeriesAxis::read),
         val_grid_line,
         cat_grid,
@@ -2986,6 +3024,40 @@ pub(super) fn read_chart_hosted(
         cat_ax_deleted,
         col_midcat,
         bar_midcat,
+    })
+}
+
+fn column_secondary_line_series(series: &[Series]) -> bool {
+    let mut primary = false;
+    let mut secondary = false;
+    for ser in series {
+        match (ser.on_secondary, ser.plot_kind) {
+            (false, PlotKind::ClusteredColumn) => primary = true,
+            (true, PlotKind::StandardLine) => secondary = true,
+            _ => return false,
+        }
+    }
+    primary && secondary
+}
+
+/// 按主数值轴的 `crossAx` 绑定主分类轴，隐藏的次轴即使排在前面也不使用。
+fn primary_cat_axis<'a>(plot: &'a Element, primary_val_id: &str) -> Option<&'a Element> {
+    let primary_val = plot.element_children().find(|el| {
+        el.local_name() == "valAx"
+            && el
+                .child_by_local("axId")
+                .and_then(|node| node.attr_local("val"))
+                == Some(primary_val_id)
+    })?;
+    let primary_cat_id = primary_val
+        .child_by_local("crossAx")
+        .and_then(|node| node.attr_local("val"))?;
+    plot.element_children().find(|el| {
+        el.local_name() == "catAx"
+            && el
+                .child_by_local("axId")
+                .and_then(|node| node.attr_local("val"))
+                == Some(primary_cat_id)
     })
 }
 

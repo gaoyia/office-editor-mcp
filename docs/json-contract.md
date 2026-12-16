@@ -3014,7 +3014,10 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 
 - 只画簇状柱形图，簇状条形图（`barChart` 且 `barDir` 为 `bar` 或省略、grouping 为 clustered 或省略），grouping 为 standard 或省略的 `lineChart`，scatterStyle 为 marker 或 lineMarker（缺省按 lineMarker）的 `scatterChart`，grouping 为 standard 或省略的 `areaChart`，以及恰好一条系列的 `pieChart`。系列、类目和系列名优先用图里的 `numCache`、`strCache` 或字面量。没有这些缓存时，公式必须是本簿一张表上的连续区域或单个格子，点用格子里已有的缓存。不算公式。区域对不上，或两边都没有缓存，报 `NotImplemented`
 - 宽高跟 Excel 16.0 的 `Chart.Export`。`twoCell` 按起止格的列宽和行高累加，不用占位的 `a:ext`
-- 每一列、每一行先换成 96 dpi 的像素，再乘工作表 `zoomScale`（缺省 100）后四舍五入，然后相加
+- 每一列、每一行先换成本次出图 DPI 的像素，未指定时用 96 DPI。再乘工作表 `zoomScale`（缺省 100）后四舍五入，然后相加
+- 独立图表 PNG 的 `twoCell` 水平锚点按本次 DPI 的像素定位。
+  - 起点和终点的 `colOff` 栅格化后若超过所在可见列的宽度，取该列的右边界，再乘工作表缩放。不要把超出的偏移叠到后一列。
+  - 不改变隐藏列、竖向偏移、工作表合成或 OOXML 写入。这里只对齐可见列内的像素位置，不模拟 Excel 的亚像素边界舍入。
 - `oneCell` 和 `absolute` 仍用 `a:ext` 的像素，再按同一个缩放四舍五入
 - 没有 `defaultRowHeight` 时，行高用 14.25 磅（19 像素）。写了就用写下的磅值
 - 宽或高小于 1 或大于 4096 报 `NotImplemented`
@@ -3058,6 +3061,12 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - 类目轴主刻度在类目分界上，向上 3 像素、向下 4 像素。次刻度在类目正中，向上 2 像素、向下 3 像素
 - 类目刻度在柱之后画。向上的那一截落在柱里时，盖住柱
 - 类目槽从数值轴起到网格右端的下一列。这一段按类目等分，正好落在两个像素中间时取偶数
+- Excel 工作簿的二维柱与次轴折线组合以主分类轴的 `majorTickMark` 和 `minorTickMark` 决定刻线方向。
+  - `out` 只画外臂，`in` 只画内臂，`cross` 画两臂，`none` 不画。主刻度、次刻度仍分别使用既有的类目坐标。
+  - 不把隐藏的次分类轴借给主轴，也不改变主、次数值轴的既有刻度和图例次序。
+- Excel 工作簿中，二维横条、雷达和散点图有 `c:title` 但没有 `c:tx` 时，允许从唯一一条有名系列取得自动标题。
+  - 使用已解析的系列名称，不用库生成的图例占位名。无标题节点、已删除标题、显式空文本不触发回退。
+  - 自动标题经过已有的标题测量和绘制流程。不会改变图幅换算，也不改变 Word 或 PowerPoint 的标题规则。
 - 柱用同一段宽度。缺省空隙是柱宽的 150%，一组柱在类目槽里居中
 - 数值轴主刻度是网格伸出轴线的 3 像素。相邻主刻度之间再画 4 道次刻度，向轴线两侧各 2 像素
 - Windows 上用 GDI+ 的 AntiAliasGridFit 画「等线」。没有这套字时依次试 DengXian、微软雅黑、Calibri。别处用 fontdue 的 Calibri
