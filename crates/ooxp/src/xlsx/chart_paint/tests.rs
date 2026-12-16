@@ -11052,8 +11052,12 @@ fn clustered_bar_value_edge_lands_on_its_tick() {
 
 #[test]
 fn clustered_bar_signed_auto_major_uses_step_two() {
-    // Office auto-scales -8..8 to -10..10 with majorUnit=2. This must not be
-    // hardcoded for one fixture; the same path serves any clustered bar.
+    // Office 在等线上把 -8..8 收成 -10..10、步长 2。没有等线时前进宽度更大，
+    // 同一绘图区会改用步长 5 或 10。步长本身不写死，数值 8 仍落在 -10..10 的 9/10 处。
+    let face = super::super::chart_gdi::Face::open(pt_to_px96(10.0) as f32, false)
+        .expect("本机应有图表字体");
+    let name = face.family_name();
+    let dengxian = name == "等线" || name.eq_ignore_ascii_case("DengXian");
     let color = FALLBACK_ACCENTS[0];
     let png = render_bar(&bar_xml(
         &line_ser(
@@ -11070,25 +11074,40 @@ fn clustered_bar_signed_auto_major_uses_step_two() {
     let (w, h, rgb) = png_rgb(&png);
     assert_eq!((w, h), (576, 336));
     let grids = major_grid_xs(&rgb, w, 50, 300, 80);
-    assert_eq!(
-        grids.len(),
-        11,
-        "auto major 2 on -10..10 should draw 11 vertical grid lines; grids={grids:?}"
-    );
-    let min_tick = grids[0];
-    let max_tick = grids[10];
-    let span = max_tick - min_tick;
-    for (i, x) in grids.iter().copied().enumerate() {
-        let expect = min_tick + ((span * i as u32) + 5) / 10;
+    if dengxian {
+        assert_eq!(
+            grids.len(),
+            11,
+            "等线上 -10..10 步长 2 应有 11 条竖网格; grids={grids:?}"
+        );
+    } else {
         assert!(
-            x.abs_diff(expect) <= 1,
-            "grid {i} should be evenly spaced for step 2; x={x} expect={expect} grids={grids:?}"
+            matches!(grids.len(), 3 | 5 | 11),
+            "没有等线时仍应使用 -10..10 的 1/2/5 步长; font={name} grids={grids:?}"
         );
     }
-    // Value 8 is the 9th tick (index 9: -10,-8,...,8,10). The bottom category
-    // (C=+8, maxMin so first category on top) must meet that tick.
-    let tick8 = grids[9];
-    let tick0 = grids[5];
+    let min_tick = grids[0];
+    let max_tick = *grids.last().expect("至少有两端刻度");
+    let span = max_tick - min_tick;
+    let intervals = (grids.len() - 1) as u32;
+    for (i, x) in grids.iter().copied().enumerate() {
+        let expect = min_tick + (span * i as u32 + intervals / 2) / intervals;
+        assert!(
+            x.abs_diff(expect) <= 1,
+            "grid {i} 应等距; x={x} expect={expect} grids={grids:?}"
+        );
+    }
+    // 数值 8 在 -10..10 上是 9/10。等线上它正好是第 9 条网格。
+    let tick8 = if intervals == 10 {
+        grids[9]
+    } else {
+        min_tick + (span * 9 + 5) / 10
+    };
+    let tick0 = if intervals == 10 {
+        grids[5]
+    } else {
+        min_tick + (span + 1) / 2
+    };
     // Restrict the fill hunt to the lower half so A=-8 does not mix in,
     // and stop before the legend swatch.
     let mut right = None;
