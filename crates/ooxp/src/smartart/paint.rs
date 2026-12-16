@@ -112,8 +112,10 @@ fn paint_family_by_tail(tail: &str) -> Option<PaintFamily> {
         | "ascendingpictureaccentprocess" | "descendingprocess" | "staggeredprocess"
         | "vprocess5" | "circlearrowprocess" => Some(PaintFamily::ProcessLinear),
         // process bend
-        "bendingprocess" | "basicbendingprocess" | "circularbendingprocess"
-        | "repeatingbendingprocess" | "verticalbendingprocess" => Some(PaintFamily::ProcessBend),
+        "process5" | "bprocess3" | "bprocess4" | "bendingprocess" | "basicbendingprocess"
+        | "circularbendingprocess" | "repeatingbendingprocess" | "verticalbendingprocess" => {
+            Some(PaintFamily::ProcessBend)
+        }
         // cycle
         "cycle2" | "cycle5" | "cycle6" | "textcycle" | "blockcycle" | "continuouscycle"
         | "nondirectionalcycle" | "multidirectionalcycle" | "segmentedcycle" | "basicpie"

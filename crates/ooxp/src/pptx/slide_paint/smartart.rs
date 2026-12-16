@@ -145,7 +145,7 @@ fn paint_smartart(
     );
     for (node, (bx, by, bw, bh)) in nodes.iter().zip(boxes) {
         paint_smartart_node_ex(
-            rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, 3, ellipse, square, &node.text,
+            rgb, width, height, dpi, bx, by, bw, bh, fill, 255, stroke, 3, ellipse, square, &node.text,
             &fonts,
         );
     }
@@ -289,7 +289,7 @@ fn paint_smartart_sp_tree(
             ) {
                 if !text.is_empty() {
                     paint_smartart_label(
-                        rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, [255, 255, 255],
+                        rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, label_contrast_color(fill),
                     );
                 }
                 painted = true;
@@ -310,7 +310,7 @@ fn paint_smartart_sp_tree(
             }
             let square = prst == "rect";
             paint_smartart_node_ex(
-                rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, stroke_px, ellipse, square,
+                rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse, square,
                 &text, &fonts,
             );
             painted = true;
@@ -432,6 +432,9 @@ fn smartart_solid_fill(pkg: &Package, sp_pr: &Element) -> (Option<[u8; 3]>, u8) 
     if let Some(tint) = scheme_tint(solid) {
         color = apply_tint(color, tint);
     }
+    if let Some(shade) = scheme_shade(solid) {
+        color = apply_shade(color, shade);
+    }
     (Some(color), alpha)
 }
 
@@ -464,6 +467,36 @@ fn apply_tint(color: [u8; 3], tint: i64) -> [u8; 3] {
         (f64::from(color[2]) * t + 255.0 * (1.0 - t)).round() as u8,
     ]
 }
+
+fn scheme_shade(solid: &Element) -> Option<i64> {
+    let clr = solid
+        .child_by_local("schemeClr")
+        .or_else(|| solid.child_by_local("srgbClr"))?;
+    let raw = clr
+        .element_children()
+        .find(|c| c.local_name() == "shade")?
+        .attr("val")?;
+    raw.parse().ok()
+}
+
+fn apply_shade(color: [u8; 3], shade: i64) -> [u8; 3] {
+    let s = (shade.clamp(0, 100_000) as f64) / 100_000.0;
+    [
+        (f64::from(color[0]) * s).round() as u8,
+        (f64::from(color[1]) * s).round() as u8,
+        (f64::from(color[2]) * s).round() as u8,
+    ]
+}
+
+fn label_contrast_color(fill: [u8; 3]) -> [u8; 3] {
+    let lum = (u32::from(fill[0]) * 299 + u32::from(fill[1]) * 587 + u32::from(fill[2]) * 114) / 1000;
+    if lum >= 160 {
+        [0x20, 0x20, 0x20]
+    } else {
+        [255, 255, 255]
+    }
+}
+
 
 fn paint_smartart_label(
     rgb: &mut [u8],
@@ -681,13 +714,26 @@ fn solid_or_scheme(pkg: &Package, el: &Element) -> Option<[u8; 3]> {
         el.child_by_local("solidFill")
     };
     let fill = solid.or(Some(el))?;
-    if let Some(color) = opaque_rgb(fill) {
+    if let Some(mut color) = opaque_rgb(fill) {
+        if let Some(tint) = scheme_tint(fill) {
+            color = apply_tint(color, tint);
+        }
+        if let Some(shade) = scheme_shade(fill) {
+            color = apply_shade(color, shade);
+        }
         return Some(color);
     }
     let scheme = fill
         .child_by_local("schemeClr")
         .and_then(|c| c.attr("val"))?;
-    theme_scheme(pkg, scheme)
+    let mut color = theme_scheme(pkg, scheme)?;
+    if let Some(tint) = scheme_tint(fill) {
+        color = apply_tint(color, tint);
+    }
+    if let Some(shade) = scheme_shade(fill) {
+        color = apply_shade(color, shade);
+    }
+    Some(color)
 }
 
 fn dsp_shape_text(sp: &Element) -> String {
@@ -723,7 +769,7 @@ fn paint_smartart_node(
     fonts: &MinorFonts,
 ) {
     paint_smartart_node_ex(
-        rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, stroke_px, ellipse, false, text,
+        rgb, width, height, dpi, bx, by, bw, bh, fill, 255, stroke, stroke_px, ellipse, false, text,
         fonts,
     );
 }
@@ -738,6 +784,7 @@ fn paint_smartart_node_ex(
     bw: i32,
     bh: i32,
     fill: [u8; 3],
+    alpha: u8,
     stroke: [u8; 3],
     stroke_px: i32,
     ellipse: bool,
@@ -770,7 +817,7 @@ fn paint_smartart_node_ex(
             0,
             RgbaFill {
                 color: fill,
-                alpha: 255,
+                alpha,
                 on: true,
             },
             None,
@@ -798,14 +845,17 @@ fn paint_smartart_node_ex(
     let pad = pad.max(stroke_px.max(2) + 2);
     let inner_w = (bw - pad * 2).max(1);
     let inner_h = (bh - pad * 2).max(1);
+    let label = label_contrast_color(fill);
     let mut pt = 65.0_f64;
     let mut line = smartart_text_line(text, pt, dpi, fonts);
+    line.color = label;
     while pt > 8.0 {
         if piece_width(&line, text) <= f64::from(inner_w) && line_em(&line) <= f64::from(inner_h) {
             break;
         }
         pt -= 1.0;
         line = smartart_text_line(text, pt, dpi, fonts);
+        line.color = label;
     }
     paint_text_block(
         &[line],
