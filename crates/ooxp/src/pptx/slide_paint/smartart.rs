@@ -313,6 +313,7 @@ fn paint_smartart_sp_tree(
             .filter(|(_, _, w, h)| *w > 0 && *h > 0)
             .unwrap_or((bx, by, bw, bh));
         let rot = xfrm.attr("rot");
+        let label_turn = smartart_label_turn(el, xfrm, bx, by, bw, bh);
         let (fill, alpha) = if no_fill {
             (None, 255u8)
         } else {
@@ -325,7 +326,7 @@ fn paint_smartart_sp_tree(
                 if !text.is_empty() {
                     paint_smartart_label(
                         rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, label_contrast_color(fill),
-                        &text_anchor, &text_align,
+                        &text_anchor, &text_align, label_turn, false,
                     );
                 }
                 painted = true;
@@ -339,7 +340,7 @@ fn paint_smartart_sp_tree(
                 if !text.is_empty() {
                     paint_smartart_label(
                         rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, [0x20, 0x20, 0x20],
-                        &text_anchor, &text_align,
+                        &text_anchor, &text_align, label_turn, false,
                     );
                 }
                 painted = true;
@@ -359,7 +360,7 @@ fn paint_smartart_sp_tree(
                         dsp_text_box_with_insets(el, tbx, tby, tbw, tbh, dpi);
                     paint_smartart_label(
                         rgb, width, height, dpi, lbx, lby, lbw, lbh, &text, &fonts,
-                        label_contrast_color(fill), &text_anchor, &text_align,
+                        label_contrast_color(fill), &text_anchor, &text_align, label_turn, false,
                     );
                 }
             } else {
@@ -377,7 +378,17 @@ fn paint_smartart_sp_tree(
                     );
                     paint_smartart_label(
                         rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts,
-                        label_contrast_color(fill), &text_anchor, &text_align,
+                        label_contrast_color(fill), &text_anchor, &text_align, label_turn, false,
+                    );
+                } else if label_turn.is_some() && !text.is_empty() {
+                    // Rotated node label: draw the node, then the label turned with it.
+                    paint_smartart_node_ex(
+                        rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
+                        square, "", &fonts,
+                    );
+                    paint_smartart_label(
+                        rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts,
+                        label_contrast_color(fill), &text_anchor, &text_align, label_turn, true,
                     );
                 } else {
                     paint_smartart_node_ex(
@@ -396,14 +407,14 @@ fn paint_smartart_sp_tree(
             if !text.is_empty() {
                 paint_smartart_label(
                     rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, [0x20, 0x20, 0x20],
-                    &text_anchor, &text_align,
+                    &text_anchor, &text_align, label_turn, false,
                 );
             }
             painted = true;
         } else if !text.is_empty() {
             paint_smartart_label(
                 rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, [0x20, 0x20, 0x20],
-                        &text_anchor, &text_align,
+                        &text_anchor, &text_align, label_turn, false,
                     );
             painted = true;
         }
@@ -704,6 +715,206 @@ fn label_contrast_color(fill: [u8; 3]) -> [u8; 3] {
 }
 
 
+
+/// Net rotation of a cached SmartArt label: shape rotation plus the text
+/// box rotation. Layouts that keep labels upright store a text box rotation
+/// that cancels the shape rotation, so only a non-zero sum turns the label.
+#[derive(Clone, Copy)]
+struct SmartArtLabelTurn {
+    shape_deg: f64,
+    net_deg: f64,
+    shape_cx: f64,
+    shape_cy: f64,
+}
+
+fn dsp_xfrm_rot_deg(xfrm: &Element) -> f64 {
+    xfrm.attr("rot")
+        .and_then(|s| s.parse::<f64>().ok())
+        .map(|v| v / 60_000.0)
+        .unwrap_or(0.0)
+}
+
+fn smartart_label_turn(
+    el: &Element,
+    xfrm: &Element,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+) -> Option<SmartArtLabelTurn> {
+    let shape_deg = dsp_xfrm_rot_deg(xfrm);
+    let tx_deg = el
+        .child_by_local("txXfrm")
+        .map(dsp_xfrm_rot_deg)
+        .unwrap_or(0.0);
+    let mut net = (shape_deg + tx_deg).rem_euclid(360.0);
+    if net > 180.0 {
+        net -= 360.0;
+    }
+    if net.abs() < 0.5 {
+        return None;
+    }
+    Some(SmartArtLabelTurn {
+        shape_deg,
+        net_deg: net,
+        shape_cx: f64::from(bx) + f64::from(bw) * 0.5,
+        shape_cy: f64::from(by) + f64::from(bh) * 0.5,
+    })
+}
+
+fn smartart_rotate_cw(x: f64, y: f64, cx: f64, cy: f64, deg: f64) -> (f64, f64) {
+    let (sn, cs) = deg.to_radians().sin_cos();
+    let dx = x - cx;
+    let dy = y - cy;
+    (cx + dx * cs - dy * sn, cy + dx * sn + dy * cs)
+}
+
+/// Draws the label upright into a scratch buffer, then turns it by the net
+/// angle. The text box itself turns with the shape around the shape centre.
+#[allow(clippy::too_many_arguments)]
+fn paint_smartart_label_turned(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    text: &str,
+    fonts: &MinorFonts,
+    color: [u8; 3],
+    anchor: &str,
+    align: &str,
+    turn: SmartArtLabelTurn,
+    node_sizing: bool,
+) {
+    if text.is_empty() || bw <= 0 || bh <= 0 {
+        return;
+    }
+    let paras = split_smartart_label_paras(text);
+    if paras.is_empty() {
+        return;
+    }
+    let lum = u16::from(color[0]) + u16::from(color[1]) + u16::from(color[2]);
+    let key: [u8; 3] = if lum > 500 { [0, 0, 0] } else { [255, 255, 255] };
+    let tw = bw as usize;
+    let th = bh as usize;
+    let mut tmp = vec![0u8; tw * th * 3];
+    for px in tmp.chunks_exact_mut(3) {
+        px.copy_from_slice(&key);
+    }
+    let (pad, mut pt, label_align) = if node_sizing {
+        let pad = ((bh.min(bw) as f64) * 0.28).round() as i32;
+        let align = if paras.iter().any(|(b, _)| !b.is_empty()) {
+            "l"
+        } else {
+            "ctr"
+        };
+        (pad.max(2), 65.0_f64, align.to_string())
+    } else {
+        let pad = ((bh.min(bw) as f64) * 0.12).round() as i32;
+        (pad.max(2), 28.0_f64, align.to_string())
+    };
+    let inner_w = (bw - pad * 2).max(1);
+    let inner_h = (bh - pad * 2).max(1);
+    let lines = loop {
+        let built = build_smartart_text_lines(&paras, pt, dpi, fonts, color, &label_align);
+        let max_w = built
+            .iter()
+            .map(|line| piece_width(line, &line.text))
+            .fold(0.0_f64, f64::max);
+        let total_h = built.iter().map(line_em).sum::<f64>();
+        if (max_w <= f64::from(inner_w) && total_h <= f64::from(inner_h)) || pt <= 8.0 {
+            break built;
+        }
+        pt -= 1.0;
+    };
+    let v_anchor = if node_sizing {
+        "ctr"
+    } else {
+        match anchor {
+            "ctr" | "just" | "dist" => "ctr",
+            "b" => "b",
+            _ => "t",
+        }
+    };
+    paint_text_block(
+        &lines,
+        pad,
+        pad,
+        bw - pad,
+        bh - pad,
+        v_anchor,
+        false,
+        &mut tmp,
+        bw as u32,
+        bh as u32,
+    );
+    let coverage = |x: i32, y: i32| -> f64 {
+        if x < 0 || y < 0 || x >= bw || y >= bh {
+            return 0.0;
+        }
+        let i = (y as usize * tw + x as usize) * 3;
+        let mut num = 0.0;
+        let mut den = 0.0;
+        for k in 0..3 {
+            num += (f64::from(tmp[i + k]) - f64::from(key[k])).abs();
+            den += (f64::from(color[k]) - f64::from(key[k])).abs();
+        }
+        if den <= 0.0 {
+            0.0
+        } else {
+            (num / den).min(1.0)
+        }
+    };
+    let tcx = f64::from(bx) + f64::from(bw) * 0.5;
+    let tcy = f64::from(by) + f64::from(bh) * 0.5;
+    let (dcx, dcy) = smartart_rotate_cw(tcx, tcy, turn.shape_cx, turn.shape_cy, turn.shape_deg);
+    let hw = f64::from(bw) * 0.5;
+    let hh = f64::from(bh) * 0.5;
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (sx, sy) in [(-hw, -hh), (hw, -hh), (-hw, hh), (hw, hh)] {
+        let (rx, ry) = smartart_rotate_cw(dcx + sx, dcy + sy, dcx, dcy, turn.net_deg);
+        min_x = min_x.min(rx);
+        min_y = min_y.min(ry);
+        max_x = max_x.max(rx);
+        max_y = max_y.max(ry);
+    }
+    let x0 = (min_x.floor() as i32 - 1).max(0);
+    let y0 = (min_y.floor() as i32 - 1).max(0);
+    let x1 = (max_x.ceil() as i32 + 1).min(width as i32 - 1);
+    let y1 = (max_y.ceil() as i32 + 1).min(height as i32 - 1);
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let (ux, uy) = smartart_rotate_cw(
+                f64::from(x) + 0.5,
+                f64::from(y) + 0.5,
+                dcx,
+                dcy,
+                -turn.net_deg,
+            );
+            let fx = ux - tcx + hw - 0.5;
+            let fy = uy - tcy + hh - 0.5;
+            let ix = fx.floor();
+            let iy = fy.floor();
+            let ax = fx - ix;
+            let ay = fy - iy;
+            let (ix, iy) = (ix as i32, iy as i32);
+            let cov = coverage(ix, iy) * (1.0 - ax) * (1.0 - ay)
+                + coverage(ix + 1, iy) * ax * (1.0 - ay)
+                + coverage(ix, iy + 1) * (1.0 - ax) * ay
+                + coverage(ix + 1, iy + 1) * ax * ay;
+            if cov > 0.004 {
+                blend(rgb, width, height, x, y, color, (cov * 255.0).round() as u8);
+            }
+        }
+    }
+}
+
 fn paint_smartart_label(
     rgb: &mut [u8],
     width: u32,
@@ -718,8 +929,17 @@ fn paint_smartart_label(
     color: [u8; 3],
     anchor: &str,
     align: &str,
+    turn: Option<SmartArtLabelTurn>,
+    node_sizing: bool,
 ) {
     if text.is_empty() || bw <= 0 || bh <= 0 {
+        return;
+    }
+    if let Some(turn) = turn {
+        paint_smartart_label_turned(
+            rgb, width, height, dpi, bx, by, bw, bh, text, fonts, color, anchor, align, turn,
+            node_sizing,
+        );
         return;
     }
     let paras = split_smartart_label_paras(text);
