@@ -2412,18 +2412,23 @@ pub(super) fn paint(
         }
     }
     let parts = step / scale.minor;
+    let minor_arm = canvas.dpi.scale_px(VAL_MINOR_ARM);
+    let (minor_out, minor_in) = chart.val_ticks.y.minor.arms(minor_arm, minor_arm);
     if scale.deleted {
         // Official F20 omits value-axis tick marks along with the axis line.
     } else if log_base.is_some() {
         // Official Excel 16 log axes in this subset have minorTickMark=none.
+    } else if chart.val_ticks.y.minor == TickMark::None {
+        // 主数值轴写了 minorTickMark=none 时不画次刻度。零长度仍会涂到轴线像素，所以直接跳过。
     } else if regular && (parts - parts.round()).abs() < 1e-8 && (1.0..=100.0).contains(&parts) {
-        draw_value_minor_ticks(
+        draw_value_minor_ticks_sided(
             canvas,
             axis_x,
             plot_y,
             plot_b,
             intervals,
             parts.round() as i32,
+            (minor_out, minor_in),
         );
     } else {
         for value in tick_values(axis_min + scale.minor, axis_max, scale.minor) {
@@ -2432,12 +2437,7 @@ pub(super) fn paint(
                 continue;
             }
             let y = y_map(value, axis_min, axis_max, &plot, None, scale.reversed).round() as i32;
-            canvas.hline_i(
-                axis_x - canvas.dpi.scale_px(VAL_MINOR_ARM),
-                axis_x + canvas.dpi.scale_px(VAL_MINOR_ARM),
-                y,
-                INK,
-            );
+            canvas.hline_i(axis_x - minor_out, axis_x + minor_in, y, INK);
         }
     }
     match chart.kind {
@@ -3026,18 +3026,6 @@ pub(super) fn round_half_even(value: f64) -> i32 {
     } else {
         down + 1
     }
-}
-
-pub(super) fn draw_value_minor_ticks(
-    canvas: &mut Canvas,
-    axis_x: i32,
-    plot_y: i32,
-    plot_b: i32,
-    intervals: i32,
-    parts: i32,
-) {
-    let arm = canvas.dpi.scale_px(VAL_MINOR_ARM);
-    draw_value_minor_ticks_sided(canvas, axis_x, plot_y, plot_b, intervals, parts, (arm, arm));
 }
 
 /// Minor ticks with an explicit (outside, inside) arm pair; cross is both.

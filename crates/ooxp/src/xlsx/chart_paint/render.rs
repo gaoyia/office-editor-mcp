@@ -82,8 +82,21 @@ pub(crate) fn render_chart_with_sys_palette(
     theme_xml: Option<&[u8]>,
     sys: Option<&SystemColorPalette>,
 ) -> Result<Vec<u8>, Error> {
+    // 这条链给 Excel 工作表和单元测试。页面出图入口另外传 false。
     render_chart_with_media(
-        root, width, height, accents, font_bytes, host, cells, sheet, dpi, theme_xml, sys, None,
+        root,
+        width,
+        height,
+        accents,
+        font_bytes,
+        host,
+        cells,
+        sheet,
+        dpi,
+        theme_xml,
+        sys,
+        None,
+        matches!(host, ChartHost::Excel),
     )
 }
 
@@ -100,6 +113,7 @@ pub(crate) fn render_chart_with_media(
     theme_xml: Option<&[u8]>,
     sys: Option<&SystemColorPalette>,
     blips: Option<&BTreeMap<String, Vec<u8>>>,
+    excel_workbook: bool,
 ) -> Result<Vec<u8>, Error> {
     if width == 0 || height == 0 || width > MAX_PX || height > MAX_PX {
         return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
@@ -113,7 +127,7 @@ pub(crate) fn render_chart_with_media(
     } else {
         None
     };
-    let chart = read_chart_hosted(root, accents, cells, sheet, dpi, host)?;
+    let chart = read_chart_hosted(root, accents, cells, sheet, dpi, host, excel_workbook)?;
     let font = font_bytes.and_then(|bytes| Font::from_bytes(bytes, FontSettings::default()).ok());
     let mut canvas = Canvas::with_dpi(width, height, dpi);
     canvas.excel_layout = matches!(host, ChartHost::Excel);
