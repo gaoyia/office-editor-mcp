@@ -164,6 +164,15 @@ impl Face {
         self.descent
     }
 
+    /// 软件字体没有不触发系统替代的 cmap 查询。缺字回退只在 Windows GDI 上启用。
+    pub fn covers_glyph(&self, _ch: char) -> bool {
+        false
+    }
+
+    pub fn matches_requested_family(&self, _requested: &str) -> bool {
+        false
+    }
+
     pub fn cell_height(&self) -> Option<f64> {
         Some(self.ascent + self.descent)
     }

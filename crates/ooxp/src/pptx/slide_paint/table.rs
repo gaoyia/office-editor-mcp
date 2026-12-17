@@ -2880,7 +2880,7 @@ fn paint_cell_text(
         ));
     }
     paint_text_block(
-        &lines, left, top, right, bottom, anchor, false, rgb, width, height,
+        &lines, left, top, right, bottom, anchor, false, rgb, width, height, false,
     );
 }
 

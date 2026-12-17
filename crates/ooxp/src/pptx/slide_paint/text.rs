@@ -100,11 +100,27 @@ fn paint_tx(
         ));
     }
     paint_text_block(
-        &lines, left, top, right, bottom, anchor, wrap_none, rgb, width, height,
+        &lines,
+        left,
+        top,
+        right,
+        bottom,
+        anchor,
+        wrap_none,
+        rgb,
+        width,
+        height,
+        cfg!(windows),
     );
 }
 
-fn wrap_line_pieces(line: &TextLine, left: i32, right: i32, wrap_none: bool) -> Vec<String> {
+fn wrap_line_pieces(
+    line: &TextLine,
+    left: i32,
+    right: i32,
+    wrap_none: bool,
+    symbols: Option<&SymbolCover>,
+) -> Vec<String> {
     let line_left = f64::from(left) + line.margin_left;
     let line_w = (f64::from(right) - line_left).max(0.0);
     let first_x = (line_left + line.first_indent).max(f64::from(left));
@@ -118,10 +134,12 @@ fn wrap_line_pieces(line: &TextLine, left: i32, right: i32, wrap_none: bool) -> 
     if wrap_none {
         vec![line.text.clone()]
     } else if (first_w - line_w).abs() < 0.01 {
-        wrap_text(&line.text, line_w.max(1.0), |piece| piece_width(line, piece))
+        wrap_text(&line.text, line_w.max(1.0), |piece| {
+            piece_width(line, piece, symbols)
+        })
     } else {
         wrap_text_first(&line.text, first_w.max(1.0), line_w.max(1.0), |piece| {
-            piece_width(line, piece)
+            piece_width(line, piece, symbols)
         })
     }
 }
@@ -137,10 +155,14 @@ fn paint_text_block(
     rgb: &mut [u8],
     width: u32,
     height: u32,
+    shape_symbols: bool,
 ) {
     if lines.is_empty() {
         return;
     }
+    // 缓存跟这次绘制走。表格和 SmartArt 传入 false，不打开符号回退。
+    let cover = shape_symbol_cover(shape_symbols);
+    let symbols = cover.as_ref();
     let inner_w = right - left;
     let inner_h = bottom - top;
     if inner_w <= 0 || inner_h <= 0 {
@@ -151,7 +173,7 @@ fn paint_text_block(
     // clipped after the ellipse text-rect forced a wrap.
     let wrapped_lines: Vec<Vec<String>> = lines
         .iter()
-        .map(|line| wrap_line_pieces(line, left, right, wrap_none))
+        .map(|line| wrap_line_pieces(line, left, right, wrap_none, symbols))
         .collect();
     let mut block = 0.0;
     for (line, wrapped) in lines.iter().zip(&wrapped_lines) {
@@ -185,7 +207,7 @@ fn paint_text_block(
             if index > 0 {
                 cursor_y += em;
             }
-            let tw = piece_width(line, piece);
+            let tw = piece_width(line, piece, symbols);
             let indent = if index == 0 { first_x - line_left } else { 0.0 };
             let cursor_x = match line.align.as_str() {
                 "ctr" => line_left + indent + (line_w - indent - tw) / 2.0,
@@ -193,9 +215,9 @@ fn paint_text_block(
                 _ if hang_bullet => line_left,
                 _ => line_left + indent,
             };
-            let mut line_ascent = typo_line_ascent(line, piece);
+            let mut line_ascent = typo_line_ascent(line, piece, symbols);
             if let Some(color) = line.highlight {
-                let tw = piece_width(line, piece);
+                let tw = piece_width(line, piece, symbols);
                 let indent = if index == 0 { first_x - line_left } else { 0.0 };
                 let hx = match line.align.as_str() {
                     "ctr" => line_left + indent + (line_w - indent - tw) / 2.0,
@@ -215,7 +237,7 @@ fn paint_text_block(
                 );
             }
             if index == 0 && hang_bullet {
-                line_ascent = line_ascent.max(typo_line_ascent(line, &line.hang_bullet));
+                line_ascent = line_ascent.max(typo_line_ascent(line, &line.hang_bullet, symbols));
                 paint_line_text(
                     line,
                     &line.hang_bullet,
@@ -225,6 +247,7 @@ fn paint_text_block(
                     rgb,
                     width,
                     height,
+                    symbols,
                 );
             }
             paint_line_text(
@@ -236,6 +259,7 @@ fn paint_text_block(
                 rgb,
                 width,
                 height,
+                symbols,
             );
         }
         cursor_y += em;
@@ -864,11 +888,48 @@ fn piece_start(line: &TextLine, piece: &str) -> usize {
         .unwrap_or(0)
 }
 
-fn sized_spans(line: &TextLine, text: &str) -> Vec<(String, String, f32)> {
+/// 一次普通形状绘制里的字形覆盖缓存。表格和 SmartArt 不创建它。
+struct SymbolCover {
+    cache: RefCell<HashMap<(String, bool, bool, char), bool>>,
+    /// 测试注入。正式绘制为 `None`，只查上面这次缓存。
+    scripted: Option<fn(&str, bool, bool, char) -> bool>,
+}
+
+fn shape_symbol_cover(enabled: bool) -> Option<SymbolCover> {
+    if !enabled {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        Some(SymbolCover {
+            cache: RefCell::new(HashMap::new()),
+            scripted: None,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+fn sized_spans(
+    line: &TextLine,
+    text: &str,
+    symbols: Option<&SymbolCover>,
+) -> Vec<(String, String, f32)> {
     let start = piece_start(line, text);
+    // 附着字符可能被折行试探切到片段外面。整行原文里只要有，这一行都不换字体。
+    let symbols = symbols.filter(|_| !line_has_cluster_attachment(&line.text));
     let mut out: Vec<(String, String, f32)> = Vec::new();
     for (offset, ch) in text.chars().enumerate() {
-        let name = span_name(line, ch);
+        let mut name = span_name(line, ch);
+        if let Some(symbols) = symbols {
+            if !symbol_candidates(ch).is_empty() {
+                name = choose_symbol_face(name, ch, |candidate| {
+                    symbol_covered(line, candidate, ch, symbols)
+                });
+            }
+        }
         let px = char_px(line, start + offset);
         if let Some((prev_name, buf, prev_px)) = out.last_mut() {
             if prev_name == &name && (*prev_px - px).abs() < f32::EPSILON {
@@ -879,6 +940,111 @@ fn sized_spans(line: &TextLine, text: &str) -> Vec<(String, String, f32)> {
         out.push((name, ch.to_string(), px));
     }
     out
+}
+
+/// 组合标记、变体选择符或 ZWJ。出现在整行原文里时，折行试探也不能把符号当成独立字。
+fn is_cluster_attachment(ch: char) -> bool {
+    ch == '\u{200D}'
+        || matches!(
+            ch as u32,
+            0x0300..=0x036F
+                | 0x1AB0..=0x1AFF
+                | 0x1DC0..=0x1DFF
+                | 0x20D0..=0x20FF
+                | 0x3099..=0x309A
+                | 0xFE00..=0xFE0F
+                | 0xFE20..=0xFE2F
+                | 0xE0100..=0xE01EF
+        )
+}
+
+fn line_has_cluster_attachment(text: &str) -> bool {
+    text.chars().any(is_cluster_attachment)
+}
+
+/// 当前这段可见字是否全部换成了回退字体。空白不算可见字。
+fn fallback_replaces_visible_line(
+    line: &TextLine,
+    text: &str,
+    symbols: Option<&SymbolCover>,
+) -> bool {
+    let Some(symbols) = symbols else {
+        return false;
+    };
+    if line_has_cluster_attachment(&line.text) {
+        return false;
+    }
+    let mut any = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        let slot = span_name(line, ch);
+        if symbol_candidates(ch).is_empty() {
+            return false;
+        }
+        let chosen = choose_symbol_face(slot.clone(), ch, |candidate| {
+            symbol_covered(line, candidate, ch, symbols)
+        });
+        if chosen == slot {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+/// 原槽位没有的独立符号，按区选择本机已覆盖的字体。不改源文本。
+fn choose_symbol_face(slot: String, ch: char, mut covered: impl FnMut(&str) -> bool) -> String {
+    if symbol_candidates(ch).is_empty() || covered(&slot) {
+        return slot;
+    }
+    for candidate in symbol_candidates(ch) {
+        if covered(candidate) {
+            return (*candidate).to_string();
+        }
+    }
+    slot
+}
+
+/// 技术符号区用 Cambria，装饰符号区用 Segoe UI Symbol。不是按单个码位写死。
+fn symbol_candidates(ch: char) -> &'static [&'static str] {
+    match ch as u32 {
+        0x2300..=0x23FF => &["Cambria"],
+        0x2700..=0x27BF => &["Segoe UI Symbol"],
+        _ => &[],
+    }
+}
+
+fn symbol_covered(line: &TextLine, name: &str, ch: char, symbols: &SymbolCover) -> bool {
+    if let Some(scripted) = symbols.scripted {
+        return scripted(name, line.bold, line.italic, ch);
+    }
+    if name.is_empty() || ch > '\u{FFFF}' {
+        return false;
+    }
+    let key = (name.to_string(), line.bold, line.italic, ch);
+    if let Some(hit) = symbols.cache.borrow().get(&key) {
+        return *hit;
+    }
+    let hit = face_covers(line, name, ch);
+    symbols.cache.borrow_mut().insert(key, hit);
+    hit
+}
+
+fn face_covers(line: &TextLine, name: &str, ch: char) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = (line, name, ch);
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let Some(face) = open_slide_face(line, name) else {
+            return false;
+        };
+        face.matches_requested_family(name) && face.covers_glyph(ch)
+    }
 }
 
 
@@ -1028,8 +1194,8 @@ fn face_spans(line: &TextLine, text: &str) -> Vec<(String, String)> {
     out
 }
 
-fn piece_width(line: &TextLine, text: &str) -> f64 {
-    let typo: f64 = sized_spans(line, text)
+fn piece_width(line: &TextLine, text: &str, symbols: Option<&SymbolCover>) -> f64 {
+    let typo: f64 = sized_spans(line, text, symbols)
         .into_iter()
         .map(|(name, span, px)| {
             open_slide_face_px(line, &name, px)
@@ -1148,8 +1314,14 @@ fn wrap_text_first(
     wrap_text_words(text, first_w, rest_w, &width)
 }
 
-fn typo_line_ascent(line: &TextLine, text: &str) -> f64 {
-    let spans = sized_spans(line, text);
+fn typo_line_ascent(line: &TextLine, text: &str, symbols: Option<&SymbolCover>) -> f64 {
+    // 混合行继续用原槽位行高，避免一个回退符号抬高或压低旁边的字。
+    let symbols = if fallback_replaces_visible_line(line, text, symbols) {
+        symbols
+    } else {
+        None
+    };
+    let spans = sized_spans(line, text, symbols);
     let mut line_ascent = spans
         .iter()
         .filter_map(|(name, _, px)| {
@@ -1177,8 +1349,9 @@ fn paint_line_text(
     rgb: &mut [u8],
     width: u32,
     height: u32,
+    symbols: Option<&SymbolCover>,
 ) {
-    let spans = sized_spans(line, text);
+    let spans = sized_spans(line, text, symbols);
     if line.spc_px == 0.0 {
         for (name, span, px) in spans {
             let Some(face) = open_slide_face_px(line, &name, px) else {

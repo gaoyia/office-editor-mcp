@@ -856,7 +856,9 @@
         },
         "width": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "description": "线宽，单位是 EMU。12700 是 1 磅，25400 是 2 磅。不能填 1 表示 1 磅。",
+          "descriptionEn": "Line width in EMU. 12700 is 1 pt and 25400 is 2 pt. Do not write 1 to mean 1 pt."
         }
       }
     },
@@ -1122,7 +1124,9 @@
         },
         "width": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "description": "线宽，单位是 EMU。12700 是 1 磅，25400 是 2 磅。不能填 1 表示 1 磅。",
+          "descriptionEn": "Line width in EMU. 12700 is 1 pt and 25400 is 2 pt. Do not write 1 to mean 1 pt."
         },
         "dash": {
           "enum": [

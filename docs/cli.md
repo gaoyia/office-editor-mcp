@@ -209,6 +209,16 @@ JSON-RPC 解析失败是 `-32700`，不接受的批量请求是 `-32600`，未�
 
 推送 tag `v<版本>` 时编译并发布。`Cargo.toml` 里的 `version` 必须和 tag 一致，例如 `0.1.2` 对应 `v0.1.2`。推 `main` 不发布。
 
+发布按下面的顺序走：
+
+- Ubuntu 上先跑 `cargo fmt --all -- --check` 和 `cargo clippy --all-targets --all-features -- -D warnings`
+- 同一台机器接着跑 `cargo test --workspace`，并编译 Linux x64 的 release 二进制
+- 上面任一步失败，打包不开始
+- 通过后，Linux x64 用这份二进制打 `.tar.gz`，不再编译
+- Linux arm64、macOS arm64、Windows x64 再各自测试、编译、打包
+- wasm 也在这一阶段编译并打包
+- 这些产物到齐后才创建 Release
+
 这一版改了什么写在仓库根的 `CHANGELOG.md`。标题是 `## <版本>`，例如 `## 0.1.3`。Release 说明取该标题下的正文，到下一节为止。文件里没有这一节，或这一节是空的，发布失败。从 0.1.3 起记，更早的版本不补。
 
 命令行包名用 Node.js 的 `process.platform` 和 `process.arch`。另有一个 TypeScript 包，名字是 `wasm`。
