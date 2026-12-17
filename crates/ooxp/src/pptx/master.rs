@@ -730,13 +730,11 @@ pub fn set_geom(
     pres_part: &str,
     pres_root: &Element,
     ph: &PlaceholderId,
-    id: &str,
-    paths: &[super::geom::Path],
+    op: &super::request::SetShapeGeomOp,
     op_index: usize,
 ) -> Result<(), Error> {
-    apply_on_deco(pkg, pres_part, pres_root, ph, id, op_index, |sp| {
-        shape::apply_geom(sp, paths);
-        Ok(())
+    apply_on_deco(pkg, pres_part, pres_root, ph, &op.id, op_index, |sp| {
+        shape::apply_geom(sp, &op.edit, op_index)
     })
 }
 

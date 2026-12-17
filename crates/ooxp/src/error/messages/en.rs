@@ -1138,6 +1138,9 @@ pub(super) fn render(kind: &ErrorKind) -> String {
         ErrorKind::InvalidShapePrst => {
             "prst must be a writable preset geometry; use insertConnector for connector geometries".into()
         }
+        ErrorKind::RoundRectAdjRequiresRoundRect => {
+            "adj is only supported for the roundRect preset geometry".into()
+        }
         ErrorKind::InvalidGeomOp => {
             "path commands may only be moveTo, lnTo, or close".into()
         }

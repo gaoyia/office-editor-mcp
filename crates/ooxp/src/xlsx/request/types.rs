@@ -235,6 +235,37 @@ pub struct FillPatch {
 }
 
 #[derive(Debug, Clone)]
+pub enum CellFillPatch {
+    Pattern(FillPatch),
+    Gradient(CellGradientFill),
+}
+
+#[derive(Debug, Clone)]
+pub struct CellGradientFill {
+    pub geometry: CellGradientGeometry,
+    pub stops: Vec<CellGradientStop>,
+}
+
+#[derive(Debug, Clone)]
+pub enum CellGradientGeometry {
+    Linear {
+        degree: f64,
+    },
+    Path {
+        left: f64,
+        right: f64,
+        top: f64,
+        bottom: f64,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct CellGradientStop {
+    pub position: f64,
+    pub color: ColorSpec,
+}
+
+#[derive(Debug, Clone)]
 pub struct BorderSidePatch {
     pub style: Option<String>,
     pub color: Option<ColorSpec>,
@@ -268,7 +299,7 @@ pub struct SetCellStyleOp {
     pub id: String,
     pub num_fmt: Patch<String>,
     pub font: Patch<FontPatch>,
-    pub fill: Patch<FillPatch>,
+    pub fill: Patch<CellFillPatch>,
     pub border: Patch<BorderPatch>,
     pub align: Patch<AlignPatch>,
 }
@@ -1999,6 +2030,8 @@ pub struct InsertShapeOp {
     pub to_off_x: i64,
     pub to_off_y: i64,
     pub prst: String,
+    pub(crate) adj: Option<u32>,
+    pub(crate) fill: Option<crate::drawing_shape::Fill>,
     pub format: Option<crate::drawing_text::TextFormat>,
     pub rel: Option<RelBox>,
     pub xfrm: PictureXfrm,
@@ -2114,8 +2147,14 @@ pub struct SetShapeFillOp {
     pub id: String,
     pub target: SheetDrawId,
     pub kind: DrawObjKind,
-    pub file: String,
-    pub tile: Option<crate::shape_tile::BlipTile>,
+    pub(crate) fill: crate::drawing_shape::Fill,
+}
+
+#[derive(Debug, Clone)]
+pub struct SetShapeGeomOp {
+    pub id: String,
+    pub target: SheetDrawId,
+    pub adj: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -2389,6 +2428,7 @@ pub enum XlsxOp {
     SetShapeFormat(SetShapeFormatOp),
     SetShapeXfrm(SetShapeXfrmOp),
     SetShapeFill(SetShapeFillOp),
+    SetShapeGeom(SetShapeGeomOp),
     SetShapeLine(SetShapeLineOp),
     InsertSmartArt(InsertSmartArtOp),
     DeleteSmartArt(DeleteSmartArtOp),

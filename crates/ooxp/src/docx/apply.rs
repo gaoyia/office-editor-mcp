@@ -480,6 +480,11 @@ fn apply_pkg(bytes: &[u8], ops: &[DocxOp]) -> Result<crate::opc::Package, Error>
                     &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
                 )?;
             }
+            DocxOp::SetShapeGeom(op) => {
+                super::shape::apply_shape_geom(
+                    &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,
+                )?;
+            }
             DocxOp::SetShapeLine(op) => {
                 super::shape::apply_shape_line(
                     &mut pkg, &mut docs, &mut dirty, &doc_part, &catalog, op, i,

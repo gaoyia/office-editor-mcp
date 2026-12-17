@@ -1,5 +1,6 @@
 use serde_json::{Map, Value};
 
+use crate::drawing_shape;
 use crate::error::{Error, ErrorKind, TypeName};
 
 use super::{InsertConnectorOp, InsertShapeOp, InsertSmartArtOp, InsertTextBoxOp};
@@ -113,6 +114,8 @@ pub(crate) fn parse_shape(v: &Value, prefix: &str, sheet: &str) -> Result<Insert
             "toOffX",
             "toOffY",
             "prst",
+            "adj",
+            "fill",
             "sz",
             "color",
             "textFill",
@@ -135,6 +138,7 @@ pub(crate) fn parse_shape(v: &Value, prefix: &str, sheet: &str) -> Result<Insert
         ],
     )?;
     let a = super::create_util::parse_create_anchor(obj, prefix)?;
+    let prst = parse_shape_prst(obj, prefix)?;
     Ok(InsertShapeOp {
         sheet: sheet.to_string(),
         text: super::create_util::parse_opt_text_field(obj, prefix)?,
@@ -147,7 +151,9 @@ pub(crate) fn parse_shape(v: &Value, prefix: &str, sheet: &str) -> Result<Insert
         from_off_y: a.from_off_y,
         to_off_x: a.to_off_x,
         to_off_y: a.to_off_y,
-        prst: parse_shape_prst(obj, prefix)?,
+        adj: drawing_shape::parse_preset_adj(obj.get("adj"), &prst, &format!("{prefix}.adj"))?,
+        fill: drawing_shape::parse_new_fill(obj.get("fill"), &format!("{prefix}.fill"))?,
+        prst,
         format: crate::drawing_text::parse(obj, prefix, false)?,
         rel: None,
         xfrm: super::picture::parse_picture_xfrm_at(obj, prefix)?,

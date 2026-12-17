@@ -1,5 +1,6 @@
 //! pptx request：types。
 
+pub use crate::drawing_shape::Fill as ShapePaint;
 use serde_json::Value;
 
 use crate::chart::{ChartExtra, ChartType, NewSeries};
@@ -106,25 +107,6 @@ pub enum SpTreePlace {
     After(String),
 }
 
-/// 形状填充。`alpha` 是 `a:alpha`，0 到 100000，省略表示不写。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ShapePaint {
-    None,
-    Solid {
-        color: String,
-        alpha: Option<u32>,
-    },
-    Grad {
-        ang: i64,
-        stops: Vec<(i64, String)>,
-        alpha: Option<u32>,
-    },
-    Blip {
-        file: String,
-        tile: Option<crate::shape_tile::BlipTile>,
-    },
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShapeLine {
     pub color: Option<String>,
@@ -157,6 +139,7 @@ pub struct InsertShapeOp {
     pub flip_v: Option<bool>,
     pub rot: Option<i64>,
     pub prst: String,
+    pub adj: Option<u32>,
     pub geom: Option<Vec<super::super::geom::Path>>,
     pub format: Option<crate::drawing_text::TextFormat>,
     pub fill: Option<ShapePaint>,
@@ -920,6 +903,7 @@ pub struct CreateShape {
     pub geom: Option<Vec<super::super::geom::Path>>,
     pub fields: Vec<CreateField>,
     pub prst: Option<String>,
+    pub adj: Option<u32>,
     pub x: Option<i64>,
     pub y: Option<i64>,
     pub cx: Option<i64>,
@@ -1529,7 +1513,13 @@ pub struct SetShapeGeomOp {
     pub id: String,
     pub target: Option<super::super::shape::ShapeTarget>,
     pub placeholder: Option<super::super::master::PlaceholderId>,
-    pub paths: Vec<super::super::geom::Path>,
+    pub edit: ShapeGeometryEdit,
+}
+
+#[derive(Debug, Clone)]
+pub enum ShapeGeometryEdit {
+    Paths(Vec<super::super::geom::Path>),
+    RoundRectAdj(Option<u32>),
 }
 
 #[derive(Debug, Clone)]

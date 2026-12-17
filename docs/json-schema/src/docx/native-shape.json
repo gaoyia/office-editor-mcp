@@ -1,0 +1,36 @@
+{
+  "$comment": "Word 普通 DrawingML 形状操作。",
+  "formats": {
+    "docxInsertShapeOp": ["docx"]
+  },
+  "$defs": {
+    "docxInsertShapeOp": {
+      "description": "向段落插入浮动的普通形状。",
+      "descriptionEn": "Insert a floating standard shape in a paragraph.",
+      "limits": "支持正文与页眉页脚段落。圆角仅用于 roundRect。需要可编辑文字时使用 insertTextBox。",
+      "limitsEn": "Targets a body, header, or footer paragraph. Only roundRect accepts adj. Use insertTextBox for editable text.",
+      "type": "object",
+      "required": ["op", "id"],
+      "additionalProperties": false,
+      "dependentRequired": { "cx": ["cy"], "cy": ["cx"] },
+      "dependentSchemas": {
+        "adj": {
+          "required": ["prst"],
+          "properties": { "prst": { "const": "roundRect" } }
+        }
+      },
+      "properties": {
+        "op": { "const": "insertShape" },
+        "id": { "type": "string", "minLength": 1 },
+        "prst": { "$ref": "#/$defs/shapePrst" },
+        "adj": { "$ref": "#/$defs/nativeRoundRectAdj" },
+        "fill": { "$ref": "#/$defs/nativeShapeFillCreate" },
+        "cx": { "type": "integer", "minimum": 1 },
+        "cy": { "type": "integer", "minimum": 1 },
+        "flipH": { "type": "boolean" },
+        "flipV": { "type": "boolean" },
+        "rot": { "type": "integer" }
+      }
+    }
+  }
+}

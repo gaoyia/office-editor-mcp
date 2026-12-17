@@ -43,14 +43,7 @@ pub(crate) fn para_xml(
         let inner_id = format!("{:08X}", b.inner_para);
         boxes.push_str(&format!(
             "<w:r>{}</w:r>",
-            textbox::textbox_ac_xml(
-                b.doc_pr,
-                b.cx,
-                b.cy,
-                &b.text,
-                &inner_id,
-                &super::picture::xfrm_attr_suffix(b.flip_h, b.flip_v, b.rot),
-            )
+            textbox::textbox_ac_xml(b, &inner_id)
         ));
     }
     format!(r#"<w:p w14:paraId="{id}" w14:textId="{id}">{ppr}{t}{boxes}</w:p>"#)

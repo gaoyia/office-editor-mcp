@@ -1,0 +1,48 @@
+{
+  "$comment": "三种格式共用的 DrawingML 原生形状样式。",
+  "formats": {
+    "setRoundRectGeomOp": ["xlsx", "docx"]
+  },
+  "$defs": {
+    "nativeRoundRectAdj": {
+      "description": "圆角半径为形状短边乘以 adj / 100000。仅用于 roundRect。",
+      "descriptionEn": "For roundRect only. The corner radius is the short side multiplied by adj / 100000.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50000
+    },
+    "nativeRoundRectAdjEdit": {
+      "description": "圆角比例；null 恢复默认。",
+      "descriptionEn": "The corner ratio; null restores the default.",
+      "anyOf": [
+        { "$ref": "#/$defs/nativeRoundRectAdj" },
+        { "type": "null" }
+      ]
+    },
+    "nativeShapeFill": {
+      "$ref": "#/$defs/shapePaint"
+    },
+    "nativeShapeFillCreate": {
+      "$ref": "#/$defs/nativeShapeFill",
+      "not": {
+        "type": "object",
+        "required": ["type"],
+        "properties": { "type": { "const": "blip" } }
+      }
+    },
+    "setRoundRectGeomOp": {
+      "description": "修改已有 roundRect 的原生圆角。",
+      "descriptionEn": "Adjust the corners of an existing roundRect.",
+      "limits": "Excel 支持普通形状；Word 支持普通形状与文本框。adj 为 null 时恢复默认。不改锚点或内容。",
+      "limitsEn": "Targets a regular shape in Excel, or a regular shape or text box in Word. Null restores the default. Anchors and content are preserved.",
+      "type": "object",
+      "required": ["op", "id", "adj"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "const": "setShapeGeom" },
+        "id": { "type": "string", "minLength": 1 },
+        "adj": { "$ref": "#/$defs/nativeRoundRectAdjEdit" }
+      }
+    }
+  }
+}

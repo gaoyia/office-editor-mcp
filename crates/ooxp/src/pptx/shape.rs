@@ -2,6 +2,7 @@
 
 use serde_json::{json, Value};
 
+use crate::drawing_shape::{preset_geometry, round_rect_adj, set_round_rect_adj, solid_fill};
 use crate::error::{Error, ErrorKind, IdReason};
 use crate::opc::{self, Package};
 use crate::xml::{Document, Element, Node};
@@ -9,7 +10,7 @@ use crate::xml::{Document, Element, Node};
 use super::picture;
 use super::request::{
     InsertShapeOp, SetShapeFillOp, SetShapeFormatOp, SetShapeGeomOp, SetShapeLineOp, SetShapePosOp,
-    SetShapeSizeOp, SetShapeXfrmOp, ShapeLine, ShapePaint,
+    SetShapeSizeOp, SetShapeXfrmOp, ShapeGeometryEdit, ShapeLine, ShapePaint,
 };
 use super::DML_NS;
 
@@ -250,6 +251,9 @@ pub fn shape_node_json(sp: &Element, host: &str, index: usize) -> Value {
         shape_name(sp).map_or(Value::Null, |n| json!(n)),
     );
     sh.insert("prst".into(), prst_json(sp));
+    if let Some(adj) = sp.child_by_local("spPr").and_then(round_rect_adj) {
+        sh.insert("adj".into(), json!(adj));
+    }
     if let Some(geom) = super::geom::inspect_json(sp) {
         sh.insert("geom".into(), geom);
     }
@@ -596,6 +600,7 @@ pub fn insert_shape(
         cnv,
         &name,
         &op.prst,
+        op.adj,
         op.geom.as_deref(),
         is_box,
         x,
@@ -625,6 +630,7 @@ fn build_sp(
     cnv: u32,
     name: &str,
     prst: &str,
+    adj: Option<u32>,
     geom: Option<&[super::geom::Path]>,
     is_box: bool,
     x: i64,
@@ -665,9 +671,7 @@ fn build_sp(
     if let Some(paths) = geom {
         sp_pr.push_element(super::geom::build_cust_geom(paths));
     } else {
-        let mut geom_el = Element::new("a:prstGeom").with_attr("prst", prst);
-        geom_el.push_element(Element::new("a:avLst"));
-        sp_pr.push_element(geom_el);
+        sp_pr.push_element(preset_geometry(prst, adj));
     }
     sp_pr.push_element(fill_or_default(is_box, fill));
     sp_pr.push_element(line_or_default(is_box, line));
@@ -803,17 +807,11 @@ fn paint_element(pkg: &mut Package, part: &str, paint: &ShapePaint) -> Result<El
 
 fn fill_or_default(is_box: bool, fill: Option<&ShapePaint>) -> Element {
     match fill {
-        None if is_box => Element::new("a:noFill"),
-        None | Some(ShapePaint::Blip { .. }) => {
-            if is_box || matches!(fill, Some(ShapePaint::Blip { .. })) {
-                Element::new("a:noFill")
-            } else {
-                solid_fill("5B9BD5", None)
-            }
-        }
-        Some(ShapePaint::None) => Element::new("a:noFill"),
-        Some(ShapePaint::Solid { color, alpha }) => solid_fill(color, *alpha),
-        Some(ShapePaint::Grad { ang, stops, alpha }) => grad_fill(*ang, stops, *alpha),
+        None if !is_box => solid_fill("5B9BD5", None),
+        None => Element::new("a:noFill"),
+        Some(fill) => fill
+            .to_element()
+            .unwrap_or_else(|| Element::new("a:noFill")),
     }
 }
 
@@ -843,40 +841,6 @@ fn line_or_default(is_box: bool, line: Option<&ShapeLine>) -> Element {
             ln
         }
     }
-}
-
-fn solid_fill(color: &str, alpha: Option<u32>) -> Element {
-    let mut fill = Element::new("a:solidFill");
-    fill.push_element(srgb_clr(color, alpha));
-    fill
-}
-
-fn srgb_clr(color: &str, alpha: Option<u32>) -> Element {
-    let mut c = Element::new("a:srgbClr").with_attr("val", color.to_ascii_uppercase());
-    if let Some(a) = alpha {
-        c.push_element(Element::new("a:alpha").with_attr("val", a.to_string()));
-    }
-    c
-}
-
-fn grad_fill(ang: i64, stops: &[(i64, String)], alpha: Option<u32>) -> Element {
-    let mut fill = Element::new("a:gradFill")
-        .with_attr("flip", "none")
-        .with_attr("rotWithShape", "1");
-    let mut gs = Element::new("a:gsLst");
-    for (pos, color) in stops {
-        let mut stop = Element::new("a:gs").with_attr("pos", pos.to_string());
-        stop.push_element(srgb_clr(color, alpha));
-        gs.push_element(stop);
-    }
-    fill.push_element(gs);
-    fill.push_element(
-        Element::new("a:lin")
-            .with_attr("ang", ang.to_string())
-            .with_attr("scaled", "1"),
-    );
-    fill.push_element(Element::new("a:tileRect"));
-    fill
 }
 
 fn blip_fill(
@@ -918,12 +882,25 @@ pub fn set_shape_geom(
             format!("ops[{op_index}].id"),
         )
     })?;
-    apply_geom(sp, &op.paths);
-    Ok(())
+    apply_geom(sp, &op.edit, op_index)
 }
 
-pub(crate) fn apply_geom(sp: &mut Element, paths: &[super::geom::Path]) {
-    super::geom::apply_to_sp(sp, paths);
+pub(crate) fn apply_geom(
+    sp: &mut Element,
+    edit: &ShapeGeometryEdit,
+    op_index: usize,
+) -> Result<(), Error> {
+    match edit {
+        ShapeGeometryEdit::Paths(paths) => super::geom::apply_to_sp(sp, paths),
+        ShapeGeometryEdit::RoundRectAdj(adj) => {
+            let path = format!("ops[{op_index}].adj");
+            let sp_pr = sp
+                .child_by_local_mut("spPr")
+                .ok_or_else(|| Error::with_path(ErrorKind::RoundRectAdjRequiresRoundRect, &path))?;
+            set_round_rect_adj(sp_pr, *adj, &path)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn apply_line(
@@ -1469,7 +1446,7 @@ pub(crate) fn op_set_shape_geom(
     i: usize,
 ) -> Result<(), crate::error::Error> {
     if let Some(ph) = &op.placeholder {
-        super::master::set_geom(pkg, pres_part, &pres.root, ph, &op.id, &op.paths, i)?;
+        super::master::set_geom(pkg, pres_part, &pres.root, ph, op, i)?;
         return Ok(());
     }
     let target = op.target.as_ref().expect("幻灯片形状");

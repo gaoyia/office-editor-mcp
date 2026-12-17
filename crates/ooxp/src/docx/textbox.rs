@@ -2,6 +2,7 @@
 
 use serde_json::{json, Value};
 
+use crate::drawing_shape;
 use crate::error::{Error, ErrorKind, XmlIssue};
 use crate::opc::{Package, Relationships};
 use crate::xml::{Element, Node};
@@ -12,8 +13,10 @@ use super::link;
 use super::math;
 use super::para::{self, BodyPara, TxbxKey, TxbxTarget};
 use super::picture::{self, PicKind, WrapKind};
+use super::request::create_types::NewBox;
 use super::ruby;
 use super::sdt;
+use super::shape::ShapeStyle;
 use super::smartart;
 use super::tbl;
 use super::{format, MC_NS, W14_NS, WP_NS};
@@ -36,6 +39,9 @@ pub struct TxbxInfo {
     pub flip_h: bool,
     pub flip_v: bool,
     pub rot: i64,
+    pub prst: Option<&'static str>,
+    pub adj: Option<u32>,
+    pub fill: Option<Value>,
     pub wrap: Option<WrapKind>,
     pub stable: bool,
     pub para_count: usize,
@@ -204,6 +210,15 @@ pub fn textboxes_json(
             "contentControlCount": b.content_control_count,
             "stable": b.stable,
         });
+        if let Some(prst) = b.prst {
+            node["prst"] = json!(prst);
+        }
+        if let Some(adj) = b.adj {
+            node["adj"] = json!(adj);
+        }
+        if let Some(fill) = &b.fill {
+            node["fill"] = fill.clone();
+        }
         let rels = Relationships::from_package(pkg, host_part)?;
         node["hyperlink"] = match key_of_info(b).and_then(|k| find_textbox_drawing(host, &k)) {
             Some(d) => super::drawing_hlink::inspect_textbox(d, Some(&rels)),
@@ -389,6 +404,7 @@ fn txbx_from_drawing(drawing: &Element, host: &str, index: usize) -> Result<Txbx
     let counts = content_counts(content, &id)?;
     let (story_id, seq) = story_of(drawing);
     let (flip_h, flip_v, rot) = picture::read_shape_xfrm(drawing);
+    let (prst, adj, fill) = textbox_style_json(drawing_wsp(drawing));
     Ok(TxbxInfo {
         id,
         doc_pr_id,
@@ -399,6 +415,9 @@ fn txbx_from_drawing(drawing: &Element, host: &str, index: usize) -> Result<Txbx
         flip_h,
         flip_v,
         rot,
+        prst,
+        adj,
+        fill,
         wrap,
         stable,
         para_count: counts.paras,
@@ -433,6 +452,7 @@ fn txbx_from_wsp(
     let counts = content_counts(content, &id)?;
     let (story_id, seq) = story_of(wsp);
     let (flip_h, flip_v, rot) = picture::read_shape_xfrm(wsp);
+    let (prst, adj, fill) = textbox_style_json(Some(wsp));
     Ok(TxbxInfo {
         id,
         doc_pr_id,
@@ -443,6 +463,9 @@ fn txbx_from_wsp(
         flip_h,
         flip_v,
         rot,
+        prst,
+        adj,
+        fill,
         wrap,
         stable,
         para_count: counts.paras,
@@ -461,6 +484,30 @@ fn txbx_from_wsp(
         prev: None,
         next: None,
     })
+}
+
+pub(super) fn drawing_wsp(drawing: &Element) -> Option<&Element> {
+    drawing
+        .element_children()
+        .find(|e| matches!(e.local_name(), "inline" | "anchor"))?
+        .child_by_local("graphic")?
+        .child_by_local("graphicData")?
+        .child_by_local("wsp")
+}
+
+fn textbox_style_json(wsp: Option<&Element>) -> (Option<&'static str>, Option<u32>, Option<Value>) {
+    let Some(sp_pr) = wsp.and_then(|wsp| wsp.child_by_local("spPr")) else {
+        return (None, None, None);
+    };
+    let prst = sp_pr
+        .child_by_local("prstGeom")
+        .is_some_and(|prst| prst.attr("prst") == Some("roundRect"))
+        .then_some("roundRect");
+    (
+        prst,
+        drawing_shape::round_rect_adj(sp_pr),
+        drawing_shape::native_fill_json(sp_pr),
+    )
 }
 
 fn index_label(el: &Element, live: usize) -> String {
@@ -952,8 +999,27 @@ pub fn ensure_textbox_ns(root: &mut Element) {
     ensure_xmlns(root, "wpg", WPG_NS);
 }
 
-pub fn insert_textbox(p: &mut Element, doc_pr: u32, cx: i64, cy: i64, text: &str, para_id: &str) {
-    insert_ac(p, build_textbox_ac(doc_pr, cx, cy, text, para_id));
+pub fn insert_textbox(
+    p: &mut Element,
+    doc_pr: u32,
+    cx: i64,
+    cy: i64,
+    text: &str,
+    para_id: &str,
+    style: &ShapeStyle,
+) {
+    let mut inner = textbox_inner(para_id);
+    if !text.is_empty() {
+        let mut t = Element::new("w:t");
+        t.set_text(text);
+        if needs_xml_space(text) {
+            t.set_attr("xml:space", "preserve");
+        }
+        let mut r = Element::new("w:r");
+        r.push_element(t);
+        inner.push_element(r);
+    }
+    insert_ac(p, build_textbox_ac(doc_pr, cx, cy, inner, style));
 }
 
 pub fn insert_ac(p: &mut Element, ac: Element) {
@@ -968,25 +1034,10 @@ pub fn remove_textbox(host: &mut Element, key: &TxbxKey) -> bool {
     remove_textbox_walk(host, key, &mut index)
 }
 
-pub fn set_fill(wsp: &mut Element, color: Option<&str>) -> Result<(), Error> {
-    let fill = match color {
-        Some(c) => {
-            check_hex(c)?;
-            let mut fill = Element::new("a:solidFill");
-            fill.push_element(Element::new("a:srgbClr").with_attr("val", c.to_ascii_uppercase()));
-            fill
-        }
-        None => Element::new("a:noFill"),
-    };
+pub fn set_fill(wsp: &mut Element, fill: Element) {
     // DrawingML 里填充必须在 `ln` 之前，否则 Word 对无框形状会忽略填色。
     let sp = ensure_sp_pr(wsp);
     crate::shape_tile::replace_fill(sp, fill);
-    Ok(())
-}
-
-pub fn set_blip_fill(wsp: &mut Element, rid: &str, tile: Option<&crate::shape_tile::BlipTile>) {
-    let sp = ensure_sp_pr(wsp);
-    crate::shape_tile::replace_fill(sp, crate::shape_tile::blip_fill(rid, tile));
 }
 
 pub fn set_shape_outline(
@@ -1709,25 +1760,28 @@ fn is_empty_run(el: &Element) -> bool {
     el.local_name() == "r" && el.element_children().all(|c| c.local_name() == "rPr")
 }
 
-pub fn textbox_ac_xml(
-    doc_pr: u32,
-    cx: i64,
-    cy: i64,
-    text: &str,
-    para_id: &str,
-    xfrm: &str,
-) -> String {
-    let run = if text.is_empty() {
-        String::new()
-    } else {
-        super::para::visible_run_xml(text)
-    };
-    format!(
-        r#"<mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:align>left</wp:align></wp:positionH><wp:positionV relativeFrom="margin"><wp:align>top</wp:align></wp:positionV><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="{doc_pr}" name="文本框 {doc_pr}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="{WPS_NS}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm{xfrm}><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="6350"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></wps:spPr><wps:txbx><w:txbxContent><w:p w14:paraId="{para_id}" w14:textId="{para_id}">{run}</w:p></w:txbxContent></wps:txbx><wps:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict/></mc:Fallback></mc:AlternateContent>"#
-    )
+pub(super) fn textbox_ac_xml(b: &NewBox, para_id: &str) -> String {
+    let mut inner = textbox_inner(para_id);
+    if !b.text.is_empty() {
+        inner.push_element(para::new_text_run(&inner, &b.text));
+    }
+    let mut ac = build_textbox_ac(b.doc_pr, b.cx, b.cy, inner, &b.style);
+    if let Some(wsp) = crate::xml::find_by_local_mut(&mut ac, "wsp") {
+        picture::write_sp_pr_xfrm(wsp, b.flip_h, b.flip_v, b.rot, false);
+    }
+    let xml = Document::new(Some(String::new()), ac)
+        .to_bytes()
+        .expect("写入内存中的文本框 XML");
+    String::from_utf8(xml).expect("文本框 XML 使用 UTF-8")
 }
 
-fn build_textbox_ac(doc_pr: u32, cx: i64, cy: i64, text: &str, para_id: &str) -> Element {
+fn textbox_inner(para_id: &str) -> Element {
+    Element::new("w:p")
+        .with_attr("w14:paraId", para_id)
+        .with_attr("w14:textId", para_id)
+}
+
+fn build_textbox_ac(doc_pr: u32, cx: i64, cy: i64, inner: Element, style: &ShapeStyle) -> Element {
     let mut ac = Element::new("mc:AlternateContent");
     let mut choice = Element::new("mc:Choice").with_attr("Requires", "wps");
     let mut drawing = Element::new("w:drawing");
@@ -1776,7 +1830,7 @@ fn build_textbox_ac(doc_pr: u32, cx: i64, cy: i64, text: &str, para_id: &str) ->
     frame.push_element(frame_pr);
     let mut graphic = Element::new("a:graphic");
     let mut data = Element::new("a:graphicData").with_attr("uri", WPS_NS);
-    data.push_element(build_textbox_wsp(cx, cy, text, para_id));
+    data.push_element(build_textbox_wsp(cx, cy, inner, style));
     graphic.push_element(data);
     frame.push_element(graphic);
     drawing.push_element(frame);
@@ -1788,7 +1842,7 @@ fn build_textbox_ac(doc_pr: u32, cx: i64, cy: i64, text: &str, para_id: &str) ->
     ac
 }
 
-fn build_textbox_wsp(cx: i64, cy: i64, text: &str, para_id: &str) -> Element {
+fn build_textbox_wsp(cx: i64, cy: i64, inner: Element, style: &ShapeStyle) -> Element {
     let mut wsp = Element::new("wps:wsp");
     wsp.push_element(Element::new("wps:cNvSpPr").with_attr("txBox", "1"));
     let mut sp = Element::new("wps:spPr");
@@ -1804,12 +1858,7 @@ fn build_textbox_wsp(cx: i64, cy: i64, text: &str, para_id: &str) -> Element {
             .with_attr("cy", cy.to_string()),
     );
     sp.push_element(xfrm);
-    let mut geom = Element::new("a:prstGeom").with_attr("prst", "rect");
-    geom.push_element(Element::new("a:avLst"));
-    sp.push_element(geom);
-    let mut fill = Element::new("a:solidFill");
-    fill.push_element(Element::new("a:srgbClr").with_attr("val", "FFFFFF"));
-    sp.push_element(fill);
+    style.write_to(&mut sp);
     let mut ln = Element::new("a:ln").with_attr("w", "6350");
     let mut ln_fill = Element::new("a:solidFill");
     ln_fill.push_element(Element::new("a:srgbClr").with_attr("val", "000000"));
@@ -1818,19 +1867,6 @@ fn build_textbox_wsp(cx: i64, cy: i64, text: &str, para_id: &str) -> Element {
     wsp.push_element(sp);
     let mut txbx = Element::new("wps:txbx");
     let mut content = Element::new("w:txbxContent");
-    let mut inner = Element::new("w:p")
-        .with_attr("w14:paraId", para_id)
-        .with_attr("w14:textId", para_id);
-    if !text.is_empty() {
-        let mut t = Element::new("w:t");
-        t.set_text(text);
-        if needs_xml_space(text) {
-            t.set_attr("xml:space", "preserve");
-        }
-        let mut r = Element::new("w:r");
-        r.push_element(t);
-        inner.push_element(r);
-    }
     content.push_element(inner);
     txbx.push_element(content);
     wsp.push_element(txbx);
@@ -2184,7 +2220,7 @@ pub(crate) fn apply_insert_txbx(
             format!("ops[{i}].id"),
         )
     })?;
-    super::textbox::insert_textbox(p, doc_pr, cx, cy, &op.text, &para_id);
+    super::textbox::insert_textbox(p, doc_pr, cx, cy, &op.text, &para_id, &op.style);
     picture::stamp_last_run_xfrm(p, op.flip_h, op.flip_v, op.rot);
     dirty.insert(part_name, ());
     Ok(())
@@ -2276,9 +2312,9 @@ pub(crate) fn apply_txbx_fill(
     let host = para::find_paragraph_mut(&mut doc.root, op.target.host.body())
         .ok_or_else(|| txbx_missing(&op.id, i))?;
     super::textbox::with_wsp_mut(host, &op.target.key, |wsp| {
-        super::textbox::set_fill(wsp, op.color.as_deref())
+        super::textbox::set_fill(wsp, op.fill.clone());
     })
-    .ok_or_else(|| txbx_missing(&op.id, i))??;
+    .ok_or_else(|| txbx_missing(&op.id, i))?;
     dirty.insert(part_name, ());
     Ok(())
 }

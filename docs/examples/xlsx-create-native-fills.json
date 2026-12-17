@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "action": "create",
+  "format": "xlsx",
+  "path": "native-fills.xlsx",
+  "workbook": {
+    "sheets": [{
+      "name": "Dashboard",
+      "cells": [
+        {
+          "ref": "A1",
+          "value": "线性渐变",
+          "fill": {
+            "pattern": "gradient",
+            "degree": 90,
+            "stops": [
+              { "position": 0, "color": { "rgb": "FFF5EB" } },
+              { "position": 1, "color": { "rgb": "F96167" } }
+            ]
+          }
+        },
+        {
+          "ref": "B1",
+          "value": "路径渐变",
+          "fill": {
+            "pattern": "gradient",
+            "type": "path",
+            "left": 0.25,
+            "right": 0.25,
+            "top": 0.25,
+            "bottom": 0.25,
+            "stops": [
+              { "position": 0, "color": { "rgb": "FFFFFF" } },
+              { "position": 1, "color": { "rgb": "F96167" } }
+            ]
+          }
+        }
+      ],
+      "shapes": [{
+        "from": "A4",
+        "cx": 2743200,
+        "cy": 1371600,
+        "prst": "roundRect",
+        "adj": 8000,
+        "text": "内嵌色带",
+        "fill": {
+          "type": "grad",
+          "ang": 5400000,
+          "stops": [
+            { "pos": 0, "color": "F96167" },
+            { "pos": 14000, "color": "F96167" },
+            { "pos": 14001, "color": "FFFFFF" },
+            { "pos": 100000, "color": "FFFFFF" }
+          ]
+        }
+      }]
+    }]
+  }
+}

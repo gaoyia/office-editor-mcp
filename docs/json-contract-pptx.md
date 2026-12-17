@@ -1155,7 +1155,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   `id` 为 `master:{n}/shape:{cNvPrId}` 或 `master:{n}/layout:{k}/shape:{cNvPrId}`；
   没有 `cNvPr/@id` 则为 `…/shape:index:{i}`，`stable` 为 `false`，`{i}` 只在该母版或该版式被收入的占位符内从 1 计。
   `type` 取 `p:ph/@type`，缺则为 `null`。`idx` 取 `p:ph/@idx` 原文，缺则为 `null`。几何与 `text` 规则与幻灯片形状相同；没有 `txBody` 则 `text` 为 `""`。
-  装饰形字段顺序与幻灯片形状相同：`id`、`shapeId`、`name`、`prst`，有 `a:custGeom` 时再跟 `geom`，
+  装饰形字段顺序与幻灯片形状相同：`id`、`shapeId`、`name`、`prst`，再按需跟 `adj` 或 `geom`，
   然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`。
   装饰形 `id` 同一套 `…/shape:{cNvPrId}`。没有 `cNvPr/@id` 则为 `…/shape:index:{i}`，`{i}` 只在该宿主被收入的装饰形内从 1 计，不和占位符的 `index` 混编。
@@ -1175,7 +1175,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   备注 `timing` 的 id 为 `slide:{n}/notes/anim:{k}`，`target` 对该备注页对象。
   根上 `animCount` 与各页 `animCount` 仍只计该页幻灯片 XML，不含备注与母版。
   备注形状判定与幻灯片形状相同（带 `p:txBody` 的 `p:sp`），id 为 `slide:{n}/notes/shape:…`。
-  字段顺序与幻灯片形状相同：`id`、`shapeId`、`name`、`prst`，有 `a:custGeom` 时再跟 `geom`，
+  字段顺序与幻灯片形状相同：`id`、`shapeId`、`name`、`prst`，再按需跟 `adj` 或 `geom`，
   然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`。
   备注形状一次倒出，不用 `maxShapes`。
@@ -1223,10 +1223,12 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   没有该关系或部件不在包内则为 `null`。有则字段与 [docx themeOverride](json-contract-docx.md#响应) 相同。
   版式不带 `themeOverride`。根上不要带 `themeOverride`。不把映射或覆盖色算成最终 RGB。
 - `shapeId` 是 `cNvPr/@id` 的原文。走 `shape:index:{k}` 时为 `null`。
-  每条字段顺序：`id`、`shapeId`、`name`、`prst`，有 `a:custGeom` 时再跟 `geom`，然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`text`，
+  每条字段顺序：`id`、`shapeId`、`name`、`prst`，再按需跟 `adj` 或 `geom`，
+  然后 `x`、`y`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`text`，
   然后 `sz`、`color`、`textFill`、`textOutline`、`bold`、`italic`、`underline`、`font`、`eastAsiaFont`、`align`、`textAnchor`、`spcBef`、`spcAft`、`lnSpc`、`runs`、`stable`。
 - 形状上的 `name` 取 `cNvPr/@name` 的原文。没有则为 `null`。
 - `prst` 取该 `p:sp` 的 `p:spPr/a:prstGeom/@prst`。没有 `prstGeom`（例如 `custGeom`）则为 `null`。
+- `adj` 仅在 `prst` 为 `roundRect` 且圆角导引可读为 0 到 50000 的显式整数时出现。
 - `geom` 只在有 `a:custGeom` 时出现，不要给只有 `prstGeom` 的形状补 `null`。
   字段顺序：`paths`。`paths` 按 `a:pathLst` 里 `a:path` 的文档顺序。
   每条路径字段顺序：`w`、`h`、`ops`。`w` / `h` 取 `a:path/@w` / `@h` 的整数，缺则为 `null`。
@@ -1419,7 +1421,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   - 可选
   - 自定义几何，规则与 `insertShape` 的 `geom` 相同
   - 不要给矩形补 `geom`
-- **`shapes[].prst` / `x` / `y` / `cx` / `cy` / `fill` / `line` / `index`**
+- **`shapes[].prst` / `adj` / `x` / `y` / `cx` / `cy` / `fill` / `line` / `index`**
   - 可选
   - 规则与 `insertShape` 相同
 - **`shapes[].flipH` / `flipV` / `rot`**
@@ -1758,7 +1760,7 @@ OLE、Zoom、域、连接线、自定义放映、讲义、备注动画与放映 
 备注页公式 / 3D 与图 / 表 / 图表 / SmartArt 链合在一起的示例见 `docs/examples/pptx-create-round5.json`。
 `kind` / `wrap` / `from` / `to` / `anchor` / `dataFrom` 以及 xlsx 偏移字段出现报 `InvalidField`。
 `comments[]` 上出现 `op` / `id` / `start` / `end` / `replies` / `ink` 报未知字段。create 不写回复、不写墨迹、不写 ECMA-376 §19.4 旧式批注。
-`shapes[]` 上出现 `text` / `url` / `file` / `slide` / `tooltip` / `on` / `event` / `sz` / `color` / `textFill` / `textOutline` / `bold` / `italic` / `underline` / `font` / `eastAsiaFont` / `align` / `textAnchor` / `spcBef` / `spcAft` / `lnSpc` / `spc` / `kern` / `geom` / `fields` / `prst` / `x` / `y` / `cx` / `cy` / `fill` / `line` / `index` 以外的键报未知字段。
+`shapes[]` 上出现本节所列字段以外的键报未知字段。
 `text` / `anchor` / `location` / `ref` / `display` 出现在形状超链接上（除可见 `text` 外）报未知字段。
 `pictures[].hyperlink` / `tables[].hyperlink` / `charts[].hyperlink` / `smartArts[].hyperlink` 上出现 `text` / `on` / `op` / `id` 报未知字段。
 `tables[].cells` 对象上出现 `on` / `hyperlink` 报未知字段。
@@ -2650,6 +2652,13 @@ docx 见 [docx 分册](json-contract-docx.md#setthemeoverride)。xlsx 见 [xlsx 
 往幻灯片、备注页、母版或版式插入一个带 `p:txBody` 的形状。缺省 `prst` 为矩形文本框。不抄版式占位符，不写 `<p:timing>`。
 往母版 / 版式插时写出没有 `p:ph` 的装饰形，不把该 `p:sp` 抄进各页。插占位符请用 `insertPlaceholder`。
 
+`insertShape` 和 `create` 的 `slides[].shapes[]` 均可在指定 `prst: "roundRect"` 时带 `adj`。
+
+- `adj` 是 0 到 50000 的整数。圆角半径为形状短边乘以 `adj / 100000`；例如 `8000` 表示短边的 8%。
+- `adj` 超出范围时报 `TruncatedLimit`，类型不符时报 `InvalidField`。
+- 省略 `adj` 保持 PowerPoint 默认圆角。`adj` 不适用于其他预设或自定义 `geom`。
+- 写入的是原生 `a:prstGeom/a:avLst/a:gd`，其中 `name="adj"`，公式为 `val <整数>`。
+
 ```json
 {
   "schemaVersion": 1,
@@ -2942,7 +2951,7 @@ docx 见 [docx 分册](json-contract-docx.md#ungroup)。xlsx 见 [xlsx 分册](j
 缺 `color` 和 `fill`、两者都给、或非法十六进制，报 `InvalidField`。找不到报 `IdNotFound`。id 不是形状 id 报 `InvalidId`。对母版或版式占位符 id 发本 op 报 `InvalidId`。对 `sldImg` 占位符报 `InvalidField`。
 母版 / 版式装饰形只改对应 slideMaster / slideLayout 部件，不改各页 XML。
 `insertShape` 的 `fill.type` 为 `blip` 时同样可以带 `tile`。不给 `tile` 时拉伸写法与原来相同。
-xlsx 只认图片填充，见 [xlsx 分册](json-contract-xlsx.md)。docx 见 [docx 分册](json-contract-docx.md#setshapefill)。
+xlsx 与 docx 的写入规则见[原生形状样式](drawingml-shape-style.md#填充)。
 pptx 上发 `setTextBoxFill` 仍报 `InvalidField`。
 
 ### setPageBackground
@@ -3006,7 +3015,13 @@ docx / xlsx 上发此 op 报 `InvalidField`。pptx 上发 `setTextBoxLine` 仍�
 
 ### setShapeGeom
 
-把带 `p:txBody` 的 `p:sp` 的 `a:prstGeom` 或已有 `a:custGeom` 整份换成自定义路径。不重算组合框。
+对已有的原生 `roundRect`，可用 `{"op":"setShapeGeom","id":"slide:1/shape:2","adj":8000}` 单独修改圆角。
+
+- `adj` 接受与 `insertShape` 相同的整数范围；传 `null` 移除显式调整值，恢复默认圆角。
+- `adj` 与自定义 `paths` 必须恰好给一个。对非 `roundRect` 发送 `adj` 报 `InvalidField`。
+- 调整圆角只改目标形状的 `adj` 导引，不替换形状、填充、文字或动画绑定。
+
+传入 `paths` 时，本操作将带 `p:txBody` 的 `p:sp` 的 `a:prstGeom` 或已有 `a:custGeom` 整份替换为自定义路径。本操作不重算组合框。
 
 ```json
 {
@@ -3039,17 +3054,17 @@ docx / xlsx 上发此 op 报 `InvalidField`。pptx 上发 `setTextBoxLine` 仍�
 - **`id`**
   - 必须是形状 id（幻灯片 / 备注 `slide:…/shape:…`，或母版 / 版式装饰形 `master:…/shape:…`）
 - **`paths`**
-  - 必填
+  - 未传 `adj` 时必填
   - 非空数组
   - 规则与 `insertShape` 的 `geom.paths` 相同
 
 找不到报 `IdNotFound`。id 不是形状 id 报 `InvalidId`（对连接线 id、图 id 也是这条）。
 对母版或版式占位符、备注母版、讲义占位符发本 op 报 `InvalidId`。对 `sldImg` 占位符报 `InvalidField`。
-缺 `paths`、空数组、缺 `w` / `h`、空 `ops`、不可写 `type` 报 `InvalidField`。
-写入完整 `a:custGeom` 骨架（空 `avLst` / `gdLst` / `ahLst` / `cxnLst`，`rect` 全 0，再写 `pathLst`），去掉原 `prstGeom`。
+同时缺少 `paths` 和 `adj`，或 `paths` 为空数组、缺 `w` / `h`、`ops` 为空、`type` 不可写时，均报 `InvalidField`。
+使用 `paths` 时，本操作写入完整的 `a:custGeom` 骨架（空 `avLst` / `gdLst` / `ahLst` / `cxnLst`，`rect` 全 0，再写 `pathLst`），并移除原 `prstGeom`。
 不写 `p:style`，不写 `a16:creationId`。不改填充描边，不改 `txBody`。
 母版 / 版式装饰形只改对应 slideMaster / slideLayout 部件。
-xlsx / docx 上发此 op 报 `InvalidField`。
+xlsx / docx 不接受 `paths`。圆角调整的适用宿主见[原生形状样式](drawingml-shape-style.md#圆角)。
 
 示例见 `docs/examples/pptx-apply-custgeom.json`。
 

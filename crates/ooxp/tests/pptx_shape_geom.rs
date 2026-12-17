@@ -82,6 +82,151 @@ fn has_group_el(xml: &str) -> bool {
 }
 
 #[test]
+fn round_rect_adj_creates_inserts_updates_and_resets() {
+    let src = tmp("round-adj-create");
+    let mut request: Value = serde_json::from_str(include_str!(
+        "../../../docs/examples/pptx-create-rounded-band.json"
+    ))
+    .unwrap();
+    request["path"] = json!(src);
+    request["presentation"]["slides"][0]["anims"] = json!([{ "shape": 1, "type": "fade" }]);
+    request["presentation"]["slides"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"shapes": [{"text": "未修改的页面"}]}));
+    run(&request.to_string()).unwrap();
+    let before = inspect_scope(&src, json!({ "slide": 1, "timing": true }));
+    let first = &before["slides"][0];
+    assert_eq!(first["shapes"][0]["adj"], 8000);
+    assert_eq!(first["timing"][0]["target"], "slide:1/shape:2");
+    let before_xml = part(&src, "ppt/slides/slide1.xml");
+    assert!(before_xml.contains(r#"name="adj" fmla="val 8000""#));
+    assert!(before_xml.contains(r#"<a:gs pos="14000">"#));
+    assert!(before_xml.contains(r#"<a:gs pos="14001">"#));
+
+    let out = tmp("round-adj-apply");
+    apply(
+        &src,
+        &out,
+        json!([
+            { "op": "setShapeGeom", "id": "slide:1/shape:2", "adj": 0 },
+            { "op": "insertShape", "id": "slide:1", "prst": "roundRect", "adj": 50000 },
+            { "op": "insertShape", "id": "slide:1", "prst": "roundRect" }
+        ]),
+    )
+    .unwrap();
+    let after = inspect_scope(&out, json!({ "slide": 1, "timing": true }));
+    let after = &after["slides"][0];
+    let shapes = after["shapes"].as_array().unwrap();
+    let mut expected = first["shapes"][0].clone();
+    expected["adj"] = json!(0);
+    assert_eq!(shapes[0], expected);
+    assert_eq!(shapes[1]["adj"], 50000);
+    assert!(shapes[2].get("adj").is_none());
+    assert_eq!(after["timing"], first["timing"]);
+    assert_eq!(
+        part(&out, "ppt/slides/slide2.xml"),
+        part(&src, "ppt/slides/slide2.xml")
+    );
+
+    let reset = tmp("round-adj-reset");
+    apply(
+        &out,
+        &reset,
+        json!([{ "op": "setShapeGeom", "id": "slide:1/shape:2", "adj": null }]),
+    )
+    .unwrap();
+    let reset = inspect_scope(&reset, json!({ "slide": 1, "timing": true }));
+    assert!(reset["slides"][0]["shapes"][0].get("adj").is_none());
+    assert_eq!(reset["slides"][0]["timing"], first["timing"]);
+}
+
+#[test]
+fn round_rect_adj_rejects_bad_values_and_non_round_targets() {
+    let src = create_deck("round-adj-invalid");
+    for (i, (op, code)) in [
+        (
+            json!({ "op": "insertShape", "id": "slide:1", "adj": 8000 }),
+            ErrorCode::InvalidField,
+        ),
+        (
+            json!({ "op": "insertShape", "id": "slide:1", "prst": "roundRect", "adj": -1 }),
+            ErrorCode::TruncatedLimit,
+        ),
+        (
+            json!({ "op": "setShapeGeom", "id": "slide:1/shape:2", "adj": 8000 }),
+            ErrorCode::InvalidField,
+        ),
+        (
+            json!({ "op": "setShapeGeom", "id": "slide:1/shape:2", "adj": null, "paths": [] }),
+            ErrorCode::InvalidField,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = tmp(&format!("round-adj-invalid-{i}"));
+        let err = apply(&src, &out, json!([op])).unwrap_err();
+        assert_eq!(err.code(), code, "{err:?}");
+    }
+
+    for (adj, code) in [
+        (json!(50001), ErrorCode::TruncatedLimit),
+        (json!(8000.5), ErrorCode::InvalidField),
+        (json!(null), ErrorCode::InvalidField),
+    ] {
+        let out = tmp("round-adj-invalid-create");
+        let err = run(&json!({
+            "schemaVersion": 1,
+            "action": "create",
+            "path": out,
+            "presentation": { "slides": [{ "shapes": [{ "prst": "roundRect", "adj": adj }] }] }
+        })
+        .to_string())
+        .unwrap_err();
+        assert_eq!(err.code(), code, "{err:?}");
+    }
+}
+
+#[test]
+fn round_rect_adj_edits_master_shape_without_touching_slides() {
+    let src = create_deck("round-adj-master");
+    let inserted = tmp("round-adj-master-insert");
+    apply(
+        &src,
+        &inserted,
+        json!([{
+            "op": "insertShape",
+            "id": "master:1",
+            "prst": "roundRect",
+            "adj": 8000,
+            "text": "母版徽标"
+        }]),
+    )
+    .unwrap();
+    let before = inspect_scope(&inserted, json!({ "masters": true }));
+    let shape = &before["masters"][0]["shapes"][0];
+    assert_eq!(shape["adj"], 8000);
+    let id = shape["id"].as_str().unwrap();
+
+    let out = tmp("round-adj-master-update");
+    apply(
+        &inserted,
+        &out,
+        json!([{ "op": "setShapeGeom", "id": id, "adj": 12000 }]),
+    )
+    .unwrap();
+    let after = inspect_scope(&out, json!({ "masters": true }));
+    let mut expected = shape.clone();
+    expected["adj"] = json!(12000);
+    assert_eq!(after["masters"][0]["shapes"][0], expected);
+    assert_eq!(
+        part(&out, "ppt/slides/slide1.xml"),
+        part(&src, "ppt/slides/slide1.xml")
+    );
+}
+
+#[test]
 fn insert_ellipse_has_prst_and_fill() {
     let src = create_deck("ell");
     let out = tmp("ell-out");

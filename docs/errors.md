@@ -499,17 +499,21 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - pptx 的 `insertShape` 的 `id` 必须是 `slide:{n}`、`slide:{n}/notes`、`master:{n}` 或 `master:{n}/layout:{k}`
 - 对形状 id、图 id 或 `pptx:presentation` 发该 op 报 `InvalidId`
 - 对母版 / 版式占位符发 `deleteShape` / `setShapeFill` / `setShapeLine` / `setShapeGeom` 报 `InvalidId`
-- xlsx 的 `insertShape` 的 `id` 必须是 `sheet:{name}`，且该表为 `worksheet`
-- 必须给 `from`
+- xlsx 的 `insertShape` 的 `id` 必须是 `sheet:{name}`，且该表为 `worksheet` 或 `chartsheet`
+- `worksheet` 必须给 `from`，`chartsheet` 必须给 `fromX` / `fromY` / `toX` / `toY`
 - 出现 `x` / `y` 报 `InvalidField`
 - 对形状 id、图 id 或 `xlsx:workbook` 发该 op 报 `InvalidId`
 - `insertShape` 只给 `x` 或只给 `y`、只给 `cx` 或只给 `cy`、或 `prst` 不是可写预设名（含连接线几何名）报 `InvalidField`
 - `insertShape` 同时给 `prst` 与 `geom`、`geom.paths` 为空、或路径命令不是 `moveTo` / `lnTo` / `close` 报 `InvalidField`
-- `setShapeGeom` 缺 `paths`、空数组、或缺 `w` / `h` 报 `InvalidField`
-- 对连接线 id 发 `setShapeGeom` 报 `InvalidId`
+- pptx 的 `setShapeGeom` 必须给 `paths` 或 `adj`，两者不能同时出现；`paths` 为空数组或缺 `w` / `h` 报 `InvalidField`
+- xlsx 与 docx 的 `setShapeGeom` 必须给 `adj`，不接受 `paths`
+- 对非 `roundRect` 给 `adj`，或调整值的类型不符，报 `InvalidField`。整数超出 0 到 50000 时，报 `TruncatedLimit`
+- `setShapeGeom` 的 `id` 必须指向普通形状；docx 也接受文本框。不支持的对象类型报 `InvalidId`
 - `setShapePos` 的 `x` 与 `y` 一个都不给、`setShapeSize` 的 `cx` 与 `cy` 一个都不给、`setShapeLine` 缺 `color`，或无边框时仍给 `width` 或 `dash`，报 `InvalidField`
 - `setShapeFill` 的 `color` 与 `fill` 都缺，或两个都给，报 `InvalidField`
-- `fill.type` 在 docx / xlsx 上不是 `blip`，或缺 `file`，或 `tile` 的 `flip` / `algn` 不在枚举里，或 `tx` / `ty` 超出坐标范围，报 `InvalidField`
+- `setShapeFill` 的 `fill.type` 不是 `solid` / `grad` / `blip`，或 `blip` 缺 `file`，报 `InvalidField`
+- 图片填充的 `tile.flip` / `tile.algn` 不在枚举里，或 `tile.tx` / `tile.ty` 超出坐标范围，报 `InvalidField`
+- `setShapeFill` 和 docx 的 `setTextBoxFill` 不能对无填充或图片填充设置 `alpha`。docx 的 `setTextBoxFill` 不接受图片填充
 - `setShapeLine` 的 `color` 不是六位 RGB 也不是主题色槽位，或 `dash` 不是预设虚线名，报 `InvalidField`
 - `setShapeFormat` 除 `op` 与 `id` 外一个字段都不给、`sz` 小于 100、`align` 不是 `l` / `ctr` / `r` / `just`、`textAnchor` 不是 `t` / `ctr` / `b` / `just` / `dist`、`underline` 不是 `sng` / `none` / `dbl`、或 `font` / `eastAsiaFont` 为空串，报 `InvalidField`
 - `setShapeFormat` 的 `spcBef` / `spcAft` / `lnSpc` 的 `type` 不是 `pts` / `pct`、或缺 `type` / `val`，报 `InvalidField`
@@ -520,9 +524,9 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - `setShapeFormat` 的 `sz` 大于 400000 报 `TruncatedLimit`
 - 非法六位十六进制 `color` 报 `InvalidField`
 - docx 认 `insertConnector` / `deleteConnector` / `insertShape` / `deleteShape` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` / `setShapeXfrm` / `groupShapes` / `ungroup`
-- docx 上发 `setShapeGeom` / `setConnector` / `setShapeFormat` 报 `InvalidField`
-- xlsx 上发 `groupShapes` / `ungroup` / `setShapePos` / `setShapeSize` / `setShapeGeom` / `setConnector` 报 `InvalidField`
-- xlsx 认 `setShapeFill`。`id` 必须是形状或文本框。对连接线或图 id 报 `InvalidId`。只认 `fill.type` 为 `blip`。`color`、`alpha`、纯色和渐变报 `InvalidField`
+- docx 上发 `setConnector` / `setShapeFormat` 报 `InvalidField`
+- xlsx 上发 `setShapePos` / `setShapeSize` / `setConnector` 报 `InvalidField`。图表工作表不接受 `groupShapes` / `ungroup`
+- xlsx 的 `setShapeFill` 的 `id` 必须是形状或文本框。对连接线或图 id 报 `InvalidId`
 - xlsx 认 `setShapeLine`。`id` 必须是文本框、形状或连接线 id。对图 id 报 `InvalidId`
 - xlsx 认 `insertShape` / `deleteShape` / `insertConnector` / `deleteConnector` / `setShapeFormat`
 - 找不到连接线时，`deleteConnector` / `setConnector` / 对连接线发的 `setShapePos` / `setShapeSize` / `setShapeLine` 报 `IdNotFound`

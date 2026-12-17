@@ -853,7 +853,7 @@ fn push_story_ops(
                     flip_h: s.flip_h,
                     flip_v: s.flip_v,
                     rot: s.rot,
-                    prst: s.prst.clone(),
+                    style: s.style.clone(),
                 }));
                 if let Some(h) = &s.hyperlink {
                     let sid = format!("{id}/shape:index:{}", n + 1);
@@ -870,7 +870,7 @@ fn push_story_ops(
                     flip_h: s.flip_h,
                     flip_v: s.flip_v,
                     rot: s.rot,
-                    prst: s.prst.clone(),
+                    prst: s.style.prst.clone(),
                 }));
                 if let Some(h) = &s.hyperlink {
                     let cid = format!("{id}/cxn:index:{}", n + 1);

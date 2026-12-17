@@ -1115,6 +1115,7 @@ pub(crate) fn parse_create_shape(v: &Value, prefix: &str) -> Result<CreateShape,
             "geom",
             "fields",
             "prst",
+            "adj",
             "x",
             "y",
             "cx",
@@ -1305,6 +1306,11 @@ pub(crate) fn parse_create_shape(v: &Value, prefix: &str) -> Result<CreateShape,
             ));
         }
     };
+    let adj = parse_new_round_rect_adj(
+        obj.get("adj"),
+        prst.as_deref().unwrap_or("rect"),
+        &format!("{prefix}.adj"),
+    )?;
     let x = parse_signed_off_at(obj.get("x"), &format!("{prefix}.x"), "x")?;
     let y = parse_signed_off_at(obj.get("y"), &format!("{prefix}.y"), "y")?;
     if x.is_some() != y.is_some() {
@@ -1350,6 +1356,7 @@ pub(crate) fn parse_create_shape(v: &Value, prefix: &str) -> Result<CreateShape,
         geom,
         fields,
         prst,
+        adj,
         x,
         y,
         cx,

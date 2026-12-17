@@ -74,6 +74,7 @@ xlsx 的 `groupShapes` / `ungroup` 认工作表文本框、无 `txBox` 形状与
 docx 的 `scope.connectors` 列出正文与页眉页脚里的 `wps` 连接线；
 `scope.shapes` 列出无文本框的 `wps:wsp` 形状。
 apply 用 `insertConnector` / `deleteConnector` / `insertShape` / `deleteShape` / `setShapePos` / `setShapeSize` / `setShapeFill` / `setShapeLine` / `groupShapes` / `ungroup`。
+普通形状和文本框均可用 `setShapeGeom` 的 `adj` 修改圆角。
 docx 的图、文本框、连接线、无框形状、SmartArt、图表、墨迹画布与 3D 节点带 `hyperlink`（DrawingML `a:hlinkClick`），不进 `hyperlinks` 名单，也不计入 `hyperlinkCount`。OLE 不写这条链。
 docx 的 `scope.inkCanvases` 列出正文与页眉页脚里的墨迹画布（`wpc` 画布加 `w14:contentPart` 加 InkML 部件）；
 apply 用 `insertInkCanvas` / `replaceInkCanvas` / `deleteInkCanvas` / `setInkCanvasSize` / `setInkCanvasWrap`。xlsx / pptx 拒这些键与 op。
@@ -380,8 +381,8 @@ create 与 apply 落盘时先写入目标同目录的临时文件，再改名覆
 以及批注 op（`insertComment`、`deleteComment`、`replyComment`、`setCommentText`、`setCommentBox`、`setCommentMeta`、`setCommentDone`）、
 以及 `setShapeText`、`setShapeFormat`、以及文本框 op（`insertTextBox`、`deleteTextBox`、`setTextBoxSize`、`setTextBoxAnchor`；
 不含 `setTextBoxWrap`、`setTextBoxFill`、`setTextBoxLine`、`setTextBoxDirection`、`setTextBoxTextAnchor`）、以及形状管理 op（`insertShape`、`deleteShape`、
-`insertConnector`、`deleteConnector`、`groupShapes`、`ungroup`、`setShapeXfrm`、`setShapeLine`、`setShapeFill`；
-不含 `setShapePos`、`setShapeSize`、`setShapeGeom`、`setConnector`）、以及 SmartArt op（`insertSmartArt`、`deleteSmartArt`、
+`insertConnector`、`deleteConnector`、`groupShapes`、`ungroup`、`setShapeXfrm`、`setShapeLine`、`setShapeFill`、`setShapeGeom`（仅 `adj`）；
+不含 `setShapePos`、`setShapeSize`、`setConnector`）、以及 SmartArt op（`insertSmartArt`、`deleteSmartArt`、
 `setSmartArtText`、`addSmartArtPoint`、`deleteSmartArtPoint`、`setSmartArtSize`、`setSmartArtAnchor`、`setSmartArtColors`、
 `setSmartArtStyle`、`setSmartArtLayout`；
 不含 `setSmartArtPos`、`setSmartArtWrap`）、以及超链接 op（`insertHyperlink`、`setHyperlink`、`deleteHyperlink`）、
@@ -393,7 +394,7 @@ docx 认 `setParaText`、`setHeaderFooterDistance`、`setPageMargin`、`setPageS
 `insertHeaderFooter`、`setTitlePage`、`setEvenAndOddHeaders`、图片 op（含 `setPictureWrap`、`setPictureXfrm`、`setPictureCrop`、`setPictureFillRect`、`setPictureLine`、`setPictureGeom`，
 不含 `setPictureAnchor`、`setPictureLum`、`setPictureColor`、`setPictureShadow`、`setPictureReflection`、`setPictureGlow`、`setPictureSoftEdge`、`setPictureBevel`、`setPictureScene3d`）、文本框 op、组合与连接线 op（`insertConnector`、`deleteConnector`、`groupShapes`、`ungroup`）、
 无框形状 op（`insertShape`、`deleteShape`、`setShapePos`、`setShapeSize`、`setShapeFill`、`setShapeLine`、`setShapeXfrm`；
-不含 `setShapeGeom`、`setConnector`、`setShapeFormat`）、`insertPara` / `deletePara`、
+不含 `setConnector`、`setShapeFormat`），以及适用于形状和文本框的 `setShapeGeom`（仅 `adj`）、`insertPara` / `deletePara`、
 表格 op（`insertTable`、`deleteTable`、`insertRow`、`deleteRow`、`insertCol`、`deleteCol`、`mergeCells`、`splitCells`、
 `setTableStyle`、`setTableFloat`、`setTableWidth`、`setTableAlign`、`setTableRowHeight`、`setTableCellMar`、`setTableBorders`、`setCellFormat`、`setCellBorders`）、
 修订 op（`acceptRevision`、`rejectRevision`）、超链接与书签 op（`insertHyperlink`、`setHyperlink`、`deleteHyperlink`、`insertBookmark`、
@@ -458,12 +459,14 @@ pptx 认 `setShapeText`、`setShapeFormat`、形状管理 op（`insertShape`、`
 对 docx / xlsx 发 `setPicturePos` / `setChartPos` / `setSmartArtPos` / `setModel3dPos` / `setMathPos` / `setNotesText` / `insertSlide` / `deleteSlide`
  / `moveSlide` / `setSlideHidden` / `setTransition` / `insertAnim` / `setAnim` / `deleteAnim` / `moveAnim` / `setSlideLayout` / `insertLayout`
  / `deleteLayout` / `insertPlaceholder` / `deletePlaceholder` / `insertMaster` / `deleteMaster` / `setSlideSize` / `setNotesSize`
- / `setClrMap` / `setClrMapOvr` / `setHandoutText` / `setShapePos` / `setShapeSize` / `setShapeFill`
- / `setShapeLine` / `setShapeGeom` / `setConnector` / `setTableCellText` / `setTableCellFill` / `setTableCellBorders` / `setTableCellInset` / `setTableCellPr` / `setTableStyleRef` / `setTablePos` / `setTableSize` / `setTableColWidths` / `setTableTrHeight` / `insertVideo` / `insertAudio`
+ / `setClrMap` / `setClrMapOvr` / `setHandoutText`
+ / `setConnector` / `setTableCellText` / `setTableCellFill` / `setTableCellBorders` / `setTableCellInset` / `setTableCellPr` / `setTableStyleRef` / `setTablePos` / `setTableSize` / `setTableColWidths` / `setTableTrHeight` / `insertVideo` / `insertAudio`
  / `deleteMedia` / `setMedia` / `insertSlideSection` / `setSlideSectionName` / `deleteSlideSection` / `setSlideSection`
  / `insertCustomShow` / `setCustomShow` / `deleteCustomShow` / `insertZoom` / `setZoom` / `deleteZoom`）报 `InvalidField`。
 xlsx 上发 `insertTable` / `deleteTable` / `insertRow` / `deleteRow` / `insertCol` / `deleteCol` / `mergeCells` / `splitCells` 仍报 `InvalidField`。
-对 docx 发 `setShapeGeom` / `setConnector` / `setShapeFormat` 报 `InvalidField`。pptx 上发 `mergeCells` / `splitCells` 报 `InvalidField`。
+对 docx 发 `setConnector` / `setShapeFormat` 报 `InvalidField`。pptx 上发 `mergeCells` / `splitCells` 报 `InvalidField`。
+
+三种格式均可用 `setShapeGeom` 的 `adj` 修改原生圆角。自定义 `paths` 仍只用于 PPTX。Excel 与 Word 的宿主和填充规则见[原生形状样式](drawingml-shape-style.md)。
 xlsx / pptx 上发 `insertStyle` / `deleteStyle` / `setRunStyle` / `setTableStyle` / `setTableFloat` / `setTableWidth` / `setTableAlign` / `setTableRowHeight` / `setTableCellMar` / `setTableBorders` / `setCellFormat` / `setCellBorders` 报 `InvalidField`。
 pptx 的 `setTablePos` / `setTableSize` / `setTableColWidths` / `setTableTrHeight` 单位仍是 EMU，不要和 docx 的 `setTableFloat` / `setTableWidth` / `setTableRowHeight`、xlsx 的 `setColWidth` / `setRowHeight` 混。`setTableSize` 仍只改框，不重分配格网。
 
@@ -1600,6 +1603,7 @@ docx 上 `setMathSize` / `setMathAnchor` / `setMathPos` 报 `InvalidField`。
 | `cx` | 可选。宽度，EMU，正整数 |
 | `cy` | 可选。高度，EMU，正整数 |
 | `text` | 可选。框内第一段可见文本，省略则为空段 |
+| `prst` / `adj` / `fill` | 仅 docx。见[原生形状样式](drawingml-shape-style.md) |
 | `from` | xlsx 必须。左上角单元格，A1。docx 上出现报 `InvalidField` |
 | `to` / `anchor` / 偏移 | xlsx 可选。规则与 `insertPicture` 相同。docx 上出现报 `InvalidField` |
 | `sz` 等格式字段 | xlsx 可选。与 `setShapeFormat` 相同。docx 上出现报未知字段 |

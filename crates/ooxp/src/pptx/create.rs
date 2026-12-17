@@ -16,6 +16,7 @@ use super::{
         self, AnimTarget, CreateAnimHost, CreateCxnBind, CreateHyperlink, CreateSection,
         InsertConnectorOp, InsertCustomShowOp, InsertHyperlinkOp, InsertSlideSectionOp,
         LinkInsertHost, LinkOn, PptxLinkKind, SetHandoutTextOp, SetNotesTextOp, SetShapeGeomOp,
+        ShapeGeometryEdit,
     },
     section,
     shape::{self, ShapeKey, ShapeTarget, SlideMeta},
@@ -90,6 +91,7 @@ pub fn create(presentation: &Value) -> Result<Vec<u8>, Error> {
                 geom: None,
                 fields: Vec::new(),
                 prst: None,
+                adj: None,
                 x: None,
                 y: None,
                 cx: None,
@@ -489,7 +491,7 @@ fn attach_geom(pkg: &mut Package, slides: &[NewSlide]) -> Result<(), Error> {
                     key: ShapeKey::Id(cnv),
                 }),
                 placeholder: None,
-                paths: paths.clone(),
+                edit: ShapeGeometryEdit::Paths(paths.clone()),
             };
             shape::set_shape_geom(&mut doc, &op, j)?;
         }

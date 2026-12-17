@@ -93,28 +93,60 @@ fn paint_smartart(
     let fill = theme_accent1(pkg).unwrap_or([0x4F, 0x81, 0xBD]);
     let stroke = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
     let fonts = minor_fonts(pkg);
-    let layout = ids
+    let uid = ids
         .lo
         .as_deref()
-        .and_then(|lo| crate::smartart::unique_id_of(pkg, slide_part, lo))
+        .and_then(|lo| crate::smartart::unique_id_of(pkg, slide_part, lo));
+    let family = uid
         .as_deref()
-        .and_then(crate::smartart::family_of)
-        .unwrap_or(crate::smartart::LayoutKind::List);
-    let boxes = match layout {
-        crate::smartart::LayoutKind::Org => smartart_org_boxes(&nodes, x, y, w, h),
-        crate::smartart::LayoutKind::Cycle => smartart_cycle_boxes(nodes.len(), x, y, w, h),
-        crate::smartart::LayoutKind::List => smartart_snake_boxes(nodes.len(), x, y, w, h),
+        .map(crate::smartart::paint_family_of)
+        .unwrap_or(crate::smartart::PaintFamily::ListSnake);
+    let boxes = match family {
+        crate::smartart::PaintFamily::Hierarchy => smartart_org_boxes(&nodes, x, y, w, h),
+        crate::smartart::PaintFamily::Cycle => smartart_cycle_boxes(nodes.len(), x, y, w, h),
+        crate::smartart::PaintFamily::Radial => smartart_radial_boxes(nodes.len(), x, y, w, h),
+        crate::smartart::PaintFamily::ProcessLinear => {
+            smartart_process_boxes(nodes.len(), x, y, w, h)
+        }
+        crate::smartart::PaintFamily::ProcessBend => {
+            smartart_bend_boxes(nodes.len(), x, y, w, h)
+        }
+        crate::smartart::PaintFamily::Pyramid => smartart_pyramid_boxes(nodes.len(), x, y, w, h),
+        crate::smartart::PaintFamily::Matrix => smartart_matrix_boxes(nodes.len(), x, y, w, h),
+        crate::smartart::PaintFamily::ListSnake => smartart_snake_boxes(nodes.len(), x, y, w, h),
     };
-    if matches!(layout, crate::smartart::LayoutKind::Org) {
+    if matches!(family, crate::smartart::PaintFamily::Hierarchy) {
         paint_smartart_org_links(rgb, width, height, &nodes, &boxes, fill);
     }
-    if matches!(layout, crate::smartart::LayoutKind::Cycle) {
+    if matches!(family, crate::smartart::PaintFamily::Cycle) {
         paint_smartart_cycle_arrows(rgb, width, height, &boxes, fill);
     }
-    let ellipse = matches!(layout, crate::smartart::LayoutKind::Cycle);
+    if matches!(family, crate::smartart::PaintFamily::Radial) {
+        paint_smartart_radial_links(rgb, width, height, &boxes, fill);
+    }
+    if matches!(
+        family,
+        crate::smartart::PaintFamily::ProcessLinear | crate::smartart::PaintFamily::ProcessBend
+    ) {
+        paint_smartart_process_links(rgb, width, height, &boxes, fill);
+    }
+    let ellipse = matches!(
+        family,
+        crate::smartart::PaintFamily::Cycle | crate::smartart::PaintFamily::Radial
+    );
+    let square = matches!(
+        family,
+        crate::smartart::PaintFamily::ListSnake
+            | crate::smartart::PaintFamily::ProcessLinear
+            | crate::smartart::PaintFamily::ProcessBend
+            | crate::smartart::PaintFamily::Matrix
+            | crate::smartart::PaintFamily::Pyramid
+            | crate::smartart::PaintFamily::Hierarchy
+    );
     for (node, (bx, by, bw, bh)) in nodes.iter().zip(boxes) {
-        paint_smartart_node(
-            rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, 3, ellipse, &node.text, &fonts,
+        paint_smartart_node_ex(
+            rgb, width, height, dpi, bx, by, bw, bh, fill, 255, stroke, 3, ellipse, square, &node.text,
+            &fonts,
         );
     }
 }
@@ -215,38 +247,1069 @@ fn paint_smartart_sp_tree(
             painted = true;
             continue;
         }
-        let fill = sp_pr
-            .child_by_local("solidFill")
-            .and_then(|el| solid_or_scheme(pkg, el))
-            .or_else(|| theme_accent1(pkg))
-            .unwrap_or([0x4F, 0x81, 0xBD]);
         let (stroke, stroke_px) = match sp_pr.child_by_local("ln") {
+            Some(ln) if ln.child_by_local("noFill").is_some() => ([0x59, 0x59, 0x59], 0),
             Some(ln) => {
-                let color = solid_or_scheme(pkg, ln).unwrap_or([255, 255, 255]);
+                let color = solid_or_scheme(pkg, ln).unwrap_or([0x59, 0x59, 0x59]);
                 let w = ln
                     .attr("w")
                     .and_then(|s| s.parse::<i64>().ok())
                     .map(|emu| emu_px(emu, dpi).max(1))
-                    .unwrap_or(3);
+                    .unwrap_or(2);
                 (color, w)
             }
-            None => ([255, 255, 255], 0),
+            None => ([0x59, 0x59, 0x59], 0),
         };
-        let prst = sp_pr
-            .child_by_local("prstGeom")
-            .and_then(|el| el.attr("prst"))
-            .unwrap_or("roundRect");
-        let ellipse = prst == "ellipse" || prst == "oval";
-        let square = prst == "rect";
-        let text = dsp_shape_text(el);
-        paint_smartart_node_ex(
-            rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, stroke_px, ellipse, square,
-            &text, &fonts,
-        );
-        painted = true;
+        let no_fill = sp_pr.child_by_local("noFill").is_some();
+        let geom = sp_pr.child_by_local("prstGeom");
+        let prst = geom.and_then(|el| el.attr("prst"));
+        // Straight connectors use prst=line; stroke the box diagonal/axis even when noFill.
+        if prst == Some("line") {
+            let (x0, y0, x1, y1) = if bw >= bh {
+                (bx, by + bh / 2, bx + bw, by + bh / 2)
+            } else {
+                (bx + bw / 2, by, bx + bw / 2, by + bh)
+            };
+            if stroke_px > 0 {
+                paint_smartart_line(rgb, width, height, x0, y0, x1, y1, stroke);
+            } else {
+                paint_smartart_line(rgb, width, height, x0, y0, x1, y1, stroke);
+            }
+            painted = true;
+            continue;
+        }
+        // Org connectors are custGeom paths; never fill them as node boxes.
+        if sp_pr.child_by_local("custGeom").is_some() || prst.is_none() {
+            if paint_smartart_cust_strokes(
+                sp_pr, xfrm, ch_off_x, ch_off_y, ch_ext_cx, ch_ext_cy, frame_x, frame_y,
+                frame_w, frame_h, dpi, rgb, width, height, stroke,
+            ) {
+                painted = true;
+                continue;
+            }
+            if prst.is_none() {
+                continue;
+            }
+        }
+        let prst = prst.unwrap_or("roundRect");
+        let (text, text_anchor, text_align) = dsp_shape_text_layout(el);
+        // Some presets (pie wedges, etc.) place labels in dsp:txXfrm instead of spPr/xfrm.
+        let (tbx, tby, tbw, tbh) = el
+            .child_by_local("txXfrm")
+            .map(|tx| {
+                map_dsp_box(
+                    tx,
+                    ch_off_x,
+                    ch_off_y,
+                    ch_ext_cx,
+                    ch_ext_cy,
+                    frame_x,
+                    frame_y,
+                    frame_w,
+                    frame_h,
+                    dpi,
+                )
+            })
+            .filter(|(_, _, w, h)| *w > 0 && *h > 0)
+            .unwrap_or((bx, by, bw, bh));
+        let rot = xfrm.attr("rot");
+        let label_turn = smartart_label_turn(el, xfrm, bx, by, bw, bh);
+        let (fill, alpha) = if no_fill {
+            (None, 255u8)
+        } else {
+            smartart_solid_fill(pkg, sp_pr)
+        };
+        if let Some(fill) = fill {
+            if smartart_paint_preset_fill(
+                rgb, width, height, bx, by, bw, bh, prst, geom, fill, alpha, rot, stroke, stroke_px,
+            ) {
+                if !text.is_empty() {
+                    paint_smartart_label(
+                        rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, label_contrast_color(fill),
+                        &text_anchor, &text_align, label_turn, false,
+                    );
+                }
+                painted = true;
+                continue;
+            }
+            let ellipse = prst == "ellipse" || prst == "oval";
+            if ellipse && alpha < 255 {
+                paint_smartart_ellipse_alpha(
+                    rgb, width, height, bx, by, bw, bh, fill, alpha, stroke, stroke_px,
+                );
+                if !text.is_empty() {
+                    paint_smartart_label(
+                        rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, [0x20, 0x20, 0x20],
+                        &text_anchor, &text_align, label_turn, false,
+                    );
+                }
+                painted = true;
+                continue;
+            }
+            let square = prst == "rect";
+            // Nested Target outer labels use top/left + large bodyPr insets; node_ex always
+            // centers text in the shape box and gets covered by later nested shapes.
+            let needs_text_layout = text_anchor != "ctr" || text_align != "ctr";
+            if needs_text_layout {
+                paint_smartart_node_ex(
+                    rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
+                    square, "", &fonts,
+                );
+                if !text.is_empty() {
+                    let (lbx, lby, lbw, lbh) =
+                        dsp_text_box_with_insets(el, tbx, tby, tbw, tbh, dpi);
+                    paint_smartart_label(
+                        rgb, width, height, dpi, lbx, lby, lbw, lbh, &text, &fonts,
+                        label_contrast_color(fill), &text_anchor, &text_align, label_turn, false,
+                    );
+                }
+            } else {
+                // An off-centre dsp:txXfrm text box (e.g. stacked circles) places the label
+                // away from the shape centre; centring it in the shape lets later shapes cover it.
+                // Only an off-centre text box moves the label; a concentric inset box keeps
+                // the node-centred sizing that already matches.
+                let tx_box_off_centre = el.child_by_local("txXfrm").is_some()
+                    && (((2 * tbx + tbw) - (2 * bx + bw)).abs() > 4
+                        || ((2 * tby + tbh) - (2 * by + bh)).abs() > 4);
+                if tx_box_off_centre && !text.is_empty() {
+                    paint_smartart_node_ex(
+                        rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
+                        square, "", &fonts,
+                    );
+                    paint_smartart_label(
+                        rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts,
+                        label_contrast_color(fill), &text_anchor, &text_align, label_turn, false,
+                    );
+                } else if label_turn.is_some() && !text.is_empty() {
+                    // Rotated node label: draw the node, then the label turned with it.
+                    paint_smartart_node_ex(
+                        rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
+                        square, "", &fonts,
+                    );
+                    paint_smartart_label(
+                        rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts,
+                        label_contrast_color(fill), &text_anchor, &text_align, label_turn, true,
+                    );
+                } else {
+                    paint_smartart_node_ex(
+                        rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
+                        square, &text, &fonts,
+                    );
+                }
+            }
+            painted = true;
+        } else if stroke_px > 0
+            && smartart_paint_preset_fill(
+                rgb, width, height, bx, by, bw, bh, prst, geom, stroke, 0, rot, stroke, stroke_px,
+            )
+        {
+            // alpha=0 fill: outline only for stroked presets without solid fill
+            if !text.is_empty() {
+                paint_smartart_label(
+                    rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, [0x20, 0x20, 0x20],
+                    &text_anchor, &text_align, label_turn, false,
+                );
+            }
+            painted = true;
+        } else if !text.is_empty() {
+            paint_smartart_label(
+                rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, [0x20, 0x20, 0x20],
+                        &text_anchor, &text_align, label_turn, false,
+                    );
+            painted = true;
+        }
     }
     painted
 }
+
+
+fn paint_smartart_cust_strokes(
+    sp_pr: &Element,
+    xfrm: &Element,
+    ch_off_x: i64,
+    ch_off_y: i64,
+    ch_ext_cx: i64,
+    ch_ext_cy: i64,
+    frame_x: i32,
+    frame_y: i32,
+    frame_w: i32,
+    frame_h: i32,
+    dpi: RenderDpi,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    color: [u8; 3],
+) -> bool {
+    let Some(cust) = sp_pr.child_by_local("custGeom") else {
+        return false;
+    };
+    let Some(path_lst) = cust.child_by_local("pathLst") else {
+        return false;
+    };
+    let ext = xfrm.child_by_local("ext");
+    let cx = attr_i64(ext, "cx").unwrap_or(0).max(1);
+    let cy = attr_i64(ext, "cy").unwrap_or(0).max(1);
+    let (bx, by, bw, bh) = map_dsp_box(
+        xfrm, ch_off_x, ch_off_y, ch_ext_cx, ch_ext_cy, frame_x, frame_y, frame_w, frame_h, dpi,
+    );
+    if bw <= 0 || bh <= 0 {
+        return false;
+    }
+    let sx = f64::from(bw) / cx as f64;
+    let sy = f64::from(bh) / cy as f64;
+    let ang = rot_radians(xfrm.attr("rot")).unwrap_or(0.0);
+    let rcx = f64::from(bx) + f64::from(bw) * 0.5;
+    let rcy = f64::from(by) + f64::from(bh) * 0.5;
+    let map_xy = |x: f64, y: f64| -> (i32, i32) {
+        let wx = f64::from(bx) + x * sx;
+        let wy = f64::from(by) + y * sy;
+        let (wx, wy) = if ang.abs() < 1e-12 {
+            (wx, wy)
+        } else {
+            rotate_about(wx, wy, rcx, rcy, ang)
+        };
+        (wx.round() as i32, wy.round() as i32)
+    };
+    let mut painted = false;
+    let mut last_seg: Option<((i32, i32), (i32, i32))> = None;
+    for path in path_lst.element_children() {
+        if path.local_name() != "path" {
+            continue;
+        }
+        let mut cur_local: Option<(f64, f64)> = None;
+        let mut cur_px: Option<(i32, i32)> = None;
+        for cmd in path.element_children() {
+            match cmd.local_name() {
+                "moveTo" => {
+                    let Some(pt) = cmd.child_by_local("pt") else { continue };
+                    let x = attr_f64(Some(pt), "x").unwrap_or(0.0);
+                    let y = attr_f64(Some(pt), "y").unwrap_or(0.0);
+                    cur_local = Some((x, y));
+                    cur_px = Some(map_xy(x, y));
+                }
+                "lnTo" => {
+                    let Some(pt) = cmd.child_by_local("pt") else { continue };
+                    let x = attr_f64(Some(pt), "x").unwrap_or(0.0);
+                    let y = attr_f64(Some(pt), "y").unwrap_or(0.0);
+                    let (x1, y1) = map_xy(x, y);
+                    if let Some((x0, y0)) = cur_px {
+                        paint_smartart_line(rgb, width, height, x0, y0, x1, y1, color);
+                        last_seg = Some(((x0, y0), (x1, y1)));
+                        painted = true;
+                    }
+                    cur_local = Some((x, y));
+                    cur_px = Some((x1, y1));
+                }
+                "arcTo" => {
+                    let wr = cmd.attr("wR").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+                    let hr = cmd.attr("hR").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+                    let st = cmd.attr("stAng").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+                    let sw = cmd.attr("swAng").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+                    let Some((sx0, sy0)) = cur_local else { continue };
+                    let mut local_pts = vec![(sx0, sy0)];
+                    smartart_append_arc(&mut local_pts, wr, hr, st, sw);
+                    let mut prev = cur_px;
+                    for &(lx, ly) in local_pts.iter().skip(1) {
+                        let (x1, y1) = map_xy(lx, ly);
+                        if let Some((x0, y0)) = prev {
+                            paint_smartart_line(rgb, width, height, x0, y0, x1, y1, color);
+                            last_seg = Some(((x0, y0), (x1, y1)));
+                            painted = true;
+                        }
+                        prev = Some((x1, y1));
+                    }
+                    if let Some(&(lx, ly)) = local_pts.last() {
+                        cur_local = Some((lx, ly));
+                        cur_px = prev;
+                    }
+                }
+                "cubicBezTo" | "quadBezTo" => {
+                    let pts: Vec<(f64, f64)> = cmd
+                        .element_children()
+                        .filter(|el| el.local_name() == "pt")
+                        .filter_map(|pt| Some((attr_f64(Some(pt), "x")?, attr_f64(Some(pt), "y")?)))
+                        .collect();
+                    if let Some((mut x0, mut y0)) = cur_px {
+                        for &(x, y) in &pts {
+                            let (x1, y1) = map_xy(x, y);
+                            paint_smartart_line(rgb, width, height, x0, y0, x1, y1, color);
+                            last_seg = Some(((x0, y0), (x1, y1)));
+                            x0 = x1;
+                            y0 = y1;
+                            painted = true;
+                            cur_local = Some((x, y));
+                        }
+                        cur_px = Some((x0, y0));
+                    }
+                }
+                "close" => {}
+                _ => {}
+            }
+        }
+    }
+    if painted {
+        if let Some(ln) = sp_pr.child_by_local("ln") {
+            let arrow = ln.child_by_local("tailEnd").and_then(|e| e.attr("type"))
+                == Some("arrow")
+                || ln.child_by_local("headEnd").and_then(|e| e.attr("type")) == Some("arrow");
+            if arrow {
+                if let Some(((x0, y0), (x1, y1))) = last_seg {
+                    paint_smartart_line_arrow_head(rgb, width, height, x0, y0, x1, y1, color);
+                }
+            }
+        }
+    }
+    painted
+}
+
+fn attr_f64(el: Option<&Element>, name: &str) -> Option<f64> {
+    el.and_then(|e| e.attr(name))?.parse().ok()
+}
+
+fn smartart_emu_rad(ang: f64) -> f64 {
+    ang * std::f64::consts::PI / 10_800_000.0
+}
+
+fn smartart_ellipse_offset(rx: f64, ry: f64, ang: f64) -> (f64, f64) {
+    if rx.abs() < 1e-12 && ry.abs() < 1e-12 {
+        return (0.0, 0.0);
+    }
+    let (s, c) = smartart_emu_rad(ang).sin_cos();
+    let wt = rx * s;
+    let ht = ry * c;
+    let hyp = (ht * ht + wt * wt).sqrt();
+    if hyp < 1e-12 {
+        (0.0, 0.0)
+    } else {
+        (rx * ht / hyp, ry * wt / hyp)
+    }
+}
+
+fn smartart_append_arc(pts: &mut Vec<(f64, f64)>, rx: f64, ry: f64, st: f64, sw: f64) {
+    let Some(&(sx, sy)) = pts.last() else {
+        return;
+    };
+    if rx.abs() < 1e-9 && ry.abs() < 1e-9 {
+        return;
+    }
+    let (dx, dy) = smartart_ellipse_offset(rx, ry, st);
+    let cx = sx - dx;
+    let cy = sy - dy;
+    let r = rx.abs().max(ry.abs()).max(1.0);
+    let len = r * smartart_emu_rad(sw).abs();
+    let n = (len / 1.25).ceil().clamp(8.0, 128.0) as usize;
+    for i in 1..=n {
+        let a = st + sw * (i as f64) / (n as f64);
+        let (ox, oy) = smartart_ellipse_offset(rx, ry, a);
+        pts.push((cx + ox, cy + oy));
+    }
+}
+
+fn paint_smartart_line_arrow_head(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    color: [u8; 3],
+) {
+    let dx = f64::from(x1 - x0);
+    let dy = f64::from(y1 - y0);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1e-3 {
+        return;
+    }
+    let ux = dx / len;
+    let uy = dy / len;
+    let px = -uy;
+    let py = ux;
+    let tip = (x1, y1);
+    let back = 10.0_f64;
+    let half = 5.0_f64;
+    let bx = f64::from(x1) - ux * back;
+    let by = f64::from(y1) - uy * back;
+    let l = ((bx + px * half).round() as i32, (by + py * half).round() as i32);
+    let r = ((bx - px * half).round() as i32, (by - py * half).round() as i32);
+    paint_smartart_line(rgb, width, height, tip.0, tip.1, l.0, l.1, color);
+    paint_smartart_line(rgb, width, height, tip.0, tip.1, r.0, r.1, color);
+    paint_smartart_line(rgb, width, height, l.0, l.1, r.0, r.1, color);
+}
+
+
+fn smartart_solid_fill(pkg: &Package, sp_pr: &Element) -> (Option<[u8; 3]>, u8) {
+    let Some(solid) = sp_pr.child_by_local("solidFill") else {
+        return (theme_accent1(pkg).or(Some([0x4F, 0x81, 0xBD])), 255);
+    };
+    let alpha = scheme_alpha(solid).unwrap_or(255);
+    let mut color = solid_or_scheme(pkg, solid)
+        .or_else(|| theme_accent1(pkg))
+        .unwrap_or([0x4F, 0x81, 0xBD]);
+    if let Some(tint) = scheme_tint(solid) {
+        color = apply_tint(color, tint);
+    }
+    if let Some(shade) = scheme_shade(solid) {
+        color = apply_shade(color, shade);
+    }
+    (Some(color), alpha)
+}
+
+fn scheme_alpha(solid: &Element) -> Option<u8> {
+    let clr = solid
+        .child_by_local("schemeClr")
+        .or_else(|| solid.child_by_local("srgbClr"))?;
+    let raw = clr
+        .element_children()
+        .find(|c| c.local_name() == "alpha")?
+        .attr("val")?;
+    let v: i64 = raw.parse().ok()?;
+    Some(((v.clamp(0, 100_000) as f64) * 255.0 / 100_000.0).round() as u8)
+}
+
+fn scheme_tint(solid: &Element) -> Option<i64> {
+    let clr = solid.child_by_local("schemeClr")?;
+    let raw = clr
+        .element_children()
+        .find(|c| c.local_name() == "tint")?
+        .attr("val")?;
+    raw.parse().ok()
+}
+
+fn apply_tint(color: [u8; 3], tint: i64) -> [u8; 3] {
+    let t = (tint.clamp(0, 100_000) as f64) / 100_000.0;
+    [
+        (f64::from(color[0]) * t + 255.0 * (1.0 - t)).round() as u8,
+        (f64::from(color[1]) * t + 255.0 * (1.0 - t)).round() as u8,
+        (f64::from(color[2]) * t + 255.0 * (1.0 - t)).round() as u8,
+    ]
+}
+
+fn scheme_shade(solid: &Element) -> Option<i64> {
+    let clr = solid
+        .child_by_local("schemeClr")
+        .or_else(|| solid.child_by_local("srgbClr"))?;
+    let raw = clr
+        .element_children()
+        .find(|c| c.local_name() == "shade")?
+        .attr("val")?;
+    raw.parse().ok()
+}
+
+fn apply_shade(color: [u8; 3], shade: i64) -> [u8; 3] {
+    let s = (shade.clamp(0, 100_000) as f64) / 100_000.0;
+    [
+        (f64::from(color[0]) * s).round() as u8,
+        (f64::from(color[1]) * s).round() as u8,
+        (f64::from(color[2]) * s).round() as u8,
+    ]
+}
+
+fn label_contrast_color(fill: [u8; 3]) -> [u8; 3] {
+    let lum = (u32::from(fill[0]) * 299 + u32::from(fill[1]) * 587 + u32::from(fill[2]) * 114) / 1000;
+    if lum >= 160 {
+        [0x20, 0x20, 0x20]
+    } else {
+        [255, 255, 255]
+    }
+}
+
+
+
+/// Net rotation of a cached SmartArt label: shape rotation plus the text
+/// box rotation. Layouts that keep labels upright store a text box rotation
+/// that cancels the shape rotation, so only a non-zero sum turns the label.
+#[derive(Clone, Copy)]
+struct SmartArtLabelTurn {
+    shape_deg: f64,
+    net_deg: f64,
+    shape_cx: f64,
+    shape_cy: f64,
+}
+
+fn dsp_xfrm_rot_deg(xfrm: &Element) -> f64 {
+    xfrm.attr("rot")
+        .and_then(|s| s.parse::<f64>().ok())
+        .map(|v| v / 60_000.0)
+        .unwrap_or(0.0)
+}
+
+fn smartart_label_turn(
+    el: &Element,
+    xfrm: &Element,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+) -> Option<SmartArtLabelTurn> {
+    let shape_deg = dsp_xfrm_rot_deg(xfrm);
+    let tx_deg = el
+        .child_by_local("txXfrm")
+        .map(dsp_xfrm_rot_deg)
+        .unwrap_or(0.0);
+    let mut net = (shape_deg + tx_deg).rem_euclid(360.0);
+    if net > 180.0 {
+        net -= 360.0;
+    }
+    if net.abs() < 0.5 {
+        return None;
+    }
+    Some(SmartArtLabelTurn {
+        shape_deg,
+        net_deg: net,
+        shape_cx: f64::from(bx) + f64::from(bw) * 0.5,
+        shape_cy: f64::from(by) + f64::from(bh) * 0.5,
+    })
+}
+
+fn smartart_rotate_cw(x: f64, y: f64, cx: f64, cy: f64, deg: f64) -> (f64, f64) {
+    let (sn, cs) = deg.to_radians().sin_cos();
+    let dx = x - cx;
+    let dy = y - cy;
+    (cx + dx * cs - dy * sn, cy + dx * sn + dy * cs)
+}
+
+/// Draws the label upright into a scratch buffer, then turns it by the net
+/// angle. The text box itself turns with the shape around the shape centre.
+#[allow(clippy::too_many_arguments)]
+fn paint_smartart_label_turned(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    text: &str,
+    fonts: &MinorFonts,
+    color: [u8; 3],
+    anchor: &str,
+    align: &str,
+    turn: SmartArtLabelTurn,
+    node_sizing: bool,
+) {
+    if text.is_empty() || bw <= 0 || bh <= 0 {
+        return;
+    }
+    let paras = split_smartart_label_paras(text);
+    if paras.is_empty() {
+        return;
+    }
+    let lum = u16::from(color[0]) + u16::from(color[1]) + u16::from(color[2]);
+    let key: [u8; 3] = if lum > 500 { [0, 0, 0] } else { [255, 255, 255] };
+    let tw = bw as usize;
+    let th = bh as usize;
+    let mut tmp = vec![0u8; tw * th * 3];
+    for px in tmp.chunks_exact_mut(3) {
+        px.copy_from_slice(&key);
+    }
+    let (pad, mut pt, label_align) = if node_sizing {
+        let pad = ((bh.min(bw) as f64) * 0.28).round() as i32;
+        let align = if paras.iter().any(|(b, _)| !b.is_empty()) {
+            "l"
+        } else {
+            "ctr"
+        };
+        (pad.max(2), 65.0_f64, align.to_string())
+    } else {
+        let pad = ((bh.min(bw) as f64) * 0.12).round() as i32;
+        (pad.max(2), 28.0_f64, align.to_string())
+    };
+    let inner_w = (bw - pad * 2).max(1);
+    let inner_h = (bh - pad * 2).max(1);
+    let lines = loop {
+        let built = build_smartart_text_lines(&paras, pt, dpi, fonts, color, &label_align);
+        let max_w = built
+            .iter()
+            .map(|line| piece_width(line, &line.text))
+            .fold(0.0_f64, f64::max);
+        let total_h = built.iter().map(line_em).sum::<f64>();
+        if (max_w <= f64::from(inner_w) && total_h <= f64::from(inner_h)) || pt <= 8.0 {
+            break built;
+        }
+        pt -= 1.0;
+    };
+    let v_anchor = if node_sizing {
+        "ctr"
+    } else {
+        match anchor {
+            "ctr" | "just" | "dist" => "ctr",
+            "b" => "b",
+            _ => "t",
+        }
+    };
+    paint_text_block(
+        &lines,
+        pad,
+        pad,
+        bw - pad,
+        bh - pad,
+        v_anchor,
+        false,
+        &mut tmp,
+        bw as u32,
+        bh as u32,
+    );
+    let coverage = |x: i32, y: i32| -> f64 {
+        if x < 0 || y < 0 || x >= bw || y >= bh {
+            return 0.0;
+        }
+        let i = (y as usize * tw + x as usize) * 3;
+        let mut num = 0.0;
+        let mut den = 0.0;
+        for k in 0..3 {
+            num += (f64::from(tmp[i + k]) - f64::from(key[k])).abs();
+            den += (f64::from(color[k]) - f64::from(key[k])).abs();
+        }
+        if den <= 0.0 {
+            0.0
+        } else {
+            (num / den).min(1.0)
+        }
+    };
+    let tcx = f64::from(bx) + f64::from(bw) * 0.5;
+    let tcy = f64::from(by) + f64::from(bh) * 0.5;
+    let (dcx, dcy) = smartart_rotate_cw(tcx, tcy, turn.shape_cx, turn.shape_cy, turn.shape_deg);
+    let hw = f64::from(bw) * 0.5;
+    let hh = f64::from(bh) * 0.5;
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (sx, sy) in [(-hw, -hh), (hw, -hh), (-hw, hh), (hw, hh)] {
+        let (rx, ry) = smartart_rotate_cw(dcx + sx, dcy + sy, dcx, dcy, turn.net_deg);
+        min_x = min_x.min(rx);
+        min_y = min_y.min(ry);
+        max_x = max_x.max(rx);
+        max_y = max_y.max(ry);
+    }
+    let x0 = (min_x.floor() as i32 - 1).max(0);
+    let y0 = (min_y.floor() as i32 - 1).max(0);
+    let x1 = (max_x.ceil() as i32 + 1).min(width as i32 - 1);
+    let y1 = (max_y.ceil() as i32 + 1).min(height as i32 - 1);
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let (ux, uy) = smartart_rotate_cw(
+                f64::from(x) + 0.5,
+                f64::from(y) + 0.5,
+                dcx,
+                dcy,
+                -turn.net_deg,
+            );
+            let fx = ux - tcx + hw - 0.5;
+            let fy = uy - tcy + hh - 0.5;
+            let ix = fx.floor();
+            let iy = fy.floor();
+            let ax = fx - ix;
+            let ay = fy - iy;
+            let (ix, iy) = (ix as i32, iy as i32);
+            let cov = coverage(ix, iy) * (1.0 - ax) * (1.0 - ay)
+                + coverage(ix + 1, iy) * ax * (1.0 - ay)
+                + coverage(ix, iy + 1) * (1.0 - ax) * ay
+                + coverage(ix + 1, iy + 1) * ax * ay;
+            if cov > 0.004 {
+                blend(rgb, width, height, x, y, color, (cov * 255.0).round() as u8);
+            }
+        }
+    }
+}
+
+fn paint_smartart_label(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    text: &str,
+    fonts: &MinorFonts,
+    color: [u8; 3],
+    anchor: &str,
+    align: &str,
+    turn: Option<SmartArtLabelTurn>,
+    node_sizing: bool,
+) {
+    if text.is_empty() || bw <= 0 || bh <= 0 {
+        return;
+    }
+    if let Some(turn) = turn {
+        paint_smartart_label_turned(
+            rgb, width, height, dpi, bx, by, bw, bh, text, fonts, color, anchor, align, turn,
+            node_sizing,
+        );
+        return;
+    }
+    let paras = split_smartart_label_paras(text);
+    if paras.is_empty() {
+        return;
+    }
+    let pad = ((bh.min(bw) as f64) * 0.12).round() as i32;
+    let pad = pad.max(2);
+    let inner_w = (bw - pad * 2).max(1);
+    let inner_h = (bh - pad * 2).max(1);
+    let mut pt = 28.0_f64;
+    let lines = loop {
+        let built = build_smartart_text_lines(&paras, pt, dpi, fonts, color, align);
+        let max_w = built
+            .iter()
+            .map(|line| piece_width(line, &line.text))
+            .fold(0.0_f64, f64::max);
+        let total_h = built.iter().map(line_em).sum::<f64>();
+        if (max_w <= f64::from(inner_w) && total_h <= f64::from(inner_h)) || pt <= 8.0 {
+            break built;
+        }
+        pt -= 1.0;
+    };
+    let v_anchor = match anchor {
+        "ctr" | "just" | "dist" => "ctr",
+        "b" => "b",
+        _ => "t",
+    };
+    paint_text_block(
+        &lines,
+        bx + pad,
+        by + pad,
+        bx + bw - pad,
+        by + bh - pad,
+        v_anchor,
+        false,
+        rgb,
+        width,
+        height,
+    );
+}
+
+fn split_smartart_label_paras(text: &str) -> Vec<(String, String)> {
+    text.split('\n')
+        .filter_map(|raw| {
+            let raw = raw.trim_end_matches('\r');
+            if raw.is_empty() {
+                return None;
+            }
+            let mut chars = raw.chars();
+            let first = chars.next();
+            if first == Some('\u{2022}') {
+                let rest = chars.as_str().trim_start();
+                if rest.is_empty() {
+                    return None;
+                }
+                Some(("\u{2022}".to_string(), rest.to_string()))
+            } else {
+                Some((String::new(), raw.to_string()))
+            }
+        })
+        .collect()
+}
+
+fn build_smartart_text_lines(
+    paras: &[(String, String)],
+    pt: f64,
+    dpi: RenderDpi,
+    fonts: &MinorFonts,
+    color: [u8; 3],
+    align: &str,
+) -> Vec<TextLine> {
+    let bullet_indent = dpi.pt_to_px_font(pt) as f64 * 1.15;
+    paras
+        .iter()
+        .map(|(bullet, body)| {
+            let has_bullet = !bullet.is_empty();
+            let mut line = smartart_text_line(body, pt, dpi, fonts);
+            line.color = color;
+            if has_bullet {
+                line.align = "l".to_string();
+                line.hang_bullet = bullet.clone();
+                line.margin_left = bullet_indent;
+                line.first_indent = -bullet_indent;
+            } else {
+                line.align = align.to_string();
+            }
+            line
+        })
+        .collect()
+}
+
+
+fn dsp_text_box_with_insets(
+    sp: &Element,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    dpi: RenderDpi,
+) -> (i32, i32, i32, i32) {
+    let Some(tx) = sp.child_by_local("txBody") else {
+        return (bx, by, bw, bh);
+    };
+    let Some(bp) = tx.child_by_local("bodyPr") else {
+        return (bx, by, bw, bh);
+    };
+    let l = attr_i64(Some(bp), "lIns")
+        .map(|emu| emu_px(emu, dpi))
+        .unwrap_or(0)
+        .max(0);
+    let t = attr_i64(Some(bp), "tIns")
+        .map(|emu| emu_px(emu, dpi))
+        .unwrap_or(0)
+        .max(0);
+    let r = attr_i64(Some(bp), "rIns")
+        .map(|emu| emu_px(emu, dpi))
+        .unwrap_or(0)
+        .max(0);
+    let b = attr_i64(Some(bp), "bIns")
+        .map(|emu| emu_px(emu, dpi))
+        .unwrap_or(0)
+        .max(0);
+    let nw = (bw - l - r).max(1);
+    let nh = (bh - t - b).max(1);
+    (bx + l, by + t, nw, nh)
+}
+
+fn dsp_shape_text_layout(sp: &Element) -> (String, String, String) {
+    let text = dsp_shape_text(sp);
+    let Some(tx) = sp.child_by_local("txBody") else {
+        return (text, "ctr".to_string(), "ctr".to_string());
+    };
+    let anchor = tx
+        .child_by_local("bodyPr")
+        .and_then(|el| el.attr("anchor"))
+        .unwrap_or("ctr")
+        .to_string();
+    let align = tx
+        .element_children()
+        .find(|el| el.local_name() == "p")
+        .and_then(|p| p.child_by_local("pPr"))
+        .and_then(|el| el.attr("algn"))
+        .unwrap_or("ctr")
+        .to_string();
+    (text, anchor, align)
+}
+
+fn paint_smartart_ellipse_alpha(
+    rgb: &mut [u8],
+    width: u32,
+    _height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    fill: [u8; 3],
+    alpha: u8,
+    stroke: [u8; 3],
+    stroke_px: i32,
+) {
+    let cx = f64::from(x) + f64::from(w) * 0.5;
+    let cy = f64::from(y) + f64::from(h) * 0.5;
+    let rx = f64::from(w) * 0.5;
+    let ry = f64::from(h) * 0.5;
+    if rx <= 0.0 || ry <= 0.0 {
+        return;
+    }
+    let inner_rx = (rx - f64::from(stroke_px.max(0))).max(0.0);
+    let inner_ry = (ry - f64::from(stroke_px.max(0))).max(0.0);
+    for py in y..y + h {
+        for px in x..x + w {
+            let dx = (f64::from(px) + 0.5 - cx) / rx;
+            let dy = (f64::from(py) + 0.5 - cy) / ry;
+            if dx * dx + dy * dy > 1.0 {
+                continue;
+            }
+            let idx = ((py as u32 * width + px as u32) * 3) as usize;
+            if idx + 2 >= rgb.len() {
+                continue;
+            }
+            let inside = if inner_rx > 0.0 && inner_ry > 0.0 {
+                let idx2 = (f64::from(px) + 0.5 - cx) / inner_rx;
+                let idy2 = (f64::from(py) + 0.5 - cy) / inner_ry;
+                idx2 * idx2 + idy2 * idy2 <= 1.0
+            } else {
+                false
+            };
+            let color = if inside { fill } else { stroke };
+            let a = if inside { alpha } else { 255u8 };
+            let inv = 255u16.saturating_sub(a as u16);
+            rgb[idx] = ((rgb[idx] as u16 * inv + color[0] as u16 * a as u16) / 255) as u8;
+            rgb[idx + 1] = ((rgb[idx + 1] as u16 * inv + color[1] as u16 * a as u16) / 255) as u8;
+            rgb[idx + 2] = ((rgb[idx + 2] as u16 * inv + color[2] as u16 * a as u16) / 255) as u8;
+        }
+    }
+}
+
+fn smartart_paint_preset_fill(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    prst: &str,
+    geom: Option<&Element>,
+    fill: [u8; 3],
+    alpha: u8,
+    rot: Option<&str>,
+    stroke: [u8; 3],
+    stroke_px: i32,
+) -> bool {
+    if bw <= 0 || bh <= 0 {
+        return false;
+    }
+    let ang = rot_radians(rot).unwrap_or(0.0);
+    let cx = f64::from(bx) + f64::from(bw) * 0.5;
+    let cy = f64::from(by) + f64::from(bh) * 0.5;
+    let map_ring = |ring: Vec<(f64, f64)>| -> Vec<(f64, f64)> {
+        ring.into_iter()
+            .map(|(x, y)| {
+                let wx = x + f64::from(bx);
+                let wy = y + f64::from(by);
+                if ang.abs() < 1e-12 {
+                    (wx, wy)
+                } else {
+                    rotate_about(wx, wy, cx, cy, ang)
+                }
+            })
+            .collect()
+    };
+    // Axis-aligned rect/ellipse/roundRect keep the fast fill path unless rotated.
+    if matches!(prst, "rect" | "ellipse" | "oval" | "roundRect") && ang.abs() < 1e-12 {
+        return false;
+    }
+    let w = f64::from(bw);
+    let h = f64::from(bh);
+    let rings: Vec<Vec<(f64, f64)>> = if matches!(prst, "rect") && ang.abs() >= 1e-12 {
+        vec![map_ring(vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)])]
+    } else if matches!(prst, "roundRect") && ang.abs() >= 1e-12 {
+        if let Some(Ok(layers)) =
+            super::geom_path::official_preset_layers(prst, w, h, geom)
+        {
+            let filled: Vec<_> = layers
+                .iter()
+                .filter(|layer| layer.fill != super::geom_path::FillShade::None)
+                .cloned()
+                .collect();
+            let use_layers = if filled.is_empty() { layers } else { filled };
+            use_layers
+                .into_iter()
+                .flat_map(|layer| layer.rings.into_iter().map(map_ring))
+                .collect()
+        } else {
+            vec![map_ring(vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)])]
+        }
+    } else if matches!(prst, "ellipse" | "oval") && ang.abs() >= 1e-12 {
+        let mut ring = Vec::with_capacity(48);
+        for i in 0..48 {
+            let t = std::f64::consts::TAU * (i as f64) / 48.0;
+            ring.push((w * 0.5 * (1.0 + t.cos()), h * 0.5 * (1.0 + t.sin())));
+        }
+        vec![map_ring(ring)]
+    } else if let Some(shape) = preset_shape(prst, w, h, geom) {
+        // Arc and similar presets keep fill rings separate from open stroke paths.
+        let rings: Vec<Vec<(f64, f64)>> = shape.rings.into_iter().map(&map_ring).collect();
+        let strokes: Vec<Vec<(f64, f64)>> = shape.strokes.into_iter().map(&map_ring).collect();
+        let can_fill = alpha > 0 && rings.iter().any(|r| r.len() >= 3);
+        let can_stroke = stroke_px > 0
+            && (strokes.iter().any(|s| s.len() >= 2) || rings.iter().any(|r| r.len() >= 2));
+        if !can_fill && !can_stroke {
+            return false;
+        }
+        if can_fill {
+            fill_rings_rgba(rgb, width, height, &rings, fill, alpha);
+        }
+        if stroke_px > 0 {
+            if strokes.iter().any(|s| s.len() >= 2) {
+                stroke_smartart_open_polylines(rgb, width, height, &strokes, stroke);
+            } else {
+                stroke_smartart_rings(rgb, width, height, &rings, stroke);
+            }
+        }
+        return true;
+    } else if let Some(Ok(layers)) =
+        super::geom_path::official_preset_layers(prst, w, h, geom)
+    {
+        let filled: Vec<_> = layers
+            .iter()
+            .filter(|layer| layer.fill != super::geom_path::FillShade::None)
+            .cloned()
+            .collect();
+        let use_layers = if filled.is_empty() { layers } else { filled };
+        use_layers
+            .into_iter()
+            .flat_map(|layer| layer.rings.into_iter().map(map_ring))
+            .collect()
+    } else {
+        return false;
+    };
+    if rings.iter().all(|r| r.len() < 3) {
+        return false;
+    }
+    if alpha > 0 {
+        fill_rings_rgba(rgb, width, height, &rings, fill, alpha);
+    }
+    if stroke_px > 0 {
+        stroke_smartart_rings(rgb, width, height, &rings, stroke);
+    }
+    true
+}
+
+fn stroke_smartart_open_polylines(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    paths: &[Vec<(f64, f64)>],
+    color: [u8; 3],
+) {
+    for path in paths {
+        if path.len() < 2 {
+            continue;
+        }
+        for i in 0..path.len() - 1 {
+            let (x0, y0) = path[i];
+            let (x1, y1) = path[i + 1];
+            paint_smartart_line(
+                rgb,
+                width,
+                height,
+                x0.round() as i32,
+                y0.round() as i32,
+                x1.round() as i32,
+                y1.round() as i32,
+                color,
+            );
+        }
+    }
+}
+
+fn stroke_smartart_rings(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    rings: &[Vec<(f64, f64)>],
+    color: [u8; 3],
+) {
+    for ring in rings {
+        if ring.len() < 2 {
+            continue;
+        }
+        for i in 0..ring.len() {
+            let (x0, y0) = ring[i];
+            let (x1, y1) = ring[(i + 1) % ring.len()];
+            paint_smartart_line(
+                rgb,
+                width,
+                height,
+                x0.round() as i32,
+                y0.round() as i32,
+                x1.round() as i32,
+                y1.round() as i32,
+                color,
+            );
+        }
+    }
+}
+
 
 fn find_local_named<'a>(root: &'a Element, local: &str) -> Option<&'a Element> {
     if root.local_name() == local {
@@ -318,13 +1381,26 @@ fn solid_or_scheme(pkg: &Package, el: &Element) -> Option<[u8; 3]> {
         el.child_by_local("solidFill")
     };
     let fill = solid.or(Some(el))?;
-    if let Some(color) = opaque_rgb(fill) {
+    if let Some(mut color) = opaque_rgb(fill) {
+        if let Some(tint) = scheme_tint(fill) {
+            color = apply_tint(color, tint);
+        }
+        if let Some(shade) = scheme_shade(fill) {
+            color = apply_shade(color, shade);
+        }
         return Some(color);
     }
     let scheme = fill
         .child_by_local("schemeClr")
         .and_then(|c| c.attr("val"))?;
-    theme_scheme(pkg, scheme)
+    let mut color = theme_scheme(pkg, scheme)?;
+    if let Some(tint) = scheme_tint(fill) {
+        color = apply_tint(color, tint);
+    }
+    if let Some(shade) = scheme_shade(fill) {
+        color = apply_shade(color, shade);
+    }
+    Some(color)
 }
 
 fn dsp_shape_text(sp: &Element) -> String {
@@ -332,15 +1408,47 @@ fn dsp_shape_text(sp: &Element) -> String {
         return String::new();
     };
     let mut text = String::new();
-    for el in ink_descendants(tx) {
-        if el.local_name() == "t" {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(&el.text_content());
+    for p in tx.element_children() {
+        if p.local_name() != "p" {
+            continue;
         }
+        let bullet = paragraph_bullet_char(p);
+        let mut body = String::new();
+        for el in ink_descendants(p) {
+            match el.local_name() {
+                "t" => body.push_str(&el.text_content()),
+                "br" => body.push('\n'),
+                _ => {}
+            }
+        }
+        // Empty paragraphs may still carry buChar; do not paint orphan bullets.
+        if body.trim().is_empty() {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        if let Some(bu) = bullet {
+            text.push_str(&bu);
+            text.push(' ');
+        }
+        text.push_str(&body);
     }
     text
+}
+
+fn paragraph_bullet_char(p: &Element) -> Option<String> {
+    let p_pr = p.child_by_local("pPr")?;
+    if p_pr.child_by_local("buNone").is_some() {
+        return None;
+    }
+    if let Some(ch) = p_pr.child_by_local("buChar").and_then(|el| el.attr("char")) {
+        return Some(ch.to_string());
+    }
+    if p_pr.child_by_local("buAutoNum").is_some() {
+        return Some("\u{2022}".to_string());
+    }
+    None
 }
 
 fn paint_smartart_node(
@@ -360,7 +1468,7 @@ fn paint_smartart_node(
     fonts: &MinorFonts,
 ) {
     paint_smartart_node_ex(
-        rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, stroke_px, ellipse, false, text,
+        rgb, width, height, dpi, bx, by, bw, bh, fill, 255, stroke, stroke_px, ellipse, false, text,
         fonts,
     );
 }
@@ -375,6 +1483,7 @@ fn paint_smartart_node_ex(
     bw: i32,
     bh: i32,
     fill: [u8; 3],
+    alpha: u8,
     stroke: [u8; 3],
     stroke_px: i32,
     ellipse: bool,
@@ -407,7 +1516,7 @@ fn paint_smartart_node_ex(
             0,
             RgbaFill {
                 color: fill,
-                alpha: 255,
+                alpha,
                 on: true,
             },
             None,
@@ -435,17 +1544,31 @@ fn paint_smartart_node_ex(
     let pad = pad.max(stroke_px.max(2) + 2);
     let inner_w = (bw - pad * 2).max(1);
     let inner_h = (bh - pad * 2).max(1);
+    let label = label_contrast_color(fill);
+    let paras = split_smartart_label_paras(text);
+    if paras.is_empty() {
+        return;
+    }
+    let align = if paras.iter().any(|(b, _)| !b.is_empty()) {
+        "l"
+    } else {
+        "ctr"
+    };
     let mut pt = 65.0_f64;
-    let mut line = smartart_text_line(text, pt, dpi, fonts);
-    while pt > 8.0 {
-        if piece_width(&line, text) <= f64::from(inner_w) && line_em(&line) <= f64::from(inner_h) {
-            break;
+    let lines = loop {
+        let built = build_smartart_text_lines(&paras, pt, dpi, fonts, label, align);
+        let max_w = built
+            .iter()
+            .map(|line| piece_width(line, &line.text))
+            .fold(0.0_f64, f64::max);
+        let total_h = built.iter().map(line_em).sum::<f64>();
+        if (max_w <= f64::from(inner_w) && total_h <= f64::from(inner_h)) || pt <= 8.0 {
+            break built;
         }
         pt -= 1.0;
-        line = smartart_text_line(text, pt, dpi, fonts);
-    }
+    };
     paint_text_block(
-        &[line],
+        &lines,
         bx + pad,
         by + pad,
         bx + bw - pad,
@@ -457,7 +1580,6 @@ fn paint_smartart_node_ex(
         height,
     );
 }
-
 fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -> TextLine {
     TextLine {
         text: text.to_string(),
@@ -593,6 +1715,36 @@ fn paint_smartart_line(
                 blend(rgb, width, height, x, y0 + dy, color, 255);
             }
         }
+        return;
+    }
+    // Diagonal / general segment (Bresenham) with a 3px brush.
+    let mut x = x0;
+    let mut y = y0;
+    let dx = (x1 - x0).abs();
+    let sx = if x0 < x1 { 1 } else { -1 };
+    let dy = -(y1 - y0).abs();
+    let sy = if y0 < y1 { 1 } else { -1 };
+    let mut err = dx + dy;
+    loop {
+        for ox in -1..=1 {
+            for oy in -1..=1 {
+                if ox * ox + oy * oy <= 2 {
+                    blend(rgb, width, height, x + ox, y + oy, color, 255);
+                }
+            }
+        }
+        if x == x1 && y == y1 {
+            break;
+        }
+        let e2 = err * 2;
+        if e2 >= dy {
+            err += dy;
+            x += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y += sy;
+        }
     }
 }
 
@@ -601,6 +1753,33 @@ struct SmartArtNode {
     parent: Option<String>,
     text: String,
     asst: bool,
+}
+
+
+fn smartart_dgm_text(t: &Element) -> String {
+    let mut out = String::new();
+    for n in &t.children {
+        if let crate::xml::Node::Element(e) = n {
+            smartart_collect_t_br(e, &mut out);
+        }
+    }
+    out
+}
+
+fn smartart_collect_t_br(el: &Element, out: &mut String) {
+    match el.local_name() {
+        "t" => {
+            out.push_str(&el.text_content());
+            return;
+        }
+        "br" => out.push('\n'),
+        _ => {}
+    }
+    for n in &el.children {
+        if let crate::xml::Node::Element(e) = n {
+            smartart_collect_t_br(e, out);
+        }
+    }
 }
 
 fn smartart_nodes(root: &Element) -> Vec<SmartArtNode> {
@@ -616,12 +1795,11 @@ fn smartart_nodes(root: &Element) -> Vec<SmartArtNode> {
         let Some(model_id) = pt.attr("modelId") else {
             continue;
         };
-        let mut text = String::new();
-        for el in ink_descendants(pt) {
-            if el.local_name() == "t" {
-                text.push_str(&el.text_content());
-            }
-        }
+        // dgm:t 的 local name 也是 t，不能和 a:t 一起收，否则每个字会重复一遍。
+        let text = pt
+            .child_by_local("t")
+            .map(smartart_dgm_text)
+            .unwrap_or_default();
         out.push(SmartArtNode {
             model_id: model_id.to_string(),
             parent: None,
@@ -646,6 +1824,169 @@ fn smartart_nodes(root: &Element) -> Vec<SmartArtNode> {
     }
     for node in &mut out {
         node.parent = parent_of.get(&node.model_id).cloned();
+    }
+    out
+}
+
+
+
+fn smartart_radial_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let pad = ((w.min(h) as f64) * 0.08).round() as i32;
+    let hub = (((w.min(h) as f64) * 0.30).round() as i32).max(10);
+    let leaf = (((w.min(h) as f64) * 0.22).round() as i32).max(8);
+    let cx = f64::from(x) + f64::from(w) * 0.5;
+    let cy = f64::from(y) + f64::from(h) * 0.5;
+    let mut out = Vec::with_capacity(n);
+    // first node as hub in the center; remaining nodes around it
+    out.push((
+        (cx - f64::from(hub) * 0.5).round() as i32,
+        (cy - f64::from(hub) * 0.5).round() as i32,
+        hub,
+        hub,
+    ));
+    let leaf_n = n.saturating_sub(1);
+    if leaf_n == 0 {
+        return out;
+    }
+    let radius = (f64::from(w.min(h)) * 0.5 - f64::from(leaf) * 0.5 - f64::from(pad)).max(0.0);
+    for i in 0..leaf_n {
+        let ang = -std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU * (i as f64) / (leaf_n as f64);
+        let bx = (cx + radius * ang.cos() - f64::from(leaf) * 0.5).round() as i32;
+        let by = (cy + radius * ang.sin() - f64::from(leaf) * 0.5).round() as i32;
+        out.push((bx, by, leaf, leaf));
+    }
+    out
+}
+
+fn paint_smartart_radial_links(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    boxes: &[(i32, i32, i32, i32)],
+    color: [u8; 3],
+) {
+    if boxes.len() < 2 {
+        return;
+    }
+    let (hx, hy, hw, hh) = boxes[0];
+    let hx = hx + hw / 2;
+    let hy = hy + hh / 2;
+    for &(bx, by, bw, bh) in &boxes[1..] {
+        let lx = bx + bw / 2;
+        let ly = by + bh / 2;
+        paint_smartart_line(rgb, width, height, hx, hy, lx, ly, color);
+    }
+}
+
+fn smartart_bend_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    // S-curve / bending process: alternate top and bottom rows while advancing left-to-right.
+    let pad = ((w.min(h) as f64) * 0.06).round() as i32;
+    let gap = ((w as f64) * 0.04).round() as i32;
+    let box_w = ((((w - pad * 2 - gap * (n as i32 - 1).max(0)) as f64) / n as f64).round() as i32).max(8);
+    let box_h = (((h as f64) * 0.34).round() as i32).max(8);
+    let top_y = y + pad;
+    let bot_y = y + h - pad - box_h;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let bx = x + pad + i as i32 * (box_w + gap);
+        let by = if i % 2 == 0 { top_y } else { bot_y };
+        out.push((bx, by, box_w, box_h));
+    }
+    out
+}
+
+fn smartart_process_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let gap = ((w as f64) * 0.04).round() as i32;
+    let arrow = ((w as f64) * 0.03).round() as i32;
+    let pad_y = ((h as f64) * 0.18).round() as i32;
+    let box_h = (h - pad_y * 2).max(8);
+    let total_gap = (gap + arrow) * (n as i32 - 1).max(0);
+    let box_w = (((w - total_gap) as f64) / n as f64).round() as i32;
+    let box_w = box_w.max(8);
+    let mut out = Vec::with_capacity(n);
+    let mut cx = x;
+    for _ in 0..n {
+        let by = y + pad_y;
+        out.push((cx, by, box_w, box_h));
+        cx += box_w + gap + arrow;
+    }
+    out
+}
+
+fn paint_smartart_process_links(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    boxes: &[(i32, i32, i32, i32)],
+    color: [u8; 3],
+) {
+    if boxes.len() < 2 {
+        return;
+    }
+    for i in 0..boxes.len() - 1 {
+        let (ax, ay, aw, ah) = boxes[i];
+        let (bx, by, _bw, bh) = boxes[i + 1];
+        let y = ay + ah / 2;
+        let x0 = ax + aw;
+        let x1 = bx;
+        if x1 <= x0 {
+            continue;
+        }
+        paint_smartart_line(rgb, width, height, x0, y, x1, y, color);
+        // simple arrow head
+        let head = ((x1 - x0).min(14)).max(6);
+        paint_smartart_line(rgb, width, height, x1, y, x1 - head, y - head / 2, color);
+        paint_smartart_line(rgb, width, height, x1, y, x1 - head, y + head / 2, color);
+        let _ = (by, bh);
+    }
+}
+
+fn smartart_pyramid_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let gap = ((h as f64) * 0.04).round() as i32;
+    let row_h = (((h - gap * (n as i32 - 1).max(0)) as f64) / n as f64).round() as i32;
+    let row_h = row_h.max(8);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = (i as f64 + 1.0) / n as f64;
+        let bw = ((w as f64) * (0.35 + 0.65 * t)).round() as i32;
+        let bw = bw.min(w).max(8);
+        let bx = x + (w - bw) / 2;
+        let by = y + i as i32 * (row_h + gap);
+        out.push((bx, by, bw, row_h));
+    }
+    out
+}
+
+fn smartart_matrix_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let cols = if n <= 4 { 2 } else { (n as f64).sqrt().ceil() as usize }.max(1);
+    let rows = n.div_ceil(cols);
+    let gap = ((w.min(h) as f64) * 0.05).round() as i32;
+    let box_w = (((w - gap * (cols as i32 - 1).max(0)) as f64) / cols as f64).round() as i32;
+    let box_h = (((h - gap * (rows as i32 - 1).max(0)) as f64) / rows as f64).round() as i32;
+    let box_w = box_w.max(8);
+    let box_h = box_h.max(8);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let r = i / cols;
+        let c = i % cols;
+        let bx = x + c as i32 * (box_w + gap);
+        let by = y + r as i32 * (box_h + gap);
+        out.push((bx, by, box_w, box_h));
     }
     out
 }

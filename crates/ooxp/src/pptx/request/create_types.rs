@@ -19,6 +19,7 @@ pub(crate) struct NewShape {
     pub(crate) geom: Option<Vec<geom::Path>>,
     pub(crate) fields: Vec<CreateField>,
     pub(crate) prst: Option<String>,
+    pub(crate) adj: Option<u32>,
     pub(crate) x: Option<i64>,
     pub(crate) y: Option<i64>,
     pub(crate) cx: Option<i64>,

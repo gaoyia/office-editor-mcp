@@ -657,7 +657,10 @@ fn shape_fill_writes_tile_or_stretch() {
         &inserted,
         json!({ "from": 1, "maxParas": 10, "shapes": true }),
     );
-    assert!(tree["paragraphs"][1]["shapes"][0]["fill"].is_null());
+    assert_eq!(
+        tree["paragraphs"][1]["shapes"][0]["fill"],
+        json!({ "type": "solid", "color": "FFFFFF" })
+    );
     let id = tree["paragraphs"][1]["shapes"][0]["id"]
         .as_str()
         .unwrap()
@@ -703,13 +706,206 @@ fn shape_fill_writes_tile_or_stretch() {
         "{xml}"
     );
     assert!(!xml.contains("<a:stretch"), "{xml}");
-    let err = apply_err(
+    let solid = seq_path("tile-off", "docx");
+    apply(
         &tiled,
+        &solid,
         json!([{
             "op": "setShapeFill",
             "id": id,
             "fill": { "type": "solid", "color": "FF0000" }
         }]),
     );
-    assert_eq!(err.code(), ErrorCode::InvalidField);
+    let sh = &inspect(&solid, json!({ "from": 1, "maxParas": 10, "shapes": true }))["paragraphs"]
+        [1]["shapes"][0];
+    assert_eq!(sh["fill"], json!({ "type": "solid", "color": "FF0000" }));
+    assert!(!part_text(&solid, "word/document.xml").contains("<a:blipFill"));
+}
+
+fn band_fill() -> Value {
+    json!({
+        "type": "grad",
+        "ang": 5400000,
+        "stops": [
+            { "pos": 0, "color": "2A6099" },
+            { "pos": 14000, "color": "2A6099" },
+            { "pos": 14001, "color": "FFFFFF" },
+            { "pos": 100000, "color": "FFFFFF" }
+        ],
+        "alpha": 80000
+    })
+}
+
+fn inspect_styles(path: &Path) -> Value {
+    inspect(
+        path,
+        json!({
+            "from": 1, "maxParas": 10, "shapes": true, "textBoxes": true,
+            "textBoxContent": true
+        }),
+    )
+}
+
+#[test]
+fn create_native_round_rects_and_fills() {
+    let file = seq_path("native-create", "docx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": file.to_string_lossy(),
+        "format": "docx",
+        "document": {
+            "paragraphs": [{
+                "shapes": [
+                    { "prst": "roundRect", "adj": 0, "fill": band_fill() },
+                    { "prst": "roundRect", "fill": null }
+                ],
+                "textBoxes": [
+                    {
+                        "prst": "roundRect", "adj": 50000, "fill": "19abef",
+                        "cx": 1900000, "cy": 920000, "flipH": true, "rot": 60000,
+                        "text": " 开头\t中间\n结尾 "
+                    },
+                    { "prst": "rect", "fill": null, "text": "矩形" }
+                ]
+            }]
+        }
+    })
+    .to_string())
+    .unwrap();
+    let tree = inspect_styles(&file);
+    let para = &tree["paragraphs"][0];
+    assert_eq!(para["shapes"][0]["prst"], "roundRect");
+    assert_eq!(para["shapes"][0]["adj"], 0);
+    assert_eq!(para["shapes"][0]["fill"], band_fill());
+    assert!(para["shapes"][1].get("adj").is_none());
+    assert!(para["shapes"][1]["fill"].is_null());
+    let round = &para["textBoxes"][0];
+    assert_eq!(round["prst"], "roundRect");
+    assert_eq!(round["adj"], 50000);
+    assert_eq!(round["fill"], json!({ "type": "solid", "color": "19ABEF" }));
+    assert_eq!(round["cx"], 1900000);
+    assert_eq!(round["cy"], 920000);
+    assert_eq!(round["flipH"], true);
+    assert_eq!(round["rot"], 60000);
+    assert_eq!(round["paragraphs"][0]["text"], " 开头\t中间\n结尾 ");
+    assert!(para["textBoxes"][1].get("prst").is_none());
+    assert!(para["textBoxes"][1].get("fill").is_none());
+    let xml = part_text(&file, "word/document.xml");
+    assert_eq!(xml.matches("<wps:cNvSpPr txBox=\"1\"/>").count(), 2);
+    assert_eq!(xml.matches("<a:noFill/><a:ln").count(), 2);
+    assert!(xml.contains("<w:tab/>"));
+    assert!(xml.contains("<w:br/>"));
+    assert!(xml.contains("<a:gd name=\"adj\" fmla=\"val 50000\"/>"));
+    assert!(xml.contains("<a:gs pos=\"14001\">"));
+}
+
+#[test]
+fn edit_native_fills_and_corners_preserves_inline_box_and_shape() {
+    let src = create_docx("native-apply");
+    let tree = inspect_styles(&src);
+    let para = body_para(&tree, 1);
+    let inserted = seq_path("native-inserted", "docx");
+    apply(
+        &src,
+        &inserted,
+        json!([
+            { "op": "insertShape", "id": para, "prst": "roundRect",
+              "adj": 18000, "fill": "FF8800" },
+            { "op": "insertTextBox", "id": para, "prst": "roundRect",
+              "adj": 26000, "fill": band_fill(), "text": "正文<&>",
+              "cx": 2100000, "cy": 1100000 }
+        ]),
+    );
+    let tree = inspect_styles(&inserted);
+    let before = &tree["paragraphs"][1];
+    let shape = &before["shapes"][0];
+    let textbox = &before["textBoxes"][0];
+    let shape_id = &shape["id"];
+    let box_id = &textbox["id"];
+    assert_eq!(shape["adj"], 18000);
+    assert_eq!(shape["fill"], json!({ "type": "solid", "color": "FF8800" }));
+    assert_eq!(textbox["adj"], 26000);
+    assert_eq!(textbox["fill"], band_fill());
+
+    let inline = seq_path("native-inline", "docx");
+    apply(
+        &inserted,
+        &inline,
+        json!([{ "op": "setTextBoxWrap", "id": box_id, "kind": "inline" }]),
+    );
+    let edited = seq_path("native-edited", "docx");
+    apply(
+        &inline,
+        &edited,
+        json!([
+            { "op": "setShapeGeom", "id": shape_id, "adj": 33000 },
+            { "op": "setShapeGeom", "id": box_id, "adj": null },
+            { "op": "setShapeFill", "id": shape_id, "fill": null },
+            { "op": "setTextBoxFill", "id": box_id, "color": "227BB1", "alpha": 43000 }
+        ]),
+    );
+    let tree = inspect_styles(&edited);
+    let after = &tree["paragraphs"][1];
+    let shape_after = &after["shapes"][0];
+    let box_after = &after["textBoxes"][0];
+    for key in ["id", "kind", "cx", "cy", "wrap", "lineColor", "lineWidth"] {
+        assert_eq!(shape_after[key], shape[key], "{key}");
+    }
+    for key in ["id", "cx", "cy", "paragraphs"] {
+        assert_eq!(box_after[key], textbox[key], "{key}");
+    }
+    assert_eq!(box_after["kind"], "inline");
+    assert_eq!(box_after["prst"], "roundRect");
+    assert!(box_after.get("adj").is_none());
+    assert_eq!(shape_after["adj"], 33000);
+    assert!(shape_after["fill"].is_null());
+    assert_eq!(
+        box_after["fill"],
+        json!({ "type": "solid", "color": "227BB1", "alpha": 43000 })
+    );
+    let xml = part_text(&edited, "word/document.xml");
+    assert!(xml.contains("<a:noFill/><a:ln"));
+    assert!(xml.contains("<a:srgbClr val=\"227BB1\"><a:alpha val=\"43000\"/></a:srgbClr>"));
+    assert_eq!(
+        part_text(&inline, "word/styles.xml"),
+        part_text(&edited, "word/styles.xml")
+    );
+}
+
+#[test]
+fn reject_inapplicable_native_shape_styles() {
+    let src = create_docx("native-invalid");
+    let tree = inspect_styles(&src);
+    let para = body_para(&tree, 1);
+    let inserted = seq_path("native-invalid-ins", "docx");
+    apply(
+        &src,
+        &inserted,
+        json!([
+            { "op": "insertShape", "id": para, "prst": "ellipse" },
+            { "op": "insertTextBox", "id": para }
+        ]),
+    );
+    let tree = inspect_styles(&inserted);
+    let shape = &tree["paragraphs"][1]["shapes"][0]["id"];
+    let textbox = &tree["paragraphs"][1]["textBoxes"][0]["id"];
+    for op in [
+        json!({ "op": "insertTextBox", "id": para, "prst": "ellipse" }),
+        json!({ "op": "insertShape", "id": para, "prst": "rect", "adj": 12000 }),
+        json!({ "op": "insertTextBox", "id": para, "adj": 12000 }),
+        json!({ "op": "setShapeGeom", "id": shape, "adj": 0 }),
+        json!({ "op": "setShapeGeom", "id": textbox, "adj": null }),
+        json!({ "op": "setTextBoxFill", "id": textbox, "fill": { "type": "blip", "file": "a.png" } }),
+        json!({ "op": "setTextBoxFill", "id": textbox, "color": null, "alpha": 1 }),
+        json!({ "op": "setShapeFill", "id": shape, "color": "112233", "fill": null }),
+    ] {
+        let err = apply_err(&inserted, json!([op]));
+        assert_eq!(err.code(), ErrorCode::InvalidField, "{op}");
+    }
+    let err = apply_err(
+        &inserted,
+        json!([{ "op": "insertShape", "id": para, "prst": "roundRect", "adj": 50001 }]),
+    );
+    assert_eq!(err.code(), ErrorCode::TruncatedLimit);
 }

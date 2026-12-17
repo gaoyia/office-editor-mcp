@@ -264,13 +264,13 @@ docx 见 [docx 分册](json-contract-docx.md#insertmath)。pptx 见 [pptx 分册
 对 `chartsheet` 发 `groupShapes` / `ungroup` 报 `InvalidField`。
 `setShapePos` / `setShapeSize` 在 xlsx 上报 `InvalidField`。
 `setShapeFill` 的 `id` 必须是形状 id 或文本框 id。对连接线 id 或图 id 报 `InvalidId`。
-必须给 `fill`，且 `type` 为 `blip`，并带 `file`。可选 `tile`。
+必须给 `color` 或 `fill` 两者之一。纯色、线性渐变、无填充和透明度规则见 [原生形状样式](drawingml-shape-style.md#填充)。
+图片填充的 `type` 为 `blip`，且要带 `file`，可选 `tile`。
 不给 `tile` 时写 `a:blip` 与 `a:stretch/a:fillRect`。给了 `tile` 则写 `a:tile`，不写 `a:stretch`。
 `tile` 的属性都可以省略，省略的不写。
 `tx`、`ty` 是 EMU，范围是 -27273042329600 到 27273042316900，`0` 也写。
 `sx`、`sy` 是整数，`100000` 为 100%，可以是负数，不设上界，`100000` 也写。
 `flip` 只能是 `none`、`x`、`y`、`xy`。`algn` 只能是 `tl`、`t`、`tr`、`l`、`ctr`、`r`、`bl`、`b`、`br`。给出就写。
-`color`、`alpha`，或 `fill.type` 为 `solid` / `grad`，报 `InvalidField`。纯色和渐变不在本期。
 docx 见 [docx 分册](json-contract-docx.md#setshapefill)。pptx 见 [pptx 分册](json-contract-pptx.md#setshapefill)。
 `setShapeLine` 的 `id` 必须是文本框 id、形状 id 或连接线 id。`color` 必填，可以是六位 RGB、主题色槽位，或 `null` 表示无边框。
 `dash` 可选，取值与图片 `lineDash` 相同。不给则不写 `a:prstDash`。`null` 时仍给 `width` 或 `dash` 报 `InvalidField`。
@@ -1373,9 +1373,10 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
   `lineWidth`、`lineColor`、`lineDash` 读该对象 `spPr/a:ln`。没有 `a:ln`，或这条线是 `a:noFill`，三项为 `null`。
   `lineWidth` 只保留正整数。RGB 读成大写。没有子元素的主题色槽位原样读出。带了变换、或不是这两种颜色时，`lineColor` 为 `null`。
   `lineDash` 是 `a:prstDash/@val`，缺或不是预设虚线名则为 `null`。
-  形状和文本框的 `fill` 读该对象 `spPr/a:blipFill`。没有图片填充时为 `null`。
+  形状和文本框的 `fill` 先读取可表示的 RGB 纯色或线性渐变，否则读取 `spPr/a:blipFill`。两者都没有可读信息时为 `null`。
   有 `a:tile` 时为对象，只含 `tile`。`tile` 字段顺序是 `tx`、`ty`、`sx`、`sy`、`flip`、`algn`，缺的属性为 `null`。
   只有 `a:stretch` 时为对象，只含空的 `stretch`。`tile` 与 `stretch` 不同时出现。连接线不报 `fill`。
+  读到可表示的显式圆角调整值时，在 `fill` 后附 `adj`。
 - `scope.smartArt` 为 `true` 时，每张 `worksheet` 带 `smartArts`。没有图示时为空数组。顺序与文本框相同。
   每张字段顺序：`id`、`cNvPrId`、`name`、`anchor`，然后按锚点种类跟位置字段（规则与工作表图相同），再跟 `layout`、`colors`、`style`、`points`、`stable`、`hyperlink`。
   `layout` / `colors` / `style` / `points` 规则与 docx / pptx SmartArt 相同。四条关系从 **drawing** `.rels` 解。
@@ -1465,10 +1466,10 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
   内置 id 0–49 用 ECMA-376 §18.8.30 的英文代码（例如 `0` → `"General"`，`2` → `"0.00"`，`14` → `"mm-dd-yy"`），不按打开 Excel 的区域设置改写。
   自定义格式取 `numFmts` 里对应 `formatCode`。没有 styles 部件时当作 `"General"`。
 - `font` / `fill` / `border` / `align` 是精简摘要，不是完整 `xf` 镜像。与 `fonts[0]` / `fills[0]`（`patternType="none"`）/ 空边框相同则省略该对象。
-  渐变填充只报 `{ "pattern": "gradient" }`，不展开 stop。
 - `font` 字段顺序：`name`、`sz`、`bold`、`italic`、`underline`、`color`。只出现与默认字体不同的键。`sz` 为磅，整数则 JSON 整数。
   `underline` 为 `single` / `double` / `singleAccounting` / `doubleAccounting`。`color` 见下。
-- `fill` 字段顺序：`pattern`，然后 `fg`、`bg`（有才出现）。`pattern` 为 `ST_PatternType`（§18.18.55）。
+- 图案填充依次返回 `pattern`、`fg`、`bg`，没有相应颜色时省略该键。`pattern` 为 `ST_PatternType`（§18.18.55）。
+- 渐变填充依次返回 `pattern`、`type`、该类型的几何字段、`stops`，缺省几何值为 `0`。无法按 [setCellStyle](#setcellstyle) 契约表示的原有渐变只返回 `{ "pattern": "gradient" }`。
 - `border` 字段顺序：`left`、`right`、`top`、`bottom`，有对角线再跟 `diagonal`，`diagonalUp` / `diagonalDown` 为真时再跟。
   每边是对象：`style`（`ST_BorderStyle`，§18.18.3），有颜色再跟 `color`。没有线型的边省略。
   `diagonalUp` / `diagonalDown` 取 `<border>` 上同名属性，仅在为真时出现且为 `true`。
@@ -1679,6 +1680,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
 | `model3ds[]` 的 `to` / `anchor` / 偏移 / `cx` / `cy` | 可选。规则与 `insertModel3d` 相同 |
 | `textBoxes[]` / `shapes[]` / `connectors[]` / `smartArts[]` 的 `to` / `anchor` / 偏移 / `cx` / `cy` | 可选。规则与对应 insert 相同 |
 | `textBoxes[].text` / `shapes[].text` | 可选。可见纯文本 |
+| `shapes[].adj` / `shapes[].fill` | 可选。见[原生形状样式](drawingml-shape-style.md) |
 | `textBoxes[]` / `shapes[]` 的文字格式 | 可选。与 `setShapeFormat` 相同，含 `textFill` / `textOutline` |
 | `maths[].text` | 必须。非空。写入一条 `m:r` / `m:t`。出现 `expr` / `kind` 报 `InvalidField` |
 | `maths[].from` | 可选。左上角单元格，A1。省略当作 `A1` |
@@ -1852,7 +1854,15 @@ create 在骨架里写普通 `<f>`；`cells[]` 上的 `shared` / `sharedRef` / `
 给了 `font` 对象时，未点名的子键从当前字体抄来再合并。空 `name`、非法 `sz` / `underline` / `color` 报 `InvalidField`。
 
 `fill` 对象字段：`pattern`（`ST_PatternType`，§18.18.55）、`fg`、`bg`（颜色对象）。只给了 `fg` 且未写 `pattern` 时当作 `solid`。
-不写渐变；`pattern` 为 `gradient` 或不认识的值报 `InvalidField`。
+当 `pattern` 为 `gradient` 时，`fill` 整体替换为原生 `gradientFill`，不接受 `fg`、`bg`。
+
+- `type` 可为 `linear` 或 `path`，省略为 `linear`。
+- `linear` 可给 `degree`（0 到 360，省略为 0）。
+- `path` 可给 `left`、`right`、`top`、`bottom`（均为 0 到 1，省略为 0）。
+- `stops` 包含一项或多项 `{ "position": 0, "color": { "rgb": "FF92D050" } }`。`position` 是 0 到 1 的数字，不得重复。写入按位置升序排列。
+- `color` 沿用本节的单元格颜色对象。渐变几何字段不得与另一种 `type` 混用。
+- 这些字段适用于单元格样式、命名样式与相应的 `create` 入口。条件格式和表样式的差分样式不使用此入口。
+- `inspect` 在样式作用域内返回 `pattern`、`type`、渐变几何和停点。无法表示为此接口约定的原有渐变只返回 `pattern`，并保留原 XML。
 
 `border` 对象：可给顶层 `style` / `color`，作为未点名边的缺省；再给 `left` / `right` / `top` / `bottom` / `diagonal` 覆盖单边。
 每边 `style` 为 `ST_BorderStyle`（§18.18.3，含 `none`）。不认识的 `style` 报 `InvalidField`。
@@ -2271,7 +2281,7 @@ docx / pptx 上发此 op 报 `InvalidField`。不标重算。
   - 其它 `type` 上出现报 `InvalidField`
 - **`dxf`**
   - 可选对象
-  - 字段 `font` / `fill` / `border`，形状与 `setCellStyle` 相同
+  - 字段 `font` / `fill` / `border` 沿用 `setCellStyle` 的格式，但 `fill` 仅接受图案填充，不接受渐变填充。
   - 写入 `styles.xml` 的 `<dxfs>`：能找到相同 `dxf` 就复用下标，否则追加，不删旧条
   - `fill` 只给了 `fg` 时，差分里同时写 `fgColor` 与 `bgColor`（Excel 条件格式填色常用 `bgColor`）
   - `colorScale` / `dataBar` / `iconSet` 上出现报 `InvalidField`
@@ -3507,6 +3517,8 @@ docx / pptx 上发此 op 报 `InvalidField`。pptx 改画布坐标请用 `setPic
   - 省略为 `rect`
   - 必须是 pptx `insertShape` 那份可写预设名
   - 连接线几何名报 `InvalidField`，请用 `insertConnector`
+- **`adj` / `fill`**
+  - 可选。见[原生形状样式](drawingml-shape-style.md)。
 - **`flipH` / `flipV` / `rot`**
   - 可选
   - 与 `setShapeXfrm` 相同
@@ -3519,7 +3531,11 @@ docx / pptx 上发此 op 报 `InvalidField`。pptx 改画布坐标请用 `setPic
 写入 `xdr:sp` 或 Chart Drawing 的 `cdr:sp`：空 `cNvSpPr`（不写 `txBox`），始终带空或有字的 `txBody`，默认实心填充 `FFFFFF` 与线宽 `9525` 的黑色描边，与已过 `insertTextBox` 同一套线填。
 给了文字格式字段则按 `setShapeFormat` 写入该 `txBody`。省略则缺省 `sz="1100"`。
 不写 `xdr:style`，不写 `a16:creationId`。`cNvPr/@name` 写成「形状 {cnv}」。新 `cNvPr/@id` 取该表已有全部 `cNvPr` 的最大整数加 1。
-缺 `cx` / `cy` 时用 `1828800` × `914400`。docx 上发此 op 报 `InvalidField`。
+缺 `cx` / `cy` 时用 `1828800` × `914400`。Word 的入口见 [docx 分册](json-contract-docx.md#insertshape)。
+
+### setShapeGeom
+
+使用 `adj` 修改已有圆角形状的圆角，或传 `null` 恢复默认值。见[原生形状样式](drawingml-shape-style.md#圆角)。
 
 ### insertConnector
 

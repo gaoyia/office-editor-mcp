@@ -129,6 +129,7 @@ xlsx 见 [`roadmap/xlsx.md`](xlsx.md)。pptx 见 [`roadmap/pptx.md`](pptx.md)。
 | 78 | `.plan/2026年-11月-2日-✅-docx-chartex包AlternateContent.md` | C17、C21 已过。chartex 包外壳，Fallback 为空。Word 16.0 另存两次都不崩 |
 | 79 | `.plan/2026年-11月-14日-🚫-docx-水印旧版副本.md` | 水印（28）已过。Choice 仍是 DrawingML，不改 Fallback |
 | 80 | `.plan/2026年-11月-14日-⚠️-docx-页面出图.md` | C23。没有字的页按 96 dpi 画白图。单段一行 Calibri 已画，官方 PDF 金样本轮未写出 |
+| 81 | `.plan/2026年-12月-17日-✅-Excel与Word原生形状及单元格渐变.md` | 普通形状和文本框的原生圆角与填充 |
 
 页眉改字、距边界、链接前节、图文混排已过，见对应 ✅ 计划。第一期段落改字见总计划。
 

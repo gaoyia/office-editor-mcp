@@ -1,0 +1,130 @@
+{
+  "$comment": "编辑用分块，由 build.py 拼进 request.schema.json。",
+  "formats": {
+    "xlsxInsertShapeOp": ["xlsx"],
+    "xlsxSetShapeFillOp": ["xlsx"]
+  },
+  "$defs": {
+    "xlsxInsertShapeOp": {
+      "description": "往工作表或图表工作表插入普通形状。",
+      "descriptionEn": "Insert a standard shape on a worksheet or chart sheet.",
+      "limits": "工作表使用单元格锚点，图表工作表使用相对坐标。仅圆角矩形可给 adj。不支持插入时使用图片填充。",
+      "limitsEn": "Use a cell anchor on worksheets and relative coordinates on chart sheets. Only roundRect accepts adj. Picture fills are not accepted on insert.",
+      "type": "object",
+      "required": ["op", "id"],
+      "additionalProperties": false,
+      "dependentSchemas": {
+        "adj": {
+          "required": ["prst"],
+          "properties": { "prst": { "const": "roundRect" } }
+        }
+      },
+      "dependentRequired": {
+        "cx": ["cy"],
+        "cy": ["cx"]
+      },
+      "oneOf": [
+        {
+          "required": ["from"],
+          "not": {
+            "anyOf": [
+              { "required": ["fromX"] },
+              { "required": ["fromY"] },
+              { "required": ["toX"] },
+              { "required": ["toY"] }
+            ]
+          },
+          "if": { "required": ["anchor"], "properties": { "anchor": { "const": "twoCell" } } },
+          "then": { "required": ["to"] },
+          "else": { "not": { "required": ["to"] } }
+        },
+        {
+          "required": ["fromX", "fromY", "toX", "toY"],
+          "not": {
+            "anyOf": [
+              { "required": ["from"] },
+              { "required": ["to"] },
+              { "required": ["anchor"] },
+              { "required": ["fromOffX"] },
+              { "required": ["fromOffY"] },
+              { "required": ["toOffX"] },
+              { "required": ["toOffY"] }
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "op": { "const": "insertShape" },
+        "id": { "type": "string", "minLength": 1 },
+        "from": { "$ref": "#/$defs/xlsxShapeCreate/properties/from" },
+        "to": { "$ref": "#/$defs/xlsxShapeCreate/properties/to" },
+        "anchor": { "$ref": "#/$defs/xlsxShapeCreate/properties/anchor" },
+        "cx": { "$ref": "#/$defs/xlsxShapeCreate/properties/cx" },
+        "cy": { "$ref": "#/$defs/xlsxShapeCreate/properties/cy" },
+        "fromOffX": { "$ref": "#/$defs/xlsxShapeCreate/properties/fromOffX" },
+        "fromOffY": { "$ref": "#/$defs/xlsxShapeCreate/properties/fromOffY" },
+        "toOffX": { "$ref": "#/$defs/xlsxShapeCreate/properties/toOffX" },
+        "toOffY": { "$ref": "#/$defs/xlsxShapeCreate/properties/toOffY" },
+        "fromX": { "type": "number", "minimum": 0, "maximum": 1 },
+        "fromY": { "type": "number", "minimum": 0, "maximum": 1 },
+        "toX": { "type": "number", "minimum": 0, "maximum": 1 },
+        "toY": { "type": "number", "minimum": 0, "maximum": 1 },
+        "text": { "$ref": "#/$defs/xlsxShapeCreate/properties/text" },
+        "prst": { "$ref": "#/$defs/shapePrst" },
+        "adj": { "$ref": "#/$defs/nativeRoundRectAdj" },
+        "fill": { "$ref": "#/$defs/nativeShapeFillCreate" },
+        "flipH": { "$ref": "#/$defs/xlsxShapeCreate/properties/flipH" },
+        "flipV": { "$ref": "#/$defs/xlsxShapeCreate/properties/flipV" },
+        "rot": { "$ref": "#/$defs/xlsxShapeCreate/properties/rot" },
+        "sz": { "$ref": "#/$defs/xlsxShapeCreate/properties/sz" },
+        "color": { "$ref": "#/$defs/xlsxShapeCreate/properties/color" },
+        "textFill": { "$ref": "#/$defs/drawingTextFill" },
+        "textOutline": { "$ref": "#/$defs/drawingTextOutline" },
+        "bold": { "$ref": "#/$defs/xlsxShapeCreate/properties/bold" },
+        "italic": { "$ref": "#/$defs/xlsxShapeCreate/properties/italic" },
+        "underline": { "$ref": "#/$defs/drawingUnderline" },
+        "font": { "$ref": "#/$defs/xlsxShapeCreate/properties/font" },
+        "eastAsiaFont": { "$ref": "#/$defs/xlsxShapeCreate/properties/eastAsiaFont" },
+        "align": { "$ref": "#/$defs/drawingAlign" },
+        "textAnchor": { "$ref": "#/$defs/drawingTextAnchor" },
+        "spcBef": { "$ref": "#/$defs/drawingTextSpacing" },
+        "spcAft": { "$ref": "#/$defs/drawingTextSpacing" },
+        "lnSpc": { "$ref": "#/$defs/drawingTextSpacing" },
+        "spc": { "$ref": "#/$defs/xlsxShapeCreate/properties/spc" },
+        "kern": { "$ref": "#/$defs/xlsxShapeCreate/properties/kern" }
+      }
+    },
+    "xlsxSetShapeFillOp": {
+      "description": "修改普通形状或文本框的填充。",
+      "descriptionEn": "Change the fill of a standard shape or text box.",
+      "limits": "color 与 fill 必须且只能提供一个。null 表示无填充。不透明度仅适用于纯色和渐变。",
+      "limitsEn": "Give exactly one of color and fill. Null clears the fill. Opacity applies only to solid and gradient fills.",
+      "type": "object",
+      "required": ["op", "id"],
+      "additionalProperties": false,
+      "oneOf": [{ "required": ["color"] }, { "required": ["fill"] }],
+      "if": { "required": ["alpha"] },
+      "then": {
+        "properties": {
+          "color": { "type": "string" },
+          "fill": {
+            "not": {
+              "anyOf": [
+                { "type": "null" },
+                { "type": "object", "required": ["alpha"] },
+                { "type": "object", "required": ["type"], "properties": { "type": { "const": "blip" } } }
+              ]
+            }
+          }
+        }
+      },
+      "properties": {
+        "op": { "const": "setShapeFill" },
+        "id": { "type": "string", "minLength": 1 },
+        "color": { "type": ["string", "null"], "pattern": "^[0-9A-Fa-f]{6}$" },
+        "fill": { "$ref": "#/$defs/nativeShapeFill" },
+        "alpha": { "type": "integer", "minimum": 0, "maximum": 100000 }
+      }
+    }
+  }
+}

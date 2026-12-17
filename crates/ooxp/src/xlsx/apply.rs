@@ -1292,9 +1292,18 @@ fn apply_pkg(
                     i,
                     ErrorKind::InsertTextBoxWorksheetOnly,
                 )?;
-                load_dirty(&pkg, &mut dirty_sheets, &part, false)?;
-                let doc = dirty_of(&mut dirty_sheets, &part);
+                let doc = sheet_for_drawing(&pkg, &dirty_sheets, &part)?;
                 shape::set_shape_fill(&mut pkg, &doc.root, &part, op, i)?;
+            }
+            XlsxOp::SetShapeGeom(op) => {
+                let (part, _) = require_ws_or_chartsheet(
+                    &sheet_index,
+                    &op.target.sheet,
+                    i,
+                    ErrorKind::InsertTextBoxWorksheetOnly,
+                )?;
+                let doc = sheet_for_drawing(&pkg, &dirty_sheets, &part)?;
+                shape::set_shape_geom(&mut pkg, &doc.root, &part, op, i)?;
             }
             XlsxOp::SetShapeLine(op) => {
                 let (part, _) = require_ws_or_chartsheet(
@@ -1801,6 +1810,17 @@ pub(crate) fn load_dirty(
 
 pub(crate) fn dirty_of<'a>(dirty: &'a mut [(String, Document)], part: &str) -> &'a mut Document {
     &mut dirty.iter_mut().find(|(p, _)| p == part).unwrap().1
+}
+
+fn sheet_for_drawing<'a>(
+    pkg: &Package,
+    dirty: &'a [(String, Document)],
+    part: &str,
+) -> Result<std::borrow::Cow<'a, Document>, Error> {
+    if let Some((_, doc)) = dirty.iter().find(|(p, _)| p == part) {
+        return Ok(std::borrow::Cow::Borrowed(doc));
+    }
+    Ok(std::borrow::Cow::Owned(xml::parse(pkg.get(part)?)?))
 }
 
 pub(crate) fn worksheet_part(

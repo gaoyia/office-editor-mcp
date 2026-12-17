@@ -2,6 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
+use crate::drawing_shape::{self, Fill};
 use crate::error::{Error, ErrorKind, IdReason};
 use crate::opc::{rels_part_name, Package, Relationships};
 use crate::xml::{self, Document, Element, Node};
@@ -11,8 +12,8 @@ use super::ole;
 use super::picture::{self, AnchorKind, EditAs};
 use super::request::{
     DeleteConnectorOp, DeleteShapeOp, DeleteTextBoxOp, InsertConnectorOp, InsertShapeOp,
-    InsertTextBoxOp, SetShapeFillOp, SetShapeFormatOp, SetShapeLineOp, SetShapeRunsOp,
-    SetShapeTextOp, SetShapeXfrmOp, SetTextBoxAnchorOp, SetTextBoxSizeOp,
+    InsertTextBoxOp, SetShapeFillOp, SetShapeFormatOp, SetShapeGeomOp, SetShapeLineOp,
+    SetShapeRunsOp, SetShapeTextOp, SetShapeXfrmOp, SetTextBoxAnchorOp, SetTextBoxSizeOp,
 };
 
 pub const DEFAULT_CX: i64 = 1_828_800;
@@ -283,7 +284,14 @@ pub(crate) fn object_json(
     m.insert("lineColor".into(), line_color);
     m.insert("lineDash".into(), line_dash);
     if kind != DrawObjKind::Connector {
-        m.insert("fill".into(), crate::shape_tile::read_fill_mode(el));
+        let sp_pr = el.child_by_local("spPr");
+        let fill = sp_pr
+            .and_then(drawing_shape::native_fill_json)
+            .unwrap_or_else(|| crate::shape_tile::read_fill_mode(el));
+        m.insert("fill".into(), fill);
+        if let Some(adj) = sp_pr.and_then(drawing_shape::round_rect_adj) {
+            m.insert("adj".into(), json!(adj));
+        }
     }
     if with_prst {
         m.insert("prst".into(), json!(prst_of(el)));
@@ -416,14 +424,7 @@ pub fn insert_shape(
     let cy = op.cy.unwrap_or(DEFAULT_CY);
     let cnv = picture::next_cnv_id(pkg, sheet_part, &sheet_doc.root)?;
     let name = format!("形状 {cnv}");
-    let mut sp = build_shape_sp(
-        cnv,
-        &name,
-        cx,
-        cy,
-        &op.prst,
-        op.text.as_deref().unwrap_or(""),
-    );
+    let mut sp = build_shape_sp(cnv, &name, cx, cy, op);
     if let Some(fmt) = &op.format {
         if let Some(tx) = sp.child_by_local_mut("txBody") {
             crate::drawing_text::apply(tx, fmt);
@@ -600,7 +601,7 @@ fn build_textbox_sp(cnv: u32, name: &str, cx: i64, cy: i64, text: &str) -> Eleme
     sp
 }
 
-fn build_shape_sp(cnv: u32, name: &str, cx: i64, cy: i64, prst: &str, text: &str) -> Element {
+fn build_shape_sp(cnv: u32, name: &str, cx: i64, cy: i64, op: &InsertShapeOp) -> Element {
     let mut nv = Element::new("xdr:nvSpPr");
     nv.push_element(
         Element::new("xdr:cNvPr")
@@ -610,8 +611,18 @@ fn build_shape_sp(cnv: u32, name: &str, cx: i64, cy: i64, prst: &str, text: &str
     nv.push_element(Element::new("xdr:cNvSpPr"));
     let mut sp = Element::new("xdr:sp");
     sp.push_element(nv);
-    sp.push_element(sp_pr_fill_line(cx, cy, prst, true));
-    sp.push_element(empty_or_text_txbody(text));
+    let fill = op
+        .fill
+        .as_ref()
+        .and_then(Fill::to_element)
+        .unwrap_or_else(|| {
+            let mut fill = Element::new("a:solidFill");
+            fill.push_element(Element::new("a:srgbClr").with_attr("val", "FFFFFF"));
+            fill
+        });
+    let geom = drawing_shape::preset_geometry(&op.prst, op.adj);
+    sp.push_element(sp_pr_fill_line(cx, cy, geom, fill));
+    sp.push_element(empty_or_text_txbody(op.text.as_deref().unwrap_or("")));
     sp
 }
 
@@ -625,11 +636,16 @@ fn build_cxn_sp(cnv: u32, name: &str, cx: i64, cy: i64, prst: &str) -> Element {
     nv.push_element(Element::new("xdr:cNvCxnSpPr"));
     let mut cxn = Element::new("xdr:cxnSp");
     cxn.push_element(nv);
-    cxn.push_element(sp_pr_fill_line(cx, cy, prst, false));
+    cxn.push_element(sp_pr_fill_line(
+        cx,
+        cy,
+        drawing_shape::preset_geometry(prst, None),
+        Element::new("a:noFill"),
+    ));
     cxn
 }
 
-fn sp_pr_fill_line(cx: i64, cy: i64, prst: &str, filled: bool) -> Element {
+fn sp_pr_fill_line(cx: i64, cy: i64, geom: Element, fill: Element) -> Element {
     let mut sp_pr = Element::new("xdr:spPr");
     let mut xfrm = Element::new("a:xfrm");
     xfrm.push_element(
@@ -643,16 +659,8 @@ fn sp_pr_fill_line(cx: i64, cy: i64, prst: &str, filled: bool) -> Element {
             .with_attr("cy", cy.to_string()),
     );
     sp_pr.push_element(xfrm);
-    let mut geom = Element::new("a:prstGeom").with_attr("prst", prst);
-    geom.push_element(Element::new("a:avLst"));
     sp_pr.push_element(geom);
-    if filled {
-        let mut fill = Element::new("a:solidFill");
-        fill.push_element(Element::new("a:srgbClr").with_attr("val", "FFFFFF"));
-        sp_pr.push_element(fill);
-    } else {
-        sp_pr.push_element(Element::new("a:noFill"));
-    }
+    sp_pr.push_element(fill);
     let mut ln = Element::new("a:ln").with_attr("w", "9525");
     let mut ln_fill = Element::new("a:solidFill");
     ln_fill.push_element(Element::new("a:srgbClr").with_attr("val", "000000"));
@@ -844,34 +852,62 @@ pub fn set_shape_fill(
     let drawing_part = find_drawing_for(pkg, sheet_part, sheet_root, is_obj, &op.target.key)
         .ok_or_else(|| Error::with_path(op.kind.not_found(op.id.clone()), path.clone()))?;
     let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
-    if find_object_mut(&mut doc.root, is_obj, &op.target.key).is_none() {
-        return Err(Error::with_path(op.kind.not_found(op.id.clone()), path));
+    picture::ensure_xmlns(&mut doc.root, "a", picture::A_NS);
+    if matches!(&op.fill, Fill::Blip { .. }) {
+        picture::ensure_xmlns(&mut doc.root, "r", super::REL_NS);
     }
-    let image = picture::read_image(&op.file)
-        .map_err(|err| err.at(format!("ops[{op_index}].fill.file")))?;
-    let (rid, _) = picture::write_picture_media(pkg, &drawing_part, &image)?;
-    picture::ensure_xmlns(&mut doc.root, "r", super::REL_NS);
     let sp = find_object_mut(&mut doc.root, is_obj, &op.target.key)
         .ok_or_else(|| Error::with_path(op.kind.not_found(op.id.clone()), path))?;
-    replace_blip(sp, &rid, op.tile.as_ref());
+    let fill = match &op.fill {
+        Fill::Blip { file, tile } => {
+            let image = picture::read_image(file)
+                .map_err(|err| err.at(format!("ops[{op_index}].fill.file")))?;
+            let (rid, _) = picture::write_picture_media(pkg, &drawing_part, &image)?;
+            crate::shape_tile::blip_fill(&rid, tile.as_ref())
+        }
+        native => native.to_element().expect("原生填充可直接写入"),
+    };
+    crate::shape_tile::replace_fill(shape_properties_mut(sp), fill);
     super::list_pin::write_part(pkg, &drawing_part, &doc)?;
     Ok(())
 }
 
-fn replace_blip(host: &mut Element, rid: &str, tile: Option<&crate::shape_tile::BlipTile>) {
-    let sp = match host.child_by_local_mut("spPr") {
-        Some(sp) => sp,
-        None => {
-            let qname = host
-                .name
-                .split_once(':')
-                .map(|(prefix, _)| format!("{prefix}:spPr"))
-                .unwrap_or_else(|| "xdr:spPr".to_string());
-            host.push_element(Element::new(qname));
-            host.child_by_local_mut("spPr").expect("刚插入的 spPr")
-        }
-    };
-    crate::shape_tile::replace_fill(sp, crate::shape_tile::blip_fill(rid, tile));
+pub fn set_shape_geom(
+    pkg: &mut Package,
+    sheet_root: &Element,
+    sheet_part: &str,
+    op: &SetShapeGeomOp,
+    op_index: usize,
+) -> Result<(), Error> {
+    let path = format!("ops[{op_index}].id");
+    let drawing_part = find_drawing_for(pkg, sheet_part, sheet_root, is_shape, &op.target.key)
+        .ok_or_else(|| Error::with_path(DrawObjKind::Shape.not_found(op.id.clone()), &path))?;
+    let mut doc = super::list_pin::parse_part(pkg, &drawing_part)?;
+    let sp = find_object_mut(&mut doc.root, is_shape, &op.target.key)
+        .ok_or_else(|| Error::with_path(DrawObjKind::Shape.not_found(op.id.clone()), &path))?;
+    let path = format!("ops[{op_index}].adj");
+    let sp_pr = sp
+        .child_by_local_mut("spPr")
+        .ok_or_else(|| Error::with_path(ErrorKind::RoundRectAdjRequiresRoundRect, &path))?;
+    drawing_shape::set_round_rect_adj(sp_pr, op.adj, &path)?;
+    super::list_pin::write_part(pkg, &drawing_part, &doc)?;
+    Ok(())
+}
+
+fn shape_properties_mut(host: &mut Element) -> &mut Element {
+    if host.child_by_local("spPr").is_none() {
+        let qname = host.name.split_once(':').map_or_else(
+            || "spPr".to_string(),
+            |(prefix, _)| format!("{prefix}:spPr"),
+        );
+        let at = host
+            .children
+            .iter()
+            .position(|n| matches!(n, Node::Element(el) if el.local_name() == "nvSpPr"))
+            .map_or(0, |i| i + 1);
+        host.children.insert(at, Node::Element(Element::new(qname)));
+    }
+    host.child_by_local_mut("spPr").expect("形状有 spPr")
 }
 
 pub fn set_shape_line(

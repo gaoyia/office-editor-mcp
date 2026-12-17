@@ -1356,6 +1356,7 @@ xlsx / pptx 的 `scope.tables` 不是同一件事：xlsx 仍拒绝；pptx 展开
   `hyperlink` 为 `null` 或对象（字段顺序 `kind`、`rId`、`url`、`anchor`、`tooltip`），见上文 DrawingML 链。
   `flipH` / `flipV` 缺省为 `false`，`rot` 缺省为 `0`。只读该 `wps:wsp` 的 `wps:spPr/a:xfrm`。`"0"` 与 `false` 读成 `false`。不把翻转折进 `rot`。不把 `wps:bodyPr/@vert` 写成 `rot`。
   `textAnchor` 取 `wps:bodyPr/@anchor`：`t` / `ctr` / `b` / `just` / `dist`。缺属性为 `null`。不认识报 `XmlBroken`。
+  文本框为 `roundRect` 时返回 `prst`，能读到显式圆角调整值时再返回 `adj`。能读为原生纯色或线性渐变时返回 `fill`。
   `chartCount` / `smartArtCount` 始终出现，只计该框 `w:txbxContent` 内、再遇嵌套 `w:txbxContent` 停住之后的图表与 SmartArt。框内图表与 SmartArt 不挂到文档根，也不挂到宿主段落。
   `tableCount` 始终出现，只计该框 `w:txbxContent` 内、再遇嵌套 `w:txbxContent` 停住之后的 `w:tbl`（含嵌套表）。
   `hyperlinkCount` / `bookmarkCount` / `fieldCount` / `mathCount` / `rubyCount` / `contentControlCount` 始终出现，只计该框内容，规则与正文同一套边界。
@@ -1368,13 +1369,14 @@ xlsx / pptx 的 `scope.tables` 不是同一件事：xlsx 仍拒绝；pptx 展开
 - `scope.shapes` 为 `true` 时，每个页眉、页脚节点带 `shapes`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `shapes`。否则这些节点上都没有该字段。
   只给 `shapes`、不给 `from` / `maxParas`：只展开页眉页脚容器上的无框形状。
   每条字段顺序：`id`、`docPrId`、`name`、`kind`、`cx`、`cy`、`flipH`、`flipV`、`rot`、`lineWidth`、`lineColor`、`lineDash`、`fill`、`wrap`、`prst`、`stable`、`hyperlink`。
-  `kind` / `cx` / `cy` / `wrap` / `docPrId` / `name` / `stable` 规则与图相同。`flipH` / `flipV` / `rot` 规则与文本框相同，只读该形状自己的 `a:xfrm`。`prst` 取 `a:prstGeom/@prst`，没有则为 `null`。不报 `text`。不报填充。
+  `kind` / `cx` / `cy` / `wrap` / `docPrId` / `name` / `stable` 规则与图相同。`flipH` / `flipV` / `rot` 规则与文本框相同，只读该形状自己的 `a:xfrm`。
+  `prst` 取 `a:prstGeom/@prst`，没有则为 `null`。能读到显式圆角调整值时在末尾返回 `adj`。不报 `text`。
   `lineWidth`、`lineColor`、`lineDash` 读该形状 `wps:spPr/a:ln`。没有 `a:ln`，或这条线是 `a:noFill`，三项为 `null`。
   `lineWidth` 只保留正整数。RGB 读成大写。没有子元素的主题色槽位原样读出。带了变换时 `lineColor` 为 `null`。
   `lineDash` 是 `a:prstDash/@val`，缺或不是预设虚线名则为 `null`。
-  `fill` 读该形状 `wps:spPr/a:blipFill`。没有图片填充时为 `null`。
+  `fill` 先读取可表示的 RGB 纯色或线性渐变，否则读取 `wps:spPr/a:blipFill`。两者都没有可读信息时为 `null`。
   有 `a:tile` 时为对象，只含 `tile`。`tile` 字段顺序是 `tx`、`ty`、`sx`、`sy`、`flip`、`algn`，缺的属性为 `null`。
-  只有 `a:stretch` 时为对象，只含空的 `stretch`。`tile` 与 `stretch` 不同时出现。文本框不报 `fill`。
+  只有 `a:stretch` 时为对象，只含空的 `stretch`。`tile` 与 `stretch` 不同时出现。
   组合里符合条件的子形状要展开。注内、批注内、框内不列出。
   `hyperlink` 为 `null` 或对象，见上文 DrawingML 链。
 - `scope.inkCanvases` 为 `true` 时，每个页眉、页脚节点带 `inkCanvases`；若同时给了 `from` 与 `maxParas`，切片里每段也带 `inkCanvases`。否则这些节点上都没有该字段。
@@ -2253,6 +2255,7 @@ pptx 母版 `theme.fonts` 同一套字段。pptx 页级 `themeOverride` 挂在�
 | `textBoxes[].text` | 框内第一段可见文本，可空。省略当作 `""` |
 | `textBoxes[].cx` | 可选。宽度，EMU。省略为 `1828800` |
 | `textBoxes[].cy` | 可选。高度，EMU。省略为 `914400` |
+| `textBoxes[].prst` / `adj` / `fill` | 可选。见[原生形状样式](drawingml-shape-style.md) |
 | `textBoxes[].flipH` / `flipV` / `rot` | 可选。与 `setShapeXfrm` 相同。`false` 与 `0` 不写属性 |
 | `textBoxes[].hyperlink` | 可选。`url` 与 `anchor` 恰好一个，可选 `tooltip`。不要 `text`。规则与 DrawingML `insertHyperlink` 相同 |
 | `textBoxes[].tables` | 可选。框内表列表。字段与 `document.tables` 相同。`after` 相对该框骨架段落。省略 `after` 或 `after` 等于框内现有段数（骨架为 1）时插到框末。`after` 为 0 报 `InvalidField` |
@@ -3000,9 +3003,9 @@ pptx 改画布坐标请用 `setPicturePos`。
 | --- | --- |
 | `op` | 必须是 `"setTextBoxFill"` |
 | `id` | 框 id |
-| `color` | RGB 六位十六进制，如 `"FF0000"`；`null` 表示无填充 |
+| `color` / `fill` | 两者恰好一个 |
 
-写入 `wps:spPr` 的 `a:solidFill/a:srgbClr`；`color` 为 `null` 时写成 `a:noFill`。不要 theme 色。xlsx / pptx 上发此 op 报 `InvalidField`。
+纯色、线性渐变、无填充和透明度规则见 [原生形状样式](drawingml-shape-style.md#填充)。xlsx / pptx 上发此 op 报 `InvalidField`。
 
 ### setTextBoxLine
 
@@ -4717,6 +4720,8 @@ pptx 见 [pptx 分册](json-contract-pptx.md#deleteconnector)。
   - 可选
   - 缺省 `rect`
   - 必须是 pptx `insertShape` 那份可写预设名
+- **`adj` / `fill`**
+  - 可选。见[原生形状样式](drawingml-shape-style.md)。`document.shapes[]` 同样支持。
 - **`cx` / `cy`**
   - 可选
   - EMU，正整数
@@ -4778,11 +4783,11 @@ xlsx 上发此 op 报 `InvalidField`。pptx 见 [pptx 分册](json-contract-pptx
 | `op` | 必须是 `"setShapeFill"` |
 | `id` | 形状 id |
 | `color` | 与 `fill` 恰好一个。六位 RGB，或 `null` 表示无填充 |
-| `fill` | 与 `color` 恰好一个。对象，`type` 必须是 `blip` |
+| `fill` | 与 `color` 恰好一个。见[原生形状样式](drawingml-shape-style.md#填充) |
+| `alpha` | 可选。纯色或渐变的不透明度 |
 
 `color` 与 `fill` 都缺，或两个都给，报 `InvalidField`。`color` 不是六位十六进制报 `InvalidField`。
-`fill` 必须有 `file`。可选 `tile`。不给 `tile` 时写 `a:blip` 与 `a:stretch/a:fillRect`。给了 `tile` 则写 `a:tile`，不写 `a:stretch`。
-`tile` 的属性与 [pptx 分册](json-contract-pptx.md#setshapefill) 相同。`type` 为 `solid` 或 `grad` 报 `InvalidField`。不认 `alpha`。
+图片填充必须有 `file`，可选 `tile`。不给 `tile` 时写 `a:blip` 与 `a:stretch/a:fillRect`。给了 `tile` 则写 `a:tile`，不写 `a:stretch`。
 找不到该形状报 `IdNotFound`。id 不是形状 id 报 `InvalidId`。
 写入该 `wps:wsp` 的 `wps:spPr`。不解析、不删除 `wps:style`；本地 `spPr` 覆盖主题。
 xlsx 见 [xlsx 分册](json-contract-xlsx.md)。pptx 见 [pptx 分册](json-contract-pptx.md#setshapefill)。
@@ -4802,7 +4807,11 @@ xlsx 见 [xlsx 分册](json-contract-xlsx.md)。pptx 见 [pptx 分册](json-cont
 找不到该形状报 `IdNotFound`。id 不是形状 id 报 `InvalidId`。
 写入该 `wps:wsp` 的 `wps:spPr/a:ln`。不解析、不删除 `wps:style`。xlsx 见 [xlsx 分册](json-contract-xlsx.md)。pptx 见 [pptx 分册](json-contract-pptx.md#setshapeline)。
 
-docx 上发 `setShapeGeom` / `setShapeFormat` / `setShapeText` / `setConnector` 报 `InvalidField`。
+docx 上发 `setShapeFormat` / `setShapeText` / `setConnector` 报 `InvalidField`。
+
+### setShapeGeom
+
+使用 `adj` 修改已有圆角形状或文本框的圆角，或传 `null` 恢复默认值。见[原生形状样式](drawingml-shape-style.md#圆角)。
 
 ### groupShapes
 

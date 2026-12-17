@@ -1077,7 +1077,10 @@ fn shape_fill_writes_tile_or_stretch() {
         &made,
         json!({ "shapes": true, "textBoxes": true, "connectors": true }),
     );
-    assert!(tree["sheets"][0]["shapes"][0]["fill"].is_null());
+    assert_eq!(
+        tree["sheets"][0]["shapes"][0]["fill"],
+        json!({ "type": "solid", "color": "FFFFFF" })
+    );
     assert!(tree["sheets"][0]["connectors"][0].get("fill").is_none());
     let shape_id = tree["sheets"][0]["shapes"][0]["id"]
         .as_str()
@@ -1133,13 +1136,22 @@ fn shape_fill_writes_tile_or_stretch() {
     assert!(tree["sheets"][0]["textBoxes"][0]["fill"]
         .get("stretch")
         .is_none());
-    let err = apply(
+    let recolored = tmp("tile-color");
+    apply(
         &tiled,
-        &tmp("tile-color"),
+        &recolored,
         json!([{ "op": "setShapeFill", "id": shape_id, "color": "FF0000" }]),
     )
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::InvalidField);
+    .unwrap();
+    let tree = inspect_scope(&recolored, json!({ "shapes": true, "textBoxes": true }));
+    assert_eq!(
+        tree["sheets"][0]["shapes"][0]["fill"],
+        json!({ "type": "solid", "color": "FF0000" })
+    );
+    assert_eq!(
+        tree["sheets"][0]["textBoxes"][0]["fill"]["tile"]["sx"],
+        50000
+    );
     let err = apply(
         &tiled,
         &tmp("tile-cxn"),

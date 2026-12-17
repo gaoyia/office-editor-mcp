@@ -315,6 +315,13 @@
     "pptxShapeCreate": {
       "type": "object",
       "additionalProperties": false,
+      "dependentSchemas": {
+        "adj": {
+          "required": ["prst"],
+          "properties": { "prst": { "const": "roundRect" } },
+          "not": { "required": ["geom"] }
+        }
+      },
       "properties": {
         "text": {
           "type": "string"
@@ -421,6 +428,9 @@
         },
         "prst": {
           "$ref": "#/$defs/shapePrst"
+        },
+        "adj": {
+          "$ref": "#/$defs/pptxRoundRectAdj"
         },
         "x": {
           "type": "integer"
