@@ -115,6 +115,7 @@ pptx 模块不要引用 `docx::` 或 `xlsx::`。`c:chart`（§21.2）用 `crates
 | 56 | `.plan/2026年-10月-31日-✅-pptx-插入摘要缩放.md` | 幻灯片缩放（21）、幻灯片节（11）已过。已有节上写 summaryZm。PowerPoint 16.0 无 Repair |
 | 57 | `.plan/2026年-11月-9日-✅-MCP改进计划.md` | 页背景、形状填充、图层顺序、负坐标、create 几何。PowerPoint 16.0 打开无 Repair |
 | 58 | `.plan/2026年-11月-14日-🚫-pptx-旧式图形.md` | C22 另存已做。PowerPoint 16.0 不写 `p:legacyDrawing`，不手写 |
+| 60 | `.plan/2026年-12月-17日-✅-pptx-原生圆角调整.md` | 原生圆角读写。PowerPoint 16.0 另存保留圆角与内嵌色带 |
 | C19 | `.plan/2026年-10月-31日-🚫-docx-pptx-墨迹批注回复与改字.md` | 批注墨迹。PowerPoint 16.0 另存丢掉空 `ink`，回复和改字放弃 |
 | C20 | `.plan/2026年-11月-1日-✅-三家-chartex缓存缺失时按引用取值.md` | C17 已过。缺缓存时按 `cx:f` 读单元格。PowerPoint 不写定义名 |
 

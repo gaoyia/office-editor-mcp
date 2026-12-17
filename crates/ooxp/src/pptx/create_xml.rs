@@ -93,6 +93,11 @@ fn custom_shape_xml(i: usize, sh: &NewShape) -> String {
     let tx = if is_box { r#" txBox="1""# } else { "" };
     let geom = if sh.geom.is_some() {
         r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#.to_string()
+    } else if let Some(adj) = sh.adj {
+        let fmla = super::shape::round_rect_formula(adj);
+        format!(
+            r#"<a:prstGeom prst="{prst}"><a:avLst><a:gd name="adj" fmla="{fmla}"/></a:avLst></a:prstGeom>"#
+        )
     } else {
         format!(r#"<a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom>"#)
     };

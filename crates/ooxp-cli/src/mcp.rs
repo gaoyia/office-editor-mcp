@@ -155,6 +155,8 @@ help 一次只打开一层。它不读文件，也不改文件。不带参数时
 
 从主题中提取一个可重复使用的装饰母题，例如自然主题中的叶脉线条。分隔线、角标、编号和数据标注优先用可编辑的原生形状，需要时可以单独加动画。复杂纹样或图标可自绘 SVG，再通过 slides[].pictures 插入工具能读取的本地文件；无法落盘时，用原生形状简化。真实照片、品牌标识或专业插画优先用用户提供的素材，也可以使用授权明确的素材。装饰元素不应抢过内容的视觉焦点。
 
+需要内嵌色带时，直接给 roundRect 用原生渐变填充。若色带占顶部 14%，用 ang:5400000，让 0 和 14000 两个停点取色带色，让 14001 和 100000 两个停点取底色。填充会沿形状轮廓裁切，不用叠放独立色条。用 adj 设置圆角比例，具体字段先查 help。
+
 用户要求生成 PPTX 时，遵循已经指定的设计偏好；未指定的风格、配色、字体、版式、动画和装饰，根据内容自行决定，然后直接调用 create，不另行提问，也不等待确认。仅在用户明确要求只看方案或先确认时，才先展示方案，不生成文件。
 
 生成后用 layoutCheck 检查越界、重叠和文字溢出。有条件时用 exportSlideImage 抽查代表页的缩略图，确认主次关系、观点能否一眼读懂，以及连续几页是否只换了文字。发现问题优先改布局或减字，不能只换配色。没有实际查看 PNG 时，不把几何检查说成视觉验收。
@@ -199,6 +201,8 @@ List effects in automatic playback order, specifying each target, effect, trigge
 Alongside content animation, use sustained decorative motion where it suits a cover, section divider, or display slide. For example, slowly rotate a small orbital accent near the edge of a cover (type=spin, dur=8000). If it should play on entry, put it in the opening automatic sequence with trigger=with, and do not let it delay the opening content. Normally set a finite repeat count; use repeat: null only when continuous looping serves the slide. Keep this motion secondary, avoid perpetually animating text or key data, and do not make a content animation wait for an infinite loop with after.
 
 Draw a reusable decorative motif from the subject, such as a leaf-vein pattern for a nature theme. Prefer editable native shapes for dividers, corner accents, numbering, and data annotations. Animate them separately when useful. For intricate patterns or icons, draw an SVG and insert it through slides[].pictures from a local file the tool can read. Simplify the design into native shapes if you cannot save a file there. For photos, brand marks, or specialist illustrations, prefer user-provided or clearly licensed assets. Keep decoration subordinate to the content's focal point.
+
+For an inset color band, use a native gradient fill directly on the roundRect. For a band covering the top 14%, set ang:5400000, use the band color at stops 0 and 14000, and use the base color at stops 14001 and 100000. The fill is clipped to the shape, so no separate stripe is needed. Use adj for the corner ratio and check help for the fields.
 
 When the user asks for a PPTX, follow their stated design preferences. Choose any unspecified style, palette, typography, layout, animation, and decoration yourself based on the content, then call create without asking follow-up questions about those choices or waiting for approval. Present the plan without generating the file only if the user explicitly asks for a proposal alone or asks to approve it first.
 
@@ -1068,6 +1072,7 @@ mod tests {
                     "也不要让内容动画用 after 等待无限循环结束",
                     "可编辑的原生形状",
                     "可自绘 SVG",
+                    "直接给 roundRect 用原生渐变填充",
                     "然后直接调用 create，不另行提问，也不等待确认",
                     "仅在用户明确要求只看方案或先确认时",
                     "用 exportSlideImage 抽查代表页的缩略图",
@@ -1103,6 +1108,7 @@ mod tests {
                     "do not make a content animation wait for an infinite loop with after",
                     "editable native shapes",
                     "draw an SVG and insert it through",
+                    "use a native gradient fill directly on the roundRect",
                     "call create without asking follow-up questions about those choices or waiting for approval",
                     "only if the user explicitly asks for a proposal alone or asks to approve it first",
                     "use exportSlideImage to review thumbnails",

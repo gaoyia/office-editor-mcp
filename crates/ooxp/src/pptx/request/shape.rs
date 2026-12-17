@@ -70,6 +70,7 @@ pub(super) fn parse_insert_shape(
             "flipV",
             "rot",
             "prst",
+            "adj",
             "sz",
             "color",
             "textFill",
@@ -148,6 +149,7 @@ pub(super) fn parse_insert_shape(
             }
         }
     };
+    let adj = parse_new_round_rect_adj(obj.get("adj"), &prst, &format!("ops[{i}].adj"))?;
     let x = parse_signed_off_field(obj.get("x"), i, "x")?;
     let y = parse_signed_off_field(obj.get("y"), i, "y")?;
     if x.is_some() != y.is_some() {
@@ -190,6 +192,7 @@ pub(super) fn parse_insert_shape(
         flip_v: parse_opt_bool(obj, i, "flipV")?,
         rot: parse_signed_off_field(obj.get("rot"), i, "rot")?,
         prst,
+        adj,
         geom,
         format: crate::drawing_text::parse(obj, &format!("ops[{i}]"), false)?,
         fill,
@@ -643,20 +646,71 @@ pub(super) fn parse_set_shape_line(
     })
 }
 
+pub(super) fn parse_new_round_rect_adj(
+    value: Option<&Value>,
+    prst: &str,
+    path: &str,
+) -> Result<Option<u32>, Error> {
+    value
+        .map(|value| {
+            if prst != "roundRect" {
+                return Err(Error::with_path(
+                    ErrorKind::RoundRectAdjRequiresRoundRect,
+                    path,
+                ));
+            }
+            parse_round_rect_adj(value, path)
+        })
+        .transpose()
+}
+
+fn parse_round_rect_adj(value: &Value, path: &str) -> Result<u32, Error> {
+    if let Some(adj) = value.as_u64().filter(|v| *v <= 50_000) {
+        return Ok(adj as u32);
+    }
+    let kind = if value.is_i64() || value.is_u64() {
+        ErrorKind::OutOfRange {
+            field: "adj".into(),
+            min: 0,
+            max: 50_000,
+        }
+    } else {
+        ErrorKind::WrongType {
+            field: "adj".into(),
+            expected: TypeName::Integer,
+        }
+    };
+    Err(Error::with_path(kind, path))
+}
+
 pub(super) fn parse_set_shape_geom(
     obj: &Map<String, Value>,
     i: usize,
 ) -> Result<SetShapeGeomOp, Error> {
-    deny_keys(obj, i, &["op", "id", "paths"])?;
+    deny_keys(obj, i, &["op", "id", "paths", "adj"])?;
     let id = require_id(obj, i)?;
     let (target, placeholder) = parse_slide_or_master_shape(&id, i)?;
-    let paths = match obj.get("paths") {
-        Some(v) => parse_geom_paths(v, i, "paths")?,
-        None => {
+    let edit = match (obj.get("paths"), obj.get("adj")) {
+        (Some(_), Some(_)) => {
+            return Err(Error::with_path(
+                ErrorKind::MutuallyExclusive {
+                    a: "paths".into(),
+                    b: "adj".into(),
+                },
+                format!("ops[{i}]"),
+            ));
+        }
+        (Some(v), None) => ShapeGeometryEdit::Paths(parse_geom_paths(v, i, "paths")?),
+        (None, Some(Value::Null)) => ShapeGeometryEdit::RoundRectAdj(None),
+        (None, Some(v)) => ShapeGeometryEdit::RoundRectAdj(Some(parse_round_rect_adj(
+            v,
+            &format!("ops[{i}].adj"),
+        )?)),
+        (None, None) => {
             return Err(Error::with_path(
                 ErrorKind::OpRequiresField {
                     op: "setShapeGeom".into(),
-                    field: "paths".into(),
+                    field: "paths or adj".into(),
                 },
                 format!("ops[{i}].paths"),
             ));
@@ -666,7 +720,7 @@ pub(super) fn parse_set_shape_geom(
         id,
         target,
         placeholder,
-        paths,
+        edit,
     })
 }
 

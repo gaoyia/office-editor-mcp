@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "action": "create",
+  "path": "rounded-band.pptx",
+  "presentation": {
+    "slides": [
+      {
+        "shapes": [
+          {
+            "text": "内嵌色带",
+            "prst": "roundRect",
+            "adj": 8000,
+            "x": 914400,
+            "y": 914400,
+            "cx": 3657600,
+            "cy": 2743200,
+            "textAnchor": "ctr",
+            "fill": {
+              "type": "grad",
+              "ang": 5400000,
+              "stops": [
+                { "pos": 0, "color": "F96167" },
+                { "pos": 14000, "color": "F96167" },
+                { "pos": 14001, "color": "FFFFFF" },
+                { "pos": 100000, "color": "FFFFFF" }
+              ]
+            },
+            "line": { "color": "2E75B6", "width": 12700 }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -9,7 +9,7 @@ use crate::xml::{Document, Element, Node};
 use super::picture;
 use super::request::{
     InsertShapeOp, SetShapeFillOp, SetShapeFormatOp, SetShapeGeomOp, SetShapeLineOp, SetShapePosOp,
-    SetShapeSizeOp, SetShapeXfrmOp, ShapeLine, ShapePaint,
+    SetShapeSizeOp, SetShapeXfrmOp, ShapeGeometryEdit, ShapeLine, ShapePaint,
 };
 use super::DML_NS;
 
@@ -250,6 +250,9 @@ pub fn shape_node_json(sp: &Element, host: &str, index: usize) -> Value {
         shape_name(sp).map_or(Value::Null, |n| json!(n)),
     );
     sh.insert("prst".into(), prst_json(sp));
+    if let Some(adj) = round_rect_adj(sp) {
+        sh.insert("adj".into(), json!(adj));
+    }
     if let Some(geom) = super::geom::inspect_json(sp) {
         sh.insert("geom".into(), geom);
     }
@@ -596,6 +599,7 @@ pub fn insert_shape(
         cnv,
         &name,
         &op.prst,
+        op.adj,
         op.geom.as_deref(),
         is_box,
         x,
@@ -625,6 +629,7 @@ fn build_sp(
     cnv: u32,
     name: &str,
     prst: &str,
+    adj: Option<u32>,
     geom: Option<&[super::geom::Path]>,
     is_box: bool,
     x: i64,
@@ -666,7 +671,11 @@ fn build_sp(
         sp_pr.push_element(super::geom::build_cust_geom(paths));
     } else {
         let mut geom_el = Element::new("a:prstGeom").with_attr("prst", prst);
-        geom_el.push_element(Element::new("a:avLst"));
+        let mut guides = Element::new("a:avLst");
+        if let Some(adj) = adj {
+            guides.push_element(round_rect_guide("a:gd", adj));
+        }
+        geom_el.push_element(guides);
         sp_pr.push_element(geom_el);
     }
     sp_pr.push_element(fill_or_default(is_box, fill));
@@ -918,12 +927,89 @@ pub fn set_shape_geom(
             format!("ops[{op_index}].id"),
         )
     })?;
-    apply_geom(sp, &op.paths);
+    apply_geom(sp, &op.edit, op_index)
+}
+
+pub(crate) fn apply_geom(
+    sp: &mut Element,
+    edit: &ShapeGeometryEdit,
+    op_index: usize,
+) -> Result<(), Error> {
+    match edit {
+        ShapeGeometryEdit::Paths(paths) => super::geom::apply_to_sp(sp, paths),
+        ShapeGeometryEdit::RoundRectAdj(adj) => {
+            let geom = sp
+                .child_by_local_mut("spPr")
+                .and_then(|p| p.child_by_local_mut("prstGeom"))
+                .filter(|g| g.attr("prst") == Some("roundRect"))
+                .ok_or_else(|| {
+                    Error::with_path(
+                        ErrorKind::RoundRectAdjRequiresRoundRect,
+                        format!("ops[{op_index}].adj"),
+                    )
+                })?;
+            update_round_rect_adj(geom, *adj);
+        }
+    }
     Ok(())
 }
 
-pub(crate) fn apply_geom(sp: &mut Element, paths: &[super::geom::Path]) {
-    super::geom::apply_to_sp(sp, paths);
+pub(crate) fn round_rect_formula(adj: u32) -> String {
+    format!("val {adj}")
+}
+
+fn round_rect_guide(name: &str, adj: u32) -> Element {
+    Element::new(name)
+        .with_attr("name", "adj")
+        .with_attr("fmla", round_rect_formula(adj))
+}
+
+fn is_adj_guide(g: &Element) -> bool {
+    g.local_name() == "gd" && g.attr("name") == Some("adj")
+}
+
+fn round_rect_adj(sp: &Element) -> Option<u32> {
+    let geom = sp.child_by_local("spPr")?.child_by_local("prstGeom")?;
+    if geom.attr("prst") != Some("roundRect") {
+        return None;
+    }
+    let g = geom
+        .child_by_local("avLst")?
+        .element_children()
+        .find(|g| is_adj_guide(g))?;
+    let mut fmla = g.attr("fmla")?.split_ascii_whitespace();
+    if fmla.next()? != "val" {
+        return None;
+    }
+    let adj = fmla.next()?.parse::<u32>().ok()?;
+    (fmla.next().is_none() && adj <= 50_000).then_some(adj)
+}
+
+fn update_round_rect_adj(geom: &mut Element, adj: Option<u32>) {
+    let Some(adj) = adj else {
+        if let Some(guides) = geom.child_by_local_mut("avLst") {
+            guides
+                .children
+                .retain(|n| !matches!(n, Node::Element(g) if is_adj_guide(g)));
+        }
+        return;
+    };
+    // 沿用源文档的 DrawingML 前缀，也支持在默认命名空间中声明几何的文件。
+    let child_name = |parent: &Element, local: &str| {
+        parent.name.rsplit_once(':').map_or_else(
+            || local.to_owned(),
+            |(prefix, _)| format!("{prefix}:{local}"),
+        )
+    };
+    if geom.child_by_local("avLst").is_none() {
+        geom.push_element(Element::new(child_name(geom, "avLst")));
+    }
+    let guides = geom.child_by_local_mut("avLst").expect("调整列表已存在");
+    if let Some(guide) = guides.element_children_mut().find(|g| is_adj_guide(g)) {
+        guide.set_attr("fmla", round_rect_formula(adj));
+        return;
+    }
+    guides.push_element(round_rect_guide(&child_name(guides, "gd"), adj));
 }
 
 pub(crate) fn apply_line(
@@ -1469,7 +1555,7 @@ pub(crate) fn op_set_shape_geom(
     i: usize,
 ) -> Result<(), crate::error::Error> {
     if let Some(ph) = &op.placeholder {
-        super::master::set_geom(pkg, pres_part, &pres.root, ph, &op.id, &op.paths, i)?;
+        super::master::set_geom(pkg, pres_part, &pres.root, ph, op, i)?;
         return Ok(());
     }
     let target = op.target.as_ref().expect("幻灯片形状");

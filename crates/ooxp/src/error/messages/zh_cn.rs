@@ -1035,6 +1035,9 @@ pub(super) fn render(kind: &ErrorKind) -> String {
         ErrorKind::InvalidShapePrst => {
             "prst 必须是可写的预设几何名；连接线几何请用 insertConnector".into()
         }
+        ErrorKind::RoundRectAdjRequiresRoundRect => {
+            "adj 仅支持 roundRect 预设几何".into()
+        }
         ErrorKind::InvalidGeomOp => {
             "路径命令只允许 moveTo、lnTo、close".into()
         }

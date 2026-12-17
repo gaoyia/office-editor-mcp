@@ -157,6 +157,7 @@ pub struct InsertShapeOp {
     pub flip_v: Option<bool>,
     pub rot: Option<i64>,
     pub prst: String,
+    pub adj: Option<u32>,
     pub geom: Option<Vec<super::super::geom::Path>>,
     pub format: Option<crate::drawing_text::TextFormat>,
     pub fill: Option<ShapePaint>,
@@ -920,6 +921,7 @@ pub struct CreateShape {
     pub geom: Option<Vec<super::super::geom::Path>>,
     pub fields: Vec<CreateField>,
     pub prst: Option<String>,
+    pub adj: Option<u32>,
     pub x: Option<i64>,
     pub y: Option<i64>,
     pub cx: Option<i64>,
@@ -1529,7 +1531,13 @@ pub struct SetShapeGeomOp {
     pub id: String,
     pub target: Option<super::super::shape::ShapeTarget>,
     pub placeholder: Option<super::super::master::PlaceholderId>,
-    pub paths: Vec<super::super::geom::Path>,
+    pub edit: ShapeGeometryEdit,
+}
+
+#[derive(Debug, Clone)]
+pub enum ShapeGeometryEdit {
+    Paths(Vec<super::super::geom::Path>),
+    RoundRectAdj(Option<u32>),
 }
 
 #[derive(Debug, Clone)]

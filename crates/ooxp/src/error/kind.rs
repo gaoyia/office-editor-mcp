@@ -960,6 +960,7 @@ define_error_kinds! {
     InvalidTransitionOrient => vec![Self::InvalidTransitionOrient],
     InvalidTransitionSpokes => vec![Self::InvalidTransitionSpokes],
     InvalidShapePrst => vec![Self::InvalidShapePrst],
+    RoundRectAdjRequiresRoundRect => vec![Self::RoundRectAdjRequiresRoundRect],
     InvalidGeomOp => vec![Self::InvalidGeomOp],
     ConnectorEndHost => vec![Self::ConnectorEndHost],
     NeedConnectorBind => vec![Self::NeedConnectorBind],
@@ -2171,6 +2172,7 @@ impl ErrorKind {
             | Self::InvalidTransitionOrient
             | Self::InvalidTransitionSpokes
             | Self::InvalidShapePrst
+            | Self::RoundRectAdjRequiresRoundRect
             | Self::InvalidGeomOp
             | Self::ConnectorEndHost
             | Self::NeedConnectorBind
