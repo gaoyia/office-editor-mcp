@@ -1872,6 +1872,12 @@ const ROWS: &[Row] = &[
     },
     Row {
         format: "docx",
+        op: "setShapeGeom",
+        family: "shape:index:{k}",
+        test: "edit_native_fills_and_corners_preserves_inline_box_and_shape",
+    },
+    Row {
+        format: "docx",
         op: "setShapeLine",
         family: "shape:index:{k}",
         test: "shape_index_then_original",
@@ -3033,6 +3039,12 @@ const ROWS: &[Row] = &[
         op: "setShapeFill",
         family: "shape:index:{k}",
         test: "shape_fill_writes_tile_or_stretch",
+    },
+    Row {
+        format: "xlsx",
+        op: "setShapeGeom",
+        family: "shape:index:{k}",
+        test: "create_round_rect_and_patch_grouped_shape_locally",
     },
     Row {
         format: "xlsx",

@@ -22242,7 +22242,7 @@ fn smartart_cycle_nodes_leave_the_center_open() {
     let mut hit = 0u32;
     for (x, y) in [(392u32, 140), (500, 300), (280, 300)] {
         let px = pixel(&rgb, w, x, y);
-        if px[2] > px[0] + 20 && px[1] > px[0] {
+        if i16::from(px[2]) > i16::from(px[0]) + 20 && px[1] > px[0] {
             hit += 1;
         }
     }
