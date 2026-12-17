@@ -17,6 +17,7 @@ use super::para_remain::{GroupSpec, ParaRemain, RunSpec};
 
 pub(crate) struct NewBox {
     pub(crate) text: String,
+    pub(crate) style: super::super::shape::ShapeStyle,
     pub(crate) cx: i64,
     pub(crate) cy: i64,
     pub(crate) flip_h: Option<bool>,

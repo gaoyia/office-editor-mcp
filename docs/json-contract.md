@@ -458,12 +458,14 @@ pptx 认 `setShapeText`、`setShapeFormat`、形状管理 op（`insertShape`、`
 对 docx / xlsx 发 `setPicturePos` / `setChartPos` / `setSmartArtPos` / `setModel3dPos` / `setMathPos` / `setNotesText` / `insertSlide` / `deleteSlide`
  / `moveSlide` / `setSlideHidden` / `setTransition` / `insertAnim` / `setAnim` / `deleteAnim` / `moveAnim` / `setSlideLayout` / `insertLayout`
  / `deleteLayout` / `insertPlaceholder` / `deletePlaceholder` / `insertMaster` / `deleteMaster` / `setSlideSize` / `setNotesSize`
- / `setClrMap` / `setClrMapOvr` / `setHandoutText` / `setShapePos` / `setShapeSize` / `setShapeFill`
- / `setShapeLine` / `setShapeGeom` / `setConnector` / `setTableCellText` / `setTableCellFill` / `setTableCellBorders` / `setTableCellInset` / `setTableCellPr` / `setTableStyleRef` / `setTablePos` / `setTableSize` / `setTableColWidths` / `setTableTrHeight` / `insertVideo` / `insertAudio`
+ / `setClrMap` / `setClrMapOvr` / `setHandoutText`
+ / `setConnector` / `setTableCellText` / `setTableCellFill` / `setTableCellBorders` / `setTableCellInset` / `setTableCellPr` / `setTableStyleRef` / `setTablePos` / `setTableSize` / `setTableColWidths` / `setTableTrHeight` / `insertVideo` / `insertAudio`
  / `deleteMedia` / `setMedia` / `insertSlideSection` / `setSlideSectionName` / `deleteSlideSection` / `setSlideSection`
  / `insertCustomShow` / `setCustomShow` / `deleteCustomShow` / `insertZoom` / `setZoom` / `deleteZoom`）报 `InvalidField`。
 xlsx 上发 `insertTable` / `deleteTable` / `insertRow` / `deleteRow` / `insertCol` / `deleteCol` / `mergeCells` / `splitCells` 仍报 `InvalidField`。
-对 docx 发 `setShapeGeom` / `setConnector` / `setShapeFormat` 报 `InvalidField`。pptx 上发 `mergeCells` / `splitCells` 报 `InvalidField`。
+对 docx 发 `setConnector` / `setShapeFormat` 报 `InvalidField`。pptx 上发 `mergeCells` / `splitCells` 报 `InvalidField`。
+
+三种格式均可用 `setShapeGeom` 的 `adj` 修改原生圆角。自定义 `paths` 仍只用于 PPTX。Excel 与 Word 的宿主和填充规则见[原生形状样式](drawingml-shape-style.md)。
 xlsx / pptx 上发 `insertStyle` / `deleteStyle` / `setRunStyle` / `setTableStyle` / `setTableFloat` / `setTableWidth` / `setTableAlign` / `setTableRowHeight` / `setTableCellMar` / `setTableBorders` / `setCellFormat` / `setCellBorders` 报 `InvalidField`。
 pptx 的 `setTablePos` / `setTableSize` / `setTableColWidths` / `setTableTrHeight` 单位仍是 EMU，不要和 docx 的 `setTableFloat` / `setTableWidth` / `setTableRowHeight`、xlsx 的 `setColWidth` / `setRowHeight` 混。`setTableSize` 仍只改框，不重分配格网。
 
@@ -1600,6 +1602,7 @@ docx 上 `setMathSize` / `setMathAnchor` / `setMathPos` 报 `InvalidField`。
 | `cx` | 可选。宽度，EMU，正整数 |
 | `cy` | 可选。高度，EMU，正整数 |
 | `text` | 可选。框内第一段可见文本，省略则为空段 |
+| `prst` / `adj` / `fill` | 仅 docx。见[原生形状样式](drawingml-shape-style.md) |
 | `from` | xlsx 必须。左上角单元格，A1。docx 上出现报 `InvalidField` |
 | `to` / `anchor` / 偏移 | xlsx 可选。规则与 `insertPicture` 相同。docx 上出现报 `InvalidField` |
 | `sz` 等格式字段 | xlsx 可选。与 `setShapeFormat` 相同。docx 上出现报未知字段 |

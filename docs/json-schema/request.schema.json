@@ -1994,9 +1994,36 @@
     "docxTextBoxCreate": {
       "type": "object",
       "additionalProperties": false,
+      "if": {
+        "required": [
+          "adj"
+        ]
+      },
+      "then": {
+        "required": [
+          "prst"
+        ],
+        "properties": {
+          "prst": {
+            "const": "roundRect"
+          }
+        }
+      },
       "properties": {
         "text": {
           "type": "string"
+        },
+        "prst": {
+          "enum": [
+            "rect",
+            "roundRect"
+          ]
+        },
+        "adj": {
+          "$ref": "#/$defs/nativeRoundRectAdj"
+        },
+        "fill": {
+          "$ref": "#/$defs/nativeShapeFillCreate"
         },
         "cx": {
           "type": "integer",
@@ -2200,9 +2227,30 @@
     "docxShapeCreate": {
       "type": "object",
       "additionalProperties": false,
+      "if": {
+        "required": [
+          "adj"
+        ]
+      },
+      "then": {
+        "required": [
+          "prst"
+        ],
+        "properties": {
+          "prst": {
+            "const": "roundRect"
+          }
+        }
+      },
       "properties": {
         "prst": {
           "$ref": "#/$defs/shapePrst"
+        },
+        "adj": {
+          "$ref": "#/$defs/nativeRoundRectAdj"
+        },
+        "fill": {
+          "$ref": "#/$defs/nativeShapeFillCreate"
         },
         "cx": {
           "type": "integer",
@@ -2878,16 +2926,54 @@
       }
     },
     "setTextBoxFillOp": {
-      "description": "写入 wps:spPr 的 a:solidFill/a:srgbClr；color 为 null 时写成 a:noFill。",
-      "descriptionEn": "Writes a:solidFill/a:srgbClr on wps:spPr. A null color becomes a:noFill.",
-      "limits": "不要 theme 色。xlsx / pptx 上发此 op 报 InvalidField。",
-      "limitsEn": "Do not use a theme color. This op on xlsx / pptx returns InvalidField.",
+      "description": "设置 Word 文本框的纯色、线性渐变或无填充，不改文字和几何。",
+      "descriptionEn": "Set a Word text box's solid or linear gradient fill, or remove its fill, without changing text or geometry.",
+      "limits": "color 与 fill 恰好一个。纯色与渐变可带 alpha。不支持主题色和图片填充。",
+      "limitsEn": "Supply exactly one of color and fill. Solid and gradient fills accept alpha. Theme colors and picture fills are not supported.",
       "type": "object",
       "required": [
         "op",
-        "id",
-        "color"
+        "id"
       ],
+      "oneOf": [
+        {
+          "required": [
+            "color"
+          ]
+        },
+        {
+          "required": [
+            "fill"
+          ]
+        }
+      ],
+      "if": {
+        "required": [
+          "alpha"
+        ]
+      },
+      "then": {
+        "properties": {
+          "color": {
+            "type": "string"
+          },
+          "fill": {
+            "not": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "alpha"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
       "additionalProperties": false,
       "properties": {
         "op": {
@@ -2901,7 +2987,16 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "pattern": "^[0-9A-Fa-f]{6}$"
+        },
+        "fill": {
+          "$ref": "#/$defs/nativeShapeFillCreate"
+        },
+        "alpha": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
         }
       }
     },
@@ -4082,6 +4177,73 @@
         "id": {
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "docxInsertShapeOp": {
+      "description": "向段落插入浮动的普通形状。",
+      "descriptionEn": "Insert a floating standard shape in a paragraph.",
+      "limits": "支持正文与页眉页脚段落。圆角仅用于 roundRect。需要可编辑文字时使用 insertTextBox。",
+      "limitsEn": "Targets a body, header, or footer paragraph. Only roundRect accepts adj. Use insertTextBox for editable text.",
+      "type": "object",
+      "required": [
+        "op",
+        "id"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "cx": [
+          "cy"
+        ],
+        "cy": [
+          "cx"
+        ]
+      },
+      "dependentSchemas": {
+        "adj": {
+          "required": [
+            "prst"
+          ],
+          "properties": {
+            "prst": {
+              "const": "roundRect"
+            }
+          }
+        }
+      },
+      "properties": {
+        "op": {
+          "const": "insertShape"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prst": {
+          "$ref": "#/$defs/shapePrst"
+        },
+        "adj": {
+          "$ref": "#/$defs/nativeRoundRectAdj"
+        },
+        "fill": {
+          "$ref": "#/$defs/nativeShapeFillCreate"
+        },
+        "cx": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cy": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "flipH": {
+          "type": "boolean"
+        },
+        "flipV": {
+          "type": "boolean"
+        },
+        "rot": {
+          "type": "integer"
         }
       }
     },
@@ -11568,13 +11730,63 @@
     "setShapeFillOp": {
       "description": "写入形状填充：纯色、无填充、渐变或图片。",
       "descriptionEn": "Writes a shape fill: solid, none, gradient, or picture.",
-      "limits": "color 与 fill 恰好一个。alpha 为 0 到 100000。blip 不能带 alpha。给出 tile 则写 a:tile，不写 a:stretch。不给 tile 仍写 a:stretch/a:fillRect。xlsx 只认形状和文本框的 blip。docx 的 fill 只认 blip。找不到报 IdNotFound。",
-      "limitsEn": "color and fill are mutually exclusive and one is required. alpha is 0 to 100000. blip cannot take alpha. A tile writes a:tile and omits a:stretch. Omitting tile still writes a:stretch/a:fillRect. xlsx accepts only a blip on a shape or text box. docx fill accepts only blip. A missing id returns IdNotFound.",
+      "limits": "color 与 fill 恰好一个。alpha 为 0 到 100000。无填充和 blip 不能带 alpha。给出 tile 则写 a:tile，不写 a:stretch。Excel 文本框也可用此操作；Word 文本框用 setTextBoxFill。找不到报 IdNotFound。",
+      "limitsEn": "Supply exactly one of color and fill. Alpha is 0 to 100000; none and blip cannot take alpha. A tile writes a:tile instead of a:stretch. This op also targets Excel text boxes; for Word text boxes use setTextBoxFill. A missing id returns IdNotFound.",
       "type": "object",
       "required": [
         "op",
         "id"
       ],
+      "oneOf": [
+        {
+          "required": [
+            "color"
+          ]
+        },
+        {
+          "required": [
+            "fill"
+          ]
+        }
+      ],
+      "if": {
+        "required": [
+          "alpha"
+        ]
+      },
+      "then": {
+        "properties": {
+          "color": {
+            "type": "string"
+          },
+          "fill": {
+            "not": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "alpha"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "type"
+                  ],
+                  "properties": {
+                    "type": {
+                      "const": "blip"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
       "additionalProperties": false,
       "properties": {
         "op": {
@@ -11588,7 +11800,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "pattern": "^[0-9A-Fa-f]{6}$"
         },
         "alpha": {
           "type": "integer",
@@ -17160,6 +17373,67 @@
         }
       }
     },
+    "nativeRoundRectAdj": {
+      "description": "圆角半径为形状短边乘以 adj / 100000。仅用于 roundRect。",
+      "descriptionEn": "For roundRect only. The corner radius is the short side multiplied by adj / 100000.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50000
+    },
+    "nativeRoundRectAdjEdit": {
+      "description": "圆角比例；null 恢复默认。",
+      "descriptionEn": "The corner ratio; null restores the default.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/nativeRoundRectAdj"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nativeShapeFill": {
+      "$ref": "#/$defs/shapePaint"
+    },
+    "nativeShapeFillCreate": {
+      "$ref": "#/$defs/nativeShapeFill",
+      "not": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "blip"
+          }
+        }
+      }
+    },
+    "setRoundRectGeomOp": {
+      "description": "修改已有 roundRect 的原生圆角。",
+      "descriptionEn": "Adjust the corners of an existing roundRect.",
+      "limits": "Excel 支持普通形状；Word 支持普通形状与文本框。adj 为 null 时恢复默认。不改锚点或内容。",
+      "limitsEn": "Targets a regular shape in Excel, or a regular shape or text box in Word. Null restores the default. Anchors and content are preserved.",
+      "type": "object",
+      "required": [
+        "op",
+        "id",
+        "adj"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "setShapeGeom"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "adj": {
+          "$ref": "#/$defs/nativeRoundRectAdjEdit"
+        }
+      }
+    },
     "replaceLegacyPictureOp": {
       "description": "换一张旧式页眉图的媒体字节。",
       "descriptionEn": "Replace the media bytes of one legacy header or footer picture.",
@@ -20294,6 +20568,18 @@
         "op",
         "id"
       ],
+      "dependentSchemas": {
+        "adj": {
+          "required": [
+            "prst"
+          ],
+          "properties": {
+            "prst": {
+              "const": "roundRect"
+            }
+          }
+        }
+      },
       "additionalProperties": false,
       "properties": {
         "op": {
@@ -20322,6 +20608,22 @@
         },
         "text": {
           "type": "string"
+        },
+        "prst": {
+          "description": "仅 Word。省略时为矩形文本框。",
+          "descriptionEn": "Word only. Defaults to a rectangular text box.",
+          "enum": [
+            "rect",
+            "roundRect"
+          ]
+        },
+        "adj": {
+          "$ref": "#/$defs/nativeRoundRectAdj"
+        },
+        "fill": {
+          "description": "仅 Word。文本框的原生填充。",
+          "descriptionEn": "Word only. Native text box fill.",
+          "$ref": "#/$defs/nativeShapeFillCreate"
         },
         "from": {
           "type": "string",
@@ -21718,21 +22020,150 @@
       }
     },
     "cellFill": {
-      "type": [
-        "object",
-        "null"
-      ],
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/cellPatternFill"
+        },
+        {
+          "$ref": "#/$defs/cellGradientFill"
+        }
+      ]
+    },
+    "cellPatternFill": {
+      "type": "object",
       "additionalProperties": false,
       "properties": {
         "pattern": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "not": {
+            "const": "gradient"
+          }
         },
         "fg": {
           "$ref": "#/$defs/cellColor"
         },
         "bg": {
           "$ref": "#/$defs/cellColor"
+        }
+      }
+    },
+    "cellGradientFraction": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "cellGradientStop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "position",
+        "color"
+      ],
+      "properties": {
+        "position": {
+          "$ref": "#/$defs/cellGradientFraction"
+        },
+        "color": {
+          "$ref": "#/$defs/cellColor"
+        }
+      }
+    },
+    "cellGradientFill": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pattern",
+        "stops"
+      ],
+      "properties": {
+        "pattern": {
+          "const": "gradient"
+        },
+        "type": {
+          "enum": [
+            "linear",
+            "path"
+          ],
+          "default": "linear"
+        },
+        "degree": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360,
+          "default": 0
+        },
+        "left": {
+          "$ref": "#/$defs/cellGradientFraction",
+          "default": 0
+        },
+        "right": {
+          "$ref": "#/$defs/cellGradientFraction",
+          "default": 0
+        },
+        "top": {
+          "$ref": "#/$defs/cellGradientFraction",
+          "default": 0
+        },
+        "bottom": {
+          "$ref": "#/$defs/cellGradientFraction",
+          "default": 0
+        },
+        "stops": {
+          "description": "停点位置不得重复。写入时按位置升序排列。",
+          "descriptionEn": "Stop positions must be distinct. Stops are written in ascending position order.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/cellGradientStop"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "path"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "degree"
+          ]
+        }
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "left"
+              ]
+            },
+            {
+              "required": [
+                "right"
+              ]
+            },
+            {
+              "required": [
+                "top"
+              ]
+            },
+            {
+              "required": [
+                "bottom"
+              ]
+            }
+          ]
         }
       }
     },
@@ -23315,6 +23746,18 @@
       "required": [
         "from"
       ],
+      "dependentSchemas": {
+        "adj": {
+          "required": [
+            "prst"
+          ],
+          "properties": {
+            "prst": {
+              "const": "roundRect"
+            }
+          }
+        }
+      },
       "additionalProperties": false,
       "properties": {
         "from": {
@@ -23360,6 +23803,12 @@
         },
         "prst": {
           "$ref": "#/$defs/shapePrst"
+        },
+        "adj": {
+          "$ref": "#/$defs/nativeRoundRectAdj"
+        },
+        "fill": {
+          "$ref": "#/$defs/nativeShapeFillCreate"
         },
         "flipH": {
           "type": "boolean"
@@ -26814,6 +27263,349 @@
         }
       }
     },
+    "xlsxInsertShapeOp": {
+      "description": "往工作表或图表工作表插入普通形状。",
+      "descriptionEn": "Insert a standard shape on a worksheet or chart sheet.",
+      "limits": "工作表使用单元格锚点，图表工作表使用相对坐标。仅圆角矩形可给 adj。不支持插入时使用图片填充。",
+      "limitsEn": "Use a cell anchor on worksheets and relative coordinates on chart sheets. Only roundRect accepts adj. Picture fills are not accepted on insert.",
+      "type": "object",
+      "required": [
+        "op",
+        "id"
+      ],
+      "additionalProperties": false,
+      "dependentSchemas": {
+        "adj": {
+          "required": [
+            "prst"
+          ],
+          "properties": {
+            "prst": {
+              "const": "roundRect"
+            }
+          }
+        }
+      },
+      "dependentRequired": {
+        "cx": [
+          "cy"
+        ],
+        "cy": [
+          "cx"
+        ]
+      },
+      "oneOf": [
+        {
+          "required": [
+            "from"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "fromX"
+                ]
+              },
+              {
+                "required": [
+                  "fromY"
+                ]
+              },
+              {
+                "required": [
+                  "toX"
+                ]
+              },
+              {
+                "required": [
+                  "toY"
+                ]
+              }
+            ]
+          },
+          "if": {
+            "required": [
+              "anchor"
+            ],
+            "properties": {
+              "anchor": {
+                "const": "twoCell"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "to"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "to"
+              ]
+            }
+          }
+        },
+        {
+          "required": [
+            "fromX",
+            "fromY",
+            "toX",
+            "toY"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "from"
+                ]
+              },
+              {
+                "required": [
+                  "to"
+                ]
+              },
+              {
+                "required": [
+                  "anchor"
+                ]
+              },
+              {
+                "required": [
+                  "fromOffX"
+                ]
+              },
+              {
+                "required": [
+                  "fromOffY"
+                ]
+              },
+              {
+                "required": [
+                  "toOffX"
+                ]
+              },
+              {
+                "required": [
+                  "toOffY"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "op": {
+          "const": "insertShape"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/from"
+        },
+        "to": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/to"
+        },
+        "anchor": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/anchor"
+        },
+        "cx": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/cx"
+        },
+        "cy": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/cy"
+        },
+        "fromOffX": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/fromOffX"
+        },
+        "fromOffY": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/fromOffY"
+        },
+        "toOffX": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/toOffX"
+        },
+        "toOffY": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/toOffY"
+        },
+        "fromX": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "fromY": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "toX": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "toY": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "text": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/text"
+        },
+        "prst": {
+          "$ref": "#/$defs/shapePrst"
+        },
+        "adj": {
+          "$ref": "#/$defs/nativeRoundRectAdj"
+        },
+        "fill": {
+          "$ref": "#/$defs/nativeShapeFillCreate"
+        },
+        "flipH": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/flipH"
+        },
+        "flipV": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/flipV"
+        },
+        "rot": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/rot"
+        },
+        "sz": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/sz"
+        },
+        "color": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/color"
+        },
+        "textFill": {
+          "$ref": "#/$defs/drawingTextFill"
+        },
+        "textOutline": {
+          "$ref": "#/$defs/drawingTextOutline"
+        },
+        "bold": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/bold"
+        },
+        "italic": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/italic"
+        },
+        "underline": {
+          "$ref": "#/$defs/drawingUnderline"
+        },
+        "font": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/font"
+        },
+        "eastAsiaFont": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/eastAsiaFont"
+        },
+        "align": {
+          "$ref": "#/$defs/drawingAlign"
+        },
+        "textAnchor": {
+          "$ref": "#/$defs/drawingTextAnchor"
+        },
+        "spcBef": {
+          "$ref": "#/$defs/drawingTextSpacing"
+        },
+        "spcAft": {
+          "$ref": "#/$defs/drawingTextSpacing"
+        },
+        "lnSpc": {
+          "$ref": "#/$defs/drawingTextSpacing"
+        },
+        "spc": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/spc"
+        },
+        "kern": {
+          "$ref": "#/$defs/xlsxShapeCreate/properties/kern"
+        }
+      }
+    },
+    "xlsxSetShapeFillOp": {
+      "description": "修改普通形状或文本框的填充。",
+      "descriptionEn": "Change the fill of a standard shape or text box.",
+      "limits": "color 与 fill 必须且只能提供一个。null 表示无填充。不透明度仅适用于纯色和渐变。",
+      "limitsEn": "Give exactly one of color and fill. Null clears the fill. Opacity applies only to solid and gradient fills.",
+      "type": "object",
+      "required": [
+        "op",
+        "id"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "color"
+          ]
+        },
+        {
+          "required": [
+            "fill"
+          ]
+        }
+      ],
+      "if": {
+        "required": [
+          "alpha"
+        ]
+      },
+      "then": {
+        "properties": {
+          "color": {
+            "type": "string"
+          },
+          "fill": {
+            "not": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "alpha"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "type"
+                  ],
+                  "properties": {
+                    "type": {
+                      "const": "blip"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "properties": {
+        "op": {
+          "const": "setShapeFill"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9A-Fa-f]{6}$"
+        },
+        "fill": {
+          "$ref": "#/$defs/nativeShapeFill"
+        },
+        "alpha": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        }
+      }
+    },
     "insertChartSheetOp": {
       "description": "插入一个图表工作表。",
       "descriptionEn": "Insert a chart sheet.",
@@ -29114,7 +29906,13 @@
           "$ref": "#/$defs/insertSectionOp"
         },
         {
+          "$ref": "#/$defs/docxInsertShapeOp"
+        },
+        {
           "$ref": "#/$defs/insertShapeOp"
+        },
+        {
+          "$ref": "#/$defs/xlsxInsertShapeOp"
         },
         {
           "$ref": "#/$defs/insertSheetOp"
@@ -29573,7 +30371,13 @@
           "$ref": "#/$defs/setShapeFillOp"
         },
         {
+          "$ref": "#/$defs/xlsxSetShapeFillOp"
+        },
+        {
           "$ref": "#/$defs/setShapeFormatOp"
+        },
+        {
+          "$ref": "#/$defs/setRoundRectGeomOp"
         },
         {
           "$ref": "#/$defs/setShapeGeomOp"
@@ -29988,7 +30792,7 @@
           "$ref": "#/$defs/insertProtectedRangeOp"
         },
         {
-          "$ref": "#/$defs/insertShapeOp"
+          "$ref": "#/$defs/xlsxInsertShapeOp"
         },
         {
           "$ref": "#/$defs/insertSheetOp"
@@ -30219,10 +31023,13 @@
           "$ref": "#/$defs/setRowHiddenOp"
         },
         {
-          "$ref": "#/$defs/setShapeFillOp"
+          "$ref": "#/$defs/xlsxSetShapeFillOp"
         },
         {
           "$ref": "#/$defs/setShapeFormatOp"
+        },
+        {
+          "$ref": "#/$defs/setRoundRectGeomOp"
         },
         {
           "$ref": "#/$defs/setShapeLineOp"
@@ -30568,7 +31375,7 @@
           "$ref": "#/$defs/insertSectionOp"
         },
         {
-          "$ref": "#/$defs/insertShapeOp"
+          "$ref": "#/$defs/docxInsertShapeOp"
         },
         {
           "$ref": "#/$defs/insertSmartArtOp"
@@ -30803,6 +31610,9 @@
         },
         {
           "$ref": "#/$defs/setShapeFillOp"
+        },
+        {
+          "$ref": "#/$defs/setRoundRectGeomOp"
         },
         {
           "$ref": "#/$defs/setShapeLineOp"

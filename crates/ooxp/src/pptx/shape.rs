@@ -2,6 +2,7 @@
 
 use serde_json::{json, Value};
 
+use crate::drawing_shape::{preset_geometry, round_rect_adj, set_round_rect_adj, solid_fill};
 use crate::error::{Error, ErrorKind, IdReason};
 use crate::opc::{self, Package};
 use crate::xml::{Document, Element, Node};
@@ -250,7 +251,7 @@ pub fn shape_node_json(sp: &Element, host: &str, index: usize) -> Value {
         shape_name(sp).map_or(Value::Null, |n| json!(n)),
     );
     sh.insert("prst".into(), prst_json(sp));
-    if let Some(adj) = round_rect_adj(sp) {
+    if let Some(adj) = sp.child_by_local("spPr").and_then(round_rect_adj) {
         sh.insert("adj".into(), json!(adj));
     }
     if let Some(geom) = super::geom::inspect_json(sp) {
@@ -670,13 +671,7 @@ fn build_sp(
     if let Some(paths) = geom {
         sp_pr.push_element(super::geom::build_cust_geom(paths));
     } else {
-        let mut geom_el = Element::new("a:prstGeom").with_attr("prst", prst);
-        let mut guides = Element::new("a:avLst");
-        if let Some(adj) = adj {
-            guides.push_element(round_rect_guide("a:gd", adj));
-        }
-        geom_el.push_element(guides);
-        sp_pr.push_element(geom_el);
+        sp_pr.push_element(preset_geometry(prst, adj));
     }
     sp_pr.push_element(fill_or_default(is_box, fill));
     sp_pr.push_element(line_or_default(is_box, line));
@@ -812,17 +807,11 @@ fn paint_element(pkg: &mut Package, part: &str, paint: &ShapePaint) -> Result<El
 
 fn fill_or_default(is_box: bool, fill: Option<&ShapePaint>) -> Element {
     match fill {
-        None if is_box => Element::new("a:noFill"),
-        None | Some(ShapePaint::Blip { .. }) => {
-            if is_box || matches!(fill, Some(ShapePaint::Blip { .. })) {
-                Element::new("a:noFill")
-            } else {
-                solid_fill("5B9BD5", None)
-            }
-        }
-        Some(ShapePaint::None) => Element::new("a:noFill"),
-        Some(ShapePaint::Solid { color, alpha }) => solid_fill(color, *alpha),
-        Some(ShapePaint::Grad { ang, stops, alpha }) => grad_fill(*ang, stops, *alpha),
+        None if !is_box => solid_fill("5B9BD5", None),
+        None => Element::new("a:noFill"),
+        Some(fill) => fill
+            .to_element()
+            .unwrap_or_else(|| Element::new("a:noFill")),
     }
 }
 
@@ -852,40 +841,6 @@ fn line_or_default(is_box: bool, line: Option<&ShapeLine>) -> Element {
             ln
         }
     }
-}
-
-fn solid_fill(color: &str, alpha: Option<u32>) -> Element {
-    let mut fill = Element::new("a:solidFill");
-    fill.push_element(srgb_clr(color, alpha));
-    fill
-}
-
-fn srgb_clr(color: &str, alpha: Option<u32>) -> Element {
-    let mut c = Element::new("a:srgbClr").with_attr("val", color.to_ascii_uppercase());
-    if let Some(a) = alpha {
-        c.push_element(Element::new("a:alpha").with_attr("val", a.to_string()));
-    }
-    c
-}
-
-fn grad_fill(ang: i64, stops: &[(i64, String)], alpha: Option<u32>) -> Element {
-    let mut fill = Element::new("a:gradFill")
-        .with_attr("flip", "none")
-        .with_attr("rotWithShape", "1");
-    let mut gs = Element::new("a:gsLst");
-    for (pos, color) in stops {
-        let mut stop = Element::new("a:gs").with_attr("pos", pos.to_string());
-        stop.push_element(srgb_clr(color, alpha));
-        gs.push_element(stop);
-    }
-    fill.push_element(gs);
-    fill.push_element(
-        Element::new("a:lin")
-            .with_attr("ang", ang.to_string())
-            .with_attr("scaled", "1"),
-    );
-    fill.push_element(Element::new("a:tileRect"));
-    fill
 }
 
 fn blip_fill(
@@ -938,78 +893,14 @@ pub(crate) fn apply_geom(
     match edit {
         ShapeGeometryEdit::Paths(paths) => super::geom::apply_to_sp(sp, paths),
         ShapeGeometryEdit::RoundRectAdj(adj) => {
-            let geom = sp
+            let path = format!("ops[{op_index}].adj");
+            let sp_pr = sp
                 .child_by_local_mut("spPr")
-                .and_then(|p| p.child_by_local_mut("prstGeom"))
-                .filter(|g| g.attr("prst") == Some("roundRect"))
-                .ok_or_else(|| {
-                    Error::with_path(
-                        ErrorKind::RoundRectAdjRequiresRoundRect,
-                        format!("ops[{op_index}].adj"),
-                    )
-                })?;
-            update_round_rect_adj(geom, *adj);
+                .ok_or_else(|| Error::with_path(ErrorKind::RoundRectAdjRequiresRoundRect, &path))?;
+            set_round_rect_adj(sp_pr, *adj, &path)?;
         }
     }
     Ok(())
-}
-
-pub(crate) fn round_rect_formula(adj: u32) -> String {
-    format!("val {adj}")
-}
-
-fn round_rect_guide(name: &str, adj: u32) -> Element {
-    Element::new(name)
-        .with_attr("name", "adj")
-        .with_attr("fmla", round_rect_formula(adj))
-}
-
-fn is_adj_guide(g: &Element) -> bool {
-    g.local_name() == "gd" && g.attr("name") == Some("adj")
-}
-
-fn round_rect_adj(sp: &Element) -> Option<u32> {
-    let geom = sp.child_by_local("spPr")?.child_by_local("prstGeom")?;
-    if geom.attr("prst") != Some("roundRect") {
-        return None;
-    }
-    let g = geom
-        .child_by_local("avLst")?
-        .element_children()
-        .find(|g| is_adj_guide(g))?;
-    let mut fmla = g.attr("fmla")?.split_ascii_whitespace();
-    if fmla.next()? != "val" {
-        return None;
-    }
-    let adj = fmla.next()?.parse::<u32>().ok()?;
-    (fmla.next().is_none() && adj <= 50_000).then_some(adj)
-}
-
-fn update_round_rect_adj(geom: &mut Element, adj: Option<u32>) {
-    let Some(adj) = adj else {
-        if let Some(guides) = geom.child_by_local_mut("avLst") {
-            guides
-                .children
-                .retain(|n| !matches!(n, Node::Element(g) if is_adj_guide(g)));
-        }
-        return;
-    };
-    // 沿用源文档的 DrawingML 前缀，也支持在默认命名空间中声明几何的文件。
-    let child_name = |parent: &Element, local: &str| {
-        parent.name.rsplit_once(':').map_or_else(
-            || local.to_owned(),
-            |(prefix, _)| format!("{prefix}:{local}"),
-        )
-    };
-    if geom.child_by_local("avLst").is_none() {
-        geom.push_element(Element::new(child_name(geom, "avLst")));
-    }
-    let guides = geom.child_by_local_mut("avLst").expect("调整列表已存在");
-    if let Some(guide) = guides.element_children_mut().find(|g| is_adj_guide(g)) {
-        guide.set_attr("fmla", round_rect_formula(adj));
-        return;
-    }
-    guides.push_element(round_rect_guide(&child_name(guides, "gd"), adj));
 }
 
 pub(crate) fn apply_line(

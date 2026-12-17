@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use crate::drawing_shape;
 use crate::error::{Error, ErrorKind, IdReason, TypeName};
 
 use super::super::shape::{self};
@@ -143,6 +144,8 @@ pub(super) fn parse_insert_shape(
             "toX",
             "toY",
             "prst",
+            "adj",
+            "fill",
             "sz",
             "color",
             "textFill",
@@ -167,6 +170,7 @@ pub(super) fn parse_insert_shape(
     let id = require_id(obj, i)?;
     let sheet = shape::parse_insert_sheet_id(&id, i, IdReason::InsertShapeNeedsSheet)?;
     let a = parse_insert_anchor(obj, i, "insertShape")?;
+    let prst = parse_shape_prst(obj, i)?;
     Ok(InsertShapeOp {
         sheet,
         text: parse_opt_text(obj, i)?,
@@ -179,7 +183,9 @@ pub(super) fn parse_insert_shape(
         from_off_y: a.from_off_y,
         to_off_x: a.to_off_x,
         to_off_y: a.to_off_y,
-        prst: parse_shape_prst(obj, i)?,
+        adj: drawing_shape::parse_preset_adj(obj.get("adj"), &prst, &format!("ops[{i}].adj"))?,
+        fill: drawing_shape::parse_new_fill(obj.get("fill"), &format!("ops[{i}].fill"))?,
+        prst,
         format: crate::drawing_text::parse(obj, &format!("ops[{i}]"), false)?,
         rel: a.rel,
         xfrm: parse_picture_xfrm_at(obj, &format!("ops[{i}]"))?,
@@ -270,25 +276,28 @@ pub(super) fn parse_set_shape_fill(
     obj: &serde_json::Map<String, Value>,
     i: usize,
 ) -> Result<SetShapeFillOp, Error> {
-    deny_keys(obj, i, &["op", "id", "fill"])?;
+    deny_keys(obj, i, &["op", "id", "color", "fill", "alpha"])?;
     let id = require_id(obj, i)?;
     let (target, kind) = shape::parse_shape_text_id(&id, i)?;
-    let Some(value) = obj.get("fill") else {
-        return Err(Error::with_path(
-            ErrorKind::OpRequiresField {
-                op: "setShapeFill".into(),
-                field: "fill".into(),
-            },
-            format!("ops[{i}].fill"),
-        ));
-    };
-    let fill = crate::shape_tile::parse_picture_fill(value, &format!("ops[{i}].fill"))?;
     Ok(SetShapeFillOp {
         id,
         target,
         kind,
-        file: fill.file,
-        tile: fill.tile,
+        fill: drawing_shape::parse_fill_edit(obj, i, "setShapeFill")?,
+    })
+}
+
+pub(super) fn parse_set_shape_geom(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetShapeGeomOp, Error> {
+    deny_keys(obj, i, &["op", "id", "adj"])?;
+    let id = require_id(obj, i)?;
+    let target = shape::parse_shape_id(&id, i)?;
+    Ok(SetShapeGeomOp {
+        id,
+        target,
+        adj: drawing_shape::parse_adj_edit(obj.get("adj"), &format!("ops[{i}].adj"))?,
     })
 }
 

@@ -1,7 +1,8 @@
 //! Word 无文本框形状：`wps:wsp` 无 `txbx`、不是连接线。
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
+use crate::drawing_shape::{self, Fill};
 use crate::error::{Error, ErrorKind, IdReason};
 use crate::opc::Relationships;
 use crate::xml::{Element, Node};
@@ -15,6 +16,35 @@ use super::{MC_NS, WP_NS};
 pub const DEFAULT_CX: i64 = 1_828_800;
 pub const DEFAULT_CY: i64 = 914_400;
 const LINE_W: i64 = 6_350;
+
+#[derive(Debug, Clone)]
+pub(crate) struct ShapeStyle {
+    pub(crate) prst: String,
+    adj: Option<u32>,
+    fill: Option<Fill>,
+}
+
+impl ShapeStyle {
+    pub(crate) fn parse(obj: &Map<String, Value>, prst: String, path: &str) -> Result<Self, Error> {
+        let adj = drawing_shape::parse_preset_adj(obj.get("adj"), &prst, &format!("{path}.adj"))?;
+        let fill = drawing_shape::parse_new_fill(obj.get("fill"), &format!("{path}.fill"))?;
+        Ok(Self { prst, adj, fill })
+    }
+
+    pub(super) fn write_to(&self, sp_pr: &mut Element) {
+        sp_pr.push_element(drawing_shape::preset_geometry(&self.prst, self.adj));
+        let fill = self
+            .fill
+            .as_ref()
+            .and_then(Fill::to_element)
+            .unwrap_or_else(|| {
+                let mut fill = Element::new("a:solidFill");
+                fill.push_element(Element::new("a:srgbClr").with_attr("val", "FFFFFF"));
+                fill
+            });
+        sp_pr.push_element(fill);
+    }
+}
 
 #[derive(Clone)]
 pub struct ShapeInfo {
@@ -33,6 +63,7 @@ pub struct ShapeInfo {
     pub fill: Value,
     pub wrap: Option<WrapKind>,
     pub prst: Option<String>,
+    pub adj: Option<u32>,
     pub stable: bool,
     pub hyperlink: Value,
 }
@@ -77,7 +108,7 @@ pub fn collect_shapes(
 pub fn shapes_json(cxns: &[ShapeInfo]) -> Vec<Value> {
     cxns.iter()
         .map(|c| {
-            json!({
+            let mut node = json!({
                 "id": c.id,
                 "docPrId": c.doc_pr_id,
                 "name": c.name,
@@ -95,7 +126,11 @@ pub fn shapes_json(cxns: &[ShapeInfo]) -> Vec<Value> {
                 "prst": c.prst,
                 "stable": c.stable,
                 "hyperlink": c.hyperlink,
-            })
+            });
+            if let Some(adj) = c.adj {
+                node["adj"] = json!(adj);
+            }
+            node
         })
         .collect()
 }
@@ -155,8 +190,8 @@ pub fn looks_like_shape_id(id: &str) -> bool {
         && !id.contains("/cxn:")
 }
 
-pub fn insert_shape(p: &mut Element, doc_pr: u32, cx: i64, cy: i64, prst: &str) {
-    textbox::insert_ac(p, build_shape_ac(doc_pr, cx, cy, prst));
+pub fn insert_shape(p: &mut Element, doc_pr: u32, cx: i64, cy: i64, style: &ShapeStyle) {
+    textbox::insert_ac(p, build_shape_ac(doc_pr, cx, cy, style));
 }
 
 pub fn remove_shape(host: &mut Element, key: &TxbxKey) -> bool {
@@ -203,6 +238,7 @@ fn shape_from_drawing(
     let prst = prst_of_drawing(drawing);
     let (flip_h, flip_v, rot) = picture::read_shape_xfrm(drawing);
     let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(drawing);
+    let sp_pr = textbox::drawing_wsp(drawing).and_then(|wsp| wsp.child_by_local("spPr"));
     Ok(ShapeInfo {
         id,
         doc_pr_id,
@@ -216,9 +252,10 @@ fn shape_from_drawing(
         line_width,
         line_color,
         line_dash,
-        fill: crate::shape_tile::read_fill_mode(drawing),
+        fill: shape_fill_json(drawing, sp_pr),
         wrap,
         prst,
+        adj: sp_pr.and_then(drawing_shape::round_rect_adj),
         stable,
         hyperlink: drawing_hlink::inspect_textbox(drawing, rels),
     })
@@ -233,39 +270,18 @@ fn shape_from_wsp(
     drawing: &Element,
     rels: Option<&Relationships>,
 ) -> Result<ShapeInfo, Error> {
-    let (mut doc_pr_id, name) = cnv_pr(wsp);
-    if doc_pr_id.is_none() {
+    let (doc_pr_id, name) = cnv_pr(wsp);
+    let (doc_pr_id, name) = if doc_pr_id.is_none() {
         let (outer, outer_name) = doc_pr(drawing);
-        doc_pr_id = outer;
-        let name = name.or(outer_name);
-        let (id, stable) = shape_id(host, &doc_pr_id, index);
-        let (cx, cy) = shape_extent(wsp, drawing)?;
-        let (flip_h, flip_v, rot) = picture::read_shape_xfrm(wsp);
-        let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(wsp);
-        return Ok(ShapeInfo {
-            id,
-            doc_pr_id,
-            name,
-            kind,
-            cx,
-            cy,
-            flip_h,
-            flip_v,
-            rot,
-            line_width,
-            line_color,
-            line_dash,
-            fill: crate::shape_tile::read_fill_mode(wsp),
-            wrap,
-            prst: prst_of(wsp),
-            stable,
-            hyperlink: drawing_hlink::inspect_textbox(wsp, rels),
-        });
-    }
+        (outer, name.or(outer_name))
+    } else {
+        (doc_pr_id, name)
+    };
     let (id, stable) = shape_id(host, &doc_pr_id, index);
     let (cx, cy) = shape_extent(wsp, drawing)?;
     let (flip_h, flip_v, rot) = picture::read_shape_xfrm(wsp);
     let (line_width, line_color, line_dash) = crate::drawing_line::read_outline(wsp);
+    let sp_pr = wsp.child_by_local("spPr");
     Ok(ShapeInfo {
         id,
         doc_pr_id,
@@ -279,12 +295,19 @@ fn shape_from_wsp(
         line_width,
         line_color,
         line_dash,
-        fill: crate::shape_tile::read_fill_mode(wsp),
+        fill: shape_fill_json(wsp, sp_pr),
         wrap,
         prst: prst_of(wsp),
+        adj: sp_pr.and_then(drawing_shape::round_rect_adj),
         stable,
         hyperlink: drawing_hlink::inspect_textbox(wsp, rels),
     })
+}
+
+fn shape_fill_json(host: &Element, sp_pr: Option<&Element>) -> Value {
+    sp_pr
+        .and_then(drawing_shape::native_fill_json)
+        .unwrap_or_else(|| crate::shape_tile::read_fill_mode(host))
 }
 
 fn is_shape_drawing(drawing: &Element) -> bool {
@@ -761,7 +784,7 @@ fn is_empty_run(el: &Element) -> bool {
     el.local_name() == "r" && el.element_children().all(|c| c.local_name() == "rPr")
 }
 
-fn build_shape_ac(doc_pr: u32, cx: i64, cy: i64, prst: &str) -> Element {
+fn build_shape_ac(doc_pr: u32, cx: i64, cy: i64, style: &ShapeStyle) -> Element {
     let mut ac = Element::new("mc:AlternateContent");
     let mut choice = Element::new("mc:Choice").with_attr("Requires", "wps");
     let mut drawing = Element::new("w:drawing");
@@ -808,7 +831,7 @@ fn build_shape_ac(doc_pr: u32, cx: i64, cy: i64, prst: &str) -> Element {
     frame.push_element(Element::new("wp:cNvGraphicFramePr"));
     let mut graphic = Element::new("a:graphic");
     let mut data = Element::new("a:graphicData").with_attr("uri", WPS_NS);
-    data.push_element(build_shape_wsp(doc_pr, cx, cy, prst));
+    data.push_element(build_shape_wsp(doc_pr, cx, cy, style));
     graphic.push_element(data);
     frame.push_element(graphic);
     drawing.push_element(frame);
@@ -821,7 +844,7 @@ fn build_shape_ac(doc_pr: u32, cx: i64, cy: i64, prst: &str) -> Element {
     ac
 }
 
-fn build_shape_wsp(doc_pr: u32, cx: i64, cy: i64, prst: &str) -> Element {
+fn build_shape_wsp(doc_pr: u32, cx: i64, cy: i64, style: &ShapeStyle) -> Element {
     let mut wsp = Element::new("wps:wsp");
     wsp.push_element(
         Element::new("wps:cNvPr")
@@ -842,12 +865,7 @@ fn build_shape_wsp(doc_pr: u32, cx: i64, cy: i64, prst: &str) -> Element {
             .with_attr("cy", cy.to_string()),
     );
     sp.push_element(xfrm);
-    let mut geom = Element::new("a:prstGeom").with_attr("prst", prst);
-    geom.push_element(Element::new("a:avLst"));
-    sp.push_element(geom);
-    let mut fill = Element::new("a:solidFill");
-    fill.push_element(Element::new("a:srgbClr").with_attr("val", "FFFFFF"));
-    sp.push_element(fill);
+    style.write_to(&mut sp);
     let mut ln = Element::new("a:ln").with_attr("w", LINE_W.to_string());
     let mut ln_fill = Element::new("a:solidFill");
     ln_fill.push_element(Element::new("a:srgbClr").with_attr("val", "000000"));
@@ -1057,10 +1075,12 @@ use super::para::HostPara;
 use super::request::DeleteShapeOp;
 use super::request::InsertShapeOp;
 use super::request::SetShapeFillOp;
+use super::request::SetShapeGeomOp;
 use super::request::SetShapeLineOp;
 use super::request::SetShapePosOp;
 use super::request::SetShapeSizeOp;
 use super::request::SetShapeXfrmOp;
+use super::request::ShapeGeomTarget;
 use super::request::ShapeXfrmTarget;
 use crate::opc::Package;
 use crate::xml::Document;
@@ -1104,7 +1124,7 @@ pub(crate) fn apply_insert_shape(
             format!("ops[{i}].id"),
         )
     })?;
-    super::shape::insert_shape(p, doc_pr, cx, cy, &op.prst);
+    super::shape::insert_shape(p, doc_pr, cx, cy, &op.style);
     picture::stamp_last_run_xfrm(p, op.flip_h, op.flip_v, op.rot);
     dirty.insert(part_name, ());
     Ok(())
@@ -1243,24 +1263,60 @@ pub(crate) fn apply_shape_fill(
     textbox::ensure_textbox_ns(&mut doc.root);
     let host = para::find_paragraph_mut(&mut doc.root, op.target.host.body())
         .ok_or_else(|| shape_missing(&op.id, i))?;
-    match &op.paint {
-        super::request::DocxShapePaint::Color(color) => {
-            super::shape::with_wsp_mut(host, &op.target.key, |wsp| {
-                textbox::set_fill(wsp, color.as_deref())
-            })
-            .ok_or_else(|| shape_missing(&op.id, i))??;
+    with_wsp_mut(host, &op.target.key, |wsp| {
+        let fill = match &op.fill {
+            Fill::Blip { file, tile } => {
+                let image = picture::read_image(file)
+                    .map_err(|err| err.at(format!("ops[{i}].fill.file")))?;
+                let rid = picture::embed_raster(pkg, &part_name, &image)?;
+                crate::shape_tile::blip_fill(&rid, tile.as_ref())
+            }
+            fill => fill.to_element().expect("原生填充可直接写入 XML"),
+        };
+        textbox::set_fill(wsp, fill);
+        Ok::<(), Error>(())
+    })
+    .ok_or_else(|| shape_missing(&op.id, i))??;
+    dirty.insert(part_name, ());
+    Ok(())
+}
+
+pub(crate) fn apply_shape_geom(
+    pkg: &mut Package,
+    docs: &mut HashMap<String, Document>,
+    dirty: &mut HashMap<String, ()>,
+    doc_part: &str,
+    catalog: &[hf::HfPart],
+    op: &SetShapeGeomOp,
+    i: usize,
+) -> Result<(), Error> {
+    let (target, is_box) = match &op.target {
+        ShapeGeomTarget::Shape(target) => (target, false),
+        ShapeGeomTarget::TextBox(target) => (target, true),
+    };
+    let missing = || {
+        if is_box {
+            textbox::txbx_missing(&op.id, i)
+        } else {
+            shape_missing(&op.id, i)
         }
-        super::request::DocxShapePaint::Blip { file, tile } => {
-            let image =
-                picture::read_image(file).map_err(|err| err.at(format!("ops[{i}].fill.file")))?;
-            let rid = picture::embed_raster(pkg, &part_name, &image)?;
-            super::shape::with_wsp_mut(host, &op.target.key, |wsp| {
-                textbox::set_blip_fill(wsp, &rid, tile.as_ref());
-                Result::<(), Error>::Ok(())
-            })
-            .ok_or_else(|| shape_missing(&op.id, i))??;
-        }
+    };
+    let part_name = super::apply::part_for_txbx(pkg, catalog, doc_part, target, &op.id, i)?;
+    let doc = super::apply::load_part(pkg, docs, &part_name)?;
+    let host = para::find_paragraph_mut(&mut doc.root, target.host.body()).ok_or_else(missing)?;
+    let path = format!("ops[{i}].adj");
+    let update = |wsp: &mut Element| {
+        let sp_pr = wsp
+            .child_by_local_mut("spPr")
+            .ok_or_else(|| Error::with_path(ErrorKind::RoundRectAdjRequiresRoundRect, &path))?;
+        drawing_shape::set_round_rect_adj(sp_pr, op.adj, &path)
+    };
+    if is_box {
+        textbox::with_wsp_mut(host, &target.key, update)
+    } else {
+        with_wsp_mut(host, &target.key, update)
     }
+    .ok_or_else(missing)??;
     dirty.insert(part_name, ());
     Ok(())
 }

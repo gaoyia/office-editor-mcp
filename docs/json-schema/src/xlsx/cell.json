@@ -166,21 +166,150 @@
       }
     },
     "cellFill": {
-      "type": [
-        "object",
-        "null"
-      ],
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/cellPatternFill"
+        },
+        {
+          "$ref": "#/$defs/cellGradientFill"
+        }
+      ]
+    },
+    "cellPatternFill": {
+      "type": "object",
       "additionalProperties": false,
       "properties": {
         "pattern": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "not": {
+            "const": "gradient"
+          }
         },
         "fg": {
           "$ref": "#/$defs/cellColor"
         },
         "bg": {
           "$ref": "#/$defs/cellColor"
+        }
+      }
+    },
+    "cellGradientFraction": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "cellGradientStop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "position",
+        "color"
+      ],
+      "properties": {
+        "position": {
+          "$ref": "#/$defs/cellGradientFraction"
+        },
+        "color": {
+          "$ref": "#/$defs/cellColor"
+        }
+      }
+    },
+    "cellGradientFill": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pattern",
+        "stops"
+      ],
+      "properties": {
+        "pattern": {
+          "const": "gradient"
+        },
+        "type": {
+          "enum": [
+            "linear",
+            "path"
+          ],
+          "default": "linear"
+        },
+        "degree": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360,
+          "default": 0
+        },
+        "left": {
+          "$ref": "#/$defs/cellGradientFraction",
+          "default": 0
+        },
+        "right": {
+          "$ref": "#/$defs/cellGradientFraction",
+          "default": 0
+        },
+        "top": {
+          "$ref": "#/$defs/cellGradientFraction",
+          "default": 0
+        },
+        "bottom": {
+          "$ref": "#/$defs/cellGradientFraction",
+          "default": 0
+        },
+        "stops": {
+          "description": "停点位置不得重复。写入时按位置升序排列。",
+          "descriptionEn": "Stop positions must be distinct. Stops are written in ascending position order.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/cellGradientStop"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "path"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "degree"
+          ]
+        }
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "left"
+              ]
+            },
+            {
+              "required": [
+                "right"
+              ]
+            },
+            {
+              "required": [
+                "top"
+              ]
+            },
+            {
+              "required": [
+                "bottom"
+              ]
+            }
+          ]
         }
       }
     },

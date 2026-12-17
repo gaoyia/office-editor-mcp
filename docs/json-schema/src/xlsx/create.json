@@ -960,6 +960,12 @@
       "required": [
         "from"
       ],
+      "dependentSchemas": {
+        "adj": {
+          "required": ["prst"],
+          "properties": { "prst": { "const": "roundRect" } }
+        }
+      },
       "additionalProperties": false,
       "properties": {
         "from": {
@@ -1005,6 +1011,12 @@
         },
         "prst": {
           "$ref": "#/$defs/shapePrst"
+        },
+        "adj": {
+          "$ref": "#/$defs/nativeRoundRectAdj"
+        },
+        "fill": {
+          "$ref": "#/$defs/nativeShapeFillCreate"
         },
         "flipH": {
           "type": "boolean"

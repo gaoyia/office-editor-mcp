@@ -298,9 +298,23 @@
     "docxTextBoxCreate": {
       "type": "object",
       "additionalProperties": false,
+      "if": { "required": ["adj"] },
+      "then": {
+        "required": ["prst"],
+        "properties": { "prst": { "const": "roundRect" } }
+      },
       "properties": {
         "text": {
           "type": "string"
+        },
+        "prst": {
+          "enum": ["rect", "roundRect"]
+        },
+        "adj": {
+          "$ref": "#/$defs/nativeRoundRectAdj"
+        },
+        "fill": {
+          "$ref": "#/$defs/nativeShapeFillCreate"
         },
         "cx": {
           "type": "integer",
@@ -504,9 +518,20 @@
     "docxShapeCreate": {
       "type": "object",
       "additionalProperties": false,
+      "if": { "required": ["adj"] },
+      "then": {
+        "required": ["prst"],
+        "properties": { "prst": { "const": "roundRect" } }
+      },
       "properties": {
         "prst": {
           "$ref": "#/$defs/shapePrst"
+        },
+        "adj": {
+          "$ref": "#/$defs/nativeRoundRectAdj"
+        },
+        "fill": {
+          "$ref": "#/$defs/nativeShapeFillCreate"
         },
         "cx": {
           "type": "integer",

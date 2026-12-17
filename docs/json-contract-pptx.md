@@ -2951,7 +2951,7 @@ docx 见 [docx 分册](json-contract-docx.md#ungroup)。xlsx 见 [xlsx 分册](j
 缺 `color` 和 `fill`、两者都给、或非法十六进制，报 `InvalidField`。找不到报 `IdNotFound`。id 不是形状 id 报 `InvalidId`。对母版或版式占位符 id 发本 op 报 `InvalidId`。对 `sldImg` 占位符报 `InvalidField`。
 母版 / 版式装饰形只改对应 slideMaster / slideLayout 部件，不改各页 XML。
 `insertShape` 的 `fill.type` 为 `blip` 时同样可以带 `tile`。不给 `tile` 时拉伸写法与原来相同。
-xlsx 只认图片填充，见 [xlsx 分册](json-contract-xlsx.md)。docx 见 [docx 分册](json-contract-docx.md#setshapefill)。
+xlsx 与 docx 的写入规则见[原生形状样式](drawingml-shape-style.md#填充)。
 pptx 上发 `setTextBoxFill` 仍报 `InvalidField`。
 
 ### setPageBackground
@@ -3064,7 +3064,7 @@ docx / xlsx 上发此 op 报 `InvalidField`。pptx 上发 `setTextBoxLine` 仍�
 使用 `paths` 时，本操作写入完整的 `a:custGeom` 骨架（空 `avLst` / `gdLst` / `ahLst` / `cxnLst`，`rect` 全 0，再写 `pathLst`），并移除原 `prstGeom`。
 不写 `p:style`，不写 `a16:creationId`。不改填充描边，不改 `txBody`。
 母版 / 版式装饰形只改对应 slideMaster / slideLayout 部件。
-xlsx / docx 上发此 op 报 `InvalidField`。
+xlsx / docx 不接受 `paths`。圆角调整的适用宿主见[原生形状样式](drawingml-shape-style.md#圆角)。
 
 示例见 `docs/examples/pptx-apply-custgeom.json`。
 

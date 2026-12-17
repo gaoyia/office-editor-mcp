@@ -197,16 +197,33 @@
       }
     },
     "setTextBoxFillOp": {
-      "description": "写入 wps:spPr 的 a:solidFill/a:srgbClr；color 为 null 时写成 a:noFill。",
-      "descriptionEn": "Writes a:solidFill/a:srgbClr on wps:spPr. A null color becomes a:noFill.",
-      "limits": "不要 theme 色。xlsx / pptx 上发此 op 报 InvalidField。",
-      "limitsEn": "Do not use a theme color. This op on xlsx / pptx returns InvalidField.",
+      "description": "设置 Word 文本框的纯色、线性渐变或无填充，不改文字和几何。",
+      "descriptionEn": "Set a Word text box's solid or linear gradient fill, or remove its fill, without changing text or geometry.",
+      "limits": "color 与 fill 恰好一个。纯色与渐变可带 alpha。不支持主题色和图片填充。",
+      "limitsEn": "Supply exactly one of color and fill. Solid and gradient fills accept alpha. Theme colors and picture fills are not supported.",
       "type": "object",
       "required": [
         "op",
-        "id",
-        "color"
+        "id"
       ],
+      "oneOf": [
+        { "required": ["color"] },
+        { "required": ["fill"] }
+      ],
+      "if": { "required": ["alpha"] },
+      "then": {
+        "properties": {
+          "color": { "type": "string" },
+          "fill": {
+            "not": {
+              "anyOf": [
+                { "type": "null" },
+                { "type": "object", "required": ["alpha"] }
+              ]
+            }
+          }
+        }
+      },
       "additionalProperties": false,
       "properties": {
         "op": {
@@ -217,10 +234,16 @@
           "minLength": 1
         },
         "color": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": ["string", "null"],
+          "pattern": "^[0-9A-Fa-f]{6}$"
+        },
+        "fill": {
+          "$ref": "#/$defs/nativeShapeFillCreate"
+        },
+        "alpha": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
         }
       }
     },

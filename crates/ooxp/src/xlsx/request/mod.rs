@@ -10,6 +10,7 @@ pub use types::*;
 mod common;
 use common::*;
 mod cell;
+pub(crate) use cell::is_cell_rgb;
 pub use cell::parse_cell_value;
 use cell::*;
 mod layout;
@@ -418,6 +419,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             "setShapeFormat" => XlsxOp::SetShapeFormat(parse_set_shape_format(obj, i)?),
             "setShapeXfrm" => XlsxOp::SetShapeXfrm(parse_set_shape_xfrm(obj, i)?),
             "setShapeFill" => XlsxOp::SetShapeFill(parse_set_shape_fill(obj, i)?),
+            "setShapeGeom" => XlsxOp::SetShapeGeom(parse_set_shape_geom(obj, i)?),
             "setShapeLine" => XlsxOp::SetShapeLine(parse_set_shape_line(obj, i)?),
             "insertSmartArt" => XlsxOp::InsertSmartArt(parse_insert_smartart(obj, i)?),
             "deleteSmartArt" => XlsxOp::DeleteSmartArt(parse_delete_smartart(obj, i)?),
@@ -587,7 +589,6 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<XlsxOp>, Error> {
             | "setHandoutText"
             | "setShapePos"
             | "setShapeSize"
-            | "setShapeGeom"
             | "setConnector"
             | "setTableCellText"
             | "setTableCellFill"

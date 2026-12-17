@@ -822,7 +822,7 @@ pub struct DrawingHlink {
 
 #[derive(Clone)]
 pub struct ShapeSpec {
-    pub prst: String,
+    pub(crate) style: super::super::shape::ShapeStyle,
     pub cx: Option<i64>,
     pub cy: Option<i64>,
     pub flip_h: Option<bool>,
@@ -1047,11 +1047,22 @@ fn parse_preset_shapes(
     for (i, item) in arr.iter().enumerate() {
         let item_path = format!("{path}[{i}]");
         let obj = as_object(item, &item_path)?;
-        deny_keys_at(
-            obj,
-            &item_path,
-            &["prst", "cx", "cy", "flipH", "flipV", "rot", "hyperlink"],
-        )?;
+        let keys: &[&str] = if op == "insertShape" {
+            &[
+                "prst",
+                "cx",
+                "cy",
+                "flipH",
+                "flipV",
+                "rot",
+                "hyperlink",
+                "adj",
+                "fill",
+            ]
+        } else {
+            &["prst", "cx", "cy", "flipH", "flipV", "rot", "hyperlink"]
+        };
+        deny_keys_at(obj, &item_path, keys)?;
         let cx = parse_emu(obj.get("cx"), &item_path, "cx")?;
         let cy = parse_emu(obj.get("cy"), &item_path, "cy")?;
         if cx.is_some() != cy.is_some() {
@@ -1078,7 +1089,7 @@ fn parse_preset_shapes(
             }
         };
         out.push(ShapeSpec {
-            prst,
+            style: super::super::shape::ShapeStyle::parse(obj, prst, &item_path)?,
             cx,
             cy,
             flip_h: parse_create_bool(obj, &item_path, "flipH")?,

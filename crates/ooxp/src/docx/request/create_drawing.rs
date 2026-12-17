@@ -36,6 +36,9 @@ pub(crate) fn parse_boxes(v: Option<&Value>, prefix: &str) -> Result<Vec<NewBox>
             if !matches!(
                 k.as_str(),
                 "text"
+                    | "prst"
+                    | "adj"
+                    | "fill"
                     | "cx"
                     | "cy"
                     | "flipH"
@@ -102,6 +105,7 @@ pub(crate) fn parse_boxes(v: Option<&Value>, prefix: &str) -> Result<Vec<NewBox>
         let rubies = super::doc_extra::parse_rubies(obj.get("rubies"), &item_path)?;
         out.push(NewBox {
             text,
+            style: super::drawing::parse_txbx_style(obj, &item_path)?,
             cx,
             cy,
             flip_h: super::doc_extra::parse_create_bool(obj, &item_path, "flipH")?,

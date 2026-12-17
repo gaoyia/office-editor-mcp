@@ -1,5 +1,6 @@
 //! pptx request：types。
 
+pub use crate::drawing_shape::Fill as ShapePaint;
 use serde_json::Value;
 
 use crate::chart::{ChartExtra, ChartType, NewSeries};
@@ -104,25 +105,6 @@ pub enum SpTreePlace {
     Index(usize),
     Before(String),
     After(String),
-}
-
-/// 形状填充。`alpha` 是 `a:alpha`，0 到 100000，省略表示不写。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ShapePaint {
-    None,
-    Solid {
-        color: String,
-        alpha: Option<u32>,
-    },
-    Grad {
-        ang: i64,
-        stops: Vec<(i64, String)>,
-        alpha: Option<u32>,
-    },
-    Blip {
-        file: String,
-        tile: Option<crate::shape_tile::BlipTile>,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

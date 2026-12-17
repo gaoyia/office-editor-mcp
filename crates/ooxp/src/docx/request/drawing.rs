@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use crate::drawing_shape::{parse_adj_edit, parse_fill_edit};
 use crate::error::{Error, ErrorKind, TypeName};
 
 use super::super::para::{self};
@@ -32,7 +33,9 @@ pub(super) fn parse_insert_txbx(
     deny_keys(
         obj,
         i,
-        &["op", "id", "cx", "cy", "flipH", "flipV", "rot", "text"],
+        &[
+            "op", "id", "cx", "cy", "flipH", "flipV", "rot", "text", "prst", "adj", "fill",
+        ],
     )?;
     let id = require_id(obj, i)?;
     let host = para::parse_host_para_id_at(&id, &format!("ops[{i}].id"))?;
@@ -69,7 +72,34 @@ pub(super) fn parse_insert_txbx(
         flip_v: parse_opt_bool(obj, i, "flipV")?,
         rot: parse_i64_field(obj.get("rot"), i, "rot")?,
         text,
+        style: parse_txbx_style(obj, &format!("ops[{i}]"))?,
     })
+}
+
+pub(super) fn parse_txbx_style(
+    obj: &serde_json::Map<String, Value>,
+    path: &str,
+) -> Result<super::super::shape::ShapeStyle, Error> {
+    let prst = match obj.get("prst") {
+        None => "rect".to_string(),
+        Some(Value::String(s)) if matches!(s.as_str(), "rect" | "roundRect") => s.clone(),
+        Some(Value::String(_)) => {
+            return Err(Error::with_path(
+                ErrorKind::InvalidShapePrst,
+                format!("{path}.prst"),
+            ));
+        }
+        Some(_) => {
+            return Err(Error::with_path(
+                ErrorKind::WrongType {
+                    field: "prst".into(),
+                    expected: TypeName::String,
+                },
+                format!("{path}.prst"),
+            ));
+        }
+    };
+    super::super::shape::ShapeStyle::parse(obj, prst, path)
 }
 
 pub(super) fn parse_delete_txbx(
@@ -208,11 +238,18 @@ pub(super) fn parse_set_txbx_fill(
     obj: &serde_json::Map<String, Value>,
     i: usize,
 ) -> Result<SetTextBoxFillOp, Error> {
-    deny_keys(obj, i, &["op", "id", "color"])?;
+    deny_keys(obj, i, &["op", "id", "color", "fill", "alpha"])?;
     let id = require_id(obj, i)?;
     let target = para::parse_txbx_id(&id, i)?;
-    let color = parse_color_field(obj, i, true, "setTextBoxFill")?;
-    Ok(SetTextBoxFillOp { id, target, color })
+    let fill = parse_fill_edit(obj, i, "setTextBoxFill")?
+        .to_element()
+        .ok_or_else(|| {
+            Error::with_path(
+                ErrorKind::InvalidShapeFillType,
+                format!("ops[{i}].fill.type"),
+            )
+        })?;
+    Ok(SetTextBoxFillOp { id, target, fill })
 }
 
 pub(super) fn parse_set_txbx_line(
@@ -406,7 +443,9 @@ pub(super) fn parse_insert_shape(
     deny_keys(
         obj,
         i,
-        &["op", "id", "prst", "cx", "cy", "flipH", "flipV", "rot"],
+        &[
+            "op", "id", "prst", "cx", "cy", "flipH", "flipV", "rot", "adj", "fill",
+        ],
     )?;
     let id = require_id(obj, i)?;
     let host = para::parse_host_para_id_at(&id, &format!("ops[{i}].id"))?;
@@ -451,7 +490,7 @@ pub(super) fn parse_insert_shape(
         flip_h: parse_opt_bool(obj, i, "flipH")?,
         flip_v: parse_opt_bool(obj, i, "flipV")?,
         rot: parse_i64_field(obj.get("rot"), i, "rot")?,
-        prst,
+        style: super::super::shape::ShapeStyle::parse(obj, prst, &format!("ops[{i}]"))?,
     })
 }
 
@@ -557,55 +596,26 @@ pub(super) fn parse_set_shape_fill(
     obj: &serde_json::Map<String, Value>,
     i: usize,
 ) -> Result<SetShapeFillOp, Error> {
-    deny_keys(obj, i, &["op", "id", "color", "fill"])?;
+    deny_keys(obj, i, &["op", "id", "color", "fill", "alpha"])?;
     let id = require_id(obj, i)?;
     let target = super::super::shape::parse_shape_id(&id, i)?;
-    let has_color = obj.contains_key("color");
-    let has_fill = obj.contains_key("fill");
-    if has_color && has_fill {
-        return Err(Error::with_path(
-            ErrorKind::MutuallyExclusive {
-                a: "color".into(),
-                b: "fill".into(),
-            },
-            format!("ops[{i}].fill"),
-        ));
-    }
-    if !has_color && !has_fill {
-        return Err(Error::with_path(
-            ErrorKind::OpRequiresField {
-                op: "setShapeFill".into(),
-                field: "color".into(),
-            },
-            format!("ops[{i}].color"),
-        ));
-    }
-    if has_color {
-        let color = parse_color_field(obj, i, true, "setShapeFill")?;
-        return Ok(SetShapeFillOp {
-            id,
-            target,
-            paint: DocxShapePaint::Color(color),
-        });
-    }
-    let Some(value) = obj.get("fill") else {
-        return Err(Error::with_path(
-            ErrorKind::OpRequiresField {
-                op: "setShapeFill".into(),
-                field: "fill".into(),
-            },
-            format!("ops[{i}].fill"),
-        ));
+    let fill = parse_fill_edit(obj, i, "setShapeFill")?;
+    Ok(SetShapeFillOp { id, target, fill })
+}
+
+pub(super) fn parse_set_shape_geom(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+) -> Result<SetShapeGeomOp, Error> {
+    deny_keys(obj, i, &["op", "id", "adj"])?;
+    let id = require_id(obj, i)?;
+    let target = if id.contains("/txbx:") {
+        ShapeGeomTarget::TextBox(para::parse_txbx_id(&id, i)?)
+    } else {
+        ShapeGeomTarget::Shape(super::super::shape::parse_shape_id(&id, i)?)
     };
-    let fill = crate::shape_tile::parse_picture_fill(value, &format!("ops[{i}].fill"))?;
-    Ok(SetShapeFillOp {
-        id,
-        target,
-        paint: DocxShapePaint::Blip {
-            file: fill.file,
-            tile: fill.tile,
-        },
-    })
+    let adj = parse_adj_edit(obj.get("adj"), &format!("ops[{i}].adj"))?;
+    Ok(SetShapeGeomOp { id, target, adj })
 }
 
 pub(super) fn parse_set_shape_line(

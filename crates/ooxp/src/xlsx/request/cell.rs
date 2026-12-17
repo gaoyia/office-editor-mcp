@@ -186,7 +186,7 @@ pub(super) fn parse_set_cell_style(
     let id = require_id(obj, i)?;
     let num_fmt = parse_patch_string(obj, i, "numFmt")?;
     let font = parse_patch_object(obj, i, "font", parse_font_patch)?;
-    let fill = parse_patch_object(obj, i, "fill", parse_fill_patch)?;
+    let fill = parse_patch_object(obj, i, "fill", parse_cell_fill_patch)?;
     let border = parse_patch_object(obj, i, "border", parse_border_patch)?;
     let align = parse_patch_object(obj, i, "align", parse_align_patch)?;
     if num_fmt.is_absent()
@@ -333,6 +333,102 @@ pub(super) fn parse_fill_patch(
         fg: parse_opt_color(obj, i, prefix, "fg")?,
         bg: parse_opt_color(obj, i, prefix, "bg")?,
     })
+}
+
+fn parse_cell_fill_patch(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+    prefix: &str,
+) -> Result<CellFillPatch, Error> {
+    if obj.get("pattern").and_then(Value::as_str) != Some("gradient") {
+        return parse_fill_patch(obj, i, prefix).map(CellFillPatch::Pattern);
+    }
+
+    let geometry = match obj.get("type").map_or(Some("linear"), Value::as_str) {
+        Some("linear") => {
+            deny_sub_keys(obj, i, prefix, &["pattern", "type", "degree", "stops"])?;
+            CellGradientGeometry::Linear {
+                degree: parse_gradient_number(obj, i, prefix, "degree", 360.0)?.unwrap_or(0.0),
+            }
+        }
+        Some("path") => {
+            deny_sub_keys(
+                obj,
+                i,
+                prefix,
+                &["pattern", "type", "left", "right", "top", "bottom", "stops"],
+            )?;
+            CellGradientGeometry::Path {
+                left: parse_gradient_number(obj, i, prefix, "left", 1.0)?.unwrap_or(0.0),
+                right: parse_gradient_number(obj, i, prefix, "right", 1.0)?.unwrap_or(0.0),
+                top: parse_gradient_number(obj, i, prefix, "top", 1.0)?.unwrap_or(0.0),
+                bottom: parse_gradient_number(obj, i, prefix, "bottom", 1.0)?.unwrap_or(0.0),
+            }
+        }
+        _ => return Err(invalid_gradient_field(i, prefix, "type")),
+    };
+
+    let stops = obj
+        .get("stops")
+        .and_then(Value::as_array)
+        .filter(|stops| !stops.is_empty())
+        .ok_or_else(|| invalid_gradient_field(i, prefix, "stops"))?;
+    let mut parsed = Vec::with_capacity(stops.len());
+    for (j, stop) in stops.iter().enumerate() {
+        let stop_prefix = format!("{prefix}.stops[{j}]");
+        let stop = stop
+            .as_object()
+            .ok_or_else(|| invalid_gradient_field(i, prefix, &format!("stops[{j}]")))?;
+        deny_sub_keys(stop, i, &stop_prefix, &["position", "color"])?;
+        let position = parse_gradient_number(stop, i, &stop_prefix, "position", 1.0)?
+            .ok_or_else(|| invalid_gradient_field(i, &stop_prefix, "position"))?;
+        let color = parse_opt_color(stop, i, &stop_prefix, "color")?
+            .ok_or_else(|| invalid_gradient_field(i, &stop_prefix, "color"))?;
+        parsed.push((j, CellGradientStop { position, color }));
+    }
+    parsed.sort_by(|(_, a), (_, b)| a.position.total_cmp(&b.position));
+    if let Some(pair) = parsed
+        .windows(2)
+        .find(|pair| pair[0].1.position == pair[1].1.position)
+    {
+        let j = pair[1].0;
+        return Err(invalid_gradient_field(
+            i,
+            &format!("{prefix}.stops[{j}]"),
+            "position",
+        ));
+    }
+    Ok(CellFillPatch::Gradient(CellGradientFill {
+        geometry,
+        stops: parsed.into_iter().map(|(_, stop)| stop).collect(),
+    }))
+}
+
+fn parse_gradient_number(
+    obj: &serde_json::Map<String, Value>,
+    i: usize,
+    prefix: &str,
+    field: &str,
+    max: f64,
+) -> Result<Option<f64>, Error> {
+    obj.get(field)
+        .map(|value| {
+            value
+                .as_f64()
+                .filter(|value| (0.0..=max).contains(value))
+                .map(f64::abs)
+                .ok_or_else(|| invalid_gradient_field(i, prefix, field))
+        })
+        .transpose()
+}
+
+fn invalid_gradient_field(i: usize, prefix: &str, field: &str) -> Error {
+    Error::with_path(
+        ErrorKind::InvalidCellStyle {
+            field: field.into(),
+        },
+        format!("ops[{i}].{prefix}.{field}"),
+    )
 }
 
 pub(super) fn parse_border_patch(
@@ -559,7 +655,7 @@ pub(super) fn parse_color_spec(
     })
 }
 
-pub(super) fn is_cell_rgb(s: &str) -> bool {
+pub(crate) fn is_cell_rgb(s: &str) -> bool {
     (s.len() == 6 || s.len() == 8) && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -623,7 +719,7 @@ pub(super) fn parse_insert_cell_style(
     };
     let num_fmt = parse_patch_string(obj, i, "numFmt")?;
     let font = parse_patch_object(obj, i, "font", parse_font_patch)?;
-    let fill = parse_patch_object(obj, i, "fill", parse_fill_patch)?;
+    let fill = parse_patch_object(obj, i, "fill", parse_cell_fill_patch)?;
     let border = parse_patch_object(obj, i, "border", parse_border_patch)?;
     let align = parse_patch_object(obj, i, "align", parse_align_patch)?;
     if num_fmt.is_absent()

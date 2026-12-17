@@ -1,4 +1,4 @@
-//! docx 组合与连接线：inspect 计数、插删连接线、组合浮动框/图、xlsx / setShapeGeom 拒绝。
+//! docx 组合与连接线：inspect 计数、插删连接线、组合浮动框和图，以及无效目标。
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -371,8 +371,11 @@ fn reject_inline_group_member_and_bad_ids() {
     );
     assert_eq!(err_cxn.code(), ErrorCode::IdNotFound);
 
-    let err_shape = apply_err(&src, json!([{ "op": "setShapeGeom", "id": para }]));
-    assert_eq!(err_shape.code(), ErrorCode::InvalidField);
+    let err_shape = apply_err(
+        &src,
+        json!([{ "op": "setShapeGeom", "id": format!("{para}/cxn:9"), "adj": 0 }]),
+    );
+    assert_eq!(err_shape.code(), ErrorCode::InvalidId);
 }
 
 #[test]

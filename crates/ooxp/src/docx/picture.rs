@@ -1113,24 +1113,6 @@ pub(crate) fn stamp_last_run_xfrm(
     write_xfrm_flags(xfrm, flip_h, flip_v, rot, false);
 }
 
-pub(crate) fn xfrm_attr_suffix(
-    flip_h: Option<bool>,
-    flip_v: Option<bool>,
-    rot: Option<i64>,
-) -> String {
-    let mut s = String::new();
-    if flip_h == Some(true) {
-        s.push_str(" flipH=\"1\"");
-    }
-    if flip_v == Some(true) {
-        s.push_str(" flipV=\"1\"");
-    }
-    if let Some(n) = rot.filter(|n| *n != 0) {
-        s.push_str(&format!(" rot=\"{n}\""));
-    }
-    s
-}
-
 fn read_crop(host: &Element) -> (i64, i64, i64, i64) {
     let Some(rect) = host
         .child_by_local("blipFill")

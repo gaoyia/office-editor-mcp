@@ -379,6 +379,7 @@ pub struct InsertTextBoxOp {
     pub flip_v: Option<bool>,
     pub rot: Option<i64>,
     pub text: String,
+    pub(crate) style: super::super::shape::ShapeStyle,
 }
 
 #[derive(Debug, Clone)]
@@ -408,7 +409,7 @@ pub struct SetTextBoxWrapOp {
 pub struct SetTextBoxFillOp {
     pub id: String,
     pub target: TxbxTarget,
-    pub color: Option<String>,
+    pub(crate) fill: crate::xml::Element,
 }
 
 #[derive(Debug, Clone)]
@@ -443,7 +444,7 @@ pub struct InsertShapeOp {
     pub flip_h: Option<bool>,
     pub flip_v: Option<bool>,
     pub rot: Option<i64>,
-    pub prst: String,
+    pub(crate) style: super::super::shape::ShapeStyle,
 }
 
 #[derive(Debug, Clone)]
@@ -469,19 +470,23 @@ pub struct SetShapePosOp {
 }
 
 #[derive(Debug, Clone)]
-pub enum DocxShapePaint {
-    Color(Option<String>),
-    Blip {
-        file: String,
-        tile: Option<crate::shape_tile::BlipTile>,
-    },
-}
-
-#[derive(Debug, Clone)]
 pub struct SetShapeFillOp {
     pub id: String,
     pub target: TxbxTarget,
-    pub paint: DocxShapePaint,
+    pub(crate) fill: crate::drawing_shape::Fill,
+}
+
+#[derive(Debug, Clone)]
+pub enum ShapeGeomTarget {
+    Shape(TxbxTarget),
+    TextBox(TxbxTarget),
+}
+
+#[derive(Debug, Clone)]
+pub struct SetShapeGeomOp {
+    pub id: String,
+    pub target: ShapeGeomTarget,
+    pub adj: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -1498,6 +1503,7 @@ pub enum DocxOp {
     SetShapeSize(SetShapeSizeOp),
     SetShapePos(SetShapePosOp),
     SetShapeFill(SetShapeFillOp),
+    SetShapeGeom(SetShapeGeomOp),
     SetShapeLine(SetShapeLineOp),
     SetShapeXfrm(SetShapeXfrmOp),
     GroupShapes(GroupShapesOp),

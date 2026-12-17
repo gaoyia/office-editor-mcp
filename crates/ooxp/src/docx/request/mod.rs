@@ -469,7 +469,6 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<DocxOp>, Error> {
             || op_name == "setClrMapOvr"
             || op_name == "setHandoutText"
             || op_name == "setShapeFormat"
-            || op_name == "setShapeGeom"
             || op_name == "setConnector"
             || op_name == "setTableCellText"
             || op_name == "setTableCellFill"
@@ -633,6 +632,7 @@ pub fn parse_ops(ops: &[Value]) -> Result<Vec<DocxOp>, Error> {
             "setShapeSize" => out.push(DocxOp::SetShapeSize(parse_set_shape_size(obj, i)?)),
             "setShapePos" => out.push(DocxOp::SetShapePos(parse_set_shape_pos(obj, i)?)),
             "setShapeFill" => out.push(DocxOp::SetShapeFill(parse_set_shape_fill(obj, i)?)),
+            "setShapeGeom" => out.push(DocxOp::SetShapeGeom(parse_set_shape_geom(obj, i)?)),
             "setShapeLine" => out.push(DocxOp::SetShapeLine(parse_set_shape_line(obj, i)?)),
             "setShapeXfrm" => out.push(DocxOp::SetShapeXfrm(parse_set_shape_xfrm(obj, i)?)),
             "groupShapes" => out.push(DocxOp::GroupShapes(parse_group_shapes(obj, i)?)),

@@ -25,6 +25,12 @@
         "op",
         "id"
       ],
+      "dependentSchemas": {
+        "adj": {
+          "required": ["prst"],
+          "properties": { "prst": { "const": "roundRect" } }
+        }
+      },
       "additionalProperties": false,
       "properties": {
         "op": {
@@ -53,6 +59,19 @@
         },
         "text": {
           "type": "string"
+        },
+        "prst": {
+          "description": "仅 Word。省略时为矩形文本框。",
+          "descriptionEn": "Word only. Defaults to a rectangular text box.",
+          "enum": ["rect", "roundRect"]
+        },
+        "adj": {
+          "$ref": "#/$defs/nativeRoundRectAdj"
+        },
+        "fill": {
+          "description": "仅 Word。文本框的原生填充。",
+          "descriptionEn": "Word only. Native text box fill.",
+          "$ref": "#/$defs/nativeShapeFillCreate"
         },
         "from": {
           "type": "string",

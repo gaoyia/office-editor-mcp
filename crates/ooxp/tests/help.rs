@@ -175,6 +175,16 @@ fn set_cell_fields_stay_one_layer() {
 }
 
 #[test]
+fn shape_geometry_help_keeps_custom_paths_pptx_only() {
+    for format in ["xlsx", "docx", "pptx"] {
+        let value = help(serde_json::json!({"format": format, "op": "setShapeGeom"})).unwrap();
+        let props = value["fields"]["properties"].as_object().unwrap();
+        assert!(props.contains_key("adj"));
+        assert_eq!(props.contains_key("paths"), format == "pptx");
+    }
+}
+
+#[test]
 fn insert_math_does_not_merge_formats() {
     let value = help(serde_json::json!({"op": "insertMath"})).unwrap();
     assert_eq!(value["kind"], "chooseFormat");
@@ -368,7 +378,17 @@ fn cell_create_style_reuses_set_cell_style_fields() {
     let font = &value["fields"]["properties"]["font"];
     assert!(font["properties"].get("color").is_some(), "{font}");
     let fill = &value["fields"]["properties"]["fill"];
-    assert!(fill["properties"].get("fg").is_some(), "{fill}");
+    let style = help(serde_json::json!({"format": "xlsx", "op": "setCellStyle"})).unwrap();
+    assert_eq!(fill, &style["fields"]["properties"]["fill"]);
+    for (name, field) in [("cellPatternFill", "fg"), ("cellGradientFill", "stops")] {
+        assert!(fill["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|branch| branch["$ref"] == name));
+        let detail = help(serde_json::json!({"name": name})).unwrap();
+        assert!(detail["fields"]["properties"].get(field).is_some());
+    }
     let fg = help(serde_json::json!({"q": "fg"})).unwrap();
     assert!(!fg["matches"].as_array().unwrap().is_empty());
     let miss = help(serde_json::json!({"q": "fgColor"})).unwrap();

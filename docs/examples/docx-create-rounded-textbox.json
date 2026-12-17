@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "action": "create",
+  "format": "docx",
+  "path": "rounded-textbox.docx",
+  "document": {
+    "paragraphs": [
+      {
+        "text": "文本框样例",
+        "textBoxes": [{
+          "text": "可编辑的提示文字",
+          "cx": 2743200,
+          "cy": 1371600,
+          "prst": "roundRect",
+          "adj": 8000,
+          "fill": {
+            "type": "grad",
+            "ang": 5400000,
+            "stops": [
+              { "pos": 0, "color": "F96167" },
+              { "pos": 14000, "color": "F96167" },
+              { "pos": 14001, "color": "FFFFFF" },
+              { "pos": 100000, "color": "FFFFFF" }
+            ]
+          }
+        }]
+      }
+    ]
+  }
+}

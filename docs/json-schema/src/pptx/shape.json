@@ -2,8 +2,6 @@
   "$comment": "编辑用分块，由 build.py 拼进 request.schema.json。",
   "formats": {
     "insertShapeOp": [
-      "xlsx",
-      "docx",
       "pptx"
     ],
     "insertConnectorOp": [
@@ -46,8 +44,7 @@
     ],
     "setShapeFillOp": [
       "docx",
-      "pptx",
-      "xlsx"
+      "pptx"
     ],
     "setShapeFormatOp": [
       "xlsx",
@@ -866,13 +863,32 @@
     "setShapeFillOp": {
       "description": "写入形状填充：纯色、无填充、渐变或图片。",
       "descriptionEn": "Writes a shape fill: solid, none, gradient, or picture.",
-      "limits": "color 与 fill 恰好一个。alpha 为 0 到 100000。blip 不能带 alpha。给出 tile 则写 a:tile，不写 a:stretch。不给 tile 仍写 a:stretch/a:fillRect。xlsx 只认形状和文本框的 blip。docx 的 fill 只认 blip。找不到报 IdNotFound。",
-      "limitsEn": "color and fill are mutually exclusive and one is required. alpha is 0 to 100000. blip cannot take alpha. A tile writes a:tile and omits a:stretch. Omitting tile still writes a:stretch/a:fillRect. xlsx accepts only a blip on a shape or text box. docx fill accepts only blip. A missing id returns IdNotFound.",
+      "limits": "color 与 fill 恰好一个。alpha 为 0 到 100000。无填充和 blip 不能带 alpha。给出 tile 则写 a:tile，不写 a:stretch。Excel 文本框也可用此操作；Word 文本框用 setTextBoxFill。找不到报 IdNotFound。",
+      "limitsEn": "Supply exactly one of color and fill. Alpha is 0 to 100000; none and blip cannot take alpha. A tile writes a:tile instead of a:stretch. This op also targets Excel text boxes; for Word text boxes use setTextBoxFill. A missing id returns IdNotFound.",
       "type": "object",
       "required": [
         "op",
         "id"
       ],
+      "oneOf": [
+        { "required": ["color"] },
+        { "required": ["fill"] }
+      ],
+      "if": { "required": ["alpha"] },
+      "then": {
+        "properties": {
+          "color": { "type": "string" },
+          "fill": {
+            "not": {
+              "anyOf": [
+                { "type": "null" },
+                { "type": "object", "required": ["alpha"] },
+                { "type": "object", "required": ["type"], "properties": { "type": { "const": "blip" } } }
+              ]
+            }
+          }
+        }
+      },
       "additionalProperties": false,
       "properties": {
         "op": {
@@ -886,7 +902,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "pattern": "^[0-9A-Fa-f]{6}$"
         },
         "alpha": {
           "type": "integer",

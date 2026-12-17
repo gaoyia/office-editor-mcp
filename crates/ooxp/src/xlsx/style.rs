@@ -10,8 +10,8 @@ use super::a1;
 use super::cell;
 use super::picture;
 use super::request::{
-    AlignPatch, BorderPatch, BorderSidePatch, ColorSpec, DxfPatch, FillPatch, FontPatch, Patch,
-    SetCellStyleOp,
+    is_cell_rgb, AlignPatch, BorderPatch, BorderSidePatch, CellFillPatch, CellGradientFill,
+    CellGradientGeometry, ColorSpec, DxfPatch, FillPatch, FontPatch, Patch, SetCellStyleOp,
 };
 use super::{CT_STYLES, REL_STYLES, SML_NS};
 
@@ -64,7 +64,7 @@ pub struct InsertCellStyleOp {
     pub name: String,
     pub num_fmt: Patch<String>,
     pub font: Patch<FontPatch>,
-    pub fill: Patch<FillPatch>,
+    pub fill: Patch<CellFillPatch>,
     pub border: Patch<BorderPatch>,
     pub align: Patch<AlignPatch>,
 }
@@ -566,8 +566,13 @@ fn font_summary(font: &Element, default: Option<&Element>) -> Option<Value> {
 }
 
 fn fill_summary(fill: &Element) -> Option<Value> {
-    if fill.child_by_local("gradientFill").is_some() {
-        return Some(json!({ "pattern": "gradient" }));
+    if let Some(gradient) = fill.child_by_local("gradientFill") {
+        let summary = if fill.element_children().count() == 1 && gradient_xml_fields(fill, &[]) {
+            gradient_summary(gradient)
+        } else {
+            None
+        };
+        return Some(summary.unwrap_or_else(|| json!({ "pattern": "gradient" })));
     }
     let pf = fill.child_by_local("patternFill")?;
     let pattern = pf.attr("patternType").unwrap_or("none");
@@ -583,6 +588,93 @@ fn fill_summary(fill: &Element) -> Option<Value> {
         m.insert("bg".into(), bg);
     }
     Some(Value::Object(m))
+}
+
+fn gradient_summary(gradient: &Element) -> Option<Value> {
+    let mut result = Map::new();
+    result.insert("pattern".into(), json!("gradient"));
+    let kind = gradient.attr("type").unwrap_or("linear");
+    result.insert("type".into(), json!(kind));
+    match kind {
+        "linear" if gradient_xml_fields(gradient, &["type", "degree"]) => {
+            let degree = gradient_xml_number(gradient, "degree", 360.0, Some(0.0))?;
+            result.insert("degree".into(), json!(degree));
+        }
+        "path" if gradient_xml_fields(gradient, &["type", "left", "right", "top", "bottom"]) => {
+            for name in ["left", "right", "top", "bottom"] {
+                let value = gradient_xml_number(gradient, name, 1.0, Some(0.0))?;
+                result.insert(name.into(), json!(value));
+            }
+        }
+        _ => return None,
+    }
+
+    let mut stops = Vec::new();
+    for stop in gradient.element_children() {
+        if stop.local_name() != "stop" || !gradient_xml_fields(stop, &["position"]) {
+            return None;
+        }
+        let position = gradient_xml_number(stop, "position", 1.0, None)?;
+        let mut children = stop.element_children();
+        let color = children.next()?;
+        if color.local_name() != "color" || children.next().is_some() {
+            return None;
+        }
+        stops.push((position, gradient_color_summary(color)?));
+    }
+    stops.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    if stops.is_empty() || stops.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return None;
+    }
+    let stops: Vec<Value> = stops
+        .into_iter()
+        .map(|(position, color)| json!({ "position": position, "color": color }))
+        .collect();
+    result.insert("stops".into(), Value::Array(stops));
+    Some(Value::Object(result))
+}
+
+fn gradient_xml_fields(el: &Element, attrs: &[&str]) -> bool {
+    el.attrs.iter().all(|(key, _)| {
+        attrs.contains(&key.as_str()) || key == "xmlns" || key.starts_with("xmlns:")
+    }) && el
+        .children
+        .iter()
+        .all(|node| !matches!(node, Node::Text(text) if !text.trim().is_empty()))
+}
+
+fn gradient_xml_number(el: &Element, attr: &str, max: f64, default: Option<f64>) -> Option<f64> {
+    el.attr(attr).map_or(default, |raw| {
+        raw.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|value| (0.0..=max).contains(value))
+            .map(f64::abs)
+    })
+}
+
+fn gradient_color_summary(el: &Element) -> Option<Value> {
+    if !gradient_xml_fields(el, &["rgb", "theme", "indexed", "tint", "auto"])
+        || el.element_children().next().is_some()
+        || !matches!(el.attr("auto"), None | Some("0" | "false"))
+    {
+        return None;
+    }
+    // 常规颜色摘要容许部分异常属性；渐变摘要必须能按契约完整写回。
+    match (
+        el.attr("rgb"),
+        el.attr("theme"),
+        el.attr("indexed"),
+        el.attr("tint"),
+    ) {
+        (Some(rgb), None, None, None) if is_cell_rgb(rgb) => {}
+        (None, Some(theme), None, tint)
+            if theme.parse::<u32>().is_ok()
+                && tint.is_none_or(|t| t.parse::<f64>().is_ok_and(f64::is_finite)) => {}
+        (None, None, Some(indexed), None) if indexed.parse::<u32>().is_ok() => {}
+        _ => return None,
+    }
+    color_json(el)
 }
 
 fn border_summary(border: &Element) -> Option<Value> {
@@ -696,7 +788,7 @@ fn intern_xf_into(
     write_apply: bool,
     num_fmt: &Patch<String>,
     font: &Patch<FontPatch>,
-    fill: &Patch<FillPatch>,
+    fill: &Patch<CellFillPatch>,
     border: &Patch<BorderPatch>,
     align: &Patch<AlignPatch>,
 ) -> Result<usize, Error> {
@@ -759,8 +851,13 @@ fn intern_xf_into(
             }
         }
         Patch::Set(patch) => {
-            let cur = fill_at(styles, attr_usize(&xf, "fillId").unwrap_or(0));
-            let next = apply_fill_patch(cur, patch);
+            let next = match patch {
+                CellFillPatch::Pattern(patch) => {
+                    let cur = fill_at(styles, attr_usize(&xf, "fillId").unwrap_or(0));
+                    apply_fill_patch(cur, patch)
+                }
+                CellFillPatch::Gradient(patch) => gradient_fill(styles, patch),
+            };
             let id = intern_child(styles, "fills", "fill", &next);
             xf.set_attr("fillId", id.to_string());
             if write_apply {
@@ -1134,14 +1231,9 @@ fn apply_font_patch(mut font: Element, patch: &FontPatch) -> Element {
 }
 
 fn apply_fill_patch(mut fill: Element, patch: &FillPatch) -> Element {
-    if fill.child_by_local("gradientFill").is_some() {
-        fill = Element::new("fill");
-        let mut pf = Element::new("patternFill");
-        pf.set_attr("patternType", "none");
-        fill.push_element(pf);
-    }
+    remove_children(&mut fill, "gradientFill");
     if fill.child_by_local("patternFill").is_none() {
-        let mut pf = Element::new("patternFill");
+        let mut pf = Element::new(fill.prefixed("patternFill"));
         pf.set_attr("patternType", "none");
         fill.push_element(pf);
     }
@@ -1163,6 +1255,42 @@ fn apply_fill_patch(mut fill: Element, patch: &FillPatch) -> Element {
     if let Some(bg) = &patch.bg {
         set_named_color(pf, "bgColor", bg);
     }
+    fill
+}
+
+fn gradient_fill(styles: &Element, patch: &CellGradientFill) -> Element {
+    let parent = styles.child_by_local("fills").unwrap_or(styles);
+    let mut fill = Element::new(parent.prefixed("fill"));
+    let mut gradient = Element::new(fill.prefixed("gradientFill"));
+    match &patch.geometry {
+        CellGradientGeometry::Linear { degree } => {
+            gradient.set_attr("type", "linear");
+            gradient.set_attr("degree", degree.to_string());
+        }
+        CellGradientGeometry::Path {
+            left,
+            right,
+            top,
+            bottom,
+        } => {
+            gradient.set_attr("type", "path");
+            for (name, value) in [
+                ("left", left),
+                ("right", right),
+                ("top", top),
+                ("bottom", bottom),
+            ] {
+                gradient.set_attr(name, value.to_string());
+            }
+        }
+    }
+    for stop in &patch.stops {
+        let mut el = Element::new(gradient.prefixed("stop"));
+        el.set_attr("position", stop.position.to_string());
+        el.push_element(color_element(&el.prefixed("color"), &stop.color));
+        gradient.push_element(el);
+    }
+    fill.push_element(gradient);
     fill
 }
 
@@ -1334,7 +1462,7 @@ fn set_color_child(parent: &mut Element, spec: &ColorSpec) {
 
 fn set_named_color(parent: &mut Element, name: &str, spec: &ColorSpec) {
     remove_children(parent, name);
-    parent.push_element(color_element(name, spec));
+    parent.push_element(color_element(&parent.prefixed(name), spec));
 }
 
 fn color_element(name: &str, spec: &ColorSpec) -> Element {
