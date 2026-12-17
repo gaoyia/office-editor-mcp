@@ -1,0 +1,13 @@
+---
+description: 用户要求发布时，先在 Windows 上跑 fmt 和 clippy，通过后再发布
+alwaysApply: true
+---
+
+# 发布
+
+用户要求发布、发新版、打 tag 或推送 `v*` 时，先在本机 Windows 上执行这两条：
+
+- `cargo fmt --all`
+- `cargo clippy --all-targets --all-features -- -D warnings`
+
+两项都通过后，才改版本、写 `CHANGELOG.md`、提交、打 tag、推送。任一失败就停下，不发布。细则见 `docs/cli.md` 的「发布」和 `AGENTS.md` 的「发布」。
