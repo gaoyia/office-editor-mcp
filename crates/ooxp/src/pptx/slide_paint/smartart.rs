@@ -1012,7 +1012,7 @@ fn build_smartart_text_lines(
     color: [u8; 3],
     align: &str,
 ) -> Vec<TextLine> {
-    let bullet_indent = dpi.pt_to_px_font(pt) as f64 * 1.15;
+    let bullet_indent = dpi.pt_to_px_font(pt) * 1.15;
     paras
         .iter()
         .map(|(bullet, body)| {
