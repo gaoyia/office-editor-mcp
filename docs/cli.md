@@ -211,9 +211,10 @@ JSON-RPC 解析失败是 `-32700`，不接受的批量请求是 `-32600`，未�
 
 发布按下面的顺序走：
 
-- Ubuntu 上先跑 `cargo fmt --all -- --check` 和 `cargo clippy --all-targets --all-features -- -D warnings`
-- 同一台机器接着跑 `cargo test --workspace`，并编译 Linux x64 的 release 二进制
-- 上面任一步失败，打包不开始
+- 用户要求发布时，先在本机 Windows 上执行 `cargo fmt --all` 和 `cargo clippy --all-targets --all-features -- -D warnings`
+- 这两项都通过后，才改版本、提交、推 tag
+- Ubuntu 上仍先跑这两条检查，接着跑 `cargo test --workspace`，并编译 Linux x64 的 release 二进制
+- 检查、测试或编译失败，打包不开始
 - 通过后，Linux x64 用这份二进制打 `.tar.gz`，不再编译
 - Linux arm64、macOS arm64、Windows x64 再各自测试、编译、打包
 - wasm 也在这一阶段编译并打包

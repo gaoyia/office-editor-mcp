@@ -1573,22 +1573,19 @@ pub(super) fn framepr_y_and_align_center_and_page_and_right_text_match_official_
 #[test]
 pub(super) fn framepr_unmeasured_align_stacks_stay_ni() {
     let src = create_two_text("framepr-unmeasured-src", "Hello", FRAMEPR_FOLLOW);
-    for (tag, child) in [(
-        "hrule-auto-no-h",
-        concat!(
-            r#"<w:framePr w:wrap="around" w:w="1440""#,
-            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
-            r#" w:hAnchor="margin" w:vAnchor="margin" w:hRule="auto"/>"#,
-        ),
-    )] {
-        let doc = inject_ppr_child_at(&src, 0, &format!("framepr-unmeasured-{tag}"), child);
-        let err = export(&doc, "page:1").unwrap_err();
-        assert_eq!(
-            err.code(),
-            ooxp::ErrorCode::NotImplemented,
-            "unmeasured framePr stack should stay NI: {tag}"
-        );
-    }
+    let tag = "hrule-auto-no-h";
+    let child = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin" w:hRule="auto"/>"#,
+    );
+    let doc = inject_ppr_child_at(&src, 0, &format!("framepr-unmeasured-{tag}"), child);
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(
+        err.code(),
+        ooxp::ErrorCode::NotImplemented,
+        "unmeasured framePr stack should stay NI: {tag}"
+    );
 }
 
 #[cfg(windows)]

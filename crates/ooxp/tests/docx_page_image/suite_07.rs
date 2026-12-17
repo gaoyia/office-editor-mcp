@@ -5710,9 +5710,8 @@ pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
             rewrite_document_xml(&sized, &format!("sect-docGrid-sz{sz}-p{pitch}"), |xml| {
                 let at = xml.rfind("</w:sectPr>").expect("body sectPr");
                 format!(
-                    "{}{}{}",
+                    r#"{}<w:docGrid w:type="lines" w:linePitch="{pitch}"/>{}"#,
                     &xml[..at],
-                    format!(r#"<w:docGrid w:type="lines" w:linePitch="{pitch}"/>"#),
                     &xml[at..]
                 )
             });
@@ -5928,9 +5927,8 @@ pub(super) fn demo_word_pgnumtype_fmt_page_field_exports() {
         let hello = rewrite_document_xml(&src, &format!("t583-hello-{fmt}"), |xml| {
             let at = xml.rfind("</w:sectPr>").expect("body sectPr");
             format!(
-                "{}{}{}",
+                r#"{}<w:pgNumType w:fmt="{fmt}"/>{}"#,
                 &xml[..at],
-                format!(r#"<w:pgNumType w:fmt="{fmt}"/>"#),
                 &xml[at..]
             )
         });
@@ -6337,9 +6335,8 @@ pub(super) fn demo_word_footnote_numfmt_export_aliases() {
         let doc = rewrite_document_xml(&src, &format!("t470-pr-{tag}"), |xml| {
             let at = xml.rfind("</w:sectPr>").expect("body sectPr");
             format!(
-                "{}{}{}",
+                r#"{}<w:footnotePr><w:numFmt w:val="{fmt}"/></w:footnotePr>{}"#,
                 &xml[..at],
-                format!(r#"<w:footnotePr><w:numFmt w:val="{fmt}"/></w:footnotePr>"#),
                 &xml[at..]
             )
         });
@@ -7965,7 +7962,6 @@ pub(super) fn demo_word_props3d_textoutline0_perm_ed_none_exports() {
         use std::io::{Read, Write};
         let out = src.with_file_name("t591-perm-bare.docx");
         let mut zin = zip::ZipArchive::new(std::fs::File::open(&src).unwrap()).unwrap();
-        let mut buf: Vec<u8> = Vec::new();
         {
             let mut zout = zip::ZipWriter::new(std::fs::File::create(&out).unwrap());
             for i in 0..zin.len() {
@@ -7994,7 +7990,6 @@ pub(super) fn demo_word_props3d_textoutline0_perm_ed_none_exports() {
         use std::io::{Read, Write};
         let out = src.with_file_name("t591-perm-ed.docx");
         let mut zin = zip::ZipArchive::new(std::fs::File::open(&src).unwrap()).unwrap();
-        let mut buf: Vec<u8> = Vec::new();
         {
             let mut zout = zip::ZipWriter::new(std::fs::File::create(&out).unwrap());
             for i in 0..zin.len() {
@@ -9198,20 +9193,19 @@ pub(super) fn demo_word_chicago_baht_tblstyle_exports() {
     }
     let tbl_src = create_table("t526-tbl-src", vec![vec!["Hello"]]);
     let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
-    for val in ["MediumList2Accent1"] {
-        let d = rewrite_document_xml(&tbl_src, &format!("t526-tblStyle-{val}"), |xml| {
-            xml.replacen(
-                "</w:tblPr>",
-                &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
-                1,
-            )
-        });
-        assert_eq!(
-            decode_png(&export(&d, "page:1").unwrap()).2,
-            tbl_plain,
-            "{val}"
-        );
-    }
+    let val = "MediumList2Accent1";
+    let d = rewrite_document_xml(&tbl_src, &format!("t526-tblStyle-{val}"), |xml| {
+        xml.replacen(
+            "</w:tblPr>",
+            &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"),
+            1,
+        )
+    });
+    assert_eq!(
+        decode_png(&export(&d, "page:1").unwrap()).2,
+        tbl_plain,
+        "{val}"
+    );
 }
 
 #[cfg(windows)]

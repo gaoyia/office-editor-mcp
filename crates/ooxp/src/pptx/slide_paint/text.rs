@@ -1036,7 +1036,7 @@ fn face_covers(line: &TextLine, name: &str, ch: char) -> bool {
     #[cfg(not(windows))]
     {
         let _ = (line, name, ch);
-        return false;
+        false
     }
     #[cfg(windows)]
     {
