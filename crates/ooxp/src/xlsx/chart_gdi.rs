@@ -82,6 +82,13 @@ mod win {
         fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void;
         fn DeleteDC(hdc: *mut c_void) -> i32;
         fn GetTextFaceW(hdc: *mut c_void, count: i32, face: *mut u16) -> i32;
+        fn GetFontData(
+            hdc: *mut c_void,
+            table: u32,
+            offset: u32,
+            buffer: *mut u8,
+            size: u32,
+        ) -> u32;
         fn GetTextMetricsW(hdc: *mut c_void, metric: *mut TextMetric) -> i32;
         fn GetOutlineTextMetricsW(hdc: *mut c_void, size: u32, metrics: *mut u8) -> u32;
         fn GetGlyphIndicesW(
@@ -289,7 +296,14 @@ mod win {
         if off + name_len > data.len() || name_len < 6 {
             return Vec::new();
         }
-        let blob = &data[off..off + name_len];
+        name_table_family_names(&data[off..off + name_len])
+    }
+
+    /// 解析已经定位好的 `name` 表。文件目录和 `GetFontData` 共用这一段。
+    fn name_table_family_names(blob: &[u8]) -> Vec<String> {
+        if blob.len() < 6 {
+            return Vec::new();
+        }
         let count = u16::from_be_bytes([blob[2], blob[3]]) as usize;
         let string_offset = u16::from_be_bytes([blob[4], blob[5]]) as usize;
         let mut out = Vec::new();
@@ -1714,6 +1728,42 @@ mod win {
                 )
             };
             n != GDI_ERROR && indices[0] != 0xFFFF
+        }
+
+        /// cmap 里有这个字符。`GGI_MARK_NONEXISTING_GLYPHS` 不让系统另找字体。
+        pub fn covers_glyph(&self, ch: char) -> bool {
+            self.has_glyph(ch)
+        }
+
+        /// 选中的就是请求的家族。`GetTextFace` 对不上时再看字体名表，避免把系统替代当成覆盖。
+        pub fn matches_requested_family(&self, requested: &str) -> bool {
+            if requested.is_empty() {
+                return false;
+            }
+            if self.text_face().eq_ignore_ascii_case(requested) {
+                return true;
+            }
+            self.font_data_names()
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(requested))
+        }
+
+        /// 只取 `name` 表。表名按本机字节序传入，不读整份字体。
+        fn font_data_names(&self) -> Vec<String> {
+            const NAME_TABLE_LIMIT: u32 = 1_048_576;
+            unsafe {
+                let tag = u32::from_le_bytes(*b"name");
+                let size = GetFontData(self.dc, tag, 0, std::ptr::null_mut(), 0);
+                if size == GDI_ERROR || size < 6 || size > NAME_TABLE_LIMIT {
+                    return Vec::new();
+                }
+                let mut buf = vec![0u8; size as usize];
+                let wrote = GetFontData(self.dc, tag, 0, buf.as_mut_ptr(), size);
+                if wrote == GDI_ERROR || wrote < 6 || wrote > size {
+                    return Vec::new();
+                }
+                name_table_family_names(&buf[..wrote as usize])
+            }
         }
 
         /// 一整行的高度，含内部行距。标题下面的绘图区从这里往下排。
@@ -3728,6 +3778,64 @@ mod win {
         });
         assert!(smooth > 0, "应走 AntiAliasGridFit，而不是 Gray8");
     }
+
+    #[test]
+    fn name_table_reads_family_id_without_a_font_file() {
+        let english = "Microsoft YaHei";
+        let local = "微软雅黑";
+        let mut strings = Vec::new();
+        for unit in english.encode_utf16() {
+            strings.extend(unit.to_be_bytes());
+        }
+        let english_len = strings.len();
+        for unit in local.encode_utf16() {
+            strings.extend(unit.to_be_bytes());
+        }
+        let string_offset = 6 + 24;
+        let mut blob = vec![0u8; string_offset];
+        blob[2..4].copy_from_slice(&2u16.to_be_bytes());
+        blob[4..6].copy_from_slice(&(string_offset as u16).to_be_bytes());
+        let records = [
+            (3u16, 1u16, english_len as u16, 0u16),
+            (
+                3u16,
+                1u16,
+                (strings.len() - english_len) as u16,
+                english_len as u16,
+            ),
+        ];
+        for (index, (platform, name_id, length, offset)) in records.into_iter().enumerate() {
+            let e = 6 + index * 12;
+            blob[e..e + 2].copy_from_slice(&platform.to_be_bytes());
+            blob[e + 6..e + 8].copy_from_slice(&name_id.to_be_bytes());
+            blob[e + 8..e + 10].copy_from_slice(&length.to_be_bytes());
+            blob[e + 10..e + 12].copy_from_slice(&offset.to_be_bytes());
+        }
+        blob.extend(strings);
+        let names = name_table_family_names(&blob);
+        assert!(names.iter().any(|name| name == "Microsoft YaHei"));
+        assert!(names.iter().any(|name| name == "微软雅黑"));
+        assert!(name_table_family_names(&blob[..5]).is_empty());
+    }
+
+    #[test]
+    fn yahei_face_matches_english_and_localized_names() {
+        let Some(face) = Face::open_named(32.0, false, "Microsoft YaHei") else {
+            return;
+        };
+        let shown = face.text_face();
+        if shown != "微软雅黑" && shown != "Microsoft YaHei" {
+            return;
+        }
+        assert!(
+            face.matches_requested_family("Microsoft YaHei"),
+            "选中的是 {shown}"
+        );
+        assert!(
+            face.matches_requested_family("微软雅黑"),
+            "选中的是 {shown}"
+        );
+    }
 }
 
 #[cfg(windows)]
@@ -3939,6 +4047,20 @@ impl Face {
         match &self.inner {
             FaceInner::Gdi(face) => face.descent(),
             FaceInner::Soft(face) => face.descent(),
+        }
+    }
+
+    pub fn covers_glyph(&self, ch: char) -> bool {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.covers_glyph(ch),
+            FaceInner::Soft(face) => face.covers_glyph(ch),
+        }
+    }
+
+    pub fn matches_requested_family(&self, requested: &str) -> bool {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.matches_requested_family(requested),
+            FaceInner::Soft(face) => face.matches_requested_family(requested),
         }
     }
 

@@ -822,7 +822,7 @@ fn paint_smartart_label_turned(
         let built = build_smartart_text_lines(&paras, pt, dpi, fonts, color, &label_align);
         let max_w = built
             .iter()
-            .map(|line| piece_width(line, &line.text))
+            .map(|line| piece_width(line, &line.text, None))
             .fold(0.0_f64, f64::max);
         let total_h = built.iter().map(line_em).sum::<f64>();
         if (max_w <= f64::from(inner_w) && total_h <= f64::from(inner_h)) || pt <= 8.0 {
@@ -850,6 +850,7 @@ fn paint_smartart_label_turned(
         &mut tmp,
         bw as u32,
         bh as u32,
+        false,
     );
     let coverage = |x: i32, y: i32| -> f64 {
         if x < 0 || y < 0 || x >= bw || y >= bh {
@@ -955,7 +956,7 @@ fn paint_smartart_label(
         let built = build_smartart_text_lines(&paras, pt, dpi, fonts, color, align);
         let max_w = built
             .iter()
-            .map(|line| piece_width(line, &line.text))
+            .map(|line| piece_width(line, &line.text, None))
             .fold(0.0_f64, f64::max);
         let total_h = built.iter().map(line_em).sum::<f64>();
         if (max_w <= f64::from(inner_w) && total_h <= f64::from(inner_h)) || pt <= 8.0 {
@@ -979,6 +980,7 @@ fn paint_smartart_label(
         rgb,
         width,
         height,
+        false,
     );
 }
 
@@ -1559,7 +1561,7 @@ fn paint_smartart_node_ex(
         let built = build_smartart_text_lines(&paras, pt, dpi, fonts, label, align);
         let max_w = built
             .iter()
-            .map(|line| piece_width(line, &line.text))
+            .map(|line| piece_width(line, &line.text, None))
             .fold(0.0_f64, f64::max);
         let total_h = built.iter().map(line_em).sum::<f64>();
         if (max_w <= f64::from(inner_w) && total_h <= f64::from(inner_h)) || pt <= 8.0 {
@@ -1578,6 +1580,7 @@ fn paint_smartart_node_ex(
         rgb,
         width,
         height,
+        false,
     );
 }
 fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -> TextLine {

@@ -1902,6 +1902,7 @@
                 &mut rgb,
                 width,
                 height,
+                false,
             );
             let ink_rows: Vec<i32> = (0..height as i32)
                 .filter(|&y| {
@@ -2570,4 +2571,463 @@
             dark_style2_scheme("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"),
             None
         );
+    }
+
+    fn dpi_at(value: i64) -> RenderDpi {
+        let body = serde_json::json!({ "dpi": value });
+        RenderDpi::from_request(body.as_object().unwrap()).unwrap()
+    }
+
+    fn rect_stroke_pr(width: &str, fill: &str, x: i64, extra: &str) -> crate::xml::Document {
+        let xml = format!(
+            r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><a:xfrm><a:off x="{x}" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{fill}<a:ln w="{width}"{extra}><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></p:spPr>"#
+        );
+        crate::xml::parse(xml.as_bytes()).unwrap()
+    }
+
+    fn stroke_sw(width: &str, dpi: RenderDpi) -> Option<i32> {
+        let pr = rect_stroke_pr(
+            width,
+            r#"<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>"#,
+            914_400,
+            "",
+        );
+        stroked_rect(
+            &Package::create(),
+            "ppt/slides/slide1.xml",
+            &pr.root,
+            &[],
+            dpi,
+        )
+        .unwrap()
+        .map(|stroke| stroke.sw)
+    }
+
+    #[test]
+    fn subpixel_explicit_rect_stroke_uses_the_one_pixel_device_path() {
+        let dpi96 = RenderDpi::DEFAULT;
+        let dpi144 = dpi_at(144);
+        for width in ["1", "100", "1000", "4762", "9524"] {
+            assert_eq!(stroke_sw(width, dpi96), Some(1), "{width} EMU at 96 dpi");
+        }
+        assert_eq!(stroke_sw("9525", dpi96), Some(1));
+        assert_eq!(stroke_sw("19050", dpi96), Some(2));
+        assert_eq!(stroke_sw("40000", dpi96), None);
+        // 9524 EMU 在 144 dpi 下已超过 1 像素，不再套 1 像素下限。
+        assert_eq!(stroke_sw("9524", dpi144), None);
+        assert_eq!(stroke_sw("1", dpi144), Some(1));
+        assert_eq!(stroke_sw("100", dpi144), Some(1));
+        assert_eq!(stroke_sw("6350", dpi144), Some(1));
+        assert_eq!(stroke_sw("19050", dpi144), None);
+
+        let no_fill = rect_stroke_pr("1", "<a:noFill/>", 914_400, "");
+        let bare = stroked_rect(
+            &Package::create(),
+            "ppt/slides/slide1.xml",
+            &no_fill.root,
+            &[],
+            dpi96,
+        )
+            .unwrap()
+            .unwrap();
+        assert_eq!(bare.sw, 1);
+        assert!(bare.fill.is_none());
+        let dashed = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="1"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:prstDash val="dash"/></a:ln></p:spPr>"#;
+        let dashed = crate::xml::parse(dashed.as_bytes()).unwrap();
+        assert!(
+            stroked_rect(&Package::create(), "ppt/slides/slide1.xml", &dashed.root, &[], dpi96)
+                .unwrap()
+                .is_none()
+        );
+        let turned_xml = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:xfrm rot="5400000"><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="1"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></p:spPr>"#;
+        let turned = crate::xml::parse(turned_xml.as_bytes()).unwrap();
+        assert!(
+            stroked_rect(&Package::create(), "ppt/slides/slide1.xml", &turned.root, &[], dpi96)
+                .unwrap()
+                .is_none()
+        );
+        let grp = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="15000" cy="15000"/><a:chOff x="0" y="0"/><a:chExt cx="10000" cy="10000"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let group = crate::xml::parse(grp.as_bytes()).unwrap();
+        let chain = [super::super::layout_check::group_xfrm(&group.root)];
+        let grouped = rect_stroke_pr("1", "<a:noFill/>", 914_400, "");
+        assert!(
+            stroked_rect(&Package::create(), "ppt/slides/slide1.xml", &grouped.root, &chain, dpi96)
+                .unwrap()
+                .is_none()
+        );
+
+        let exact_doc = rect_stroke_pr(
+            "9525",
+            r#"<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>"#,
+            914_400,
+            "",
+        );
+        let hair_doc = rect_stroke_pr(
+            "100",
+            r#"<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>"#,
+            914_400,
+            "",
+        );
+        let exact = stroked_rect(
+            &Package::create(),
+            "ppt/slides/slide1.xml",
+            &exact_doc.root,
+            &[],
+            dpi96,
+        )
+        .unwrap()
+        .unwrap();
+        let hair = stroked_rect(
+            &Package::create(),
+            "ppt/slides/slide1.xml",
+            &hair_doc.root,
+            &[],
+            dpi96,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!((exact.x, exact.y, exact.w, exact.h, exact.sw), (hair.x, hair.y, hair.w, hair.h, hair.sw));
+        let frac_x = 919_163;
+        let frac_exact_doc = rect_stroke_pr("9525", r#"<a:noFill/>"#, frac_x, "");
+        let frac_hair_doc = rect_stroke_pr("1", r#"<a:noFill/>"#, frac_x, "");
+        let frac_exact = stroked_rect(
+            &Package::create(),
+            "ppt/slides/slide1.xml",
+            &frac_exact_doc.root,
+            &[],
+            dpi96,
+        )
+        .unwrap()
+        .unwrap();
+        let frac_hair = stroked_rect(
+            &Package::create(),
+            "ppt/slides/slide1.xml",
+            &frac_hair_doc.root,
+            &[],
+            dpi96,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!((frac_exact.x, frac_exact.y, frac_exact.w, frac_exact.h), (97, 96, 192, 96));
+        assert_eq!(
+            (frac_exact.x, frac_exact.y, frac_exact.w, frac_exact.h, frac_exact.sw),
+            (frac_hair.x, frac_hair.y, frac_hair.w, frac_hair.h, frac_hair.sw)
+        );
+        // 起点 182.4、边长 211.2：细线远边是 394，恰好 1 像素仍是 182+211。
+        let carry = |width: &str| {
+            let xml = format!(
+                r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:xfrm><a:off x="822960" y="1737360"/><a:ext cx="4389120" cy="2011680"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="{width}"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr>"#
+            );
+            let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+            stroked_rect(
+                &Package::create(),
+                "ppt/slides/slide1.xml",
+                &doc.root,
+                &[],
+                dpi96,
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let thin = carry("1");
+        let solid = carry("9525");
+        assert_eq!((thin.x, thin.y, thin.w, thin.h, thin.sw), (86, 182, 461, 212, 1));
+        assert_eq!((solid.x, solid.y, solid.w, solid.h, solid.sw), (86, 182, 461, 211, 1));
+        let two = carry("19050");
+        assert_eq!((two.x, two.y, two.w, two.h, two.sw), (86, 182, 461, 211, 2));
+        let ident = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="6858000"/><a:chOff x="0" y="0"/><a:chExt cx="12192000" cy="6858000"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let ident = crate::xml::parse(ident.as_bytes()).unwrap();
+        let chain = [super::super::layout_check::group_xfrm(&ident.root)];
+        let grouped_xml = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:xfrm><a:off x="822960" y="1737360"/><a:ext cx="4389120" cy="2011680"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr>"#;
+        let grouped_doc = crate::xml::parse(grouped_xml.as_bytes()).unwrap();
+        let grouped = stroked_rect(
+            &Package::create(),
+            "ppt/slides/slide1.xml",
+            &grouped_doc.root,
+            &chain,
+            dpi96,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            (grouped.x, grouped.y, grouped.w, grouped.h, grouped.sw),
+            (solid.x, solid.y, solid.w, solid.h, solid.sw)
+        );
+        for width in ["1", "9525"] {
+            let xml = format!(
+                r#"<p:sp xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="{width}"><a:noFill/></a:ln></p:spPr></p:sp>"#
+            );
+            let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+            let sp_pr = doc.root.child_by_local("spPr").unwrap();
+            assert!(
+                stroked_rect(&Package::create(), "ppt/slides/slide1.xml", sp_pr, &[], dpi96)
+                    .unwrap()
+                    .is_none(),
+                "noFill 线宽 {width} 不进设备描边"
+            );
+        }
+        let paint = |ln: &str| {
+            let xml = format!(
+                r#"<p:sp xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>{ln}</p:spPr></p:sp>"#
+            );
+            let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+            let mut rgb = blank(400, 300);
+            let bg = rgb.clone();
+            let sp_pr = doc.root.child_by_local("spPr").unwrap();
+            paint_rect(
+                &Package::create(),
+                "ppt/slides/slide1.xml",
+                &doc.root,
+                sp_pr,
+                &[],
+                &mut rgb,
+                &bg,
+                400,
+                300,
+                dpi96,
+            )
+            .unwrap();
+            rgb
+        };
+        let bare = paint("");
+        let cleared = paint(r#"<a:ln w="1"><a:noFill/></a:ln>"#);
+        assert_eq!(bare, cleared);
+        assert!(bare.chunks(3).any(|px| px == [255, 255, 255]));
+        assert!(bare.chunks(3).all(|px| px != [255, 0, 0]));
+        #[cfg(windows)]
+        paint_matching_hairlines(exact, hair, frac_exact, frac_hair);
+    }
+
+    #[cfg(windows)]
+    fn paint_matching_hairlines(
+        exact: StrokedRect,
+        hair: StrokedRect,
+        frac_exact: StrokedRect,
+        frac_hair: StrokedRect,
+    ) {
+        let mut one = blank(400, 300);
+        let mut thin = blank(400, 300);
+        assert!(paint_stroked_rect(
+            &mut one, 400, 300, exact.x, exact.y, exact.w, exact.h, exact.fill, exact.stroke, exact.sw
+        ));
+        assert!(paint_stroked_rect(
+            &mut thin, 400, 300, hair.x, hair.y, hair.w, hair.h, hair.fill, hair.stroke, hair.sw
+        ));
+        assert_eq!(one, thin);
+        assert_eq!(pixel(&one, 400, exact.x, exact.y), [48, 48, 48]);
+        assert_eq!(pixel(&one, 400, exact.x + exact.w, exact.y), [48, 48, 48]);
+        assert_eq!(pixel(&one, 400, exact.x, exact.y + exact.h), [16, 16, 16]);
+        assert_eq!(pixel(&one, 400, exact.x + exact.w, exact.y + exact.h), [16, 16, 16]);
+
+        let mut frac_one = blank(400, 300);
+        let mut frac_thin = blank(400, 300);
+        assert!(paint_stroked_rect(
+            &mut frac_one, 400, 300, frac_exact.x, frac_exact.y, frac_exact.w, frac_exact.h,
+            frac_exact.fill, frac_exact.stroke, frac_exact.sw
+        ));
+        assert!(paint_stroked_rect(
+            &mut frac_thin, 400, 300, frac_hair.x, frac_hair.y, frac_hair.w, frac_hair.h,
+            frac_hair.fill, frac_hair.stroke, frac_hair.sw
+        ));
+        assert_eq!(frac_one, frac_thin);
+    }
+
+    fn symbol_line(text: &str, bold: bool) -> TextLine {
+        TextLine {
+            text: text.to_string(),
+            px: 40.0,
+            bold,
+            italic: false,
+            color: [0, 0, 0],
+            latin: "Microsoft YaHei".to_string(),
+            ea: "宋体".to_string(),
+            cs: String::new(),
+            sym: String::new(),
+            lang: "zh-CN".to_string(),
+            align: "ctr".to_string(),
+            space_before: 0.0,
+            space_after: 0.0,
+            margin_left: 0.0,
+            first_indent: 0.0,
+            hang_bullet: String::new(),
+            alpha: 255,
+            spc_px: 0.0,
+            small_cap_px: 0.0,
+            small_cap: Vec::new(),
+            baseline_dy: 0.0,
+            highlight: None,
+        }
+    }
+
+    fn scripted_cover(covered: fn(&str, bool, bool, char) -> bool) -> SymbolCover {
+        SymbolCover {
+            cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+            scripted: Some(covered),
+        }
+    }
+
+    fn names_of(line: &TextLine, symbols: Option<&SymbolCover>) -> Vec<(String, String, f32)> {
+        sized_spans(line, &line.text, symbols)
+    }
+
+    /// 受控覆盖：不读取本机字体文件，也不假定某个 Office 字体版本的 cmap。
+    fn scripted_symbol(name: &str, bold: bool, _italic: bool, ch: char) -> bool {
+        if bold {
+            return false;
+        }
+        matches!(
+            (name, ch as u32),
+            ("Cambria", 0x2301) | ("Segoe UI Symbol", 0x2713)
+        )
+    }
+
+    #[test]
+    fn symbol_fallback_is_scoped_and_leaves_other_text_unchanged() {
+        let mixed = symbol_line("A\u{2301}B中", false);
+        let unscoped = names_of(&mixed, None);
+        assert_eq!(unscoped[0].0, "Microsoft YaHei");
+        assert_eq!(unscoped[0].1, "A\u{2301}B");
+        assert_eq!(unscoped[1].0, "宋体");
+        assert_eq!(unscoped[1].1, "中");
+        assert_eq!(mixed.text, "A\u{2301}B中");
+
+        let cover = scripted_cover(scripted_symbol);
+        let switched = names_of(&mixed, Some(&cover));
+        assert_eq!(switched[0], ("Microsoft YaHei".to_string(), "A".to_string(), 40.0));
+        assert_eq!(switched[1], ("Cambria".to_string(), "\u{2301}".to_string(), 40.0));
+        assert_eq!(switched[2], ("Microsoft YaHei".to_string(), "B".to_string(), 40.0));
+        assert_eq!(switched[3].0, "宋体");
+        assert_eq!(switched[3].1, "中");
+
+        let mut sized = symbol_line("A\u{2301}b", false);
+        sized.small_cap_px = 20.0;
+        sized.small_cap = vec![false, false, true];
+        let sized_spans = names_of(&sized, Some(&cover));
+        assert_eq!(sized_spans[0].2, 40.0);
+        assert_eq!(sized_spans[1].0, "Cambria");
+        assert_eq!(sized_spans[1].2, 40.0);
+        assert_eq!(sized_spans[2].0, "Microsoft YaHei");
+        assert_eq!(sized_spans[2].2, 20.0);
+
+        let check = symbol_line("\u{2713}", false);
+        assert_eq!(names_of(&check, Some(&cover))[0].0, "Segoe UI Symbol");
+        assert_eq!(names_of(&check, None)[0].0, "宋体");
+
+        let kept = scripted_cover(|_, _, _, _| true);
+        let plain = symbol_line("A\u{2301}\u{2713}", false);
+        assert_eq!(names_of(&plain, Some(&kept)), names_of(&plain, None));
+
+        let marked = symbol_line("e\u{0301}", false);
+        assert_eq!(names_of(&marked, Some(&cover)), names_of(&marked, None));
+        let variation = symbol_line("\u{2301}\u{FE0E}", false);
+        assert_eq!(names_of(&variation, Some(&cover)), names_of(&variation, None));
+        let joined = symbol_line("\u{2301}\u{200D}\u{2301}", false);
+        assert_eq!(names_of(&joined, Some(&cover)), names_of(&joined, None));
+
+        let bold = symbol_line("\u{2301}", true);
+        assert_eq!(names_of(&bold, Some(&cover))[0].0, "Microsoft YaHei");
+        assert_eq!(bold.text, "\u{2301}");
+    }
+
+    #[test]
+    fn attached_symbol_probe_does_not_follow_the_line_break() {
+        let cover = scripted_cover(scripted_symbol);
+        let marked = symbol_line("\u{2301}\u{FE0F}", false);
+        let probe = sized_spans(&marked, "\u{2301}", Some(&cover));
+        assert_eq!(probe[0].0, "Microsoft YaHei");
+        assert_eq!(probe[0].1, "\u{2301}");
+        assert_eq!(
+            sized_spans(&marked, &marked.text, Some(&cover)),
+            sized_spans(&marked, &marked.text, None)
+        );
+        let repeated = symbol_line("\u{2301}\u{FE0F}\u{2301}\u{200D}\u{2301}", false);
+        assert_eq!(
+            sized_spans(&repeated, "\u{2301}", Some(&cover))[0].0,
+            "Microsoft YaHei"
+        );
+        assert_eq!(names_of(&repeated, Some(&cover)), names_of(&repeated, None));
+        let combining = symbol_line("\u{2301}\u{0301}", false);
+        assert_eq!(
+            sized_spans(&combining, "\u{2301}", Some(&cover))[0].0,
+            "Microsoft YaHei"
+        );
+
+        let plain = |text: &str| piece_width(&marked, text, None);
+        let scoped = |text: &str| piece_width(&marked, text, Some(&cover));
+        assert!((scoped("\u{2301}") - plain("\u{2301}")).abs() < 1e-6);
+        let narrow = plain("\u{2301}").max(1.0);
+        assert_eq!(
+            wrap_text_words(&marked.text, narrow, narrow, &scoped),
+            wrap_text_words(&marked.text, narrow, narrow, &plain)
+        );
+    }
+
+    #[test]
+    fn mixed_symbol_line_keeps_the_source_ascent() {
+        let cover = scripted_cover(scripted_symbol);
+        let mixed = symbol_line("A\u{2301}", false);
+        assert!(!fallback_replaces_visible_line(
+            &mixed,
+            &mixed.text,
+            Some(&cover)
+        ));
+        assert_eq!(
+            typo_line_ascent(&mixed, &mixed.text, Some(&cover)),
+            typo_line_ascent(&mixed, &mixed.text, None)
+        );
+        let lone = symbol_line("\u{2301}", false);
+        assert!(fallback_replaces_visible_line(
+            &lone,
+            &lone.text,
+            Some(&cover)
+        ));
+        if let Some(face) = open_slide_face_px(&lone, "Cambria", lone.px) {
+            if face.matches_requested_family("Cambria") && face.covers_glyph('\u{2301}') {
+                let got = typo_line_ascent(&lone, &lone.text, Some(&cover));
+                assert!((got - face.line_height()).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mixed_symbol_line_keeps_the_letter_ink_row() {
+        let line = symbol_line("A\u{2301}", false);
+        let cover = scripted_cover(scripted_symbol);
+        let mut plain = blank(240, 160);
+        let mut mixed = blank(240, 160);
+        let top = 36.0;
+        paint_line_text(
+            &line,
+            &line.text,
+            8.0,
+            top,
+            typo_line_ascent(&line, &line.text, None),
+            &mut plain,
+            240,
+            160,
+            None,
+        );
+        paint_line_text(
+            &line,
+            &line.text,
+            8.0,
+            top,
+            typo_line_ascent(&line, &line.text, Some(&cover)),
+            &mut mixed,
+            240,
+            160,
+            Some(&cover),
+        );
+        let letter = piece_width(&line, "A", None).floor() as i32;
+        let end = 8 + letter.saturating_sub(1);
+        for y in 0..160 {
+            for x in 8..end {
+                assert_eq!(
+                    pixel(&plain, 240, x, y),
+                    pixel(&mixed, 240, x, y),
+                    "字母列 {x},{y}"
+                );
+            }
+        }
     }

@@ -1556,6 +1556,7 @@ fn blend_f(rgb: &mut [u8], width: u32, height: u32, x: i32, y: i32, color: [f64;
 }
 
 /// 不透明实线直角矩形描边。线宽恰好是 1 或 2 像素（9525 / 19050 EMU）时，外角与 PowerPoint 16.0 对齐。
+/// 未编组、显式正宽度换算后不足 1 像素时，仍走这条 1 像素设备路径；XML 里的 `a:ln/@w` 不改。
 /// 可带不透明实心填充或 `noFill`。缺省接缝用圆角，平头。带旋转、虚线、箭头或显式接缝的仍不画。
 struct StrokedRect {
     fill: Option<[u8; 3]>,
@@ -1615,10 +1616,19 @@ fn stroked_rect(
         return Ok(None);
     };
     let stroke_f = stroke_width_f(sp_pr, dpi);
-    if stroke_f != 1.0 && stroke_f != 2.0 {
+    // 只认写了正的 `a:ln/@w` 且换算后仍不到 1 像素的线。缺省 9525 已是恰好 1 像素。
+    let explicit_emu = sp_pr
+        .child_by_local("ln")
+        .and_then(|ln| ln.attr("w"))
+        .and_then(|raw| raw.parse::<i64>().ok());
+    let thin = chain.is_empty()
+        && explicit_emu.is_some_and(|emu| emu > 0)
+        && stroke_f > 0.0
+        && stroke_f < 1.0;
+    if stroke_f != 1.0 && stroke_f != 2.0 && !thin {
         return Ok(None);
     }
-    let sw = stroke_f as i32;
+    let sw = if thin { 1 } else { stroke_f as i32 };
     let fill = if sp_pr.child_by_local("noFill").is_some() {
         None
     } else if let Some(solid) = sp_pr.child_by_local("solidFill") {
@@ -1634,12 +1644,12 @@ fn stroked_rect(
     };
     let (x, y, cx, cy) = xfrm_box(xfrm);
     let (x, y, cx, cy) = super::layout_check::map_emu(x, y, cx, cy, chain);
-    let (x, y, w, h) = (
-        emu_px(x, dpi),
-        emu_px(y, dpi),
-        emu_px(cx, dpi),
-        emu_px(cy, dpi),
-    );
+    // 恰好 1 或 2 像素仍分别取整原点和边长。远边取整只给不足 1 像素的这一档。
+    let (x, y, w, h) = if thin {
+        emu_box_px(x, y, cx, cy, dpi)
+    } else {
+        (emu_px(x, dpi), emu_px(y, dpi), emu_px(cx, dpi), emu_px(cy, dpi))
+    };
     if w <= 0 || h <= 0 {
         return Ok(None);
     }

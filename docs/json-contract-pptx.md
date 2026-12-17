@@ -2706,6 +2706,7 @@ docx 见 [docx 分册](json-contract-docx.md#setthemeoverride)。xlsx 见 [xlsx 
   - 可选对象
   - `color` 必填，六位 RGB 或 `null`
   - `width` 可选，EMU，正整数；有颜色而省略时为 `12700`
+  - `12700` 是 1 磅，`25400` 是 2 磅。不能填 `1` 表示 1 磅
   - 省略则矩形文本框为 `a:ln/a:noFill`，其它预设为线宽 `12700` 的 `2E75B6`
 - **`index` / `before` / `after`**
   - 可选，至多一个
@@ -3004,6 +3005,8 @@ pptx 上发 `setTextBoxFill` 仍报 `InvalidField`。
 | `color` | 必填。六位 RGB、主题色槽位，或 `null` 表示无边框 |
 | `width` | 可选。线宽，EMU，正整数。无边框时必须省略 |
 | `dash` | 可选。预设虚线名，与图片 `lineDash` 相同。不给则不写 `a:prstDash` |
+
+`width` 的单位是 EMU。`12700` 是 1 磅，`25400` 是 2 磅。不能填 `1` 表示 1 磅。
 
 写入 `p:spPr/a:ln`。`color` 为 `null` 时写成 `a:ln/a:noFill`；此时出现 `width` 或 `dash` 报 `InvalidField`。
 缺 `color`、不是六位 RGB 也不是主题色槽位，报 `InvalidField`。主题色不带 `lumMod` 等变换。

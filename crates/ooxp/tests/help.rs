@@ -541,3 +541,21 @@ fn hints_cover_z_order_anim_id_and_slide_preview_limits() {
     assert!(desc.contains("creator"));
     assert!(desc.contains("不要写 author"));
 }
+
+#[test]
+fn shape_line_width_help_states_emu() {
+    let created = help(serde_json::json!({"name": "pptxShapeCreate"})).unwrap();
+    let width = created["fields"]["properties"]["line"]["properties"]["width"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(width.contains("EMU"));
+    assert!(width.contains("12700"));
+    assert!(width.contains("25400"));
+    let updated = help(serde_json::json!({"name": "setShapeLineOp"})).unwrap();
+    let width = updated["fields"]["properties"]["width"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(width.contains("EMU"));
+    assert!(width.contains("12700"));
+    assert!(width.contains("不能填 1"));
+}
