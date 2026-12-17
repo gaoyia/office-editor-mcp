@@ -93,42 +93,117 @@ pub fn paint_family_of(uid: &str) -> PaintFamily {
 fn paint_family_by_tail(tail: &str) -> Option<PaintFamily> {
     match tail {
         // list / snake
-        "default" | "list1" | "hlist1" | "hlist2" | "hlist3" | "hlist6" | "hlist7" | "hlist9"
-        | "vlist2" | "vlist3" | "vlist4" | "vlist5" | "vlist6" | "plist1" | "plist2" | "blist2"
-        | "linedlist" | "squareaccentlist" | "verticalaccentlist" | "verticalcirclelist"
-        | "verticalcurvedlist" | "blockdescendinglist" | "alternatinghexagons"
-        | "alternatingpictureblocks" | "picturestrips" | "pictureaccentlist"
-        | "cloudgridlist" | "verticalactionlist" | "iconcirclelabellist" => {
-            Some(PaintFamily::ListSnake)
-        }
+        "default"
+        | "list1"
+        | "hlist1"
+        | "hlist2"
+        | "hlist3"
+        | "hlist6"
+        | "hlist7"
+        | "hlist9"
+        | "vlist2"
+        | "vlist3"
+        | "vlist4"
+        | "vlist5"
+        | "vlist6"
+        | "plist1"
+        | "plist2"
+        | "blist2"
+        | "linedlist"
+        | "squareaccentlist"
+        | "verticalaccentlist"
+        | "verticalcirclelist"
+        | "verticalcurvedlist"
+        | "blockdescendinglist"
+        | "alternatinghexagons"
+        | "alternatingpictureblocks"
+        | "picturestrips"
+        | "pictureaccentlist"
+        | "cloudgridlist"
+        | "verticalactionlist"
+        | "iconcirclelabellist" => Some(PaintFamily::ListSnake),
         // process linear
-        "process1" | "process2" | "process3" | "process4" | "hprocess3" | "hprocess4"
-        | "hprocess6" | "hprocess7" | "hprocess9" | "hprocess10" | "hprocess11" | "lprocess1"
-        | "lprocess2" | "lprocess3" | "chevron1" | "chevron2" | "hchevron3" | "pieprocess"
-        | "increasingcircleprocess" | "increasingarrowsprocess" | "substepprocess"
-        | "phasedprocess" | "randomtoresultprocess" | "stepupprocess" | "stepdownprocess"
-        | "numberedlineararrowprocess" | "circleaccenttimeline" | "bullettimeline"
-        | "bullettimelineinverted" | "alternatingwaveprocess" | "numbereddroppintimeline"
-        | "ascendingpictureaccentprocess" | "descendingprocess" | "staggeredprocess"
-        | "vprocess5" | "circlearrowprocess" => Some(PaintFamily::ProcessLinear),
+        "process1"
+        | "process2"
+        | "process3"
+        | "process4"
+        | "hprocess3"
+        | "hprocess4"
+        | "hprocess6"
+        | "hprocess7"
+        | "hprocess9"
+        | "hprocess10"
+        | "hprocess11"
+        | "lprocess1"
+        | "lprocess2"
+        | "lprocess3"
+        | "chevron1"
+        | "chevron2"
+        | "hchevron3"
+        | "pieprocess"
+        | "increasingcircleprocess"
+        | "increasingarrowsprocess"
+        | "substepprocess"
+        | "phasedprocess"
+        | "randomtoresultprocess"
+        | "stepupprocess"
+        | "stepdownprocess"
+        | "numberedlineararrowprocess"
+        | "circleaccenttimeline"
+        | "bullettimeline"
+        | "bullettimelineinverted"
+        | "alternatingwaveprocess"
+        | "numbereddroppintimeline"
+        | "ascendingpictureaccentprocess"
+        | "descendingprocess"
+        | "staggeredprocess"
+        | "vprocess5"
+        | "circlearrowprocess" => Some(PaintFamily::ProcessLinear),
         // process bend
-        "process5" | "bprocess3" | "bprocess4" | "bendingprocess" | "basicbendingprocess"
-        | "circularbendingprocess" | "repeatingbendingprocess" | "verticalbendingprocess" => {
-            Some(PaintFamily::ProcessBend)
-        }
+        "process5"
+        | "bprocess3"
+        | "bprocess4"
+        | "bendingprocess"
+        | "basicbendingprocess"
+        | "circularbendingprocess"
+        | "repeatingbendingprocess"
+        | "verticalbendingprocess" => Some(PaintFamily::ProcessBend),
         // cycle
-        "cycle2" | "cycle5" | "cycle6" | "textcycle" | "blockcycle" | "continuouscycle"
-        | "nondirectionalcycle" | "multidirectionalcycle" | "segmentedcycle" | "basicpie"
-        | "gear" | "radialcycle" | "radialcluster" => Some(PaintFamily::Cycle),
+        "cycle2"
+        | "cycle5"
+        | "cycle6"
+        | "textcycle"
+        | "blockcycle"
+        | "continuouscycle"
+        | "nondirectionalcycle"
+        | "multidirectionalcycle"
+        | "segmentedcycle"
+        | "basicpie"
+        | "gear"
+        | "radialcycle"
+        | "radialcluster" => Some(PaintFamily::Cycle),
         // hierarchy
-        "orgchart1" | "hierarchy1" | "hierarchy2" | "hierarchy3" | "hierarchy4"
-        | "hierarchy5" | "hierarchy6" | "labeledhierarchy" | "horizontallabeledhierarchy"
-        | "horizontalhierarchy" | "horizontalorganizationchart" | "halfcircleorganizationchart"
-        | "horizontalmultilevelhierarchy" | "nameandtitleorganizationalchart"
-        | "circlepicturehierarchy" | "orgchartcircle" | "orgchartoval" | "meettheteam"
-        | "meettheteamcard" | "meettheteamcardvertical" | "meettheteamoval" => {
-            Some(PaintFamily::Hierarchy)
-        }
+        "orgchart1"
+        | "hierarchy1"
+        | "hierarchy2"
+        | "hierarchy3"
+        | "hierarchy4"
+        | "hierarchy5"
+        | "hierarchy6"
+        | "labeledhierarchy"
+        | "horizontallabeledhierarchy"
+        | "horizontalhierarchy"
+        | "horizontalorganizationchart"
+        | "halfcircleorganizationchart"
+        | "horizontalmultilevelhierarchy"
+        | "nameandtitleorganizationalchart"
+        | "circlepicturehierarchy"
+        | "orgchartcircle"
+        | "orgchartoval"
+        | "meettheteam"
+        | "meettheteamcard"
+        | "meettheteamcardvertical"
+        | "meettheteamoval" => Some(PaintFamily::Hierarchy),
         // pyramid
         "pyramid1" | "pyramid2" | "invertedpyramid" | "segmentedpyramid" => {
             Some(PaintFamily::Pyramid)
@@ -138,16 +213,37 @@ fn paint_family_by_tail(tail: &str) -> Option<PaintFamily> {
             Some(PaintFamily::Matrix)
         }
         // radial / relationship-ish
-        "radial1" | "radial2" | "radial3" | "radial4" | "radial5" | "radial6" | "radialvenn"
-        | "basicvenn" | "stackedvenn" | "linearvenn" | "basictarget" | "nestedtarget"
-        | "target3" | "targetlist" | "balance1" | "counterbalancearrows" | "funnel"
-        | "equation" | "verticalequation" | "hexagoncluster" | "reverselist"
-        | "opposingideas" | "plusandminus" | "circlerelationship" | "divergingarrows"
-        | "convergingarrows" | "opposingarrows" | "arrowribbon" => Some(PaintFamily::Radial),
+        "radial1"
+        | "radial2"
+        | "radial3"
+        | "radial4"
+        | "radial5"
+        | "radial6"
+        | "radialvenn"
+        | "basicvenn"
+        | "stackedvenn"
+        | "linearvenn"
+        | "basictarget"
+        | "nestedtarget"
+        | "target3"
+        | "targetlist"
+        | "balance1"
+        | "counterbalancearrows"
+        | "funnel"
+        | "equation"
+        | "verticalequation"
+        | "hexagoncluster"
+        | "reverselist"
+        | "opposingideas"
+        | "plusandminus"
+        | "circlerelationship"
+        | "divergingarrows"
+        | "convergingarrows"
+        | "opposingarrows"
+        | "arrowribbon" => Some(PaintFamily::Radial),
         _ => None,
     }
 }
-
 
 #[cfg(test)]
 mod tests {

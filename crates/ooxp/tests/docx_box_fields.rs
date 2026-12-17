@@ -154,6 +154,7 @@ fn box_fields_insert_inspect_and_refuse() {
             "rubyCount",
             "contentControlCount",
             "stable",
+            "fill",
             "hyperlink"
         ]
     );
