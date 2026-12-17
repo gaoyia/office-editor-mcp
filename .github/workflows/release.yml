@@ -13,29 +13,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  package:
-    name: ${{ matrix.platform }}-${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-latest
-            platform: linux
-            arch: x64
-            lint: true
-          - runner: ubuntu-24.04-arm
-            platform: linux
-            arch: arm64
-            lint: false
-          - runner: macos-latest
-            platform: darwin
-            arch: arm64
-            lint: false
-          - runner: windows-latest
-            platform: win32
-            arch: x64
-            lint: false
+  check:
+    name: check
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
 
@@ -46,17 +26,68 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: fmt
-        if: matrix.lint
         run: cargo fmt --all -- --check
 
       - name: clippy
-        if: matrix.lint
         run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: test
         run: cargo test --workspace
 
       - name: build
+        run: cargo build -p ooxp-cli --release
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux-x64-bin
+          path: target/release/ooxp
+          if-no-files-found: error
+
+  package:
+    name: ${{ matrix.platform }}-${{ matrix.arch }}
+    needs: check
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux
+            arch: x64
+            reuse: true
+          - runner: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            reuse: false
+          - runner: macos-latest
+            platform: darwin
+            arch: arm64
+            reuse: false
+          - runner: windows-latest
+            platform: win32
+            arch: x64
+            reuse: false
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !matrix.reuse }}
+
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !matrix.reuse }}
+
+      - uses: actions/download-artifact@v7
+        if: matrix.reuse
+        with:
+          name: linux-x64-bin
+          path: target/release
+
+      - name: test
+        if: ${{ !matrix.reuse }}
+        run: cargo test --workspace
+
+      - name: build
+        if: ${{ !matrix.reuse }}
         run: cargo build -p ooxp-cli --release
 
       - name: pack
@@ -89,6 +120,7 @@ jobs:
 
   wasm:
     name: wasm
+    needs: check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -156,6 +188,7 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
+          pattern: "@(linux-x64|linux-arm64|darwin-arm64|win32-x64|wasm)"
           path: dist
           merge-multiple: true
 
