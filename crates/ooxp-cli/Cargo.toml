@@ -15,6 +15,6 @@ name = "ooxp"
 path = "src/main.rs"
 
 [dependencies]
-ooxp = { path = "../ooxp", version = "0.2.4" }
+ooxp = { path = "../ooxp", version = "0.2.5" }
 clap = { workspace = true }
 serde_json = { workspace = true }
