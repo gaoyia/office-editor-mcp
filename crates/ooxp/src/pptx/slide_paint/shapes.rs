@@ -719,56 +719,22 @@ fn overlay_round_line(
         return Ok(());
     }
     if let Some(ln) = sp_pr.child_by_local("ln") {
-        // Known dash/compound/cap/ends and thick solid algn reuse the polyline
-        // path (same invent-free patterns as ellipse/diamond). Unknown tokens
-        // still fail via parse_line_style_from_ln on connectors; here a parse
-        // miss falls through without inventing.
-        // Exact solid integer 1px joins the same polyline/GDI-arc path as 2+px
-        // (hollow roundRect-1px / filled 1px corners). Keep >=2.0 for non-integer
-        // thick strokes that still use paint_styled_polyline.
-        let sw_i = round.stroke_f.round() as i32;
-        let exact_int = (round.stroke_f - f64::from(sw_i)).abs() < 1e-6 && sw_i >= 1;
-        if ln_needs_styled_polyline(ln) || round.stroke_f >= 2.0 || exact_int
-        {
-            if let Ok(Some(color)) = stroke_color(sp_pr) {
-                if let Ok(style) = parse_line_style_from_ln(ln, round.stroke_f) {
-                    let mut pts = round_outline_polyline(round, turned);
-                    if pts.len() >= 2 {
-                        let inset = ln_align_inset_px(Some(ln), round.stroke_f);
-                        if inset > 0.0 {
-                            pts = inset_closed_polyline(&pts, inset);
-                        }
-                        // Official solid integer 1|2|3|4px (OOX-9 / t562u): H/V
-                        // device band on path.round(); arcs use GDI device-box
-                        // annulus. sw=1 device_neg ≡ device_center (half=0).
-                        if style.exact_solid() && exact_int {
-                            if sw_i >= 2 {
-                                stroke_closed_polyline_device_center(
-                                    rgb, width, height, &pts, sw_i, color,
-                                );
-                            } else {
-                                stroke_closed_polyline_device_neg(
-                                    rgb, width, height, &pts, sw_i, color,
-                                );
-                            }
-                            return Ok(());
-                        }
-                        paint_styled_polyline(
-                            rgb,
-                            width,
-                            height,
-                            &pts,
-                            round.stroke_f,
-                            &style,
-                            color,
-                        );
-                        return Ok(());
-                    }
+        if ln_needs_styled_polyline(ln) {
+            if let (Some(color), Ok(style)) =
+                (round.stroke, parse_line_style_from_ln(ln, round.stroke_f))
+            {
+                let mut pts = round_outline_polyline(round, turned);
+                let inset = ln_align_inset_px(Some(ln), round.stroke_f);
+                if inset > 0.0 {
+                    pts = inset_closed_polyline(&pts, inset);
                 }
+                paint_styled_polyline(rgb, width, height, &pts, round.stroke_f, &style, color);
             }
-            if ln_needs_styled_polyline(ln) {
-                return Ok(());
-            }
+            return Ok(());
+        }
+        if let Some(color) = round.stroke {
+            paint_round_outline(rgb, width, height, round, color);
+            return Ok(());
         }
     }
     let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? else {
@@ -825,12 +791,11 @@ fn round_outline_polyline(round: &Round, turned: bool) -> Vec<(f64, f64)> {
             (x + w - r, y + h - r, 0.0, std::f64::consts::FRAC_PI_2), // BR
             (x + r, y + h - r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI), // BL
         ];
-        for (i, (ox, oy, a0, a1)) in corners.into_iter().enumerate() {
+        for (ox, oy, a0, a1) in corners {
             for s in 0..=corner_steps {
                 let t = a0 + (a1 - a0) * (s as f64) / (corner_steps as f64);
                 push(ox + r * t.cos(), oy + r * t.sin());
             }
-            let _ = i;
         }
     }
     if let Some(first) = pts.first().copied() {
@@ -1302,37 +1267,35 @@ fn paint_round(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    let Some(mut round) = round_box(pkg, part, sp, sp_pr, chain, dpi)? else {
+    let Some(round) = round_box(pkg, part, sp, sp_pr, chain, dpi)? else {
         return Ok(());
     };
-    // PowerPoint 16.0 把圆角矩形的简单不透明亚像素线宽提到一个设备像素。
-    if round.stroke.is_some()
-        && (0.0..1.0).contains(&round.stroke_f)
-        && round.stroke_f > 0.0
-        && sp_pr
-            .child_by_local("ln")
-            .is_some_and(|ln| !ln_needs_styled_polyline(ln))
-    {
-        round.stroke_f = 1.0;
-    }
-    // Fancy/dash/compound and thick solid outlines paint via overlay_round_line
-    // polyline (official algn=ctr expands outside the path). Clear round.stroke
-    // so stroke_round / paint_round_corners do not lay a solid inward ring under it.
-    // Clear inward corner_cover/stroke_round when the outline will paint via
-    // overlay_round_line polyline (styled, thick, or exact solid integer 1px).
-    if sp_pr.child_by_local("ln").is_some_and(|ln| {
-        let sw_i = round.stroke_f.round() as i32;
-        let exact_int = (round.stroke_f - f64::from(sw_i)).abs() < 1e-6 && sw_i >= 1;
-        ln_needs_styled_polyline(ln) || round.stroke_f >= 2.0 || exact_int
-    }) {
-        round.stroke = None;
-        round.stroke_px = 0;
-    }
     if round_is_turned(&round) {
         return paint_round_turned(
             pkg, part, sp, sp_pr, rgb, bg, width, height, dpi, &round, &effects,
         );
     }
+    // 带普通实线的填充与描边共用取整后的远边，避免细线与底色之间露出一列页底。
+    let (fill_w, fill_h) = if round.stroke_f > 0.0
+        && round.stroke.is_some()
+        && sp_pr
+            .child_by_local("ln")
+            .is_some_and(|ln| !ln_needs_styled_polyline(ln))
+    {
+        (
+            round.edge_r.saturating_sub(round.x).max(0),
+            round.edge_b.saturating_sub(round.y).max(0),
+        )
+    } else {
+        (round.w, round.h)
+    };
+    let fill_cover = |px, py| {
+        if inside_round(px, py, round.x, round.y, fill_w, fill_h, round.radius) {
+            255
+        } else {
+            0
+        }
+    };
     if !effects.is_empty() {
         let sampler = shape_fill_sampler(
             pkg,
@@ -1428,19 +1391,13 @@ fn paint_round(
             fill,
             round.x,
             round.y,
-            round.w as u32,
-            round.h as u32,
+            fill_w as u32,
+            fill_h as u32,
             rgb,
             width,
             height,
             dpi,
-            |px, py| {
-                if inside_round(px, py, round.x, round.y, round.w, round.h, round.radius) {
-                    255
-                } else {
-                    0
-                }
-            },
+            fill_cover,
         )?;
     }
     if let Some(fill) = sp_pr.child_by_local("pattFill") {
@@ -1451,47 +1408,12 @@ fn paint_round(
             height,
             round.x,
             round.y,
-            round.w,
-            round.h,
+            fill_w,
+            fill_h,
             patt,
             dpi,
-            |px, py| {
-                if inside_round(px, py, round.x, round.y, round.w, round.h, round.radius) {
-                    255
-                } else {
-                    0
-                }
-            },
+            fill_cover,
         );
-    }
-    let inset = round
-        .stroke
-        .map(|_| {
-            stroke_inset(round.radius_f, round.stroke_f)
-                .min(round.w / 2)
-                .min(round.h / 2)
-        })
-        .unwrap_or(0);
-    if let Some(color) = round.stroke {
-        if inset > 0 {
-            paint_round_corners(
-                rgb,
-                width,
-                height,
-                round.x,
-                round.y,
-                round.w,
-                round.h,
-                round.edge_r,
-                round.edge_b,
-                inset,
-                round.radius_f,
-                round.stroke_f,
-                round.fill,
-                round.grad.as_ref(),
-                color,
-            );
-        }
     }
     if uses_bg_fill(sp) {
         paint_bg_fill(
@@ -1501,62 +1423,33 @@ fn paint_round(
             height,
             round.x,
             round.y,
-            round.x + round.w,
-            round.y + round.h,
-            |px, py| {
-                if inside_round(px, py, round.x, round.y, round.w, round.h, round.radius) {
-                    255
-                } else {
-                    0
-                }
-            },
+            round.x + fill_w,
+            round.y + fill_h,
+            fill_cover,
         );
-    } else if inset == 0
-        && fill_round_device(
-            rgb,
-            width,
-            height,
-            round.x,
-            round.y,
-            round.w,
-            round.h,
-            round.radius_f,
-            round.fill,
-            round.grad.as_ref(),
-        )
-    {
-        // 无描边时用 GDI+ 圆角覆盖率铺渐变或纯色。
-    } else {
+    } else if !fill_round_device(
+        rgb,
+        width,
+        height,
+        round.x,
+        round.y,
+        fill_w,
+        fill_h,
+        round.radius_f,
+        round.fill,
+        round.grad.as_ref(),
+    ) {
         fill_round(
             rgb,
             width,
             height,
             round.x,
             round.y,
-            round.w,
-            round.h,
-            round.edge_r,
-            round.edge_b,
+            fill_w,
+            fill_h,
             round.radius,
-            inset,
             round.fill,
             round.grad.as_ref(),
-        );
-    }
-    if let Some(color) = round.stroke {
-        stroke_round(
-            rgb,
-            width,
-            height,
-            round.x,
-            round.y,
-            round.w,
-            round.h,
-            inset,
-            round.stroke_px,
-            round.edge_r,
-            round.edge_b,
-            color,
         );
     }
     overlay_round_line(pkg, part, sp_pr, rgb, width, height, dpi, &round, false)?;
@@ -2078,7 +1971,6 @@ struct Round {
     /// 圆角半径，单位是像素，保留 EMU 的小数。
     radius_f: f64,
     stroke: Option<[u8; 3]>,
-    stroke_px: i32,
     /// 描边宽度，单位是像素，不四舍五入。12700 EMU 是 1.333。
     stroke_f: f64,
     /// Official `a:ln algn="in"` keeps the outer stroke edge on the path.
@@ -2162,7 +2054,6 @@ fn round_box(
         radius: round_radius(sp_pr, w, h),
         radius_f: round_radius_f(sp_pr, emu_f(ecx, dpi), emu_f(ecy, dpi)),
         stroke: stroke_color(sp_pr)?,
-        stroke_px: stroke_px(sp_pr, dpi),
         stroke_f: stroke_width_f(sp_pr, dpi),
         align_in: sp_pr
             .child_by_local("ln")

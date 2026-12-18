@@ -690,12 +690,3 @@ fn round_radius_f(sp_pr: &Element, w: f64, h: f64) -> f64 {
     let ss = w.min(h).max(0.0);
     (ss * round_adj(sp_pr) as f64 / 100_000.0).clamp(0.0, ss / 2.0)
 }
-
-/// 直边实色从这里开始。半径加上线宽后再四舍五入，拐角的过渡留在这一段外面。
-fn stroke_inset(radius_f: f64, stroke_f: f64) -> i32 {
-    if radius_f <= 0.0 || stroke_f <= 0.0 {
-        return 0;
-    }
-    (radius_f + stroke_f).round() as i32
-}
-

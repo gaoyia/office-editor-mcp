@@ -3342,9 +3342,10 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - 椭圆的左上角和右下角按 96 dpi 四舍五入。有描边时，外接矩形的宽和高再各加 1 像素
 - 椭圆边缘用抗锯齿，并按半像素偏移。填充和描边同色时，可见轮廓就是这个外接矩形
 - 半透明填充叠在已经画好的像素上。描边颜色不同时，只留外接矩形外侧的一圈，不先把整圆涂成描边色
-- 圆角矩形的不透明 `srgbClr` 描边，直边按 96 dpi 收成 1 像素。右边和下边用起点加长度之后再取整
-- 圆角矩形的简单不透明实线宽度大于零、但不足 1 个输出像素时，仍绘制 1 像素细描边。`noFill` 不画描边，线宽不改写回源包
-- 拐角是和直边相切的圆弧。覆盖的峰在半径内侧 0.15 像素，向内 0.9 像素、向外 0.65 像素收到 0。直边从圆弧收束之后才画实色
+- 圆角矩形的简单不透明实线用一条闭合轮廓绘制直边与圆弧。轴对齐时，以设备像素取整四边的位置及线宽；右边和下边按起点加长度后取整。
+- 带简单实线时，轴对齐的形状填充与描边共用取整后的外接框，避免细线与填充之间露出页底。
+- 大于零的线宽至少画 1 个输出像素。默认居中描边；`algn="in"` 让描边留在轮廓内侧。`noFill` 不画描边，导出不会改写源包。
+- 简单实线的抗锯齿覆盖率接近 PowerPoint；不声明逐像素一致。可用 `manual-check/office/check-pptx-round-rect-outline.ps1` 生成分宽度、尺寸和半径的对照片。
 - 常见多边形预设（`triangle`、`rtTriangle`、`diamond`、`parallelogram`、`trapezoid`、`pentagon`、`hexagon`、`heptagon`、`octagon`、`decagon`、`dodecagon`、`star4` / `star5` / `star6` / `star8` / `star16` / `star24` / `star32`、`plus`、`homePlate`、`chevron`、`rightArrow` / `leftArrow` / `upArrow` / `downArrow` / `leftRightArrow` / `upDownArrow` / `quadArrow`、`notchedRightArrow`、`lightningBolt`、`snip1Rect` / `snip2SameRect` / `snip2DiagRect`，以及 `flowChartProcess` / `flowChartDecision` / `flowChartInputOutput` / `flowChartExtract` / `flowChartMerge` 别名，还有 `round1Rect` / `round2SameRect` / `round2DiagRect` / `snipRoundRect`、`arc`、`pie`、`donut`、`blockArc`、`wedgeRectCallout` / `wedgeRoundRectCallout` / `wedgeEllipseCallout` 和 `borderCallout1` / `borderCallout2` / `borderCallout3`）在不透明纯色或没有颜色变换的主题色填充下会画；顶点按默认或仅含 `val N` 的 adj 计算，并可按 `flipH` / `flipV` 与任意旋转绕框中心变换。环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。带引出线的边框标注在有简单实线时画出引出线。位置和尺寸靠近 Office，残差不自动标通过。简单描边可省略不画。较简单的自定义路径（`moveTo` / `lnTo` / `cubicBezTo` / `quadBezTo` / `arcTo` / `close`，可带常见公式）和常见装饰或立体预设会画。lighten/darken 面为近似着色，残差不自动标通过。不能求值的公式或未识别的路径命令、以及仍未列出的预设（如圆环箭头）仍整页失败
 - 另有一批常见预设按官方 DrawingML 路径定义画出，包括圆环箭头（`leftCircularArrow`、`circularArrow`、`leftRightCircularArrow`）、`bentArrow` / `uturnArrow` / `swooshArrow` 与弯曲箭头、括号和大括号、弦形和楔形、其余星形（`star7` / `star10` / `star12`）、数学运算符、其余常见流程图预设、卷轴和缎带等。接近 Office，残差不自动标通过。动作按钮、齿轮（`gear6` / `gear9`）、印章（`irregularSeal1` / `irregularSeal2`）、选项卡形（`cornerTabs` / `plaqueTabs` / `squareTabs`）、漏斗和图表标记（`chartPlus` / `chartStar` / `chartX`）同样按官方路径定义画出
 - 形状里的文字按 ECMA-376 21.1.2.3 逐字选字体槽。表内拉丁区间用 `a:latin`，复杂文种用 `a:cs`，`U+F000`–`U+F0FF` 用 `a:sym`，其余用 `a:ea`

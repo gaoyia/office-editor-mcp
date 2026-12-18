@@ -685,32 +685,14 @@ fn round_paint_color(round: &Round, lx: f64, ly: f64) -> ([u8; 3], u8) {
 
 /// 绕框中心旋转或翻转后的圆角矩形。拐角按局部框判断。接近 Office，残差不自动标通过。
 fn fill_round_turned(rgb: &mut [u8], width: u32, height: u32, round: &Round) {
-    let pad = round.stroke_f.max(0.0) + 2.0;
-    let (x0, y0, x1, y1) = turned_aabb(round.xf, round.yf, round.wf, round.hf, round.ang, pad);
+    if !round.fill.on {
+        return;
+    }
+    let (x0, y0, x1, y1) = turned_aabb(round.xf, round.yf, round.wf, round.hf, round.ang, 1.0);
     let cx = round.xf + round.wf / 2.0;
     let cy = round.yf + round.hf / 2.0;
-    let inset = if round.stroke.is_some() {
-        (round.stroke_f / 2.0)
-            .min(round.wf / 2.0)
-            .min(round.hf / 2.0)
-    } else {
-        0.0
-    };
-    let fill_x = round.xf + inset;
-    let fill_y = round.yf + inset;
-    let fill_w = (round.wf - 2.0 * inset).max(0.0);
-    let fill_h = (round.hf - 2.0 * inset).max(0.0);
-    let fill_r = (round.radius_f - inset).max(0.0);
-    let outer_x = round.xf - inset;
-    let outer_y = round.yf - inset;
-    let outer_w = round.wf + 2.0 * inset;
-    let outer_h = round.hf + 2.0 * inset;
-    let outer_r = round.radius_f + inset;
-    let same = round
-        .stroke
-        .is_some_and(|color| round.fill.on && color == round.fill.color);
-    for py in y0..y1 {
-        for px in x0..x1 {
+    for py in y0.max(0)..y1.min(height as i32) {
+        for px in x0.max(0)..x1.min(width as i32) {
             let (lx, ly) = world_to_local(
                 f64::from(px) + 0.5,
                 f64::from(py) + 0.5,
@@ -720,28 +702,73 @@ fn fill_round_turned(rgb: &mut [u8], width: u32, height: u32, round: &Round) {
                 round.flip_h,
                 round.flip_v,
             );
-            let in_fill = round.fill.on
-                && fill_w > 0.0
-                && fill_h > 0.0
-                && inside_round_at(lx, ly, fill_x, fill_y, fill_w, fill_h, fill_r);
-            if let Some(color) = round.stroke {
-                if !same && inset > 0.0 {
-                    let in_outer =
-                        inside_round_at(lx, ly, outer_x, outer_y, outer_w, outer_h, outer_r);
-                    if in_fill {
-                        let (fill_color, alpha) = round_paint_color(round, lx, ly);
-                        blend(rgb, width, height, px, py, fill_color, alpha);
-                    }
-                    if in_outer && !in_fill {
-                        blend(rgb, width, height, px, py, color, 255);
-                    }
-                    continue;
-                }
-            }
-            if in_fill {
+            if inside_round_at(lx, ly, round.xf, round.yf, round.wf, round.hf, round.radius_f) {
                 let (color, alpha) = round_paint_color(round, lx, ly);
                 blend(rgb, width, height, px, py, color, alpha);
             }
+        }
+    }
+}
+
+/// 同一条闭合轮廓用有符号距离求直边和四段圆弧的内外边界。
+fn paint_round_outline(rgb: &mut [u8], width: u32, height: u32, round: &Round, color: [u8; 3]) {
+    let axis_aligned = round.ang == 0.0;
+    let stroke = if axis_aligned {
+        round.stroke_f.round().max(1.0)
+    } else {
+        round.stroke_f.max(1.0)
+    };
+    let (x, y, w, h) = if axis_aligned {
+        // 居中奇数线宽的中线穿过像素中心；偶数线宽的中线在两列或两行之间。
+        let shift = if !round.align_in && stroke % 2.0 == 1.0 {
+            0.5
+        } else {
+            0.0
+        };
+        (
+            f64::from(round.x) + shift,
+            f64::from(round.y) + shift,
+            f64::from(round.edge_r) - f64::from(round.x),
+            f64::from(round.edge_b) - f64::from(round.y),
+        )
+    } else {
+        (round.xf, round.yf, round.wf, round.hf)
+    };
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let r = round.radius_f.min(w.min(h) / 2.0);
+    let (outer, inner) = if round.align_in {
+        (0.0, -stroke)
+    } else {
+        (stroke / 2.0, -stroke / 2.0)
+    };
+    let (x0, y0, x1, y1) = turned_aabb(x, y, w, h, round.ang, outer + 1.0);
+    for py in y0.max(0)..y1.min(height as i32) {
+        for px in x0.max(0)..x1.min(width as i32) {
+            let (mut lx, mut ly) = (f64::from(px) + 0.5, f64::from(py) + 0.5);
+            if !axis_aligned {
+                // 圆角矩形的轮廓左右、上下对称，翻转只影响填充和文字。
+                (lx, ly) = world_to_local(lx, ly, cx, cy, round.ang, false, false);
+            }
+            let dx = (lx - cx).abs() - (w / 2.0 - r);
+            let dy = (ly - cy).abs() - (h / 2.0 - r);
+            let distance = if dx > 0.0 && dy > 0.0 {
+                dx.hypot(dy)
+            } else {
+                dx.max(dy)
+            } - r;
+            let cover = |edge: f64| (0.5 + edge - distance).clamp(0.0, 1.0);
+            blend(
+                rgb,
+                width,
+                height,
+                px,
+                py,
+                color,
+                cover_byte(cover(outer) - cover(inner), 255),
+            );
         }
     }
 }
@@ -1248,226 +1275,27 @@ fn fill_round(
     y: i32,
     w: i32,
     h: i32,
-    edge_r: i32,
-    edge_b: i32,
     radius: i32,
-    inset: i32,
     fill: RgbaFill,
     grad: Option<&LinearGrad>,
 ) {
     if !fill.on {
         return;
     }
+    let outline = grad.and_then(|g| shape_round_outline(g, w, h, f64::from(radius)));
     for row in 0..h {
         let py = y + row;
         for col in 0..w {
             let px = x + col;
-            if inset > 0 && in_corner_window(px, py, x, y, edge_r, edge_b, inset) {
-                continue;
-            }
             if inside_round(px, py, x, y, w, h, radius) {
                 let (color, alpha) = match grad {
-                    Some(grad) => {
-                        let outline = shape_round_outline(grad, w, h, f64::from(radius));
-                        grad_at_px_ex(grad, px, py, x, y, w, h, outline.as_deref())
-                    }
+                    Some(grad) => grad_at_px_ex(grad, px, py, x, y, w, h, outline.as_deref()),
                     None => (fill.color, fill.alpha),
                 };
                 blend(rgb, width, height, px, py, color, alpha);
             }
         }
     }
-}
-
-fn in_corner_window(
-    px: i32,
-    py: i32,
-    x: i32,
-    y: i32,
-    edge_r: i32,
-    edge_b: i32,
-    inset: i32,
-) -> bool {
-    let on_x = (px >= x - 2 && px < x + inset) || (px >= edge_r - inset && px < edge_r + 3);
-    let on_y = (py >= y - 2 && py < y + inset) || (py >= edge_b - inset && py < edge_b + 3);
-    on_x && on_y
-}
-
-/// 四个拐角的圆弧。圆心落在直边描边像素的中心上，半径是 EMU 圆角。
-/// 覆盖见 `corner_cover`。直边实色不在这里画。
-fn paint_round_corners(
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    edge_r: i32,
-    edge_b: i32,
-    inset: i32,
-    radius_f: f64,
-    stroke_f: f64,
-    fill: RgbaFill,
-    grad: Option<&LinearGrad>,
-    stroke: [u8; 3],
-) {
-    if radius_f <= 0.0 || stroke_f <= 0.0 || inset <= 0 {
-        return;
-    }
-    let centers = [
-        (f64::from(x) + 0.5 + radius_f, f64::from(y) + 0.5 + radius_f),
-        (
-            f64::from(edge_r) + 0.5 - radius_f,
-            f64::from(y) + 0.5 + radius_f,
-        ),
-        (
-            f64::from(x) + 0.5 + radius_f,
-            f64::from(edge_b) + 0.5 - radius_f,
-        ),
-        (
-            f64::from(edge_r) + 0.5 - radius_f,
-            f64::from(edge_b) + 0.5 - radius_f,
-        ),
-    ];
-    let windows = [
-        (x - 2, y - 2, x + inset, y + inset),
-        (edge_r - inset, y - 2, edge_r + 3, y + inset),
-        (x - 2, edge_b - inset, x + inset, edge_b + 3),
-        (edge_r - inset, edge_b - inset, edge_r + 3, edge_b + 3),
-    ];
-    for (center, window) in centers.into_iter().zip(windows) {
-        for py in window.1..window.3 {
-            for px in window.0..window.2 {
-                let (fill_cov, stroke_cov) = corner_cover(px, py, center.0, center.1, radius_f);
-                if fill_cov <= 0.0 && stroke_cov <= 0.0 {
-                    continue;
-                }
-                let (color, alpha) = match grad {
-                    Some(grad) if fill.on => {
-                        let outline = shape_round_outline(grad, w, h, radius_f);
-                        grad_at_px_ex(grad, px, py, x, y, w, h, outline.as_deref())
-                    }
-                    _ => (fill.color, fill.alpha),
-                };
-                let fill_cov = if fill.on {
-                    fill_cov * f64::from(alpha) / 255.0
-                } else {
-                    0.0
-                };
-                cover_pixel(
-                    rgb, width, height, px, py, color, fill_cov, stroke, stroke_cov,
-                );
-            }
-        }
-    }
-}
-
-/// 拐角描边的覆盖。峰在半径内侧 0.15 像素，向内 0.9 像素、向外 0.65 像素收到 0。
-/// 这是 PowerPoint 16.0 在目录页和经营分析页卡片上的读数，不是实心环。
-/// 填充只占描边没盖住的内侧，避免把页底混进卡片里面。
-fn corner_cover(px: i32, py: i32, cx: f64, cy: f64, radius: f64) -> (f64, f64) {
-    let dx = f64::from(px) + 0.5 - cx;
-    let dy = f64::from(py) + 0.5 - cy;
-    let signed = (dx * dx + dy * dy).sqrt() - radius;
-    let off = signed - CORNER_SHIFT;
-    let half = if off < 0.0 {
-        CORNER_HALF_IN
-    } else {
-        CORNER_HALF_OUT
-    };
-    let stroke = (1.0 - off.abs() / half).clamp(0.0, 1.0);
-    let shape = ((CORNER_FILL_EDGE - signed) / CORNER_FILL_WIDTH).clamp(0.0, 1.0);
-    ((1.0 - stroke) * shape, stroke)
-}
-
-/// 覆盖峰相对圆弧半径的偏移。负值表示峰在半径内侧。
-const CORNER_SHIFT: f64 = -0.15;
-const CORNER_HALF_IN: f64 = 0.90;
-const CORNER_HALF_OUT: f64 = 0.65;
-/// 填充从这里往里铺满。再往外只剩描边和页底。
-const CORNER_FILL_EDGE: f64 = -0.05;
-const CORNER_FILL_WIDTH: f64 = 0.8;
-
-fn cover_pixel(
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    x: i32,
-    y: i32,
-    fill: [u8; 3],
-    fill_cov: f64,
-    stroke: [u8; 3],
-    stroke_cov: f64,
-) {
-    if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
-        return;
-    }
-    let stroke_cov = stroke_cov.clamp(0.0, 1.0);
-    let fill_cov = fill_cov.clamp(0.0, 1.0 - stroke_cov);
-    let rest = 1.0 - fill_cov - stroke_cov;
-    if fill_cov + stroke_cov <= 0.0 {
-        return;
-    }
-    let i = (y as usize * width as usize + x as usize) * 3;
-    for k in 0..3 {
-        let v = f64::from(stroke[k]) * stroke_cov
-            + f64::from(fill[k]) * fill_cov
-            + f64::from(rgb[i + k]) * rest;
-        rgb[i + k] = v.round().clamp(0.0, 255.0) as u8;
-    }
-}
-
-fn stroke_round(
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    inset: i32,
-    stroke_px: i32,
-    edge_r: i32,
-    edge_b: i32,
-    color: [u8; 3],
-) {
-    if stroke_px <= 0 || w <= 0 || h <= 0 {
-        return;
-    }
-    let sw = stroke_px;
-    let x1 = (x + w).max(edge_r + sw);
-    let y1 = (y + h).max(edge_b + sw);
-    for py in y..y1 {
-        for px in x..x1 {
-            if straight_edge(px, py, x, y, w, h, inset, sw, edge_r, edge_b) {
-                blend(rgb, width, height, px, py, color, 255);
-            }
-        }
-    }
-}
-
-/// 直边落在 EMU 边线四舍五入的那一像素。右和下用起点加长度之后再取整，
-/// 不能把已经取整的宽高再加回去。`inset` 以内是拐角圆弧，这里不画。
-fn straight_edge(
-    px: i32,
-    py: i32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    inset: i32,
-    sw: i32,
-    edge_r: i32,
-    edge_b: i32,
-) -> bool {
-    let on_side = py >= y + inset
-        && py < y + h - inset
-        && ((px >= x && px < x + sw) || (px >= edge_r && px < edge_r + sw));
-    let on_bar = px >= x + inset
-        && px < x + w - inset
-        && ((py >= y && py < y + sw) || (py >= edge_b && py < edge_b + sw));
-    on_side || on_bar
 }
 
 fn inside_round(px: i32, py: i32, x: i32, y: i32, w: i32, h: i32, radius: i32) -> bool {
