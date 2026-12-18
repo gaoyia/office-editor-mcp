@@ -1512,10 +1512,7 @@ fn paint_smartart_node_ex(
             by,
             bw,
             bh,
-            bx + bw,
-            by + bh,
             radius.max(0),
-            0,
             RgbaFill {
                 color: fill,
                 alpha,

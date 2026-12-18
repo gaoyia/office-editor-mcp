@@ -140,6 +140,55 @@ fn round_rect_hairline_matches_a_one_pixel_outline() {
 }
 
 #[test]
+fn round_rect_fractional_widths_share_the_two_pixel_outline() {
+    let render = |line_width| {
+        let create = json!({
+            "action":"create", "path":"rounded-card.pptx",
+            "presentation":{"slides":[{"shapes":[{
+                "prst":"roundRect", "x":900000, "y":2100000, "cx":3300000, "cy":2900000,
+                "adj":10000, "fill":{"type":"solid","color":"121A33","alpha":92000},
+                "line":{"color":"22D3EE","width":line_width}
+            }]}]}
+        });
+        let ByteOutput::Bytes { bytes: deck, .. } =
+            run_bytes(&create.to_string(), None, &[]).unwrap()
+        else {
+            panic!("应生成演示文稿");
+        };
+        let export = json!({
+            "action":"exportSlideImage", "path":"rounded-card.pptx", "id":"slide:1",
+            "output":"slide.png"
+        });
+        let ByteOutput::Bytes { bytes, .. } =
+            run_bytes(&export.to_string(), Some(&deck), &[]).unwrap()
+        else {
+            panic!("应生成幻灯片图片");
+        };
+        decode_rgb(&bytes).2
+    };
+    let two = render(19050);
+    for width in [18000, 19049, 19051, 22000] {
+        assert_eq!(render(width), two, "线宽 {width} EMU");
+    }
+
+    let ink = [34, 211, 238];
+    // 原稿卡片的左边线在 x=94；右边线须由 x+cx 换算为 441。
+    for x in [93, 94, 440, 441] {
+        assert_eq!(pixel(&two, 1280, x, 360), ink);
+    }
+    for x in [92, 95, 439, 442] {
+        assert_ne!(pixel(&two, 1280, x, 360), ink);
+    }
+    assert_eq!(pixel(&two, 1280, 94, 220), [255; 3]);
+
+    let one = render(9525);
+    assert_eq!(pixel(&one, 1280, 441, 360), ink);
+    assert_eq!(pixel(&one, 1280, 440, 360), pixel(&one, 1280, 250, 360));
+    assert_ne!(pixel(&one, 1280, 440, 360), [255; 3]);
+    assert_eq!(pixel(&one, 1280, 442, 360), [255; 3]);
+}
+
+#[test]
 fn solid_background_and_png_are_copied_at_96_dpi() {
     let src = tmp("src");
     run_ok(json!({

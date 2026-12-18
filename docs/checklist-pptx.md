@@ -18,6 +18,25 @@ Pf、Pcg、Pcx 各组由 `manual-check/office/cases/pptx-*.ps1` 自动判定，
 2026-11-01 重跑整套手测。版式上的 `sldImg` 仍为 `InvalidField`。备注形状上的域找不到时为 `IdNotFound`。认得出的 SHA-512 对不上口令为 `InvalidField`。形状 id 上插视频为 `InvalidId`。xlsx 上对 `slide:1` 插 OLE 为 `InvalidId`。
 2026-11-01 探测墨迹批注。PowerPoint 16.0 保存时丢掉空的 `ink`，`Replies.Add` 写出的回复旁边不再有该标记，批注 `Text` 只读。回复和改字仍拒绝，不进 `run.ps1`。
 
+## 圆角矩形实线描边
+
+在 Windows 上从仓库根目录执行以下命令。本用例将五页演示文稿和导出图写到 `manual-check/office/out/round-rect-outline/`。
+
+```powershell
+cargo build -p ooxp-cli
+.\manual-check\office\check-pptx-round-rect-outline.ps1 -ExportOffice
+```
+
+- 前两页分别保留「系统架构」和「性能跃迁」中的四个与三个圆角卡片。它们使用 22000 和 18000 EMU 描边。
+- 后三页各有 16 个样例，覆盖 15 种线宽及一个无描边对照。样例分别使用宽卡片、空心竖卡片和最大圆角。
+- 每页按行从左到右排列，线宽单位为 EMU。第 1 行为 1、4762、9525、12700，第 2 行为 18000、19049、19050、19051。
+- 第 3 行为 22000、28575、38100、76200，第 4 行为 114300、228600、457200、无描边。
+- 比较 `slide-*-after.png` 与 PowerPoint 导出的 `slide-*-office.png`。分别核对四角衔接、直边位置和细线内侧是否漏出页底。
+- 如需比较修复前的结果，在旧版二进制上用 `-Label before` 运行同一脚本。抗锯齿的残差仍需记录为差异。
+
+2026-12-18 使用 PowerPoint 16.0 导出 1280 × 720 PNG 对照。前两页的卡片区域内，最大 RGB 通道差大于 40 的像素合计由 10502 降至 3998。
+后三页的误差总量均下降，但第 3 页在同一阈值下的差异像素数由 5329 增至 5539；本次不标记为逐像素通过。
+
 ## 本机结果（2026-09-28）
 
 Microsoft PowerPoint 16.0 已打开，C1、C3、C4、C5–C13、I1–I5、A1–A5、Pp1–Pp7、Pc1–Pc7、Psa1–Psa7、Pn1–Pn6、Pcm1–Pcm6、Pik1–Pik4、Pm1–Pm5、

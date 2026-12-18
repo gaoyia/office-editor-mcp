@@ -343,81 +343,53 @@
     }
 
     #[test]
-    fn round_rect_stroke_covers_only_the_outer_pixel() {
-        let mut rgb = vec![0u8; 8 * 6 * 3];
-        let fill = RgbaFill {
-            color: [255, 255, 255],
-            alpha: 255,
-            on: true,
+    fn round_rect_outline_keeps_arc_and_straight_edge_connected() {
+        let mut round = Round {
+            x: 8,
+            y: 8,
+            w: 40,
+            h: 24,
+            edge_r: 48,
+            edge_b: 32,
+            xf: 8.19,
+            yf: 8.19,
+            wf: 39.9,
+            hf: 24.0,
+            fill: empty_fill(),
+            grad: None,
+            radius: 12,
+            radius_f: 12.0,
+            stroke: Some([255; 3]),
+            stroke_f: 2.0,
+            align_in: false,
+            ang: 0.0,
+            flip_h: false,
+            flip_v: false,
         };
-        fill_round(&mut rgb, 8, 6, 1, 1, 6, 4, 7, 5, 0, 0, fill, None);
-        stroke_round(&mut rgb, 8, 6, 1, 1, 6, 4, 0, 1, 7, 5, [1, 2, 3]);
-        assert_eq!(&rgb[(8 + 1) * 3..][..3], &[1, 2, 3]);
-        assert_eq!(&rgb[(3 * 8 + 3) * 3..][..3], &[255, 255, 255]);
-
-        // 半径 3、线宽 1 时，实色直边从第 4 像素开始。拐角像素走圆弧。
-        let mut curved = vec![255u8; 16 * 24 * 3];
-        let white = RgbaFill {
-            color: [255, 255, 255],
-            alpha: 255,
-            on: true,
-        };
-        let inset = stroke_inset(3.0, 1.0);
-        assert_eq!(inset, 4);
-        paint_round_corners(
-            &mut curved,
-            16,
-            24,
-            1,
-            1,
-            14,
-            20,
-            15,
-            21,
-            inset,
-            3.0,
-            1.0,
-            white,
-            None,
-            [1, 2, 3],
-        );
-        fill_round(
-            &mut curved,
-            16,
-            24,
-            1,
-            1,
-            14,
-            20,
-            15,
-            21,
-            3,
-            inset,
-            white,
-            None,
-        );
-        stroke_round(
-            &mut curved,
-            16,
-            24,
-            1,
-            1,
-            14,
-            20,
-            inset,
-            1,
-            15,
-            21,
-            [1, 2, 3],
-        );
-        let at = |buf: &[u8], x: usize, y: usize| {
-            let i = (y * 16 + x) * 3;
-            [buf[i], buf[i + 1], buf[i + 2]]
-        };
-        assert_eq!(at(&curved, 1, 1), [255, 255, 255]);
-        assert_eq!(at(&curved, 1, 5), [1, 2, 3]);
-        let arc = at(&curved, 4, 1);
-        assert!(arc[0] < 128, "圆弧没有描边 {arc:?}");
+        let at = |buf: &[u8], x: usize, y: usize| buf[(y * 56 + x) * 3];
+        for r in [2.0, 7.25, 12.0] {
+            round.radius_f = r;
+            for stroke in [1u8, 2, 3, 4, 8, 28] {
+                round.stroke_f = f64::from(stroke);
+                let mut rgb = vec![0; 56 * 40 * 3];
+                paint_round_outline(&mut rgb, 56, 40, &round, [255; 3]);
+                let top = (0..20).filter(|&y| at(&rgb, 28, y) == 255).count();
+                if stroke <= 8 {
+                    assert_eq!(top, usize::from(stroke));
+                    // 每列都与上一列至少有一个公共的非零描边像素，圆弧到直边没有断口。
+                    for x in 8..28 {
+                        assert!(
+                            (0..20).any(|y| at(&rgb, x, y) > 0 && at(&rgb, x + 1, y) > 0),
+                            "半径 {r}，线宽 {stroke}，第 {x} 列"
+                        );
+                    }
+                    assert_eq!(at(&rgb, 28, 20), 0);
+                } else {
+                    assert_eq!(top, 20);
+                    assert_eq!(at(&rgb, 28, 20), 255);
+                }
+            }
+        }
     }
 
     #[test]
