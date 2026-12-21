@@ -640,6 +640,49 @@ fn linear_process_boxes(
 
 /// 流程过渡箭头颜色：颜色定义里有过渡样式（sibTrans…）时用其中的填充色，通常是 accent1 tint 60%；
 /// 颜色定义没有过渡样式时，过渡按默认黑色绘制。
+fn smartart_style_label_fill(
+    pkg: &Package,
+    host_part: &str,
+    layout_rid: Option<&str>,
+    label: &str,
+    fallback: [u8; 3],
+) -> [u8; 3] {
+    let Some(lo) = layout_rid else { return fallback; };
+    let Ok(bytes) = pkg.get(host_part) else { return fallback; };
+    let Ok(doc) = crate::xml::parse(bytes) else { return fallback; };
+    let mut cs_rid = None;
+    for el in ink_descendants(&doc.root) {
+        if el.local_name() == "relIds" && el.attr_local("lo") == Some(lo) {
+            cs_rid = el.attr_local("cs").map(str::to_string);
+            break;
+        }
+    }
+    let Some(cs) = cs_rid.filter(|s| !s.is_empty()) else { return fallback; };
+    let Ok(cs_part) = crate::opc::resolve_id(pkg, host_part, &cs) else { return fallback; };
+    let Ok(cs_bytes) = pkg.get(&cs_part) else { return fallback; };
+    let Ok(cs_doc) = crate::xml::parse(cs_bytes) else { return fallback; };
+    for el in ink_descendants(&cs_doc.root) {
+        if el.local_name() != "styleLbl" || el.attr_local("name") != Some(label) {
+            continue;
+        }
+        let Some(list) = el.child_by_local("fillClrLst") else { continue; };
+        let Some(clr) = list.child_by_local("schemeClr") else { continue; };
+        let mut base = match clr.attr_local("val") {
+            Some(v) => theme_scheme(pkg, v).unwrap_or(fallback),
+            None => fallback,
+        };
+        if let Some(t) = clr.child_by_local("tint").and_then(|t| t.attr_local("val")).and_then(|v| v.parse::<f64>().ok()) {
+            base = dml_tint(base, t / 100000.0);
+        }
+        if let Some(a) = clr.child_by_local("alpha").and_then(|t| t.attr_local("val")).and_then(|v| v.parse::<f64>().ok()) {
+            let a = (a / 100000.0).clamp(0.0, 1.0);
+            base = base.map(|c| (f64::from(c) * a + 255.0 * (1.0 - a)).round() as u8);
+        }
+        return base;
+    }
+    fallback
+}
+
 fn linear_process_arrow_color(
     pkg: &Package,
     host_part: &str,
@@ -1930,7 +1973,7 @@ fn paint_vlist6_fallback(
     let parent_w = 0.4 * fw;
     let child_w = 0.6 * fw;
     let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
-    let arrow_fill = dml_tint(fill, 0.6);
+    let arrow_fill = smartart_style_label_fill(pkg, host_part, layout_rid, "bgAccFollowNode1", dml_tint(fill, 0.4));
     let dark = theme_scheme(pkg, "dk1").unwrap_or([0, 0, 0]);
     let fonts = minor_fonts(pkg);
     let title_label = label_contrast_color_alpha(fill, 255);
@@ -1941,22 +1984,42 @@ fn paint_vlist6_fallback(
         let ry = oy + i as f64 * (row_h + gap);
         let (px, py, pw, ph) = (ox.round() as i32, ry.round() as i32, parent_w.round() as i32, row_h.round() as i32);
         let (ax0, ay0, aw, ah) = ((ox + parent_w).round() as i32, ry.round() as i32, child_w.round() as i32, row_h.round() as i32);
-        let pts = sa_right_arrow_poly(f64::from(ax0), f64::from(ay0), f64::from(aw), f64::from(ah), 0.5, 0.4);
+        // 布局箭头 adj1 = 0.75：箭杆高 = 0.75 倍箭头高；箭头 adj2 默认 0.5，头部长度 = 0.5 倍短边。
+        let awf = f64::from(aw);
+        let ahf = f64::from(ah);
+        let shaft_half = ahf * 0.75 / 2.0;
+        let head = (awf.min(ahf) * 0.5).min(awf);
+        let acy = f64::from(ay0) + ahf / 2.0;
+        let hx = f64::from(ax0) + awf - head;
+        let pts = vec![
+            (f64::from(ax0), acy - shaft_half),
+            (hx, acy - shaft_half),
+            (hx, f64::from(ay0)),
+            (f64::from(ax0) + awf, acy),
+            (hx, f64::from(ay0) + ahf),
+            (hx, acy + shaft_half),
+            (f64::from(ax0), acy + shaft_half),
+        ];
         fill_poly(rgb, width, height, &pts, arrow_fill);
         let kids = smartart_children_ordered(&doc.root, &nodes, Some(nodes[ti].model_id.as_str()));
         let mut lines: Vec<String> = Vec::new();
         for &c in &kids {
             let t = nodes[c].text.trim();
             if !t.is_empty() {
-                lines.push(format!("{}{}", bullet, t));
+                lines.push(format!("\u{2063}285750,-285750\u{2063}{}{}", bullet, t));
             }
         }
         if !lines.is_empty() {
             let text = lines.join("\n");
-            let pt = linear_process_font_pt(&text, dpi, &fonts, aw, ah, dark, 0.05);
+            // 子文字框 = 箭杆矩形：高 0.75 倍箭头高并垂直居中，宽 = 箭头宽 − 头部长度。
+            let tbx = ax0;
+            let tbh = (ahf * 0.75).round() as i32;
+            let tby = (f64::from(ay0) + (ahf - ahf * 0.75) / 2.0).round() as i32;
+            let tbw = ((awf - head).round() as i32).max(1);
+            let pt = linear_process_font_pt(&text, dpi, &fonts, tbw, tbh, dark, 0.05);
             let pad = (dpi.pt_to_px_font(pt) * 0.05).round() as i32;
             paint_smartart_label(
-                rgb, width, height, dpi, ax0, ay0, aw, ah, &text, &fonts, dark, "t", "l", None, true,
+                rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, dark, "t", "l", None, true,
                 Some([pad, pad, pad, pad]), Some(pt),
             );
         }
