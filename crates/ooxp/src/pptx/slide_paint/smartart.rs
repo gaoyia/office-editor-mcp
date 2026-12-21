@@ -150,6 +150,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_cycle1_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_cycle8_fallback(
         pkg,
         slide_part,
@@ -1864,6 +1880,72 @@ fn cycle5_radius_ratio(n: usize) -> f64 {
 
 /// 无缓存 cycle5：成功绘制返回 true。
 #[allow(clippy::too_many_arguments)]
+// ---- no-cache text cycle (cycle1) ----
+// cycle alg: square text nodes (no fill, revTx); sibTrans circularArrow arcs (accent1);
+// sibSp = 0.15 node w; text on inner ring, arcs between nodes clockwise with heads.
+
+#[allow(clippy::too_many_arguments)]
+fn paint_cycle1_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "cycle1") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else { return false; };
+    let Ok(doc) = crate::xml::parse(bytes) else { return false; };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 { return false; }
+    let n = nodes.len();
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let diam = fw.min(fh);
+    let span = std::f64::consts::TAU / n.max(1) as f64;
+    // node square ~ from native 138/520 of diam
+    let node = diam * 0.266;
+    let stem = (0.11 * diam).max(4.0);
+    let radius = diam * 0.5 - stem * 0.35;
+    let cx = f64::from(x) + fw * 0.5;
+    let cy = f64::from(y) + fh * 0.5;
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let dark = theme_scheme(pkg, "dk1").unwrap_or([0, 0, 0]);
+    let fonts = minor_fonts(pkg);
+    let start = -std::f64::consts::FRAC_PI_2;
+    let gap = span * 0.10;
+    // arcs first (behind text)
+    for i in 0..n {
+        let a0 = start + span * i as f64 + gap;
+        let a1 = start + span * (i as f64 + 1.0) - gap;
+        paint_smartart_arc_arrow(rgb, width, height, cx, cy, radius, a0, a1, stem, fill);
+    }
+    // text nodes: no shape fill; square boxes on slightly inner radius
+    let text_r = radius * 0.72;
+    for (i, node_i) in nodes.iter().enumerate() {
+        if node_i.text.is_empty() { continue; }
+        let ang = start + span * i as f64;
+        let bw = node.round() as i32;
+        let bh = bw;
+        let tx = (cx + text_r * ang.cos() - node * 0.5).round() as i32;
+        let ty = (cy + text_r * ang.sin() - node * 0.5).round() as i32;
+        let pt = linear_process_font_pt(&node_i.text, dpi, &fonts, bw, bh, dark, 0.1);
+        paint_smartart_label(
+            rgb, width, height, dpi, tx, ty, bw, bh, &node_i.text, &fonts, dark, "ctr", "ctr",
+            None, true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    true
+}
+
 // ---- no-cache segmented cycle (cycle8) ----
 // pie wedges share one circle; diam = 0.84 short side; equal angles; white radial seams;
 // outer circularArrow ring approximated as tinted annulus arcs with arrow heads at gaps.
