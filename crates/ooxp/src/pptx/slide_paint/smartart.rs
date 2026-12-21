@@ -282,11 +282,33 @@ fn paint_smartart_sp_tree(
             painted = true;
             continue;
         }
-        // Org connectors are custGeom paths; never fill them as node boxes.
+        // custGeom: filled closed paths (clouds, wave bands, connector bands) and
+        // stroked open connectors both come from the drawing cache path list.
         if sp_pr.child_by_local("custGeom").is_some() || prst.is_none() {
-            if paint_smartart_cust_strokes(
-                sp_pr, xfrm, ch_off_x, ch_off_y, ch_ext_cx, ch_ext_cy, frame_x, frame_y,
-                frame_w, frame_h, dpi, rgb, width, height, stroke,
+            let (cust_fill, cust_alpha) = if no_fill {
+                (None, 255u8)
+            } else {
+                smartart_solid_fill(pkg, sp_pr)
+            };
+            if paint_smartart_cust_geom(
+                sp_pr,
+                xfrm,
+                ch_off_x,
+                ch_off_y,
+                ch_ext_cx,
+                ch_ext_cy,
+                frame_x,
+                frame_y,
+                frame_w,
+                frame_h,
+                dpi,
+                rgb,
+                width,
+                height,
+                cust_fill,
+                cust_alpha,
+                stroke,
+                stroke_px,
             ) {
                 painted = true;
                 continue;
@@ -478,6 +500,92 @@ struct SmartArtDeferredLabel {
     insets: [i32; 4],
 }
 
+
+fn paint_smartart_cust_geom(
+    sp_pr: &Element,
+    xfrm: &Element,
+    ch_off_x: i64,
+    ch_off_y: i64,
+    ch_ext_cx: i64,
+    ch_ext_cy: i64,
+    frame_x: i32,
+    frame_y: i32,
+    frame_w: i32,
+    frame_h: i32,
+    dpi: RenderDpi,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    fill: Option<[u8; 3]>,
+    alpha: u8,
+    stroke: [u8; 3],
+    stroke_px: i32,
+) -> bool {
+    let (bx, by, bw, bh) = map_dsp_box(
+        xfrm, ch_off_x, ch_off_y, ch_ext_cx, ch_ext_cy, frame_x, frame_y, frame_w, frame_h, dpi,
+    );
+    if bw <= 0 || bh <= 0 {
+        return false;
+    }
+
+    // Filled custGeom (clouds, wave bands, connector bands): path@w/h space via
+    // cust_geom_layers, then fill the closed rings.
+    if fill.is_some() && alpha > 0 {
+        if let Ok(Some(layers)) =
+            super::geom_path::cust_geom_layers(sp_pr, f64::from(bw), f64::from(bh))
+        {
+            let ang = rot_radians(xfrm.attr("rot")).unwrap_or(0.0);
+            let rcx = f64::from(bx) + f64::from(bw) * 0.5;
+            let rcy = f64::from(by) + f64::from(bh) * 0.5;
+            let map_pts = |local: Vec<(f64, f64)>| -> Vec<(f64, f64)> {
+                local
+                    .into_iter()
+                    .map(|(x, y)| {
+                        let wx = f64::from(bx) + x;
+                        let wy = f64::from(by) + y;
+                        if ang.abs() < 1e-12 {
+                            (wx, wy)
+                        } else {
+                            rotate_about(wx, wy, rcx, rcy, ang)
+                        }
+                    })
+                    .collect()
+            };
+            let mut rings: Vec<Vec<(f64, f64)>> = Vec::new();
+            for layer in &layers {
+                if layer.fill == super::geom_path::FillShade::None {
+                    continue;
+                }
+                for ring in &layer.rings {
+                    let mapped = map_pts(ring.clone());
+                    if mapped.len() >= 3 {
+                        rings.push(mapped);
+                    }
+                }
+            }
+            if rings.iter().any(|r| r.len() >= 3) {
+                if let Some(color) = fill {
+                    fill_rings_rgba(rgb, width, height, &rings, color, alpha);
+                }
+                if stroke_px > 0 {
+                    stroke_smartart_rings(rgb, width, height, &rings, stroke);
+                }
+                return true;
+            }
+        }
+    }
+
+    // Open connectors (org chart lines, etc.): path points are in shape-ext EMU
+    // space and often omit path@w/h. Keep the prior stroke mapping so right-angle
+    // connectors stay on the shape box.
+    if stroke_px <= 0 {
+        return false;
+    }
+    paint_smartart_cust_strokes(
+        sp_pr, xfrm, ch_off_x, ch_off_y, ch_ext_cx, ch_ext_cy, frame_x, frame_y, frame_w,
+        frame_h, dpi, rgb, width, height, stroke,
+    )
+}
 
 fn paint_smartart_cust_strokes(
     sp_pr: &Element,
