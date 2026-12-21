@@ -1227,13 +1227,14 @@ fn star_poly(n: u32, w: f64, h: f64, adj: i64) -> Vec<(f64, f64)> {
 }
 
 fn plus_poly(w: f64, h: f64, ss: f64, adj: i64) -> Vec<(f64, f64)> {
-    // adj 是从中心到臂缘的一半厚度，相对 ss 的十万分之一；缺省 25000 时臂宽为 ss/4。
+    // adj 是从边到臂缘的内缩距离，相对 ss 的十万分之一；臂宽 = 边长 - 2 × 内缩。
+    // 缺省 25000 时内缩为 ss/4，方形的臂宽为 ss/2。
     let a = pin(adj, 0, 50_000) as f64 / 100_000.0;
-    let half = (ss * a).min(w / 2.0).min(h / 2.0);
-    let x1 = w / 2.0 - half;
-    let x2 = w / 2.0 + half;
-    let y1 = h / 2.0 - half;
-    let y2 = h / 2.0 + half;
+    let inset = (ss * a).min(w / 2.0).min(h / 2.0);
+    let x1 = inset;
+    let x2 = w - inset;
+    let y1 = inset;
+    let y2 = h - inset;
     vec![
         (x1, 0.0),
         (x2, 0.0),
