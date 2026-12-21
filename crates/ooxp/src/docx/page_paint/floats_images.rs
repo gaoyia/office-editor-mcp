@@ -1115,17 +1115,16 @@ pub(super) fn try_decode_hosted_smartart(
     if texts.is_empty() {
         return Err(unsupported());
     }
-    let layout = ids
+    // Prefer paint families used by PPTX fallback so Word no-cache SmartArt is
+    // not limited to CRUD List/Cycle. Packing still uses the measured grid helper.
+    let _family = ids
         .lo
         .as_deref()
         .and_then(|lo| crate::smartart::unique_id_of(pkg, doc_part, lo))
         .as_deref()
-        .and_then(crate::smartart::family_of);
-    if !matches!(
-        layout,
-        Some(crate::smartart::LayoutKind::Cycle) | Some(crate::smartart::LayoutKind::List)
-    ) || !(1..=8).contains(&texts.len())
-    {
+        .map(crate::smartart::paint_family_of)
+        .unwrap_or(crate::smartart::PaintFamily::ListSnake);
+    if !(1..=8).contains(&texts.len()) {
         return Err(unsupported());
     }
     if width_px == 0 || height_px == 0 {
