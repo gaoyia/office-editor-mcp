@@ -2101,9 +2101,10 @@ fn paint_cycle1_fallback(
     let fw = f64::from(w);
     let fh = f64::from(h);
     let span = std::f64::consts::TAU / n as f64;
-    // 相邻节点中心弦长 = 节点宽 + 连接宽(0.5 节点宽) + 间隔块宽(2.8 * 0.15 节点宽)。
-    let chord_ratio = 1.0 + 0.5 + 2.8 * 0.15;
-    let rho = if n >= 2 { chord_ratio / (2.0 * (std::f64::consts::PI / n as f64).sin()) } else { 0.0 };
+    // 每个节点在圆周上占：节点宽 + 连接宽(0.5) + 间隔块宽(2.8*0.15) + 节点间距(0.15)，单位为节点宽。
+    // 半径 / 节点宽 = 节点数 * 该占比 / (2π)。
+    let arc_ratio = 1.0 + 0.5 + 2.8 * 0.15 + 0.15;
+    let rho = if n >= 2 { n as f64 * arc_ratio / std::f64::consts::TAU } else { 0.0 };
     let mut angles = Vec::with_capacity(n);
     for i in 0..n {
         angles.push(-std::f64::consts::FRAC_PI_2 + span * (i as f64 + 0.5));
@@ -2120,6 +2121,12 @@ fn paint_cycle1_fallback(
         min_y = min_y.min(py - 0.5);
         max_y = max_y.max(py + 0.5);
     }
+    // 弧箭头外缘可能超出节点方框外接范围，适配时把箭头外圆一起算进去。
+    let arrow_outer = if n >= 2 { rho + 0.195 } else { 0.0 };
+    min_x = min_x.min(-arrow_outer);
+    max_x = max_x.max(arrow_outer);
+    min_y = min_y.min(-arrow_outer);
+    max_y = max_y.max(arrow_outer);
     let unit_w = (max_x - min_x).max(1.0);
     let unit_h = (max_y - min_y).max(1.0);
     let node = (fw / unit_w).min(fh / unit_h);
