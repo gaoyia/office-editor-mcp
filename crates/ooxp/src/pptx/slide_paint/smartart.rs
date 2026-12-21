@@ -338,6 +338,7 @@ fn paint_smartart_sp_tree(
                     paint_smartart_label(
                         rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, label_contrast_color(fill),
                         &text_anchor, &text_align, label_turn, false,
+                        None,
                     );
                 }
                 painted = true;
@@ -352,6 +353,7 @@ fn paint_smartart_sp_tree(
                     paint_smartart_label(
                         rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, [0x20, 0x20, 0x20],
                         &text_anchor, &text_align, label_turn, false,
+                        None,
                     );
                 }
                 painted = true;
@@ -372,6 +374,7 @@ fn paint_smartart_sp_tree(
                     paint_smartart_label(
                         rgb, width, height, dpi, lbx, lby, lbw, lbh, &text, &fonts,
                         label_contrast_color(fill), &text_anchor, &text_align, label_turn, false,
+                        None,
                     );
                 }
             } else {
@@ -390,6 +393,7 @@ fn paint_smartart_sp_tree(
                     paint_smartart_label(
                         rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts,
                         label_contrast_color(fill), &text_anchor, &text_align, label_turn, false,
+                        None,
                     );
                 } else if label_turn.is_some() && !text.is_empty() {
                     // Rotated node label: draw the node, then the label turned with it.
@@ -400,6 +404,7 @@ fn paint_smartart_sp_tree(
                     paint_smartart_label(
                         rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts,
                         label_contrast_color(fill), &text_anchor, &text_align, label_turn, true,
+                        None,
                     );
                 } else {
                     paint_smartart_node_ex(
@@ -419,6 +424,7 @@ fn paint_smartart_sp_tree(
                 paint_smartart_label(
                     rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, [0x20, 0x20, 0x20],
                     &text_anchor, &text_align, label_turn, false,
+                    None,
                 );
             }
             painted = true;
@@ -432,6 +438,7 @@ fn paint_smartart_sp_tree(
                 anchor: text_anchor,
                 align: text_align,
                 turn: label_turn,
+                insets: dsp_body_insets(el, dpi),
             });
             painted = true;
         }
@@ -453,6 +460,7 @@ fn paint_smartart_sp_tree(
             &label.align,
             label.turn,
             false,
+            Some(label.insets),
         );
     }
     painted
@@ -467,6 +475,7 @@ struct SmartArtDeferredLabel {
     anchor: String,
     align: String,
     turn: Option<SmartArtLabelTurn>,
+    insets: [i32; 4],
 }
 
 
@@ -835,6 +844,7 @@ fn paint_smartart_label_turned(
     align: &str,
     turn: SmartArtLabelTurn,
     node_sizing: bool,
+    insets: Option<[i32; 4]>,
 ) {
     if text.is_empty() || bw <= 0 || bh <= 0 {
         return;
@@ -886,12 +896,17 @@ fn paint_smartart_label_turned(
             _ => "t",
         }
     };
+    let (pl, pt_, pr, pb) = match insets {
+        // Text-only labels: bodyPr insets bound the text rectangle.
+        Some([l, t, r, b]) => (l, t, r, b),
+        None => (pad, pad, pad, pad),
+    };
     paint_text_block(
         &lines,
-        pad,
-        pad,
-        bw - pad,
-        bh - pad,
+        pl,
+        pt_,
+        bw - pr,
+        bh - pb,
         v_anchor,
         false,
         &mut tmp,
@@ -979,6 +994,7 @@ fn paint_smartart_label(
     align: &str,
     turn: Option<SmartArtLabelTurn>,
     node_sizing: bool,
+    insets: Option<[i32; 4]>,
 ) {
     if text.is_empty() || bw <= 0 || bh <= 0 {
         return;
@@ -987,6 +1003,7 @@ fn paint_smartart_label(
         paint_smartart_label_turned(
             rgb, width, height, dpi, bx, by, bw, bh, text, fonts, color, anchor, align, turn,
             node_sizing,
+            insets,
         );
         return;
     }
@@ -1081,6 +1098,20 @@ fn build_smartart_text_lines(
         .collect()
 }
 
+
+/// bodyPr insets (left, top, right, bottom) in pixels; absent attributes are 0.
+fn dsp_body_insets(sp: &Element, dpi: RenderDpi) -> [i32; 4] {
+    let bp = sp
+        .child_by_local("txBody")
+        .and_then(|tx| tx.child_by_local("bodyPr"));
+    let get = |name: &str| {
+        bp.and_then(|bp| attr_i64(Some(bp), name))
+            .map(|emu| emu_px(emu, dpi))
+            .unwrap_or(0)
+            .max(0)
+    };
+    [get("lIns"), get("tIns"), get("rIns"), get("bIns")]
+}
 
 fn dsp_text_box_with_insets(
     sp: &Element,
