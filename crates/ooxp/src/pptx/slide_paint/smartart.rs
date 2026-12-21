@@ -102,6 +102,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_hierarchy2_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_hierarchy_fallback(
         pkg,
         slide_part,
@@ -3901,6 +3917,180 @@ fn horg_place(
 
 /// 无缓存 HorizontalOrganizationChart：成功绘制返回 true。
 #[allow(clippy::too_many_arguments)]
+// ---- no-cache horizontal hierarchy (hierarchy2) ----
+// layout: node w = 2 h; sibling edge gap = 0.15 node h; parent-child column gap = 0.4 node w.
+// depth grows left to right; siblings stack by subtree span; connectors parent-right to child-left.
+
+const HIER2_ASPECT: f64 = 0.5;
+const HIER2_SP: f64 = 0.4;
+const HIER2_SIB: f64 = 0.15 * HIER2_ASPECT;
+
+fn hier2_subtree_span(nodes: &[SmartArtNode], idx: usize, depth: usize) -> f64 {
+    if depth > 32 {
+        return HIER2_ASPECT;
+    }
+    let kids = org_children(nodes, &nodes[idx].model_id);
+    if kids.is_empty() {
+        return HIER2_ASPECT;
+    }
+    let mut span = 0.0;
+    for (i, &k) in kids.iter().enumerate() {
+        if i > 0 {
+            span += HIER2_SIB;
+        }
+        span += hier2_subtree_span(nodes, k, depth + 1);
+    }
+    span.max(HIER2_ASPECT)
+}
+
+fn hier2_place(
+    nodes: &[SmartArtNode],
+    idx: usize,
+    col: usize,
+    cy: f64,
+    parent: Option<usize>,
+    depth: usize,
+    out: &mut HorgLayout,
+) {
+    if depth > 32 {
+        return;
+    }
+    out.slots.push(HorgSlot {
+        node: idx,
+        col,
+        cy,
+        parent,
+        asst: false,
+    });
+    out.top = out.top.min(cy - HIER2_ASPECT * 0.5);
+    out.bot = out.bot.max(cy + HIER2_ASPECT * 0.5);
+    out.cols = out.cols.max(col + 1);
+    let kids = org_children(nodes, &nodes[idx].model_id);
+    if kids.is_empty() {
+        return;
+    }
+    let spans: Vec<f64> = kids
+        .iter()
+        .map(|&k| hier2_subtree_span(nodes, k, depth + 1))
+        .collect();
+    let total: f64 =
+        spans.iter().sum::<f64>() + HIER2_SIB * (kids.len().saturating_sub(1) as f64);
+    let mut cursor = cy - total / 2.0;
+    for (&k, span) in kids.iter().zip(spans) {
+        let kcy = cursor + span / 2.0;
+        hier2_place(nodes, k, col + 1, kcy, Some(idx), depth + 1, out);
+        cursor += span + HIER2_SIB;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_hierarchy2_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "hierarchy2") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let ids: std::collections::HashSet<&str> = nodes.iter().map(|n| n.model_id.as_str()).collect();
+    let roots: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.parent.as_deref().map(|p| !ids.contains(p)).unwrap_or(true))
+        .map(|(i, _)| i)
+        .collect();
+    if roots.len() != 1 {
+        return false;
+    }
+    let mut lay = HorgLayout {
+        slots: Vec::new(),
+        top: f64::INFINITY,
+        bot: f64::NEG_INFINITY,
+        cols: 0,
+    };
+    hier2_place(&nodes, roots[0], 0, 0.0, None, 0, &mut lay);
+    if lay.slots.is_empty() || lay.cols == 0 {
+        return false;
+    }
+    let unit_w = lay.cols as f64 + HIER2_SP * (lay.cols.saturating_sub(1) as f64);
+    let unit_h = (lay.bot - lay.top).max(HIER2_ASPECT);
+    let scale = (f64::from(w) / unit_w).min(f64::from(h) / unit_h);
+    let nw = scale;
+    let nh = scale * HIER2_ASPECT;
+    let gap_x = scale * HIER2_SP;
+    let ox = f64::from(x) + (f64::from(w) - unit_w * scale) / 2.0;
+    let oy = f64::from(y) + (f64::from(h) - unit_h * scale) / 2.0 - lay.top * scale;
+    let rect_of = |sl: &HorgSlot| -> (f64, f64, f64, f64) {
+        let left = ox + sl.col as f64 * (nw + gap_x);
+        let top = oy + sl.cy * scale - nh / 2.0;
+        (left, top, nw, nh)
+    };
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let line = dml_shade(fill, 0.6);
+    let fonts = minor_fonts(pkg);
+    let thick = (dpi.pt_to_px_font(1.5).round() as i32).max(1);
+    let label = label_contrast_color_alpha(fill, 255);
+    // connectors first
+    for sl in &lay.slots {
+        let Some(pi) = sl.parent else {
+            continue;
+        };
+        let Some(ps) = lay.slots.iter().find(|s| s.node == pi) else {
+            continue;
+        };
+        let (px, py, pw, ph) = rect_of(ps);
+        let (cx, cy, _cw, ch) = rect_of(sl);
+        let x0 = px + pw;
+        let y0 = py + ph * 0.5;
+        let x1 = cx;
+        let y1 = cy + ch * 0.5;
+        paint_org_seg(rgb, width, height, x0, y0, x1, y1, thick, line);
+    }
+    for sl in &lay.slots {
+        let (bx, by, bw, bh) = rect_of(sl);
+        let (bx, by, bw, bh) = (
+            bx.round() as i32,
+            by.round() as i32,
+            bw.round() as i32,
+            bh.round() as i32,
+        );
+        paint_smartart_node_ex(
+            rgb, width, height, dpi, bx, by, bw, bh, fill, 255, white, thick, false, false, "",
+            &fonts, None,
+        );
+        let text = nodes[sl.node].text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let pt = linear_process_font_pt(text, dpi, &fonts, bw, bh, label, 0.05);
+        paint_smartart_label(
+            rgb, width, height, dpi, bx, by, bw, bh, text, &fonts, label, "ctr", "ctr", None,
+            true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    true
+}
+
 fn paint_horg_fallback(
     pkg: &Package,
     host_part: &str,
