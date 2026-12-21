@@ -118,6 +118,38 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_list_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
+    if paint_cycle_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_linear_process_fallback(
         pkg,
         slide_part,
@@ -1177,6 +1209,187 @@ fn paint_hierarchy_fallback(
     }
     true
 }
+
+
+// ---- 无绘图缓存的基本块列表（list1）----
+// 布局约束：parentText 宽 = 0.7×可用宽，左边距 = 0.05×可用宽；节点高 = 0.82×字号，
+// 块间距 = 0.15×字号；字号从 65pt 起缩小。节点为圆角矩形，accent1 填充、lt1 描边。
+
+/// 无缓存 list1：成功绘制返回 true。
+#[allow(clippy::too_many_arguments)]
+fn paint_list_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(uid) = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+    else {
+        return false;
+    };
+    if !uid
+        .rsplit('/')
+        .next()
+        .unwrap_or(&uid)
+        .eq_ignore_ascii_case("list1")
+    {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let n = nodes.len() as f64;
+    // 总高度（以磅为单位）：n×0.82×pt + (n-1)×0.15×pt，再换成像素后与框高比较。
+    let mut pt = 65.0_f64;
+    let (bw, gap, nh, ox, oy) = loop {
+        let unit = dpi.pt_to_px_font(pt);
+        let nh = unit * 0.82;
+        let gap = unit * 0.15;
+        let total = n * nh + (n - 1.0).max(0.0) * gap;
+        let bw = f64::from(w) * 0.7;
+        if (total <= f64::from(h) && bw >= 8.0) || pt <= 8.0 {
+            let ox = f64::from(x) + f64::from(w) * 0.05;
+            let oy = f64::from(y) + (f64::from(h) - total).max(0.0) / 2.0;
+            break (bw, gap, nh, ox, oy);
+        }
+        pt -= 1.0;
+    };
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let fonts = minor_fonts(pkg);
+    let thick = (dpi.pt_to_px_font(1.5).round() as i32).max(1);
+    let label = label_contrast_color_alpha(fill, 255);
+    // 节点高已按 0.82×字号排出；列表布局的左右边距相对宽度而非字号，这里直接用该字号。
+    for (i, node) in nodes.iter().enumerate() {
+        let bx = ox.round() as i32;
+        let by = (oy + i as f64 * (nh + gap)).round() as i32;
+        let bw_i = bw.round() as i32;
+        let bh_i = nh.round() as i32;
+        paint_smartart_node_ex(
+            rgb, width, height, dpi, bx, by, bw_i, bh_i, fill, 255, white, thick, false, false, "",
+            &fonts, None,
+        );
+        if node.text.is_empty() {
+            continue;
+        }
+        // 布局 parentText 左右边距 = 0.075×节点宽。
+        let side = (bw * 0.075).round() as i32;
+        paint_smartart_label(
+            rgb, width, height, dpi, bx, by, bw_i, bh_i, &node.text, &fonts, label, "ctr", "l",
+            None, true, Some([side, 0, side, 0]), Some(pt),
+        );
+    }
+    true
+}
+
+// ---- 无绘图缓存的基本循环（cycle5）----
+// 布局约束：节点 h = 0.65 w，同级间距 sibSp = 0.15×节点宽；cycle 算法绕圆心均分，
+// 第一节点在顶部。节点为圆角矩形；节点间曲线箭头，颜色取 accent1 淡色。
+
+/// 无缓存 cycle5：成功绘制返回 true。
+#[allow(clippy::too_many_arguments)]
+fn paint_cycle_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(uid) = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+    else {
+        return false;
+    };
+    if !uid
+        .rsplit('/')
+        .next()
+        .unwrap_or(&uid)
+        .eq_ignore_ascii_case("cycle5")
+    {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let n = nodes.len();
+    let pad = (f64::from(w.min(h)) * 0.04).max(2.0);
+    // 节点宽：在圆环上为每个节点和 0.15 倍间距留出弧长。
+    let span = std::f64::consts::TAU / n as f64;
+    let max_chord = f64::from(w.min(h)) * 0.5 - pad;
+    // chord ≈ node_w + 0.15*node_w = 1.15*node_w；chord ≈ 2*R*sin(span/2)
+    // 先取半径，再反推节点宽，使节点外接于半径内侧。
+    let mut node_w = (f64::from(w.min(h)) * 0.30).max(12.0);
+    let mut radius = (max_chord - node_w * 0.5).max(node_w);
+    // 若节点沿弧过密，缩小。
+    let chord_need = node_w * 1.15;
+    let chord_have = 2.0 * radius * (span * 0.5).sin();
+    if chord_have > 1.0 && chord_need > chord_have {
+        node_w *= chord_have / chord_need;
+    }
+    let node_h = node_w * 0.65;
+    radius = (max_chord - node_w * 0.5).max(node_w * 0.5);
+    let cx = f64::from(x) + f64::from(w) * 0.5;
+    let cy = f64::from(y) + f64::from(h) * 0.5;
+    let mut boxes = Vec::with_capacity(n);
+    for i in 0..n {
+        let ang = -std::f64::consts::FRAC_PI_2 + span * i as f64;
+        let bx = (cx + radius * ang.cos() - node_w * 0.5).round() as i32;
+        let by = (cy + radius * ang.sin() - node_h * 0.5).round() as i32;
+        boxes.push((bx, by, node_w.round() as i32, node_h.round() as i32));
+    }
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let arrow = dml_tint(fill, 0.6);
+    let fonts = minor_fonts(pkg);
+    let thick = (dpi.pt_to_px_font(1.5).round() as i32).max(1);
+    paint_smartart_cycle_arrows(rgb, width, height, &boxes, arrow);
+    let label = label_contrast_color_alpha(fill, 255);
+    let marg = layout_text_margin_factor(pkg, host_part, layout_rid).unwrap_or(0.3);
+    for (node, (bx, by, bw, bh)) in nodes.iter().zip(&boxes) {
+        paint_smartart_node_ex(
+            rgb, width, height, dpi, *bx, *by, *bw, *bh, fill, 255, white, thick, false, false, "",
+            &fonts, None,
+        );
+        if node.text.is_empty() {
+            continue;
+        }
+        let font_pt = linear_process_font_pt(&node.text, dpi, &fonts, *bw, *bh, label, marg);
+        paint_smartart_label(
+            rgb, width, height, dpi, *bx, *by, *bw, *bh, &node.text, &fonts, label, "ctr", "ctr",
+            None, true, Some([0, 0, 0, 0]), Some(font_pt),
+        );
+    }
+    true
+}
+
 
 fn theme_scheme(pkg: &Package, name: &str) -> Option<[u8; 3]> {
     let bytes = pkg
