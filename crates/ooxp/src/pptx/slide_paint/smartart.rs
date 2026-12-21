@@ -922,8 +922,63 @@ fn paint_smartart_line_arrow_head(
     paint_smartart_line(rgb, width, height, l.0, l.1, r.0, r.1, color);
 }
 
+
+fn gradient_stop_key(gs: &Element) -> String {
+    let mut key = String::new();
+    for c in gs.element_children() {
+        key.push_str(c.local_name());
+        key.push('=');
+        key.push_str(c.attr("val").unwrap_or(""));
+        for m in c.element_children() {
+            key.push(';');
+            key.push_str(m.local_name());
+            key.push('=');
+            key.push_str(m.attr("val").unwrap_or(""));
+        }
+        key.push('|');
+    }
+    key
+}
+
+/// First gradient stop when every stop has the same color and modifiers.
+fn flat_gradient_stop(sp_pr: &Element) -> Option<&Element> {
+    let lst = sp_pr
+        .child_by_local("gradFill")?
+        .child_by_local("gsLst")?;
+    let stops: Vec<&Element> = lst
+        .element_children()
+        .filter(|c| c.local_name() == "gs")
+        .collect();
+    let first = *stops.first()?;
+    let key = gradient_stop_key(first);
+    if key.is_empty() {
+        return None;
+    }
+    if stops.iter().all(|s| gradient_stop_key(s) == key) {
+        Some(first)
+    } else {
+        None
+    }
+}
+
 fn smartart_solid_fill(pkg: &Package, sp_pr: &Element) -> (Option<[u8; 3]>, u8) {
     let Some(solid) = sp_pr.child_by_local("solidFill") else {
+        // Only a gradient whose stops are all the same color (same modifiers,
+        // including alpha) is a flat fill of that stop. Stops that differ stay
+        // on the existing fallback instead of picking the first stop.
+        if let Some(stop) = flat_gradient_stop(sp_pr) {
+            if let Some(color) = solid_or_scheme(pkg, stop) {
+                let alpha = stop
+                    .element_children()
+                    .find(|c| matches!(c.local_name(), "schemeClr" | "srgbClr"))
+                    .and_then(|c| c.element_children().find(|m| m.local_name() == "alpha"))
+                    .and_then(|m| m.attr("val"))
+                    .and_then(|v| v.parse::<i64>().ok())
+                    .map(|v| ((v.clamp(0, 100_000) as f64) * 255.0 / 100_000.0).round() as u8)
+                    .unwrap_or(255);
+                return (Some(color), alpha);
+            }
+        }
         return (theme_accent1(pkg).or(Some([0x4F, 0x81, 0xBD])), 255);
     };
     // solid_or_scheme already applies tint/shade on the scheme or sRGB color.
