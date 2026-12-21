@@ -230,6 +230,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_chevron_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_linear_process_fallback(
         pkg,
         slide_part,
@@ -1802,6 +1818,118 @@ fn paint_process5_arrow(
         place(tail, shaft * 0.5),
     ];
     fill_poly(rgb, width, height, &pts, color);
+}
+
+// ---- 无绘图缓存的基本 V 形流程（chevron1）----
+// 布局约束：节点为 chevron 形状，高 = 0.4 宽；相邻节点之间的间距 = -0.1 节点宽，即后一个叠在前一个
+// 尖角区域。整行沿宽度铺满对象，纵向居中；高度放不下时整体等比缩小。文字从 65pt 起缩小到放进
+// 扣除边距（左右 0.315 / 0.105 字号，上下 0.105 字号）的节点框。只处理没有下级文字的情形。
+#[allow(clippy::too_many_arguments)]
+fn paint_chevron_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(uid) = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+    else {
+        return false;
+    };
+    if !uid
+        .rsplit('/')
+        .next()
+        .unwrap_or(&uid)
+        .eq_ignore_ascii_case("chevron1")
+    {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let ids: std::collections::HashSet<&str> = nodes.iter().map(|n| n.model_id.as_str()).collect();
+    let tops: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.parent.as_deref().map(|p| !ids.contains(p)).unwrap_or(true))
+        .map(|(i, _)| i)
+        .collect();
+    if tops.is_empty() || tops.len() != nodes.len() {
+        return false;
+    }
+    let n = tops.len() as f64;
+    let span = n - 0.1 * (n - 1.0);
+    let mut nw = f64::from(w) / span;
+    let mut nh = 0.4 * nw;
+    if nh > f64::from(h) {
+        let k = f64::from(h) / nh;
+        nw *= k;
+        nh *= k;
+    }
+    let total = nw * span;
+    let ox = f64::from(x) + (f64::from(w) - total) * 0.5;
+    let oy = f64::from(y) + (f64::from(h) - nh) * 0.5;
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let fonts = minor_fonts(pkg);
+    let label = label_contrast_color_alpha(fill, 255);
+    let tip = 0.5 * nw.min(nh);
+    for (k, &idx) in tops.iter().enumerate() {
+        let bx = ox + k as f64 * 0.9 * nw;
+        let pts = [
+            (bx, oy),
+            (bx + nw - tip, oy),
+            (bx + nw, oy + nh * 0.5),
+            (bx + nw - tip, oy + nh),
+            (bx, oy + nh),
+            (bx + tip, oy + nh * 0.5),
+        ];
+        fill_poly(rgb, width, height, &pts, fill);
+        let node = &nodes[idx];
+        if node.text.is_empty() {
+            continue;
+        }
+        let iby = oy.round() as i32;
+        let ibw = nw.round() as i32;
+        let ibh = nh.round() as i32;
+        let pt = linear_process_font_pt(&node.text, dpi, &fonts, ibw, ibh, label, 0.3);
+        let fp = dpi.pt_to_px_font(pt);
+        let lx = bx + 0.315 * fp;
+        let lw = nw - 0.315 * fp - 0.105 * fp;
+        paint_smartart_label(
+            rgb,
+            width,
+            height,
+            dpi,
+            lx.round() as i32,
+            iby,
+            lw.round() as i32,
+            ibh,
+            &node.text,
+            &fonts,
+            label,
+            "ctr",
+            "ctr",
+            None,
+            true,
+            Some([0, 0, 0, 0]),
+            Some(pt),
+        );
+    }
+    true
 }
 
 /// 无缓存 process5：成功绘制返回 true。
