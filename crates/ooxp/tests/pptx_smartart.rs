@@ -357,7 +357,7 @@ fn set_layout_rejects_unknown_family() {
             .unwrap()
             .replace(
                 UID_LIST,
-                "urn:microsoft.com/office/officeart/2005/8/layout/pyramid1",
+                "urn:microsoft.com/office/officeart/2005/8/layout/venn1",
             )
             .into_bytes()
     });

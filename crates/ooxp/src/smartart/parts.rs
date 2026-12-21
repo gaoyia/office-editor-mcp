@@ -78,6 +78,14 @@ pub fn family_of(uid: &str) -> Option<LayoutKind> {
         Some(LayoutKind::Cycle)
     } else if tail == "process1" || tail == "process2" {
         Some(LayoutKind::Process)
+    } else if tail.starts_with("equation") {
+        Some(LayoutKind::Equation)
+    } else if tail.starts_with("pyramid") {
+        Some(LayoutKind::Pyramid)
+    } else if tail.starts_with("chevron") || tail == "hchevron3" {
+        Some(LayoutKind::Chevron)
+    } else if tail.starts_with("matrix") {
+        Some(LayoutKind::Matrix)
     } else {
         None
     }
