@@ -150,6 +150,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_vlist6_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_cycle1_fallback(
         pkg,
         slide_part,
@@ -1880,6 +1896,83 @@ fn cycle5_radius_ratio(n: usize) -> f64 {
 
 /// 无缓存 cycle5：成功绘制返回 true。
 #[allow(clippy::too_many_arguments)]
+// ---- no-cache vertical arrow list (vList6) ----
+// vertical lin of rows; each row: parent roundRect 0.4w + rightArrow child 0.6w same h;
+// row gap = 0.1 row h; parent accent1; arrow accent1 tint; child bullets.
+
+#[allow(clippy::too_many_arguments)]
+fn paint_vlist6_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "vList6") { return false; }
+    let Ok(bytes) = pkg.get(data_part) else { return false; };
+    let Ok(doc) = crate::xml::parse(bytes) else { return false; };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 { return false; }
+    let tops = smartart_children_ordered(&doc.root, &nodes, None);
+    if tops.is_empty() { return false; }
+    let n = tops.len() as f64;
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let row_h = fh / (n + 0.1 * (n - 1.0).max(0.0));
+    let gap = 0.1 * row_h;
+    let parent_w = 0.4 * fw;
+    let child_w = 0.6 * fw;
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let arrow_fill = dml_tint(fill, 0.6);
+    let dark = theme_scheme(pkg, "dk1").unwrap_or([0, 0, 0]);
+    let fonts = minor_fonts(pkg);
+    let title_label = label_contrast_color_alpha(fill, 255);
+    let ox = f64::from(x);
+    let oy = f64::from(y);
+    let bullet = "\u{2022} ";
+    for (i, &ti) in tops.iter().enumerate() {
+        let ry = oy + i as f64 * (row_h + gap);
+        let (px, py, pw, ph) = (ox.round() as i32, ry.round() as i32, parent_w.round() as i32, row_h.round() as i32);
+        let (ax0, ay0, aw, ah) = ((ox + parent_w).round() as i32, ry.round() as i32, child_w.round() as i32, row_h.round() as i32);
+        let pts = sa_right_arrow_poly(f64::from(ax0), f64::from(ay0), f64::from(aw), f64::from(ah), 0.5, 0.4);
+        fill_poly(rgb, width, height, &pts, arrow_fill);
+        let kids = smartart_children_ordered(&doc.root, &nodes, Some(nodes[ti].model_id.as_str()));
+        let mut lines: Vec<String> = Vec::new();
+        for &c in &kids {
+            let t = nodes[c].text.trim();
+            if !t.is_empty() {
+                lines.push(format!("{}{}", bullet, t));
+            }
+        }
+        if !lines.is_empty() {
+            let text = lines.join("\n");
+            let pt = linear_process_font_pt(&text, dpi, &fonts, aw, ah, dark, 0.05);
+            let pad = (dpi.pt_to_px_font(pt) * 0.05).round() as i32;
+            paint_smartart_label(
+                rgb, width, height, dpi, ax0, ay0, aw, ah, &text, &fonts, dark, "t", "l", None, true,
+                Some([pad, pad, pad, pad]), Some(pt),
+            );
+        }
+        paint_smartart_node_ex(rgb, width, height, dpi, px, py, pw, ph, fill, 255, fill, 0, false, false, "", &fonts, Some(8_000));
+        let text = nodes[ti].text.trim();
+        if !text.is_empty() {
+            let pt = linear_process_font_pt(text, dpi, &fonts, pw, ph, title_label, 0.15);
+            paint_smartart_label(
+                rgb, width, height, dpi, px, py, pw, ph, text, &fonts, title_label, "ctr", "ctr",
+                None, true, Some([0, 0, 0, 0]), Some(pt),
+            );
+        }
+    }
+    true
+}
+
 // ---- no-cache text cycle (cycle1) ----
 // cycle alg: square text nodes (no fill, revTx); sibTrans circularArrow arcs (accent1);
 // sibSp = 0.15 node w; text on inner ring, arcs between nodes clockwise with heads.
