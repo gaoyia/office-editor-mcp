@@ -198,6 +198,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_target_list_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_cycle1_fallback(
         pkg,
         slide_part,
@@ -2288,6 +2304,149 @@ fn paint_text_card_fallback(
                 rgb, width, height, dpi, tx.round() as i32, (cy + 0.58 * chh).round() as i32,
                 tw.round() as i32, (0.42 * chh).round() as i32, &text, &fonts, dark, "t", "l", None,
                 true, Some([0, 0, 0, 0]), Some(body_pt),
+            );
+        }
+    }
+    true
+}
+
+
+// ---- 无绘图缓存的目标图列表（target3）----
+// 左侧是一组同心的左半圆（pie，角度 90° 到 270°），右侧是从圆心竖线到对象右边缘的矩形列表。
+// 外圆直径 = min(0.6 对象宽, 对象高)，左对齐，垂直居中。
+// 第 k 个半圆（k 从 1 起）直径 = 外圆直径 × (n − k + 1) / n，圆心横坐标 = 外圆圆心；
+// 底边 = 外圆底边 − (k − 1) × 0.05 外圆直径，即相邻半圆底边之间留 0.05 外圆直径的间隔。
+// 第 k 行矩形：左边 = 外圆圆心，右边 = 对象右边，底边 = 第 k 个半圆底边，高度 = 第 k 个半圆直径；
+// 行内文字区从本行矩形顶边到下一行矩形顶边。有子节点时父文字占左半、子文字（项目符号）占右半；
+// 没有子节点时父文字占整行。半圆填 node1（accent1），内侧半圆描 lt1；矩形填 lt1、描 accent1，文字 dk1。
+
+fn target_half_disc(cx: f64, cy: f64, r: f64) -> Vec<(f64, f64)> {
+    let steps = 64;
+    let mut pts = Vec::with_capacity(steps + 1);
+    for i in 0..=steps {
+        let a = std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * i as f64 / steps as f64;
+        pts.push((cx + r * a.cos(), cy + r * a.sin()));
+    }
+    pts
+}
+
+fn target_stroke_rect(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    color: [u8; 3],
+    lw: f64,
+) {
+    paint_smartart_thick_line(rgb, width, height, x0, y0, x1, y0, lw, color);
+    paint_smartart_thick_line(rgb, width, height, x1, y0, x1, y1, lw, color);
+    paint_smartart_thick_line(rgb, width, height, x1, y1, x0, y1, lw, color);
+    paint_smartart_thick_line(rgb, width, height, x0, y1, x0, y0, lw, color);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_target_list_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "target3") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let tops = smartart_children_ordered(&doc.root, &nodes, None);
+    if tops.is_empty() {
+        return false;
+    }
+    let n = tops.len();
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let d = (0.6 * fw).min(fh);
+    let left = f64::from(x);
+    let top = f64::from(y) + (fh - d) * 0.5;
+    let cx = left + d * 0.5;
+    let bottom = top + d;
+    let right = f64::from(x) + fw;
+    let vs = 0.05 * d;
+    let accent = smartart_style_label_fill(
+        pkg, host_part, layout_rid, "node1",
+        theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]),
+    );
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let dark = theme_scheme(pkg, "dk1").unwrap_or([0, 0, 0]);
+    let fonts = minor_fonts(pkg);
+    let lw = dpi.pt_to_px_font(1.0).max(1.0);
+    let mut rects: Vec<(f64, f64)> = Vec::new();
+    for k in 1..=n {
+        // hOff = -(k - 1)/n * spacing; wOff equals hOff, so the diameter shrinks by the same amount.
+        let dk = d * (n - k + 1) as f64 / n as f64 - (k - 1) as f64 / n as f64 * vs;
+        let bk = bottom - (k - 1) as f64 * vs;
+        let cyk = bk - dk * 0.5;
+        let pts = target_half_disc(cx, cyk, dk * 0.5);
+        fill_poly(rgb, width, height, &pts, accent);
+        if k > 1 {
+            for seg in pts.windows(2) {
+                paint_smartart_thick_line(
+                    rgb, width, height, seg[0].0, seg[0].1, seg[1].0, seg[1].1, lw * 1.5, white,
+                );
+            }
+        }
+        rects.push((bk - dk, bk));
+    }
+    for &(rt, rb) in &rects {
+        target_stroke_rect(rgb, width, height, cx, rt, right, rb, accent, lw);
+    }
+    let rect_w = right - cx;
+    for (i, &ti) in tops.iter().enumerate() {
+        let rt = rects[i].0;
+        let rb = if i + 1 < n { rects[i + 1].0 } else { rects[i].1 };
+        let rh = (rb - rt).max(1.0);
+        let kids = smartart_children_ordered(&doc.root, &nodes, Some(nodes[ti].model_id.as_str()));
+        let lines: Vec<String> = kids
+            .iter()
+            .map(|&c| nodes[c].text.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("\u{2022} {}", s))
+            .collect();
+        let parent = nodes[ti].text.trim().to_string();
+        let pw = if lines.is_empty() { rect_w } else { rect_w * 0.5 };
+        if !parent.is_empty() {
+            let pt = linear_process_font_pt(&parent, dpi, &fonts, pw.round() as i32, rh.round() as i32, dark, 0.1);
+            paint_smartart_label(
+                rgb, width, height, dpi, cx.round() as i32, rt.round() as i32, pw.round() as i32,
+                rh.round() as i32, &parent, &fonts, dark, "ctr", "ctr", None, true,
+                Some([0, 0, 0, 0]), Some(pt),
+            );
+        }
+        if !lines.is_empty() {
+            let text = lines.join("\n");
+            let cw = rect_w * 0.5;
+            let pt = linear_process_font_pt(&text, dpi, &fonts, cw.round() as i32, rh.round() as i32, dark, 0.1);
+            paint_smartart_label(
+                rgb, width, height, dpi, (cx + cw).round() as i32, rt.round() as i32, cw.round() as i32,
+                rh.round() as i32, &text, &fonts, dark, "ctr", "l", None, true,
+                Some([0, 0, 0, 0]), Some(pt),
             );
         }
     }
