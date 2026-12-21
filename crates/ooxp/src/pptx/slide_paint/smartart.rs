@@ -102,6 +102,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_hierarchy_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_linear_process_fallback(
         pkg,
         slide_part,
@@ -794,6 +810,370 @@ fn paint_org_chart_fallback(
             Some([0, 0, 0, 0]),
             Some(pt),
         );
+    }
+    true
+}
+
+
+// ---- 无绘图缓存的层次结构（hierarchy6 水平层次结构、hierarchy1 层次结构）----
+// 两种布局都按子树宽度自下而上排：父节点位于其下级子树合并宽度的中线上，相邻子树之间留同级间距。
+// hierarchy6：节点 h = 0.66667 w，同级间距 0.3 节点宽，层间距 0.4 节点高；每一层后面有一条
+// 通栏底纹（高 1.2 节点高，节点在底纹内上下居中）；有两个以上顶层节点时节点区从宽度 30% 起到 98%，
+// 否则占满宽度。底纹为 accent1 的 40% 淡色，节点 accent1 填充、lt1 描边。
+// hierarchy1：节点由后面的 accent1 圆角卡片与前面偏移的浅色圆角卡片叠成，复合框 h = 0.667 w，
+// 同级间距 0.1 复合框宽，层间距 0.25 复合框高；后卡片 0.9 复合框宽、高为其宽的 0.635，位于左上，
+// 前卡片同尺寸，右移 0.1、下移 0.095 复合框宽，前卡片为 lt1 90% 不透明度叠在后卡片上。
+
+#[derive(Clone, Copy, PartialEq)]
+enum HierKind {
+    Banded,
+    Stacked,
+}
+
+struct HierSlot {
+    node: usize,
+    cx: f64,
+    level: usize,
+    parent: Option<usize>,
+}
+
+struct HierTree {
+    slots: Vec<HierSlot>,
+    left: f64,
+    right: f64,
+    levels: usize,
+}
+
+fn hier_children(nodes: &[SmartArtNode], id: &str) -> Vec<usize> {
+    nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.parent.as_deref() == Some(id))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn hier_place(
+    nodes: &[SmartArtNode],
+    idx: usize,
+    level: usize,
+    parent: Option<usize>,
+    gap: f64,
+    depth: usize,
+    out: &mut HierTree,
+) {
+    if depth > 32 {
+        return;
+    }
+    out.levels = out.levels.max(level + 1);
+    let kids = hier_children(nodes, &nodes[idx].model_id);
+    let slot_at = out.slots.len();
+    out.slots.push(HierSlot {
+        node: idx,
+        cx: 0.0,
+        level,
+        parent,
+    });
+    if kids.is_empty() {
+        out.slots[slot_at].cx = 0.5;
+        out.left = out.left.min(0.0);
+        out.right = out.right.max(1.0);
+        return;
+    }
+    let mut spans = Vec::new();
+    let mut cursor = 0.0;
+    for (j, &k) in kids.iter().enumerate() {
+        let before = out.slots.len();
+        let mut sub = HierTree {
+            slots: Vec::new(),
+            left: f64::INFINITY,
+            right: f64::NEG_INFINITY,
+            levels: 0,
+        };
+        hier_place(nodes, k, level + 1, Some(idx), gap, depth + 1, &mut sub);
+        let _ = before;
+        if j > 0 {
+            cursor += gap;
+        }
+        let shift = cursor - sub.left;
+        for sl in sub.slots {
+            out.slots.push(HierSlot {
+                node: sl.node,
+                cx: sl.cx + shift,
+                level: sl.level,
+                parent: sl.parent,
+            });
+        }
+        out.levels = out.levels.max(sub.levels);
+        spans.push((cursor, cursor + (sub.right - sub.left)));
+        cursor += sub.right - sub.left;
+    }
+    let lo = spans.first().map(|s| s.0).unwrap_or(0.0);
+    let hi = spans.last().map(|s| s.1).unwrap_or(1.0);
+    let first_cx = out
+        .slots
+        .iter()
+        .find(|s| s.node == kids[0])
+        .map(|s| s.cx)
+        .unwrap_or(0.5);
+    let last_cx = out
+        .slots
+        .iter()
+        .find(|s| s.node == kids[kids.len() - 1])
+        .map(|s| s.cx)
+        .unwrap_or(0.5);
+    let cx = (first_cx + last_cx) / 2.0;
+    out.slots[slot_at].cx = cx;
+    out.left = lo.min(cx - 0.5);
+    out.right = hi.max(cx + 0.5);
+}
+
+/// 无缓存 hierarchy6 / hierarchy1：成功绘制返回 true。
+#[allow(clippy::too_many_arguments)]
+fn paint_hierarchy_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(uid) = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+    else {
+        return false;
+    };
+    let kind_name = uid.rsplit('/').next().unwrap_or(&uid).to_ascii_lowercase();
+    let kind = match kind_name.as_str()
+    {
+        "hierarchy6" => HierKind::Banded,
+        "hierarchy1" => HierKind::Stacked,
+        _ => return false,
+    };
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let ids: std::collections::HashSet<&str> = nodes.iter().map(|n| n.model_id.as_str()).collect();
+    // 文档节点下可能还有不在显示树里的空节点；只把有文字或有下级的顶层节点当作根。
+    let has_kids = |i: usize| nodes.iter().any(|n| n.parent.as_deref() == Some(nodes[i].model_id.as_str()));
+    let mut roots: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.parent.as_deref().map(|p| !ids.contains(p)).unwrap_or(true))
+        .map(|(i, _)| i)
+        .collect();
+    if roots.len() > 1 {
+        roots.retain(|&i| !nodes[i].text.trim().is_empty() || has_kids(i));
+    }
+    if roots.len() != 1 {
+        return false;
+    }
+    let (aspect, sib_gap, level_gap) = match kind {
+        HierKind::Banded => (2.0 / 3.0, 0.3, 0.4 * 2.0 / 3.0),
+        HierKind::Stacked => (0.667, 0.1, 0.25 * 0.667),
+    };
+    let mut tree = HierTree {
+        slots: Vec::new(),
+        left: f64::INFINITY,
+        right: f64::NEG_INFINITY,
+        levels: 0,
+    };
+    hier_place(&nodes, roots[0], 0, None, sib_gap, 0, &mut tree);
+    let mut in_tree = vec![false; nodes.len()];
+    for sl in &tree.slots {
+        in_tree[sl.node] = true;
+    }
+    let outside_ok = nodes
+        .iter()
+        .enumerate()
+        .all(|(i, n)| in_tree[i] || (n.text.trim().is_empty() && !has_kids(i)));
+    if !outside_ok || tree.levels == 0 {
+        return false;
+    }
+    let unit_w = tree.right - tree.left;
+    let levels = tree.levels as f64;
+    let band = kind == HierKind::Banded;
+    let unit_h = if band {
+        levels * 1.2 * aspect + (levels - 1.0) * 0.2 * aspect
+    } else {
+        levels * aspect + (levels - 1.0) * level_gap
+    };
+    if unit_w <= 0.0 || unit_h <= 0.0 {
+        return false;
+    }
+    // 布局：顶层节点数 >= 2 时 hierFlow 左右边距取宽度的 0.3 / 0.98，否则占满。
+    let top_n = hier_children(&nodes, &nodes[roots[0]].model_id).len();
+    let (fx0, fx1) = if band && top_n >= 2 {
+        (0.30, 0.98)
+    } else {
+        (0.0, 1.0)
+    };
+    let area_w = f64::from(w) * (fx1 - fx0);
+    let scale = (area_w / unit_w).min(f64::from(h) / unit_h);
+    let nw = scale;
+    let nh = scale * aspect;
+    let ox = f64::from(x) + f64::from(w) * fx0 + (area_w - unit_w * scale) / 2.0 - tree.left * scale;
+    let oy = f64::from(y) + (f64::from(h) - unit_h * scale) / 2.0;
+    let row_pitch = if band {
+        nh * 1.4
+    } else {
+        nh + scale * level_gap
+    };
+    let row_top = |level: usize| -> f64 {
+        let base = oy + level as f64 * row_pitch;
+        if band {
+            base + nh * 0.1
+        } else {
+            base
+        }
+    };
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let line = dml_shade(fill, 0.6);
+    let fonts = minor_fonts(pkg);
+    let thick = (dpi.pt_to_px_font(1.5).round() as i32).max(1);
+    if band {
+        let band_fill = dml_tint(fill, 0.4);
+        for lv in 0..tree.levels {
+            let by = oy + lv as f64 * row_pitch;
+            paint_smartart_node_ex(
+                rgb,
+                width,
+                height,
+                dpi,
+                x,
+                by.round() as i32,
+                w,
+                (nh * 1.2).round() as i32,
+                band_fill,
+                255,
+                band_fill,
+                0,
+                false,
+                false,
+                "",
+                &fonts,
+                None,
+            );
+        }
+    }
+    let rect_of = |sl: &HierSlot| -> (f64, f64, f64, f64) {
+        (ox + sl.cx * scale - nw / 2.0, row_top(sl.level), nw, nh)
+    };
+    // 连接线：父节点底部中心向下，横线位于层间正中，再向下接到各下级顶部中心。
+    for p in &tree.slots {
+        let kids: Vec<&HierSlot> = tree.slots.iter().filter(|s| s.parent == Some(p.node)).collect();
+        if kids.is_empty() {
+            continue;
+        }
+        let (px, py, pw, ph) = rect_of(p);
+        let (pcx, pbot) = if band {
+            (px + pw / 2.0, py + ph)
+        } else {
+            // 叠放卡片以前面浅色卡片的中心和底边为准。
+            (px + nw * 0.1 + nw * 0.45, py + nh * 0.095 / 0.667 + nh * 0.9 * 0.635 / 0.667)
+        };
+        let child_top = kids
+            .iter()
+            .map(|s| rect_of(s).1)
+            .fold(f64::INFINITY, f64::min);
+        let bar_y = (pbot + child_top) / 2.0;
+        paint_org_seg(rgb, width, height, pcx, pbot, pcx, bar_y, thick, line);
+        let centers: Vec<f64> = kids
+            .iter()
+            .map(|s| {
+                let (rx, _, rw, _) = rect_of(s);
+                if band {
+                    rx + rw / 2.0
+                } else {
+                    rx + nw * 0.1 + nw * 0.45
+                }
+            })
+            .collect();
+        let lo = centers.iter().cloned().fold(pcx, f64::min);
+        let hi = centers.iter().cloned().fold(pcx, f64::max);
+        if hi - lo > 0.5 {
+            paint_org_seg(rgb, width, height, lo, bar_y, hi, bar_y, thick, line);
+        }
+        for (s, ccx) in kids.iter().zip(centers) {
+            let ctop = rect_of(s).1;
+            paint_org_seg(rgb, width, height, ccx, bar_y, ccx, ctop, thick, line);
+        }
+    }
+    let marg = layout_text_margin_factor(pkg, host_part, layout_rid).unwrap_or(0.3);
+    for sl in &tree.slots {
+        let (bx, by, bw, bh) = rect_of(sl);
+        let text = nodes[sl.node].text.as_str();
+        if band {
+            let (bx, by, bw, bh) = (
+                bx.round() as i32,
+                by.round() as i32,
+                bw.round() as i32,
+                bh.round() as i32,
+            );
+            paint_smartart_node_ex(
+                rgb, width, height, dpi, bx, by, bw, bh, fill, 255, white, thick, false, false, "",
+                &fonts, None,
+            );
+            if text.is_empty() {
+                continue;
+            }
+            let label = label_contrast_color_alpha(fill, 255);
+            let pt = linear_process_font_pt(text, dpi, &fonts, bw, bh, label, marg);
+            paint_smartart_label(
+                rgb, width, height, dpi, bx, by, bw, bh, text, &fonts, label, "ctr", "ctr", None,
+                true, Some([0, 0, 0, 0]), Some(pt),
+            );
+        } else {
+            let cw = bw * 0.9;
+            let ch = cw * 0.635;
+            let back = (
+                bx.round() as i32,
+                by.round() as i32,
+                cw.round() as i32,
+                ch.round() as i32,
+            );
+            let front = (
+                (bx + bw * 0.1).round() as i32,
+                (by + bw * 0.095).round() as i32,
+                cw.round() as i32,
+                ch.round() as i32,
+            );
+            paint_smartart_node_ex(
+                rgb, width, height, dpi, back.0, back.1, back.2, back.3, fill, 255, white, thick,
+                false, false, "", &fonts, None,
+            );
+            let light = [
+                ((f64::from(white[0]) * 0.9) + f64::from(fill[0]) * 0.1).round() as u8,
+                ((f64::from(white[1]) * 0.9) + f64::from(fill[1]) * 0.1).round() as u8,
+                ((f64::from(white[2]) * 0.9) + f64::from(fill[2]) * 0.1).round() as u8,
+            ];
+            paint_smartart_node_ex(
+                rgb, width, height, dpi, front.0, front.1, front.2, front.3, light, 255, fill,
+                thick, false, false, "", &fonts, None,
+            );
+            if text.is_empty() {
+                continue;
+            }
+            let label = [0, 0, 0];
+            let pt = linear_process_font_pt(text, dpi, &fonts, front.2, front.3, label, marg);
+            paint_smartart_label(
+                rgb, width, height, dpi, front.0, front.1, front.2, front.3, text, &fonts, label,
+                "ctr", "ctr", None, true, Some([0, 0, 0, 0]), Some(pt),
+            );
+        }
     }
     true
 }
@@ -1721,7 +2101,7 @@ fn label_contrast_color(fill: [u8; 3]) -> [u8; 3] {
 /// composite it over black first so accent overlays on picture content
 /// (cache often omits fontRef schemeClr) still choose white ink.
 fn label_contrast_color_alpha(fill: [u8; 3], alpha: u8) -> [u8; 3] {
-    let bg = if alpha >= 255 {
+    let bg = if alpha == 255 {
         fill
     } else {
         let a = f64::from(alpha) / 255.0;

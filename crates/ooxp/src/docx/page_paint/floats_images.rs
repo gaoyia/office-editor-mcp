@@ -1210,6 +1210,30 @@ pub(super) fn try_decode_hosted_smartart(
             return Ok(Some(rgba));
         }
     }
+    {
+        let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
+        if crate::pptx::paint_host_smartart_hierarchy(
+            pkg,
+            doc_part,
+            &data_part,
+            ids.lo.as_deref(),
+            &mut rgb,
+            width_px,
+            height_px,
+            dpi,
+            width_px as i32,
+            height_px as i32,
+        ) {
+            let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
+            for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
+                dst[0] = src[0];
+                dst[1] = src[1];
+                dst[2] = src[2];
+                dst[3] = 255;
+            }
+            return Ok(Some(rgba));
+        }
+    }
     let boxes =
         word_cycle_boxes(texts.len(), width_px as i32, height_px as i32).ok_or_else(unsupported)?;
     if boxes.len() != texts.len() {
