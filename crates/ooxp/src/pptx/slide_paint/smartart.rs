@@ -166,6 +166,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_chevron_list_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_cycle1_fallback(
         pkg,
         slide_part,
@@ -2031,6 +2047,122 @@ fn paint_vlist6_fallback(
                 rgb, width, height, dpi, px, py, pw, ph, text, &fonts, title_label, "ctr", "ctr",
                 None, true, Some([0, 0, 0, 0]), Some(pt),
             );
+        }
+    }
+    true
+}
+
+
+// ---- 无绘图缓存的 V 形列表（lProcess3）----
+// 每个顶层节点是一行：左侧父节点 V 形，右侧依次排子节点 V 形；子节点之间的 sibTrans 宽 = -0.14 子宽，
+// 父子之间的 parTrans 宽 = -0.13 父宽，所以相邻 V 形前后重叠，缺口与箭头之间留出白缝。
+// 父 V 形 h = 0.4 w；子 V 形 w = 0.83 父宽，h = 0.4 子宽，并在行内垂直居中；行间距 = 0.14 父高。
+// 行宽按子节点最多的一行计算，各行左对齐；整体放不进对象框时等比缩小并居中。
+// 父 V 形填 node1（accent1），子 V 形填 alignAccFollowNode1（accent1 淡色）。
+
+fn chevron_row_units(k: usize) -> f64 {
+    let mut u = 1.0;
+    if k > 0 {
+        u += -0.13 + k as f64 * 0.83;
+        u -= (k - 1) as f64 * 0.14 * 0.83;
+    }
+    u
+}
+
+fn chevron_poly(bx: f64, by: f64, bw: f64, bh: f64) -> Vec<(f64, f64)> {
+    let tip = 0.5 * bw.min(bh);
+    vec![
+        (bx, by),
+        (bx + bw - tip, by),
+        (bx + bw, by + bh * 0.5),
+        (bx + bw - tip, by + bh),
+        (bx, by + bh),
+        (bx + tip, by + bh * 0.5),
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_chevron_list_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "lProcess3") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let tops = smartart_children_ordered(&doc.root, &nodes, None);
+    if tops.is_empty() {
+        return false;
+    }
+    let rows: Vec<Vec<usize>> = tops
+        .iter()
+        .map(|&t| smartart_children_ordered(&doc.root, &nodes, Some(nodes[t].model_id.as_str())))
+        .collect();
+    let kmax = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let nr = tops.len() as f64;
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let units_w = chevron_row_units(kmax);
+    let units_h = 0.4 * (nr + 0.14 * (nr - 1.0));
+    let big = (fw / units_w).min(fh / units_h);
+    let bh = 0.4 * big;
+    let total_w = big * units_w;
+    let total_h = big * units_h;
+    let ox = f64::from(x) + (fw - total_w) * 0.5;
+    let oy = f64::from(y) + (fh - total_h) * 0.5;
+    let cw = 0.83 * big;
+    let ch = 0.4 * cw;
+    let fill = smartart_style_label_fill(
+        pkg, host_part, layout_rid, "node1",
+        theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]),
+    );
+    let child_fill = smartart_style_label_fill(
+        pkg, host_part, layout_rid, "alignAccFollowNode1",
+        dml_tint(theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]), 0.4),
+    );
+    let fonts = minor_fonts(pkg);
+    let parent_label = label_contrast_color_alpha(fill, 255);
+    let child_label = theme_scheme(pkg, "dk1").unwrap_or([0, 0, 0]);
+    let draw_text = |rgb: &mut [u8], text: &str, bx: f64, by: f64, bw: f64, bhh: f64, color: [u8; 3]| {
+        if text.trim().is_empty() {
+            return;
+        }
+        let ibw = bw.round() as i32;
+        let ibh = bhh.round() as i32;
+        let pt = linear_process_font_pt(text, dpi, &fonts, ibw, ibh, color, 0.1);
+        paint_smartart_label(
+            rgb, width, height, dpi, bx.round() as i32, by.round() as i32, ibw, ibh, text.trim(),
+            &fonts, color, "ctr", "ctr", None, true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    };
+    for (i, &ti) in tops.iter().enumerate() {
+        let ry = oy + i as f64 * bh * 1.14;
+        fill_poly(rgb, width, height, &chevron_poly(ox, ry, big, bh), fill);
+        draw_text(rgb, &nodes[ti].text, ox, ry, big, bh, parent_label);
+        let cy = ry + (bh - ch) * 0.5;
+        for (j, &ci) in rows[i].iter().enumerate() {
+            let cx = ox + big * 0.87 + j as f64 * cw * 0.86;
+            fill_poly(rgb, width, height, &chevron_poly(cx, cy, cw, ch), child_fill);
+            draw_text(rgb, &nodes[ci].text, cx, cy, cw, ch, child_label);
         }
     }
     true
