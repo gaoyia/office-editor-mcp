@@ -182,6 +182,54 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_pyramid_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
+    if paint_radial_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
+    if paint_horg_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_linear_process_fallback(
         pkg,
         slide_part,
@@ -1713,6 +1761,457 @@ fn paint_matrix_fallback(
         paint_smartart_label(
             rgb, width, height, dpi, bx, by, bw, bh, &node.text, &fonts, label, "ctr", "ctr", None,
             true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    true
+}
+
+
+
+// ---- 无绘图缓存的棱锥图（pyramid1）----
+// pyra 算法把节点排成等高的梯形条带，左右边共线成三角形；条带之间留细白缝。
+// levelTx 边距为 0.1×primFontSz；文字样式为 revTx（深色字）。
+
+/// 无缓存 pyramid1：成功绘制返回 true。
+#[allow(clippy::too_many_arguments)]
+fn paint_pyramid_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(uid) = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+    else {
+        return false;
+    };
+    if !uid
+        .rsplit('/')
+        .next()
+        .unwrap_or(&uid)
+        .eq_ignore_ascii_case("pyramid1")
+    {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let n = nodes.len();
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let fonts = minor_fonts(pkg);
+    let label = theme_scheme(pkg, "dk1").unwrap_or([0, 0, 0]);
+    let marg = layout_text_margin_factor(pkg, host_part, layout_rid).unwrap_or(0.1);
+    let fx = f64::from(x);
+    let fy = f64::from(y);
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let gap = (fh * 0.006).max(1.0).min(4.0);
+    let usable = (fh - gap * (n.saturating_sub(1) as f64)).max(1.0);
+    let band_h = usable / n as f64;
+    let cx = fx + fw * 0.5;
+    for (i, node) in nodes.iter().enumerate() {
+        let t0 = i as f64 / n as f64;
+        let t1 = (i + 1) as f64 / n as f64;
+        let y0 = fy + t0 * fh;
+        let y1 = fy + t1 * fh - if i + 1 < n { gap } else { 0.0 };
+        // 顶边宽随深度线性增大，顶点宽为 0，底边宽为对象宽。
+        let w0 = fw * t0;
+        let w1 = fw * t1;
+        let pts = [
+            (cx - w0 * 0.5, y0),
+            (cx + w0 * 0.5, y0),
+            (cx + w1 * 0.5, y1),
+            (cx - w1 * 0.5, y1),
+        ];
+        fill_poly(rgb, width, height, &pts, fill);
+        if node.text.is_empty() {
+            continue;
+        }
+        let mid_t = (t0 + t1) * 0.5;
+        let band_w = (fw * mid_t).max(8.0);
+        let bx = (cx - band_w * 0.5).round() as i32;
+        let by = y0.round() as i32;
+        let bw = band_w.round() as i32;
+        let bh = (y1 - y0).max(1.0).round() as i32;
+        let _ = band_h;
+        let pt = linear_process_font_pt(&node.text, dpi, &fonts, bw, bh, label, marg);
+        paint_smartart_label(
+            rgb, width, height, dpi, bx, by, bw, bh, &node.text, &fonts, label, "ctr", "ctr", None,
+            true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    true
+}
+
+// ---- 无绘图缓存的射线图（radial1）----
+// 首节点为中心圆，其余节点等直径环列；中心与节点宽相等（layout equ），间距 sp = 0.3×节点宽；
+// 连接线为细直线（conn 高约 5emu 量级），颜色取 accent1。
+
+/// 无缓存 radial1：成功绘制返回 true。
+#[allow(clippy::too_many_arguments)]
+fn paint_radial_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(uid) = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+    else {
+        return false;
+    };
+    if !uid
+        .rsplit('/')
+        .next()
+        .unwrap_or(&uid)
+        .eq_ignore_ascii_case("radial1")
+    {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let n = nodes.len();
+    let pad = 0.0;
+    let side = f64::from(w.min(h)) - pad * 2.0;
+    // 总跨度 = 2*(R + d/2) = 2*(1.3d + 0.5d) = 3.6d，其中 R = 1.3d（圆心距）。
+    let d = if n <= 1 {
+        side * 0.5
+    } else {
+        (side / 3.6).max(12.0)
+    };
+    let cx = f64::from(x) + f64::from(w) * 0.5;
+    let cy = f64::from(y) + f64::from(h) * 0.5;
+    let mut boxes = Vec::with_capacity(n);
+    boxes.push((
+        (cx - d * 0.5).round() as i32,
+        (cy - d * 0.5).round() as i32,
+        d.round() as i32,
+        d.round() as i32,
+    ));
+    let leaf_n = n.saturating_sub(1);
+    if leaf_n > 0 {
+        let radius = d * 1.3;
+        for i in 0..leaf_n {
+            let ang =
+                -std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU * (i as f64) / (leaf_n as f64);
+            let bx = (cx + radius * ang.cos() - d * 0.5).round() as i32;
+            let by = (cy + radius * ang.sin() - d * 0.5).round() as i32;
+            boxes.push((bx, by, d.round() as i32, d.round() as i32));
+        }
+    }
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let fonts = minor_fonts(pkg);
+    let thick = (dpi.pt_to_px_font(1.0).round() as i32).max(1);
+    // 连接线先画，节点盖住端点。
+    if boxes.len() >= 2 {
+        let (hx, hy, hw, hh) = boxes[0];
+        let hcx = hx + hw / 2;
+        let hcy = hy + hh / 2;
+        for &(bx, by, bw, bh) in &boxes[1..] {
+            let lx = bx + bw / 2;
+            let ly = by + bh / 2;
+            paint_smartart_line(rgb, width, height, hcx, hcy, lx, ly, fill);
+        }
+    }
+    let label = label_contrast_color_alpha(fill, 255);
+    let marg = layout_text_margin_factor(pkg, host_part, layout_rid).unwrap_or(0.05);
+    for (node, (bx, by, bw, bh)) in nodes.iter().zip(&boxes) {
+        paint_smartart_node_ex(
+            rgb, width, height, dpi, *bx, *by, *bw, *bh, fill, 255, white, thick, true, false, "",
+            &fonts, None,
+        );
+        if node.text.is_empty() {
+            continue;
+        }
+        let pt = linear_process_font_pt(&node.text, dpi, &fonts, *bw, *bh, label, marg);
+        paint_smartart_label(
+            rgb, width, height, dpi, *bx, *by, *bw, *bh, &node.text, &fonts, label, "ctr", "ctr",
+            None, true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    true
+}
+
+// ---- 无绘图缓存的水平组织结构图（HorizontalOrganizationChart）----
+// 节点复合框 h = 0.305 w；层（列）间距 sp = 0.2×节点宽；同级间距 sibSp = 0.125×节点宽。
+// 根在左，下级向右成列；助理占父与普通下级之间的一列，垂直上移半个（节点高+同级距）。
+// 连接为折线：父右边中点水平伸出，经竖总线接到各下级左边中点。
+
+const HORG_ASPECT: f64 = 0.305;
+const HORG_SP: f64 = 0.2;
+const HORG_SIB: f64 = 0.125;
+
+struct HorgSlot {
+    node: usize,
+    col: usize,
+    cy: f64,
+    parent: Option<usize>,
+    asst: bool,
+}
+
+struct HorgLayout {
+    slots: Vec<HorgSlot>,
+    /// 以节点宽为单位的垂直范围。
+    top: f64,
+    bot: f64,
+    cols: usize,
+}
+
+fn horg_subtree_span(nodes: &[SmartArtNode], idx: usize, depth: usize) -> f64 {
+    if depth > 32 {
+        return HORG_ASPECT;
+    }
+    let kids = org_children(nodes, &nodes[idx].model_id);
+    let (_assts, regs): (Vec<usize>, Vec<usize>) = kids.into_iter().partition(|&k| nodes[k].asst);
+    if regs.is_empty() {
+        return HORG_ASPECT;
+    }
+    let mut span = 0.0;
+    for (i, &r) in regs.iter().enumerate() {
+        if i > 0 {
+            span += HORG_SIB;
+        }
+        span += horg_subtree_span(nodes, r, depth + 1);
+    }
+    span.max(HORG_ASPECT)
+}
+
+fn horg_place(
+    nodes: &[SmartArtNode],
+    idx: usize,
+    col: usize,
+    cy: f64,
+    parent: Option<usize>,
+    depth: usize,
+    out: &mut HorgLayout,
+) {
+    if depth > 32 {
+        return;
+    }
+    out.slots.push(HorgSlot {
+        node: idx,
+        col,
+        cy,
+        parent,
+        asst: false,
+    });
+    out.top = out.top.min(cy - HORG_ASPECT * 0.5);
+    out.bot = out.bot.max(cy + HORG_ASPECT * 0.5);
+    out.cols = out.cols.max(col + 1);
+    let kids = org_children(nodes, &nodes[idx].model_id);
+    let (assts, regs): (Vec<usize>, Vec<usize>) = kids.into_iter().partition(|&k| nodes[k].asst);
+    let child_col = col + 1 + usize::from(!assts.is_empty());
+    // 助理：父与普通下级之间的列；垂直上移半档（半个节点高 + 半个同级距）。
+    if !assts.is_empty() {
+        let asst_col = col + 1;
+        for (j, &a) in assts.iter().enumerate() {
+            let step = HORG_ASPECT + HORG_SIB;
+            let acy = cy - 0.5 * step - j as f64 * step;
+            out.slots.push(HorgSlot {
+                node: a,
+                col: asst_col,
+                cy: acy,
+                parent: Some(idx),
+                asst: true,
+            });
+            out.top = out.top.min(acy - HORG_ASPECT * 0.5);
+            out.bot = out.bot.max(acy + HORG_ASPECT * 0.5);
+            out.cols = out.cols.max(asst_col + 1);
+        }
+    }
+    if regs.is_empty() {
+        return;
+    }
+    let spans: Vec<f64> = regs
+        .iter()
+        .map(|&r| horg_subtree_span(nodes, r, depth + 1))
+        .collect();
+    let total: f64 = spans.iter().sum::<f64>() + HORG_SIB * (regs.len().saturating_sub(1) as f64);
+    let mut cursor = cy - total / 2.0;
+    for (r, span) in regs.into_iter().zip(spans) {
+        let rcy = cursor + span / 2.0;
+        horg_place(nodes, r, child_col, rcy, Some(idx), depth + 1, out);
+        cursor += span + HORG_SIB;
+    }
+}
+
+/// 无缓存 HorizontalOrganizationChart：成功绘制返回 true。
+#[allow(clippy::too_many_arguments)]
+fn paint_horg_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(uid) = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+    else {
+        return false;
+    };
+    let name = uid.rsplit('/').next().unwrap_or(&uid);
+    if !name.eq_ignore_ascii_case("HorizontalOrganizationChart") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let ids: std::collections::HashSet<&str> = nodes.iter().map(|n| n.model_id.as_str()).collect();
+    let roots: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.parent.as_deref().map(|p| !ids.contains(p)).unwrap_or(true))
+        .map(|(i, _)| i)
+        .collect();
+    if roots.len() != 1 {
+        return false;
+    }
+    let mut lay = HorgLayout {
+        slots: Vec::new(),
+        top: f64::INFINITY,
+        bot: f64::NEG_INFINITY,
+        cols: 0,
+    };
+    horg_place(&nodes, roots[0], 0, 0.0, None, 0, &mut lay);
+    if lay.slots.len() != nodes.len() || lay.cols == 0 {
+        return false;
+    }
+    let unit_w = lay.cols as f64 + HORG_SP * (lay.cols.saturating_sub(1) as f64);
+    // top/bot 已是节点宽为单位；节点高 = HORG_ASPECT×节点宽。
+    let unit_h = (lay.bot - lay.top).max(HORG_ASPECT);
+    let scale = (f64::from(w) / unit_w).min(f64::from(h) / unit_h);
+    let nw = scale;
+    let nh = scale * HORG_ASPECT;
+    let gap_x = scale * HORG_SP;
+    let ox = f64::from(x) + (f64::from(w) - unit_w * scale) / 2.0;
+    let oy = f64::from(y) + (f64::from(h) - unit_h * scale) / 2.0 - lay.top * scale;
+    let rect_of = |sl: &HorgSlot| -> (f64, f64, f64, f64) {
+        let left = ox + sl.col as f64 * (nw + gap_x);
+        let top = oy + sl.cy * scale - nh / 2.0;
+        (left, top, nw, nh)
+    };
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let line = dml_shade(fill, 0.6);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let fonts = minor_fonts(pkg);
+    let thick = dpi.pt_to_px_font(1.5).round() as i32;
+    // 连接线：父右边中点水平伸出，穿过助理所在列后接到普通下级列前的竖总线；
+    // 竖总线上下连到各普通下级左边中点。助理悬在横线上方，由其底边中点向下垂线接到横线。
+    // 没有普通下级时，竖总线放在助理列前，横线接到各助理左边中点。
+    for p in &lay.slots {
+        let kids: Vec<&HorgSlot> = lay
+            .slots
+            .iter()
+            .filter(|s| s.parent == Some(p.node))
+            .collect();
+        if kids.is_empty() {
+            continue;
+        }
+        let (px, py, pw, ph) = rect_of(p);
+        let pright = px + pw;
+        let pcy = py + ph / 2.0;
+        let regs: Vec<&HorgSlot> = kids.iter().copied().filter(|s| !s.asst).collect();
+        let assts: Vec<&HorgSlot> = kids.iter().copied().filter(|s| s.asst).collect();
+        let left_of = |set: &[&HorgSlot]| -> f64 {
+            set.iter().map(|s| rect_of(s).0).fold(f64::INFINITY, f64::min)
+        };
+        let target_left = if regs.is_empty() { left_of(&assts) } else { left_of(&regs) };
+        let bus_x = if target_left.is_finite() {
+            (target_left - gap_x * 0.5).max(pright)
+        } else {
+            pright + gap_x * 0.5
+        };
+        paint_org_seg(rgb, width, height, pright, pcy, bus_x, pcy, thick, line);
+        let joined: &[&HorgSlot] = if regs.is_empty() { &assts } else { &regs };
+        let mut ys: Vec<f64> = vec![pcy];
+        for s in joined {
+            let (sx, sy, _sw, sh) = rect_of(s);
+            let scy = sy + sh / 2.0;
+            ys.push(scy);
+            paint_org_seg(rgb, width, height, bus_x, scy, sx, scy, thick, line);
+        }
+        let lo = ys.iter().cloned().fold(f64::INFINITY, f64::min);
+        let hi = ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        if hi - lo > 0.5 {
+            paint_org_seg(rgb, width, height, bus_x, lo, bus_x, hi, thick, line);
+        }
+        if !regs.is_empty() {
+            for s in &assts {
+                let (ax, ay, aw, ah) = rect_of(s);
+                let acx = ax + aw / 2.0;
+                let abot = ay + ah;
+                if acx > pright && acx < bus_x {
+                    let (from, to) = if abot <= pcy { (abot, pcy) } else { (pcy, ay) };
+                    paint_org_seg(rgb, width, height, acx, from, acx, to, thick, line);
+                }
+            }
+        }
+    }
+    let label = label_contrast_color_alpha(fill, 255);
+    let marg = layout_text_margin_factor(pkg, host_part, layout_rid).unwrap_or(0.05);
+    for sl in &lay.slots {
+        let (bx, by, bw, bh) = rect_of(sl);
+        let (bx, by, bw, bh) = (
+            bx.round() as i32,
+            by.round() as i32,
+            bw.round() as i32,
+            bh.round() as i32,
+        );
+        let text = nodes[sl.node].text.as_str();
+        paint_smartart_node_ex(
+            rgb, width, height, dpi, bx, by, bw, bh, fill, 255, white, thick, false, true, "",
+            &fonts, None,
+        );
+        if text.is_empty() {
+            continue;
+        }
+        let pt = linear_process_font_pt(text, dpi, &fonts, bw, bh, label, marg);
+        paint_smartart_label(
+            rgb, width, height, dpi, bx, by, bw, bh, text, &fonts, label, "ctr", "ctr", None, true,
+            Some([0, 0, 0, 0]), Some(pt),
         );
     }
     true

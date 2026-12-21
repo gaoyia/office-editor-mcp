@@ -183,6 +183,63 @@ pub(crate) fn paint_host_smartart_matrix(
     )
 }
 
+/// Paint a host SmartArt without drawing cache for the pyramid1 layout.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_host_smartart_pyramid(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    frame_w: i32,
+    frame_h: i32,
+) -> bool {
+    paint_pyramid_fallback(
+        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
+    )
+}
+
+/// Paint a host SmartArt without drawing cache for the radial1 layout.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_host_smartart_radial(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    frame_w: i32,
+    frame_h: i32,
+) -> bool {
+    paint_radial_fallback(
+        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
+    )
+}
+
+/// Paint a host SmartArt without drawing cache for the HorizontalOrganizationChart layout.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_host_smartart_horg(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    frame_w: i32,
+    frame_h: i32,
+) -> bool {
+    paint_horg_fallback(
+        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
+    )
+}
+
 /// Paint a host SmartArt drawing cache into an RGB buffer. Returns false when no cache paints.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_host_smartart_cache(
