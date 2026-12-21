@@ -86,6 +86,22 @@ fn paint_smartart(
     let Ok(doc) = crate::xml::parse(bytes) else {
         return;
     };
+    if paint_org_chart_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_linear_process_fallback(
         pkg,
         slide_part,
@@ -317,6 +333,33 @@ fn paint_linear_process_arrow(
     }
 }
 
+/// 布局定义里节点文字的边距约束：四边 *Marg 以 primFontSz 为参照、fact 相同时取该比例；
+/// 布局没有这类约束或各边比例不一致时返回 None。
+fn layout_text_margin_factor(pkg: &Package, host_part: &str, layout_rid: Option<&str>) -> Option<f64> {
+    let part = crate::opc::resolve_id(pkg, host_part, layout_rid?).ok()?;
+    let doc = crate::xml::parse(pkg.get(&part).ok()?).ok()?;
+    let mut found: Vec<f64> = Vec::new();
+    let mut stack = vec![&doc.root];
+    while let Some(el) = stack.pop() {
+        if el.local_name() == "constr"
+            && matches!(el.attr_local("type"), Some("lMarg" | "rMarg" | "tMarg" | "bMarg"))
+            && el.attr_local("refType") == Some("primFontSz")
+        {
+            if let Some(f) = el.attr_local("fact").and_then(|v| v.parse::<f64>().ok()) {
+                if f.is_finite() && f >= 0.0 && !found.iter().any(|g| (g - f).abs() < 1e-9) {
+                    found.push(f);
+                }
+            }
+        }
+        stack.extend(el.element_children());
+    }
+    if found.len() == 1 {
+        Some(found[0])
+    } else {
+        None
+    }
+}
+
 /// 流程节点文字：从布局给定的 65pt 起逐磅缩小，直到文字放进扣除 0.3 倍字号边距后的节点框。
 fn linear_process_font_pt(
     text: &str,
@@ -325,6 +368,7 @@ fn linear_process_font_pt(
     bw: i32,
     bh: i32,
     color: [u8; 3],
+    marg_f: f64,
 ) -> f64 {
     let paras = split_smartart_label_paras(text);
     let mut pt = 65.0_f64;
@@ -338,7 +382,7 @@ fn linear_process_font_pt(
             .map(|line| piece_width(line, &line.text, None))
             .fold(0.0_f64, f64::max);
         let total_h = built.iter().map(line_em).sum::<f64>();
-        let marg = dpi.pt_to_px_font(pt) * 0.3;
+        let marg = dpi.pt_to_px_font(pt) * marg_f;
         if (max_w <= f64::from(bw) - 2.0 * marg && total_h <= f64::from(bh) - 2.0 * marg)
             || pt <= 5.0
         {
@@ -412,7 +456,15 @@ fn paint_linear_process_fallback(
         if node.text.is_empty() {
             continue;
         }
-        let pt = linear_process_font_pt(&node.text, dpi, &fonts, bw, bh, label);
+        let pt = linear_process_font_pt(
+            &node.text,
+            dpi,
+            &fonts,
+            bw,
+            bh,
+            label,
+            layout_text_margin_factor(pkg, host_part, layout_rid).unwrap_or(0.3),
+        );
         paint_smartart_label(
             rgb,
             width,
@@ -423,6 +475,316 @@ fn paint_linear_process_fallback(
             bw,
             bh,
             &node.text,
+            &fonts,
+            label,
+            "ctr",
+            "ctr",
+            None,
+            true,
+            Some([0, 0, 0, 0]),
+            Some(pt),
+        );
+    }
+    true
+}
+
+
+// ---- 无绘图缓存的组织结构图（orgChart1）----
+// 布局约束：节点复合框 h = 0.5 w（节点 2:1），层间距 sp 与同级间距 sibSp = 0.21 节点宽。
+// 助理挂在父节点下方一层、竖线左侧，助理右边距竖线半个间距；普通下级排在助理层之下一行，
+// 以父节点中心为中线左右均分。整体等比缩放后在对象内居中。
+const ORG_GAP: f64 = 0.21;
+
+struct OrgSlot {
+    node: usize,
+    cx: f64,
+    level: usize,
+    parent: Option<usize>,
+    asst: bool,
+}
+
+struct OrgLayout {
+    slots: Vec<OrgSlot>,
+    left: f64,
+    right: f64,
+    levels: usize,
+}
+
+fn org_children(nodes: &[SmartArtNode], id: &str) -> Vec<usize> {
+    nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.parent.as_deref() == Some(id))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn org_place(
+    nodes: &[SmartArtNode],
+    idx: usize,
+    cx: f64,
+    level: usize,
+    parent: Option<usize>,
+    depth: usize,
+    out: &mut OrgLayout,
+) {
+    if depth > 32 {
+        return;
+    }
+    out.slots.push(OrgSlot {
+        node: idx,
+        cx,
+        level,
+        parent,
+        asst: false,
+    });
+    out.left = out.left.min(cx - 0.5);
+    out.right = out.right.max(cx + 0.5);
+    out.levels = out.levels.max(level + 1);
+    let kids = org_children(nodes, &nodes[idx].model_id);
+    let (assts, regs): (Vec<usize>, Vec<usize>) = kids.into_iter().partition(|&k| nodes[k].asst);
+    let mut child_level = level + 1;
+    if !assts.is_empty() {
+        for (j, &a) in assts.iter().enumerate() {
+            let lv = child_level + j;
+            let acx = cx - ORG_GAP / 2.0 - 0.5;
+            out.slots.push(OrgSlot {
+                node: a,
+                cx: acx,
+                level: lv,
+                parent: Some(idx),
+                asst: true,
+            });
+            out.left = out.left.min(acx - 0.5);
+            out.levels = out.levels.max(lv + 1);
+        }
+        child_level += assts.len();
+    }
+    if regs.is_empty() {
+        return;
+    }
+    // 先量每个下级子树宽度，再并排。
+    let mut subs = Vec::new();
+    for &r in &regs {
+        let mut sub = OrgLayout {
+            slots: Vec::new(),
+            left: f64::INFINITY,
+            right: f64::NEG_INFINITY,
+            levels: 0,
+        };
+        org_place(nodes, r, 0.0, 0, None, depth + 1, &mut sub);
+        subs.push(sub);
+    }
+    let total: f64 =
+        subs.iter().map(|s| s.right - s.left).sum::<f64>() + ORG_GAP * (regs.len() - 1) as f64;
+    let mut cursor = cx - total / 2.0;
+    for sub in subs {
+        let shift = cursor - sub.left;
+        let base = out.slots.len();
+        let _ = base;
+        for sl in sub.slots {
+            out.slots.push(OrgSlot {
+                node: sl.node,
+                cx: sl.cx + shift,
+                level: sl.level + child_level,
+                parent: if sl.parent.is_none() { Some(idx) } else { sl.parent },
+                asst: sl.asst,
+            });
+        }
+        out.left = out.left.min(cursor);
+        out.right = out.right.max(cursor + (sub.right - sub.left));
+        out.levels = out.levels.max(sub.levels + child_level);
+        cursor += (sub.right - sub.left) + ORG_GAP;
+    }
+}
+
+fn paint_org_seg(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    thick: i32,
+    color: [u8; 3],
+) {
+    let t = thick.max(1);
+    let (ax, ay, bx, by) = (
+        x0.round() as i32,
+        y0.round() as i32,
+        x1.round() as i32,
+        y1.round() as i32,
+    );
+    let (l, r) = (ax.min(bx) - t / 2, ax.max(bx) + (t - t / 2));
+    let (tp, bt) = (ay.min(by) - t / 2, ay.max(by) + (t - t / 2));
+    for y in tp..bt.max(tp + 1) {
+        for x in l..r.max(l + 1) {
+            if x >= 0 && y >= 0 && (x as u32) < width && (y as u32) < height {
+                let i = (y as usize * width as usize + x as usize) * 3;
+                rgb[i] = color[0];
+                rgb[i + 1] = color[1];
+                rgb[i + 2] = color[2];
+            }
+        }
+    }
+}
+
+/// 无缓存 orgChart1：成功绘制返回 true。
+#[allow(clippy::too_many_arguments)]
+fn paint_org_chart_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(uid) = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+    else {
+        return false;
+    };
+    if !uid.rsplit('/').next().unwrap_or(&uid).eq_ignore_ascii_case("orgchart1") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let ids: std::collections::HashSet<&str> = nodes.iter().map(|n| n.model_id.as_str()).collect();
+    let roots: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.parent.as_deref().map(|p| !ids.contains(p)).unwrap_or(true))
+        .map(|(i, _)| i)
+        .collect();
+    if roots.len() != 1 {
+        return false;
+    }
+    let mut lay = OrgLayout {
+        slots: Vec::new(),
+        left: f64::INFINITY,
+        right: f64::NEG_INFINITY,
+        levels: 0,
+    };
+    org_place(&nodes, roots[0], 0.0, 0, None, 0, &mut lay);
+    if lay.slots.len() != nodes.len() || lay.levels == 0 {
+        return false;
+    }
+    let unit_w = lay.right - lay.left;
+    let unit_h = lay.levels as f64 * 0.5 + (lay.levels - 1) as f64 * ORG_GAP;
+    if unit_w <= 0.0 || unit_h <= 0.0 {
+        return false;
+    }
+    let scale = (f64::from(w) / unit_w).min(f64::from(h) / unit_h);
+    let nw = scale;
+    let nh = scale * 0.5;
+    let gap = scale * ORG_GAP;
+    let ox = f64::from(x) + (f64::from(w) - unit_w * scale) / 2.0 - lay.left * scale;
+    let oy = f64::from(y) + (f64::from(h) - unit_h * scale) / 2.0;
+    let rect_of = |sl: &OrgSlot| -> (f64, f64, f64, f64) {
+        let cx = ox + sl.cx * scale;
+        let top = oy + sl.level as f64 * (nh + gap);
+        (cx - nw / 2.0, top, nw, nh)
+    };
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let line = dml_shade(fill, 0.6);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let fonts = minor_fonts(pkg);
+    let thick = dpi.pt_to_px_font(1.5).round() as i32;
+    // 连接线先画，节点盖在上面。
+    for (pi, p) in lay.slots.iter().enumerate() {
+        let kids: Vec<&OrgSlot> = lay
+            .slots
+            .iter()
+            .filter(|s| s.parent == Some(p.node))
+            .collect();
+        if kids.is_empty() {
+            continue;
+        }
+        let (px, py, pw, ph) = rect_of(p);
+        let pcx = px + pw / 2.0;
+        let pbot = py + ph;
+        let _ = pi;
+        let regs: Vec<&&OrgSlot> = kids.iter().filter(|s| !s.asst).collect();
+        let mut stem_end = pbot;
+        for a in kids.iter().filter(|s| s.asst) {
+            let (ax, ay, aw, ah) = rect_of(a);
+            let acy = ay + ah / 2.0;
+            paint_org_seg(rgb, width, height, pcx, pbot, pcx, acy, thick, line);
+            paint_org_seg(rgb, width, height, ax + aw, acy, pcx, acy, thick, line);
+            stem_end = acy;
+        }
+        if !regs.is_empty() {
+            let child_top = regs
+                .iter()
+                .map(|s| rect_of(s).1)
+                .fold(f64::INFINITY, f64::min);
+            let bar_y = (stem_end + child_top) / 2.0;
+            paint_org_seg(rgb, width, height, pcx, pbot, pcx, bar_y, thick, line);
+            let centers: Vec<f64> = regs.iter().map(|s| {
+                let (rx, _, rw, _) = rect_of(s);
+                rx + rw / 2.0
+            }).collect();
+            let lo = centers.iter().cloned().fold(pcx, f64::min);
+            let hi = centers.iter().cloned().fold(pcx, f64::max);
+            if hi - lo > 0.5 {
+                paint_org_seg(rgb, width, height, lo, bar_y, hi, bar_y, thick, line);
+            }
+            for (s, ccx) in regs.iter().zip(centers) {
+                let ctop = rect_of(s).1;
+                paint_org_seg(rgb, width, height, ccx, bar_y, ccx, ctop, thick, line);
+            }
+        }
+    }
+    let label = label_contrast_color_alpha(fill, 255);
+    for sl in &lay.slots {
+        let (bx, by, bw, bh) = rect_of(sl);
+        let (bx, by, bw, bh) = (
+            bx.round() as i32,
+            by.round() as i32,
+            bw.round() as i32,
+            bh.round() as i32,
+        );
+        let text = nodes[sl.node].text.as_str();
+        paint_smartart_node_ex(
+            rgb, width, height, dpi, bx, by, bw, bh, fill, 255, white, thick, false, true, "",
+            &fonts, None,
+        );
+        if text.is_empty() {
+            continue;
+        }
+        let pt = linear_process_font_pt(
+            text,
+            dpi,
+            &fonts,
+            bw,
+            bh,
+            label,
+            layout_text_margin_factor(pkg, host_part, layout_rid).unwrap_or(0.3),
+        );
+        paint_smartart_label(
+            rgb,
+            width,
+            height,
+            dpi,
+            bx,
+            by,
+            bw,
+            bh,
+            text,
             &fonts,
             label,
             "ctr",

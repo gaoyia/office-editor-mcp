@@ -37,6 +37,7 @@ mod show;
 mod slide_paint;
 pub(crate) use slide_paint::paint_host_smartart_cache;
 pub(crate) use slide_paint::paint_host_smartart_linear_process;
+pub(crate) use slide_paint::paint_host_smartart_org_chart;
 mod slides;
 mod smartart;
 mod table;
