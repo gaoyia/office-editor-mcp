@@ -262,6 +262,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_titled_matrix_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_linear_process_fallback(
         pkg,
         slide_part,
@@ -1971,6 +1987,203 @@ fn paint_equation_fallback(
         paint_smartart_label(
             rgb, width, height, dpi, bx, by, bd, bd, &node.text, &fonts, label, "ctr", "ctr", None,
             true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    true
+}
+
+// ---- 无绘图缓存的带标题矩阵（matrix1）----
+// 布局约束：矩阵铺满对象，四个象限各占一半宽、一半高，外角为圆角；中心标题块宽 0.3 对象宽、
+// 高 0.25 对象高，居中。象限文字框高为象限高的 0.75，靠外侧对齐，避开中心标题块。
+// 第一个顶层节点是标题，放在中心块；它的下级依次放在左上、右上、左下、右下象限。
+// 象限填充主题 accent1，中心块 accent1 tint 60%，分隔与描边为 1.5pt 白色。
+#[allow(clippy::too_many_arguments)]
+fn paint_titled_matrix_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(uid) = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+    else {
+        return false;
+    };
+    if !uid
+        .rsplit('/')
+        .next()
+        .unwrap_or(&uid)
+        .eq_ignore_ascii_case("matrix1")
+    {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let ids: std::collections::HashSet<&str> = nodes.iter().map(|n| n.model_id.as_str()).collect();
+    let Some(title) = nodes
+        .iter()
+        .position(|n| n.parent.as_deref().map(|p| !ids.contains(p)).unwrap_or(true))
+    else {
+        return false;
+    };
+    let quads: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.parent.as_deref() == Some(nodes[title].model_id.as_str()))
+        .map(|(i, _)| i)
+        .collect();
+    let fx = f64::from(x);
+    let fy = f64::from(y);
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let center_fill = dml_tint(fill, 0.6);
+    let fonts = minor_fonts(pkg);
+    let stroke_px = (dpi.pt_to_px_font(1.5).round() as i32).max(1);
+    let radius = ((fw.min(fh)) * 0.08).round() as i32;
+    fill_round(
+        rgb,
+        width,
+        height,
+        x,
+        y,
+        w,
+        h,
+        radius,
+        RgbaFill {
+            color: fill,
+            alpha: 255,
+            on: true,
+        },
+        None,
+    );
+    // 白色分隔线
+    let mx = (fx + fw * 0.5).round() as i32;
+    let my = (fy + fh * 0.5).round() as i32;
+    let half = stroke_px / 2;
+    for yy in (y + radius / 2)..(y + h - radius / 2) {
+        for xx in (mx - half)..(mx - half + stroke_px) {
+            if xx >= 0 && yy >= 0 && (xx as u32) < width && (yy as u32) < height {
+                let i = (yy as usize * width as usize + xx as usize) * 3;
+                rgb[i] = white[0];
+                rgb[i + 1] = white[1];
+                rgb[i + 2] = white[2];
+            }
+        }
+    }
+    for xx in (x + radius / 2)..(x + w - radius / 2) {
+        for yy in (my - half)..(my - half + stroke_px) {
+            if xx >= 0 && yy >= 0 && (xx as u32) < width && (yy as u32) < height {
+                let i = (yy as usize * width as usize + xx as usize) * 3;
+                rgb[i] = white[0];
+                rgb[i + 1] = white[1];
+                rgb[i + 2] = white[2];
+            }
+        }
+    }
+    let label = label_contrast_color_alpha(fill, 255);
+    let hw = fw * 0.5;
+    let hh = fh * 0.5;
+    for (k, &qi) in quads.iter().enumerate().take(4) {
+        let col = (k % 2) as f64;
+        let row = (k / 2) as f64;
+        let qx = fx + col * hw;
+        let qy = fy + row * hh;
+        let (ty, th) = if row < 0.5 {
+            (qy, hh * 0.75)
+        } else {
+            (qy + hh * 0.25, hh * 0.75)
+        };
+        let mut text = nodes[qi].text.clone();
+        for c in nodes
+            .iter()
+            .filter(|n| n.parent.as_deref() == Some(nodes[qi].model_id.as_str()))
+        {
+            if !c.text.is_empty() {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(&c.text);
+            }
+        }
+        if text.is_empty() {
+            continue;
+        }
+        let (bx, by, bw, bh) = (
+            qx.round() as i32,
+            ty.round() as i32,
+            hw.round() as i32,
+            th.round() as i32,
+        );
+        let pt = linear_process_font_pt(&text, dpi, &fonts, bw, bh, label, 0.3);
+        paint_smartart_label(
+            rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, label, "ctr", "ctr", None,
+            true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    let cw = fw * 0.3;
+    let ch = fh * 0.25;
+    let cx = (fx + (fw - cw) * 0.5).round() as i32;
+    let cyy = (fy + (fh - ch) * 0.5).round() as i32;
+    let cwi = cw.round() as i32;
+    let chi = ch.round() as i32;
+    paint_smartart_node_ex(
+        rgb,
+        width,
+        height,
+        dpi,
+        cx,
+        cyy,
+        cwi,
+        chi,
+        center_fill,
+        255,
+        white,
+        stroke_px,
+        false,
+        false,
+        "",
+        &fonts,
+        None,
+    );
+    let tnode = &nodes[title];
+    if !tnode.text.is_empty() {
+        let clabel = label_contrast_color_alpha(center_fill, 255);
+        let pt = linear_process_font_pt(&tnode.text, dpi, &fonts, cwi, chi, clabel, 0.3);
+        paint_smartart_label(
+            rgb,
+            width,
+            height,
+            dpi,
+            cx,
+            cyy,
+            cwi,
+            chi,
+            &tnode.text,
+            &fonts,
+            clabel,
+            "ctr",
+            "ctr",
+            None,
+            true,
+            Some([0, 0, 0, 0]),
+            Some(pt),
         );
     }
     true
