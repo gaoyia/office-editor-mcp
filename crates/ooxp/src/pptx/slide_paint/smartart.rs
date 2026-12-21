@@ -370,7 +370,7 @@ fn paint_smartart_sp_tree(
                         tbh,
                         &text,
                         &fonts,
-                        font_color.unwrap_or_else(|| label_contrast_color(fill)),
+                        font_color.unwrap_or_else(|| label_contrast_color_alpha(fill, alpha)),
                         &text_anchor,
                         &text_align,
                         label_turn,
@@ -434,7 +434,7 @@ fn paint_smartart_sp_tree(
                         lbh,
                         &text,
                         &fonts,
-                        font_color.unwrap_or_else(|| label_contrast_color(fill)),
+                        font_color.unwrap_or_else(|| label_contrast_color_alpha(fill, alpha)),
                         &text_anchor,
                         &text_align,
                         label_turn,
@@ -468,7 +468,7 @@ fn paint_smartart_sp_tree(
                         tbh,
                         &text,
                         &fonts,
-                        font_color.unwrap_or_else(|| label_contrast_color(fill)),
+                        font_color.unwrap_or_else(|| label_contrast_color_alpha(fill, alpha)),
                         &text_anchor,
                         &text_align,
                         label_turn,
@@ -493,7 +493,7 @@ fn paint_smartart_sp_tree(
                         tbh,
                         &text,
                         &fonts,
-                        font_color.unwrap_or_else(|| label_contrast_color(fill)),
+                        font_color.unwrap_or_else(|| label_contrast_color_alpha(fill, alpha)),
                         &text_anchor,
                         &text_align,
                         label_turn,
@@ -919,16 +919,11 @@ fn smartart_solid_fill(pkg: &Package, sp_pr: &Element) -> (Option<[u8; 3]>, u8) 
     let Some(solid) = sp_pr.child_by_local("solidFill") else {
         return (theme_accent1(pkg).or(Some([0x4F, 0x81, 0xBD])), 255);
     };
+    // solid_or_scheme already applies tint/shade on the scheme or sRGB color.
     let alpha = scheme_alpha(solid).unwrap_or(255);
-    let mut color = solid_or_scheme(pkg, solid)
+    let color = solid_or_scheme(pkg, solid)
         .or_else(|| theme_accent1(pkg))
         .unwrap_or([0x4F, 0x81, 0xBD]);
-    if let Some(tint) = scheme_tint(solid) {
-        color = apply_tint(color, tint);
-    }
-    if let Some(shade) = scheme_shade(solid) {
-        color = apply_shade(color, shade);
-    }
     (Some(color), alpha)
 }
 
@@ -954,12 +949,9 @@ fn scheme_tint(solid: &Element) -> Option<i64> {
 }
 
 fn apply_tint(color: [u8; 3], tint: i64) -> [u8; 3] {
+    // Same IEC 61966-2-1 linear sRGB tint used by ordinary shape fills.
     let t = (tint.clamp(0, 100_000) as f64) / 100_000.0;
-    [
-        (f64::from(color[0]) * t + 255.0 * (1.0 - t)).round() as u8,
-        (f64::from(color[1]) * t + 255.0 * (1.0 - t)).round() as u8,
-        (f64::from(color[2]) * t + 255.0 * (1.0 - t)).round() as u8,
-    ]
+    dml_tint(color, t)
 }
 
 fn scheme_shade(solid: &Element) -> Option<i64> {
@@ -975,16 +967,29 @@ fn scheme_shade(solid: &Element) -> Option<i64> {
 
 fn apply_shade(color: [u8; 3], shade: i64) -> [u8; 3] {
     let s = (shade.clamp(0, 100_000) as f64) / 100_000.0;
-    [
-        (f64::from(color[0]) * s).round() as u8,
-        (f64::from(color[1]) * s).round() as u8,
-        (f64::from(color[2]) * s).round() as u8,
-    ]
+    dml_shade(color, s)
 }
 
 fn label_contrast_color(fill: [u8; 3]) -> [u8; 3] {
+    label_contrast_color_alpha(fill, 255)
+}
+
+/// Pick dark or white label ink for a fill. When the fill is translucent,
+/// composite it over black first so accent overlays on picture content
+/// (cache often omits fontRef schemeClr) still choose white ink.
+fn label_contrast_color_alpha(fill: [u8; 3], alpha: u8) -> [u8; 3] {
+    let bg = if alpha >= 255 {
+        fill
+    } else {
+        let a = f64::from(alpha) / 255.0;
+        [
+            (f64::from(fill[0]) * a).round() as u8,
+            (f64::from(fill[1]) * a).round() as u8,
+            (f64::from(fill[2]) * a).round() as u8,
+        ]
+    };
     let lum =
-        (u32::from(fill[0]) * 299 + u32::from(fill[1]) * 587 + u32::from(fill[2]) * 114) / 1000;
+        (u32::from(bg[0]) * 299 + u32::from(bg[1]) * 587 + u32::from(bg[2]) * 114) / 1000;
     if lum >= 160 {
         [0x20, 0x20, 0x20]
     } else {
@@ -1985,7 +1990,7 @@ fn paint_smartart_node_ex(
     let pad = pad.max(stroke_px.max(2) + 2);
     let inner_w = (bw - pad * 2).max(1);
     let inner_h = (bh - pad * 2).max(1);
-    let label = label_contrast_color(fill);
+    let label = label_contrast_color_alpha(fill, alpha);
     let paras = split_smartart_label_paras(text);
     if paras.is_empty() {
         return;
