@@ -230,6 +230,54 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_vertical_chevron_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
+    if paint_grid_matrix_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
+    if paint_vertical_equation_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_chevron_fallback(
         pkg,
         slide_part,
@@ -2257,6 +2305,473 @@ fn paint_titled_matrix_fallback(
             Some(pt),
         );
     }
+    true
+}
+
+
+// ---- 无绘图缓存的垂直 V 形列表、网格矩阵、垂直公式 ----
+
+/// 按连接的 srcOrd 排出某父节点的直接子节点下标。
+fn smartart_children_ordered(root: &Element, nodes: &[SmartArtNode], parent: Option<&str>) -> Vec<usize> {
+    let ids: std::collections::HashSet<&str> = nodes.iter().map(|n| n.model_id.as_str()).collect();
+    let mut kids: Vec<(i64, usize)> = Vec::new();
+    for (i, n) in nodes.iter().enumerate() {
+        let is_top = n.parent.as_deref().map(|p| !ids.contains(p)).unwrap_or(true);
+        let belongs = match parent {
+            None => is_top,
+            Some(p) => n.parent.as_deref() == Some(p),
+        };
+        if !belongs {
+            continue;
+        }
+        let mut ord = i as i64;
+        for cxn in ink_descendants(root) {
+            if cxn.local_name() == "cxn"
+                && cxn.attr("destId") == Some(n.model_id.as_str())
+                && matches!(cxn.attr("type"), None | Some("parOf"))
+            {
+                if let Some(o) = cxn.attr("srcOrd").and_then(|v| v.parse::<i64>().ok()) {
+                    ord = o;
+                }
+                break;
+            }
+        }
+        kids.push((ord, i));
+    }
+    kids.sort_by_key(|k| k.0);
+    kids.into_iter().map(|k| k.1).collect()
+}
+
+fn smartart_layout_tail_is(
+    pkg: &Package,
+    host_part: &str,
+    layout_rid: Option<&str>,
+    tail: &str,
+) -> bool {
+    layout_rid
+        .and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+        .map(|uid| {
+            uid.rsplit('/')
+                .next()
+                .unwrap_or(&uid)
+                .eq_ignore_ascii_case(tail)
+        })
+        .unwrap_or(false)
+}
+
+/// 右侧两角圆角的矩形轮廓（round2SameRect 旋转 90° 后的样子），半径为短边的 1/6。
+fn right_round_rect_poly(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<(f64, f64)> {
+    let r = r.max(0.0).min(w / 2.0).min(h / 2.0);
+    let mut pts = vec![(x, y), (x + w - r, y)];
+    let steps = 8;
+    for k in 1..=steps {
+        let a = -std::f64::consts::FRAC_PI_2 + std::f64::consts::FRAC_PI_2 * k as f64 / steps as f64;
+        pts.push((x + w - r + r * a.cos(), y + r + r * a.sin()));
+    }
+    pts.push((x + w, y + h - r));
+    for k in 1..=steps {
+        let a = std::f64::consts::FRAC_PI_2 * k as f64 / steps as f64;
+        pts.push((x + w - r + r * a.cos(), y + h - r + r * a.sin()));
+    }
+    pts.push((x, y + h));
+    pts
+}
+
+/// 右箭头（指向右）轮廓：adj1 杆厚占箭头高的比例，adj2 头部占箭头长的比例。
+fn sa_right_arrow_poly(x: f64, y: f64, w: f64, h: f64, adj1: f64, adj2: f64) -> Vec<(f64, f64)> {
+    let shaft = h * adj1 / 2.0;
+    let head = (w * adj2).min(w);
+    let cy = y + h / 2.0;
+    let hx = x + w - head;
+    vec![
+        (x, cy - shaft),
+        (hx, cy - shaft),
+        (hx, y),
+        (x + w, cy),
+        (hx, y + h),
+        (hx, cy + shaft),
+        (x, cy + shaft),
+    ]
+}
+
+// 垂直 V 形列表（chevron2）布局约束：
+// 每个顶层节点是一行：左侧（反向时右侧）为向下的 chevron，宽 = 0.4 行组宽，且不超过行组宽的一半、
+// 不超过 0.7 倍 chevron 高，chevron 高不超过 3 倍其宽；右侧为下级文字框，左边从 chevron 右边开始，
+// 宽 = 行组宽 − chevron 宽，底部比 chevron 底高 0.5 倍 chevron 宽，右侧两角圆角，accent1 描边。
+// 行组宽、高都等于对象；相邻行之间的间距 = -14.88pt，且不小于 -0.3 倍 chevron 宽。
+// 文字从 65pt 起缩小到放进扣除 0.05 字号边距的框。
+#[allow(clippy::too_many_arguments)]
+fn paint_vertical_chevron_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "chevron2") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let tops = smartart_children_ordered(&doc.root, &nodes, None);
+    if tops.is_empty() {
+        return false;
+    }
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let n = tops.len() as f64;
+    let sp_abs = -14.88 * dpi.pt_to_px_font(1.0);
+    // 先假设间距取 -14.88pt，由 行高 = chevron 宽 / 0.7 反推 chevron 宽；若间距下限更紧则改用下限。
+    let mut ch = (fh - (n - 1.0) * sp_abs) / n;
+    let mut cw = 0.7 * ch;
+    if sp_abs < -0.3 * cw {
+        // n*ch + (n-1)*(-0.3*0.7*ch) = fh
+        ch = fh / (n - (n - 1.0) * 0.21);
+        cw = 0.7 * ch;
+    }
+    let cw_cap = (0.4 * fw).min(0.5 * fw);
+    let mut scale = 1.0_f64;
+    if cw > cw_cap {
+        scale = cw_cap / cw;
+        cw = cw_cap;
+        ch *= scale;
+    }
+    if ch > 3.0 * cw {
+        ch = 3.0 * cw;
+    }
+    // 间距 = -14.88pt，但不小于 -0.3 倍 chevron 宽；宽度受限整体缩小时绝对间距随之缩小。
+    let sp = sp_abs * scale;
+    let sp = if sp < -0.3 * cw { -0.3 * cw } else { sp };
+    let pitch = ch + sp;
+    let total_h = n * ch + (n - 1.0) * (pitch - ch);
+    let ox = f64::from(x);
+    let oy = f64::from(y) + (fh - total_h) * 0.5;
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let dark = theme_scheme(pkg, "dk1").unwrap_or([0, 0, 0]);
+    let fonts = minor_fonts(pkg);
+    let label = label_contrast_color_alpha(fill, 255);
+    let stroke = dpi.pt_to_px_font(1.5).max(1.0);
+    for (k, &ti) in tops.iter().enumerate() {
+        let top = oy + k as f64 * pitch;
+        let tip = 0.5 * cw.min(ch);
+        let pts = [
+            (ox, top),
+            (ox + cw / 2.0, top + tip),
+            (ox + cw, top),
+            (ox + cw, top + ch - tip),
+            (ox + cw / 2.0, top + ch),
+            (ox, top + ch - tip),
+        ];
+        fill_poly(rgb, width, height, &pts, fill);
+        let node = &nodes[ti];
+        if !node.text.is_empty() {
+            let bx = ox.round() as i32;
+            let by = top.round() as i32;
+            let bw = cw.round() as i32;
+            let bh = ch.round() as i32;
+            let pt = linear_process_font_pt(&node.text, dpi, &fonts, bw, bh, label, 0.05);
+            paint_smartart_label(
+                rgb, width, height, dpi, bx, by, bw, bh, &node.text, &fonts, label, "ctr", "ctr",
+                None, true, Some([0, 0, 0, 0]), Some(pt),
+            );
+        }
+        // 下级文字框
+        let bx0 = ox + cw;
+        let bw0 = fw - cw;
+        let bh0 = ch - 0.5 * cw;
+        let r = bw0.min(bh0) / 6.0;
+        let outer = right_round_rect_poly(bx0, top, bw0, bh0, r);
+        fill_poly(rgb, width, height, &outer, fill);
+        let inner = right_round_rect_poly(
+            bx0,
+            top + stroke,
+            (bw0 - stroke).max(1.0),
+            (bh0 - 2.0 * stroke).max(1.0),
+            (r - stroke).max(0.0),
+        );
+        fill_poly(rgb, width, height, &inner, white);
+        let kids = smartart_children_ordered(&doc.root, &nodes, Some(node.model_id.as_str()));
+        let lines: Vec<String> = kids
+            .iter()
+            .map(|&c| nodes[c].text.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("\u{2022} {s}"))
+            .collect();
+        if lines.is_empty() {
+            continue;
+        }
+        let text = lines.join("\n");
+        let ibx = bx0.round() as i32;
+        let iby = top.round() as i32;
+        let ibw = bw0.round() as i32;
+        let ibh = bh0.round() as i32;
+        let pt = linear_process_font_pt(&text, dpi, &fonts, ibw, ibh, dark, 0.05);
+        let ins = dpi.pt_to_px_font(pt);
+        paint_smartart_label(
+            rgb,
+            width,
+            height,
+            dpi,
+            ibx,
+            iby,
+            ibw,
+            ibh,
+            &text,
+            &fonts,
+            dark,
+            "ctr",
+            "l",
+            None,
+            true,
+            Some([(ins * 0.6).round() as i32, 0, (ins * 0.05).round() as i32, 0]),
+            Some(pt),
+        );
+    }
+    true
+}
+
+// 网格矩阵（matrix2）布局约束：矩阵保持 1:1 比例，取对象短边为边长并居中。四块圆角矩形各宽、高
+// 0.4 边长，分别距左/右 0.065、距上/下 0.065 边长；底衬四向箭头铺满正方形，杆厚 0.02、箭头宽 0.04、
+// 箭头长 0.05 边长，填充 accent1 tint 40%。文字从 65pt 起缩小到放进扣除 0.3 字号边距的块。
+#[allow(clippy::too_many_arguments)]
+fn paint_grid_matrix_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "matrix2") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let tops = smartart_children_ordered(&doc.root, &nodes, None);
+    if tops.is_empty() {
+        return false;
+    }
+    let side = f64::from(w.min(h));
+    let sx = f64::from(x) + (f64::from(w) - side) * 0.5;
+    let sy = f64::from(y) + (f64::from(h) - side) * 0.5;
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let arrow = dml_tint(fill, 0.4);
+    let fonts = minor_fonts(pkg);
+    let label = label_contrast_color_alpha(fill, 255);
+    let cx = sx + side / 2.0;
+    let cy = sy + side / 2.0;
+    let hl = side * 0.05;
+    let hw = side * 0.04;
+    let sh = side * 0.02 / 2.0;
+    let (l, t, rr, b) = (sx, sy, sx + side, sy + side);
+    let quad = [
+        (cx, t),
+        (cx + hw, t + hl),
+        (cx + sh, t + hl),
+        (cx + sh, cy - sh),
+        (rr - hl, cy - sh),
+        (rr - hl, cy - hw),
+        (rr, cy),
+        (rr - hl, cy + hw),
+        (rr - hl, cy + sh),
+        (cx + sh, cy + sh),
+        (cx + sh, b - hl),
+        (cx + hw, b - hl),
+        (cx, b),
+        (cx - hw, b - hl),
+        (cx - sh, b - hl),
+        (cx - sh, cy + sh),
+        (l + hl, cy + sh),
+        (l + hl, cy + hw),
+        (l, cy),
+        (l + hl, cy - hw),
+        (l + hl, cy - sh),
+        (cx - sh, cy - sh),
+        (cx - sh, t + hl),
+        (cx - hw, t + hl),
+    ];
+    fill_poly(rgb, width, height, &quad, arrow);
+    let ts = side * 0.4;
+    let radius = (ts / 6.0).round() as i32;
+    for (k, &ti) in tops.iter().enumerate().take(4) {
+        let col = (k % 2) as f64;
+        let row = (k / 2) as f64;
+        let tx = if col < 0.5 { sx + side * 0.065 } else { sx + side * 0.935 - ts };
+        let ty = if row < 0.5 { sy + side * 0.065 } else { sy + side * 0.935 - ts };
+        fill_round(
+            rgb,
+            width,
+            height,
+            tx.round() as i32,
+            ty.round() as i32,
+            ts.round() as i32,
+            ts.round() as i32,
+            radius,
+            RgbaFill {
+                color: fill,
+                alpha: 255,
+                on: true,
+            },
+            None,
+        );
+        let node = &nodes[ti];
+        if node.text.is_empty() {
+            continue;
+        }
+        let (bx, by, bs) = (tx.round() as i32, ty.round() as i32, ts.round() as i32);
+        let pt = linear_process_font_pt(&node.text, dpi, &fonts, bs, bs, label, 0.3);
+        paint_smartart_label(
+            rgb, width, height, dpi, bx, by, bs, bs, &node.text, &fonts, label, "ctr", "ctr", None,
+            true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    true
+}
+
+// 垂直公式（equation2）布局约束：顶层节点不少于 3 个时，前面各节点排成左列圆形，直径取
+// 0.5 对象宽；节点之间放加号，加号框为 0.58 直径的正方形，上下各留 0.14 倍加号框的空隙。
+// 最后一个节点是右侧大圆，直径取对象宽；两者之间是右箭头，所在过渡宽 0.6 直径，箭头两端留白
+// 0.25 与 0.22 过渡宽，箭头高 = 0.62 过渡宽。整体按宽、高同时放得下的比例等比缩小并居中。
+// 加号与箭头填充 accent1 tint 60%。
+#[allow(clippy::too_many_arguments)]
+fn paint_vertical_equation_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "equation2") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let tops = smartart_children_ordered(&doc.root, &nodes, None);
+    if tops.len() < 3 {
+        return false;
+    }
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let m = (tops.len() - 1) as f64; // 左列节点数
+    let d0 = 0.5 * fw;
+    let plus_ratio = 0.58;
+    let col_ratio = m + (m - 1.0) * plus_ratio * 1.28;
+    let total_w0 = d0 + 0.6 * d0 + fw;
+    let total_h0 = col_ratio * d0;
+    let scale = (fw / total_w0).min(fh / total_h0).min(1.0);
+    let d = d0 * scale;
+    let big = fw * scale;
+    let conn = 0.6 * d;
+    let total_w = d + conn + big;
+    let col_h = col_ratio * d;
+    let ox = f64::from(x) + (fw - total_w) * 0.5;
+    let oy = f64::from(y) + (fh - col_h) * 0.5;
+    let cy = f64::from(y) + fh * 0.5;
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let op = dml_tint(fill, 0.6);
+    let fonts = minor_fonts(pkg);
+    let label = label_contrast_color_alpha(fill, 255);
+    let stroke_px = (dpi.pt_to_px_font(1.5).round() as i32).max(1);
+    let s = plus_ratio * d;
+    let pitch = d + s * 1.28;
+    let left_count = tops.len() - 1;
+    for k in 0..left_count.saturating_sub(1) {
+        let ptop = oy + k as f64 * pitch + d + s * 0.14;
+        let bx = ox + (d - s) * 0.5;
+        let hc = bx + s * 0.5;
+        let vc = ptop + s * 0.5;
+        let dx1 = s * 73490.0 / 200000.0;
+        let dx2 = s * 23520.0 / 200000.0;
+        let dy1 = s * 73490.0 / 200000.0;
+        let (x1, x2, x3, x4) = (hc - dx1, hc - dx2, hc + dx2, hc + dx1);
+        let (y1, y2, y3, y4) = (vc - dy1, vc - dx2, vc + dx2, vc + dy1);
+        let pts = [
+            (x1, y2),
+            (x2, y2),
+            (x2, y1),
+            (x3, y1),
+            (x3, y2),
+            (x4, y2),
+            (x4, y3),
+            (x3, y3),
+            (x3, y4),
+            (x2, y4),
+            (x2, y3),
+            (x1, y3),
+        ];
+        fill_poly(rgb, width, height, &pts, op);
+    }
+    // 右箭头
+    let gap = conn;
+    let alen = gap * 0.53;
+    let ath = gap * 0.62;
+    let ax = ox + d + gap * 0.25;
+    let ay = cy - ath / 2.0;
+    let arrow = sa_right_arrow_poly(ax, ay, alen, ath, 0.6, 0.5);
+    fill_poly(rgb, width, height, &arrow, op);
+    let draw_circle = |rgb: &mut [u8], bx: f64, by: f64, dd: f64, text: &str| {
+        let (ix, iy, id) = (bx.round() as i32, by.round() as i32, dd.round() as i32);
+        fill_smartart_ellipse(rgb, width, height, ix, iy, id, id, fill, white, stroke_px);
+        if text.is_empty() {
+            return;
+        }
+        let pt = linear_process_font_pt(text, dpi, &fonts, id, id, label, 0.1);
+        paint_smartart_label(
+            rgb, width, height, dpi, ix, iy, id, id, text, &fonts, label, "ctr", "ctr", None, true,
+            Some([0, 0, 0, 0]), Some(pt),
+        );
+    };
+    for (k, &ti) in tops.iter().take(left_count).enumerate() {
+        draw_circle(rgb, ox, oy + k as f64 * pitch, d, &nodes[ti].text);
+    }
+    let last = tops[tops.len() - 1];
+    draw_circle(rgb, ox + d + conn, cy - big / 2.0, big, &nodes[last].text);
     true
 }
 
