@@ -182,6 +182,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_accent_process_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_hbullet_list_fallback(
         pkg,
         slide_part,
@@ -3105,6 +3121,186 @@ fn paint_matrix_fallback(
 
 
 
+
+// ---- no-cache accent process (process3) ----
+// composites share width; sibTrans width = 0.3333 composite width.
+// title shape width 0.83 composite, child card same width starting at 0.17 composite;
+// title shape height 1.5 x text-band, child height 2 x text-band; child top = text-band.
+// title accent1, child lt1 with accent1 stroke, arrows accent1 tint 60%.
+
+#[allow(clippy::too_many_arguments)]
+fn paint_accent_process_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "process3") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let tops = smartart_children_ordered(&doc.root, &nodes, None);
+    if tops.is_empty() {
+        return false;
+    }
+    let n = tops.len() as f64;
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let cw = fw / (n + 0.3333 * (n - 1.0).max(0.0));
+    let gap = 0.3333 * cw;
+    let title_w = 0.83 * cw;
+    // layout: parTx h grows up to 0.4 * title width
+    let mut band = 0.4 * title_w;
+    let mut title_h = 1.5 * band;
+    let mut body_h = 2.0 * band;
+    let mut total_h = band + body_h;
+    if total_h > fh {
+        let k = fh / total_h;
+        band *= k;
+        title_h *= k;
+        body_h *= k;
+        total_h = band + body_h;
+    }
+    let oy = f64::from(y) + (fh - total_h) * 0.5;
+    let ox = f64::from(x);
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let arrow = dml_tint(fill, 0.6);
+    let dark = theme_scheme(pkg, "dk1").unwrap_or([0, 0, 0]);
+    let fonts = minor_fonts(pkg);
+    let title_label = label_contrast_color_alpha(fill, 255);
+    let stroke = (dpi.pt_to_px_font(1.5).round() as i32).max(1);
+    let radius = (title_w.min(title_h) * 0.08).round() as i32;
+    let marg_f = layout_text_margin_factor(pkg, host_part, layout_rid).unwrap_or(0.3);
+    // margins from layout factor * preferred 65pt (not circular with final font)
+    let pref_px = dpi.pt_to_px_font(65.0);
+    let inset = marg_f * pref_px;
+    let font_px = (band - 2.0 * inset).max(dpi.pt_to_px_font(5.0));
+    let base_pt = (65.0 * font_px / pref_px).min(65.0).max(5.0);
+    // arrows first; sibTrans h = 0.62 w, pads 0.25/0.22
+    for i in 0..tops.len().saturating_sub(1) {
+        let x0 = ox + (i as f64 + 1.0) * cw + i as f64 * gap;
+        let gap_span = gap;
+        let alen = gap_span * (1.0 - 0.25 - 0.22);
+        let ath = gap_span * 0.62;
+        let ax = x0 + (gap_span - alen) * 0.5;
+        let ay = oy + title_h * 0.5 - ath * 0.5;
+        let pts = sa_right_arrow_poly(ax, ay, alen, ath, 0.6, 0.5);
+        fill_poly(rgb, width, height, &pts, arrow);
+    }
+    for (i, &ti) in tops.iter().enumerate() {
+        let cx0 = ox + i as f64 * (cw + gap);
+        let title_x = cx0;
+        let body_x = cx0 + 0.17 * cw;
+        // body card under title
+        let (bx, by, bw, bh) = (
+            body_x.round() as i32,
+            (oy + band).round() as i32,
+            title_w.round() as i32,
+            body_h.round() as i32,
+        );
+        fill_round(
+            rgb,
+            width,
+            height,
+            bx,
+            by,
+            bw,
+            bh,
+            radius,
+            RgbaFill {
+                color: white,
+                alpha: 255,
+                on: true,
+            },
+            None,
+        );
+        stroke_smartart_round(rgb, width, height, bx, by, bw, bh, radius, stroke, fill);
+        let node = &nodes[ti];
+        let kids = smartart_children_ordered(&doc.root, &nodes, Some(node.model_id.as_str()));
+        let lines: Vec<String> = kids
+            .iter()
+            .map(|&c| nodes[c].text.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("\u{2022} {}", s))
+            .collect();
+        if !lines.is_empty() {
+            let text = lines.join("\n");
+            let mut pt = base_pt;
+            loop {
+                let paras = split_smartart_label_paras(&text);
+                let built = build_smartart_text_lines(&paras, pt, dpi, &fonts, dark, "l");
+                let max_w = built
+                    .iter()
+                    .map(|line| piece_width(line, &line.text, None))
+                    .fold(0.0_f64, f64::max);
+                let th = built.iter().map(line_em).sum::<f64>();
+                let marg = dpi.pt_to_px_font(pt) * marg_f;
+                if (max_w <= f64::from(bw) - 2.0 * marg && th <= f64::from(bh) - 2.0 * marg)
+                    || pt <= 5.0
+                {
+                    break;
+                }
+                pt -= 1.0;
+            }
+            let pad = inset.round() as i32;
+            let top_pad = ((title_h - band) + inset).round() as i32;
+            paint_smartart_label(
+                rgb, width, height, dpi, bx, by, bw, bh, &text, &fonts, dark, "t", "l", None, true,
+                Some([pad, top_pad, pad, pad]),
+                Some(pt),
+            );
+        }
+        // title on top
+        let (tx, ty, tw, th) = (
+            title_x.round() as i32,
+            oy.round() as i32,
+            title_w.round() as i32,
+            title_h.round() as i32,
+        );
+        fill_round(
+            rgb,
+            width,
+            height,
+            tx,
+            ty,
+            tw,
+            th,
+            radius,
+            RgbaFill {
+                color: fill,
+                alpha: 255,
+                on: true,
+            },
+            None,
+        );
+        if !node.text.is_empty() {
+            let pad = inset.round() as i32;
+            paint_smartart_label(
+                rgb, width, height, dpi, tx, ty, tw, title_h.round() as i32, &node.text, &fonts,
+                title_label, "ctr", "l", None, true, Some([pad, pad, pad, pad]), Some(base_pt),
+            );
+        }
+    }
+    true
+}
 // ---- no-cache horizontal bullet list (hList1) ----
 // columns share width; gap = 0.14 column width; title/body height from font factors 0.8/1.22 plus margins;
 // title accent1, body accent1 tint 40%; child text uses bullets.
