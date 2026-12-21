@@ -150,6 +150,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_cycle8_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_cycle3_fallback(
         pkg,
         slide_part,
@@ -1848,6 +1864,242 @@ fn cycle5_radius_ratio(n: usize) -> f64 {
 
 /// 无缓存 cycle5：成功绘制返回 true。
 #[allow(clippy::too_many_arguments)]
+// ---- no-cache segmented cycle (cycle8) ----
+// pie wedges share one circle; diam = 0.84 short side; equal angles; white radial seams;
+// outer circularArrow ring approximated as tinted annulus arcs with arrow heads at gaps.
+
+fn fill_smartart_pie_wedge(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    a0: f64,
+    a1: f64,
+    color: [u8; 3],
+) {
+    if radius <= 0.5 {
+        return;
+    }
+    let mut ang0 = a0;
+    let mut ang1 = a1;
+    while ang1 < ang0 {
+        ang1 += std::f64::consts::TAU;
+    }
+    let x0 = (cx - radius).floor() as i32;
+    let y0 = (cy - radius).floor() as i32;
+    let x1 = (cx + radius).ceil() as i32;
+    let y1 = (cy + radius).ceil() as i32;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let dx = f64::from(px) + 0.5 - cx;
+            let dy = f64::from(py) + 0.5 - cy;
+            let r = (dx * dx + dy * dy).sqrt();
+            if r > radius {
+                continue;
+            }
+            let mut ang = dy.atan2(dx);
+            if ang < ang0 {
+                ang += std::f64::consts::TAU;
+            }
+            if ang >= ang0 && ang < ang1 {
+                blend(rgb, width, height, px, py, color, 255);
+            }
+        }
+    }
+}
+
+fn paint_smartart_thick_line(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    thick: f64,
+    color: [u8; 3],
+) {
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1e-3 || thick <= 0.0 {
+        return;
+    }
+    let half = thick * 0.5;
+    let minx = x0.min(x1) - half;
+    let maxx = x0.max(x1) + half;
+    let miny = y0.min(y1) - half;
+    let maxy = y0.max(y1) + half;
+    let inv = 1.0 / len;
+    for py in (miny.floor() as i32)..(maxy.ceil() as i32) {
+        for px in (minx.floor() as i32)..(maxx.ceil() as i32) {
+            let x = f64::from(px) + 0.5;
+            let y = f64::from(py) + 0.5;
+            let t = ((x - x0) * dx + (y - y0) * dy) * inv * inv;
+            let t = t.clamp(0.0, 1.0);
+            let lx = x0 + t * dx;
+            let ly = y0 + t * dy;
+            let d = (x - lx).hypot(y - ly);
+            if d <= half {
+                blend(rgb, width, height, px, py, color, 255);
+            }
+        }
+    }
+}
+
+fn paint_smartart_arc_arrow(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    a0: f64,
+    a1: f64,
+    thick: f64,
+    color: [u8; 3],
+) {
+    // arc band + triangular head near a1 (clockwise end)
+    let mut ang0 = a0;
+    let mut ang1 = a1;
+    while ang1 < ang0 {
+        ang1 += std::f64::consts::TAU;
+    }
+    let steps = ((ang1 - ang0) * radius).ceil().max(8.0) as i32;
+    let half = thick * 0.5;
+    for i in 0..steps {
+        let t0 = i as f64 / steps as f64;
+        let t1 = (i + 1) as f64 / steps as f64;
+        let a = ang0 + (ang1 - ang0) * t0;
+        let b = ang0 + (ang1 - ang0) * t1;
+        // skip last portion reserved for arrow head
+        if t1 > 0.88 {
+            break;
+        }
+        paint_smartart_thick_line(
+            rgb,
+            width,
+            height,
+            cx + radius * a.cos(),
+            cy + radius * a.sin(),
+            cx + radius * b.cos(),
+            cy + radius * b.sin(),
+            thick,
+            color,
+        );
+    }
+    let head_ang = ang0 + (ang1 - ang0) * 0.92;
+    let tip_ang = ang1;
+    let tip_x = cx + radius * tip_ang.cos();
+    let tip_y = cy + radius * tip_ang.sin();
+    let tx = -radius * tip_ang.sin();
+    let ty = radius * tip_ang.cos();
+    let tlen = (tx * tx + ty * ty).sqrt().max(1e-3);
+    let ux = tx / tlen;
+    let uy = ty / tlen;
+    let nx = -uy;
+    let ny = ux;
+    let back = thick * 2.2;
+    let half_w = thick * 1.3;
+    let bx = tip_x - ux * back;
+    let by = tip_y - uy * back;
+    let pts = [
+        (tip_x, tip_y),
+        (bx + nx * half_w, by + ny * half_w),
+        (bx - nx * half_w, by - ny * half_w),
+    ];
+    fill_poly(rgb, width, height, &pts, color);
+    let _ = (head_ang, half);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_cycle8_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "cycle8") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let n = nodes.len();
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let diam = 0.84 * fw.min(fh);
+    let radius = diam * 0.5;
+    let cx = f64::from(x) + fw * 0.5;
+    let cy = f64::from(y) + fh * 0.5;
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let ring = dml_tint(fill, 0.4);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let fonts = minor_fonts(pkg);
+    let label = label_contrast_color_alpha(fill, 255);
+    let span = std::f64::consts::TAU / n.max(1) as f64;
+    let start = -std::f64::consts::FRAC_PI_2;
+    let seam = (0.02 * diam).max(3.0);
+    let ring_r = radius + seam * 0.5 + (0.055 * diam);
+    let stem = (0.055 * diam).max(3.0);
+    let gap = span * 0.06;
+    // outer arcs with arrow heads (clockwise)
+    for i in 0..n {
+        let a0 = start + span * i as f64 + gap;
+        let a1 = start + span * (i as f64 + 1.0) - gap;
+        paint_smartart_arc_arrow(rgb, width, height, cx, cy, ring_r, a0, a1, stem, ring);
+    }
+    // wedges
+    for (i, node) in nodes.iter().enumerate() {
+        let a0 = start + span * i as f64;
+        let a1 = a0 + span;
+        fill_smartart_pie_wedge(rgb, width, height, cx, cy, radius, a0, a1, fill);
+    }
+    // white seams on top
+    for i in 0..n {
+        let a0 = start + span * i as f64;
+        let x1 = cx + radius * a0.cos();
+        let y1 = cy + radius * a0.sin();
+        paint_smartart_thick_line(rgb, width, height, cx, cy, x1, y1, seam, white);
+    }
+    // labels in wedge centroids
+    for (i, node) in nodes.iter().enumerate() {
+        if node.text.is_empty() {
+            continue;
+        }
+        let mid = start + span * (i as f64 + 0.5);
+        let tr = radius * 0.52;
+        let box_s = (radius * 0.35).round().max(24.0);
+        let tx = (cx + tr * mid.cos() - box_s * 0.5).round() as i32;
+        let ty = (cy + tr * mid.sin() - box_s * 0.5).round() as i32;
+        let bw = box_s.round() as i32;
+        let bh = box_s.round() as i32;
+        let pt = linear_process_font_pt(&node.text, dpi, &fonts, bw, bh, label, 0.15);
+        paint_smartart_label(
+            rgb, width, height, dpi, tx, ty, bw, bh, &node.text, &fonts, label, "ctr", "ctr",
+            None, true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    true
+}
+
 // ---- no-cache continuous cycle (cycle3) ----
 // cycle alg: diameter = object short side; nodes roundRect h = 0.5 w; placed on circle;
 // sibTrans is circularArrow ring (stemThick 0.065 diam); approximate as accent1 annulus behind nodes.
@@ -1904,17 +2156,16 @@ fn paint_cycle3_fallback(
     let cy = f64::from(y) + fh * 0.5;
     let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
     let ring = dml_tint(fill, 0.35);
-    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
     let fonts = minor_fonts(pkg);
     let label = label_contrast_color_alpha(fill, 255);
-    // annulus behind (inner stay lt1, rim = ring color)
-    let outer = (radius + stem * 0.5).max(stem);
-    let ox = (cx - outer).round() as i32;
-    let oy = (cy - outer).round() as i32;
-    let od = (outer * 2.0).round() as i32;
-    fill_smartart_ellipse(
-        rgb, width, height, ox, oy, od, od, white, ring, stem.round().max(2.0) as i32,
-    );
+    // circularArrow ring: arcs between nodes with arrow heads (clockwise)
+    let ring_r = radius;
+    let gap = span * 0.12;
+    for i in 0..n {
+        let a0 = -std::f64::consts::FRAC_PI_2 + span * i as f64 + gap;
+        let a1 = -std::f64::consts::FRAC_PI_2 + span * (i as f64 + 1.0) - gap;
+        paint_smartart_arc_arrow(rgb, width, height, cx, cy, ring_r, a0, a1, stem.max(3.0), ring);
+    }
     let mut boxes = Vec::with_capacity(n);
     for i in 0..n {
         let ang = -std::f64::consts::FRAC_PI_2 + span * i as f64;
@@ -4176,7 +4427,16 @@ fn paint_hierarchy2_fallback(
         let y0 = py + ph * 0.5;
         let x1 = cx;
         let y1 = cy + ch * 0.5;
-        paint_org_seg(rgb, width, height, x0, y0, x1, y1, thick, line);
+        paint_smartart_line(
+            rgb,
+            width,
+            height,
+            x0.round() as i32,
+            y0.round() as i32,
+            x1.round() as i32,
+            y1.round() as i32,
+            line,
+        );
     }
     for sl in &lay.slots {
         let (bx, by, bw, bh) = rect_of(sl);
