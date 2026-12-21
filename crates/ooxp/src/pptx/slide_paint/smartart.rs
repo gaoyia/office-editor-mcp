@@ -150,6 +150,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_cycle3_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_cycle_fallback(
         pkg,
         slide_part,
@@ -1832,6 +1848,102 @@ fn cycle5_radius_ratio(n: usize) -> f64 {
 
 /// 无缓存 cycle5：成功绘制返回 true。
 #[allow(clippy::too_many_arguments)]
+// ---- no-cache continuous cycle (cycle3) ----
+// cycle alg: diameter = object short side; nodes roundRect h = 0.5 w; placed on circle;
+// sibTrans is circularArrow ring (stemThick 0.065 diam); approximate as accent1 annulus behind nodes.
+
+#[allow(clippy::too_many_arguments)]
+fn paint_cycle3_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "cycle3") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let n = nodes.len();
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let diam = fw.min(fh);
+    // node width from native ratio ~0.47 diam for 5 nodes; keep general: fit with circle packing
+    let span = std::f64::consts::TAU / n.max(1) as f64;
+    // leave arc gap ~sibSp feel; node chord fraction
+    let mut node_w = diam * 0.47;
+    let node_h = 0.5 * node_w;
+    // radius to node centers: so nodes sit on ring
+    let stem = 0.065 * diam;
+    let mut radius = diam * 0.5 - node_h * 0.35;
+    // scale down if needed to fit object
+    let need = 2.0 * (radius + node_h * 0.5);
+    if need > diam {
+        let k = diam / need;
+        radius *= k;
+        node_w *= k;
+    }
+    let node_h = 0.5 * node_w;
+    let cx = f64::from(x) + fw * 0.5;
+    let cy = f64::from(y) + fh * 0.5;
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let ring = dml_tint(fill, 0.35);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let fonts = minor_fonts(pkg);
+    let label = label_contrast_color_alpha(fill, 255);
+    // annulus behind (inner stay lt1, rim = ring color)
+    let outer = (radius + stem * 0.5).max(stem);
+    let ox = (cx - outer).round() as i32;
+    let oy = (cy - outer).round() as i32;
+    let od = (outer * 2.0).round() as i32;
+    fill_smartart_ellipse(
+        rgb, width, height, ox, oy, od, od, white, ring, stem.round().max(2.0) as i32,
+    );
+    let mut boxes = Vec::with_capacity(n);
+    for i in 0..n {
+        let ang = -std::f64::consts::FRAC_PI_2 + span * i as f64;
+        let px = cx + radius * ang.cos();
+        let py = cy + radius * ang.sin();
+        let bx = (px - node_w * 0.5).round() as i32;
+        let by = (py - node_h * 0.5).round() as i32;
+        let bw = node_w.round() as i32;
+        let bh = node_h.round() as i32;
+        boxes.push((bx, by, bw, bh));
+    }
+    for (i, node) in nodes.iter().enumerate() {
+        let (bx, by, bw, bh) = boxes[i];
+        paint_smartart_node_ex(
+            rgb, width, height, dpi, bx, by, bw, bh, fill, 255, fill, 0, false, false, "",
+            &fonts, Some(10_000),
+        );
+        if node.text.is_empty() {
+            continue;
+        }
+        let pt = linear_process_font_pt(&node.text, dpi, &fonts, bw, bh, label, 0.3);
+        paint_smartart_label(
+            rgb, width, height, dpi, bx, by, bw, bh, &node.text, &fonts, label, "ctr", "ctr",
+            None, true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    true
+}
+
 fn paint_cycle_fallback(
     pkg: &Package,
     host_part: &str,
