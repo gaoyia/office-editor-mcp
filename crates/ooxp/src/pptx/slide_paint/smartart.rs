@@ -214,6 +214,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_trapezoid_list_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_cycle1_fallback(
         pkg,
         slide_part,
@@ -2450,6 +2466,115 @@ fn paint_target_list_fallback(
                 rgb, width, height, dpi, (cx + cw).round() as i32, rt.round() as i32, cw.round() as i32,
                 rh.round() as i32, &text, &fonts, dark, "ctr", "l", None, true,
                 Some([ins, ins, ins, ins]), Some(pt),
+            );
+        }
+    }
+    true
+}
+
+
+// ---- no-cache trapezoid list (hList6) ----
+// Each top node is a flowChartManualOperation rotated -90 degrees: tall vertical left edge,
+// top edge sloping down to the right, shorter vertical right edge, bottom edge sloping up.
+// Nodes sit in a row with a gap of 0.075 x node width. Node height = diagram height.
+// Node width = diagram width / (n + 0.075 x (n - 1)), capped so the row fits.
+// The slant inset at top and bottom of the right edge is 0.2 x node height (preset default).
+// Text box: same left and width as the node, vertically centred, height = right-edge length
+// (node height - 2 x inset). Anchor top, left aligned. Left/right insets 0.5 x 65 pt.
+// Parent paragraph 65 pt, child bullet paragraphs 51 pt, hanging indent marL=285750 indent=-285750.
+// Line spacing 90%; spacing after 35% for the parent and 15% for children. Text white.
+
+#[allow(clippy::too_many_arguments)]
+fn paint_trapezoid_list_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "hList6") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let tops = smartart_children_ordered(&doc.root, &nodes, None);
+    if tops.is_empty() {
+        return false;
+    }
+    let n = tops.len() as f64;
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let nh = fh;
+    let nw = (fw / (n + 0.075 * (n - 1.0))).min(fw);
+    let gap = 0.075 * nw;
+    let total = n * nw + (n - 1.0) * gap;
+    let ox = f64::from(x) + (fw - total) * 0.5;
+    let oy = f64::from(y);
+    let fill = smartart_style_label_fill(
+        pkg, host_part, layout_rid, "node1",
+        theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]),
+    );
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let fonts = minor_fonts(pkg);
+    let inset = 0.2 * nh;
+    for (i, &ti) in tops.iter().enumerate() {
+        let bx = ox + i as f64 * (nw + gap);
+        let pts = [
+            (bx, oy),
+            (bx + nw, oy + inset),
+            (bx + nw, oy + nh - inset),
+            (bx, oy + nh),
+        ];
+        fill_poly(rgb, width, height, &pts, fill);
+        let node = &nodes[ti];
+        let kids = smartart_children_ordered(&doc.root, &nodes, Some(node.model_id.as_str()));
+        let parent = node.text.trim().to_string();
+        let kids = smartart_children_ordered(&doc.root, &nodes, Some(node.model_id.as_str()));
+        let child_lines: Vec<String> = kids
+            .iter()
+            .map(|&c| nodes[c].text.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .map(|t| format!("\u{2063}285750,-285750\u{2063}\u{2022} {}", t))
+            .collect();
+        let tb_h = nh - 2.0 * inset;
+        let tb_y = oy + inset;
+        let pad = (dpi.pt_to_px_font(65.0) * 0.5).round() as i32;
+        // Line spacing 90% of the default 1.2 em line; parent paragraph has 35% spacing after.
+        let parent_pt = 65.0_f64;
+        let child_pt = 51.0_f64;
+        let parent_adv = dpi.pt_to_px_font(parent_pt) * (1.2 * 0.9 + 0.35);
+        let mut cy = tb_y;
+        if !parent.is_empty() {
+            let ph = dpi.pt_to_px_font(parent_pt) * 1.2 * 0.9;
+            paint_smartart_label(
+                rgb, width, height, dpi, bx.round() as i32, cy.round() as i32, nw.round() as i32,
+                ph.ceil() as i32 + 2, &parent, &fonts, white, "t", "l", None, true,
+                Some([pad, 0, pad, 0]), Some(parent_pt),
+            );
+            cy += parent_adv;
+        }
+        if !child_lines.is_empty() {
+            let text = child_lines.join("\n");
+            let rest_h = (tb_y + tb_h - cy).max(1.0);
+            paint_smartart_label(
+                rgb, width, height, dpi, bx.round() as i32, cy.round() as i32, nw.round() as i32,
+                rest_h.round() as i32, &text, &fonts, white, "t", "l", None, true,
+                Some([pad, 0, pad, 0]), Some(child_pt),
             );
         }
     }
