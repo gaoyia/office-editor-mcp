@@ -413,7 +413,8 @@ fn paint_smartart_sp_tree(
                         &text_align,
                         label_turn,
                         false,
-                        None,
+                        // Box is already inset by bodyPr; no extra proportional pad.
+                        Some([0, 0, 0, 0]),
                         font_pt,
                     );
                 }
@@ -1061,7 +1062,7 @@ fn paint_smartart_label_turned(
     }
     let (pad, mut pt, label_align) = if node_sizing {
         let pad = ((bh.min(bw) as f64) * 0.28).round() as i32;
-        let align = if paras.iter().any(|(b, _)| !b.is_empty()) {
+        let align = if paras.iter().any(|(b, _, _)| !b.is_empty()) {
             "l"
         } else {
             "ctr"
@@ -1265,13 +1266,43 @@ fn paint_smartart_label(
     );
 }
 
-fn split_smartart_label_paras(text: &str) -> Vec<(String, String)> {
+/// Marks a paragraph marL,indent (EMU) at the start of its extracted text.
+const PARA_INDENT_MARK: char = '\u{2063}';
+
+/// Explicit paragraph marL and indent in EMU; None when neither is written.
+fn paragraph_indent_emu(p: &Element) -> Option<(i64, i64)> {
+    let p_pr = p.child_by_local("pPr")?;
+    let mar = attr_i64(Some(p_pr), "marL");
+    let ind = attr_i64(Some(p_pr), "indent");
+    if mar.is_none() && ind.is_none() {
+        return None;
+    }
+    Some((mar.unwrap_or(0), ind.unwrap_or(0)))
+}
+
+fn split_para_indent_mark(raw: &str) -> (Option<(i64, i64)>, &str) {
+    let Some(rest) = raw.strip_prefix(PARA_INDENT_MARK) else {
+        return (None, raw);
+    };
+    let Some(end) = rest.find(PARA_INDENT_MARK) else {
+        return (None, raw);
+    };
+    let (spec, tail) = rest.split_at(end);
+    let tail = &tail[PARA_INDENT_MARK.len_utf8()..];
+    let parsed = spec.split_once(',').and_then(|(a, b)| {
+        Some((a.trim().parse::<i64>().ok()?, b.trim().parse::<i64>().ok()?))
+    });
+    (parsed, tail)
+}
+
+fn split_smartart_label_paras(text: &str) -> Vec<(String, String, Option<(i64, i64)>)> {
     text.split('\n')
         .filter_map(|raw| {
             let raw = raw.trim_end_matches('\r');
             if raw.is_empty() {
                 return None;
             }
+            let (indent, raw) = split_para_indent_mark(raw);
             let mut chars = raw.chars();
             let first = chars.next();
             if first == Some('\u{2022}') {
@@ -1279,16 +1310,16 @@ fn split_smartart_label_paras(text: &str) -> Vec<(String, String)> {
                 if rest.is_empty() {
                     return None;
                 }
-                Some(("\u{2022}".to_string(), rest.to_string()))
+                Some(("\u{2022}".to_string(), rest.to_string(), indent))
             } else {
-                Some((String::new(), raw.to_string()))
+                Some((String::new(), raw.to_string(), indent))
             }
         })
         .collect()
 }
 
 fn build_smartart_text_lines(
-    paras: &[(String, String)],
+    paras: &[(String, String, Option<(i64, i64)>)],
     pt: f64,
     dpi: RenderDpi,
     fonts: &MinorFonts,
@@ -1298,11 +1329,32 @@ fn build_smartart_text_lines(
     let bullet_indent = dpi.pt_to_px_font(pt) * 1.15;
     paras
         .iter()
-        .map(|(bullet, body)| {
+        .map(|(bullet, body, indent)| {
             let has_bullet = !bullet.is_empty();
             let mut line = smartart_text_line(body, pt, dpi, fonts);
             line.color = color;
-            if has_bullet {
+            if let Some((mar, ind)) = indent {
+                // Paragraph marL/indent are absolute lengths, independent of font size.
+                let margin_left = emu_f(*mar, dpi).max(0.0);
+                let mut first_indent = emu_f(*ind, dpi);
+                if first_indent < -margin_left {
+                    first_indent = -margin_left;
+                }
+                line.margin_left = margin_left;
+                if has_bullet {
+                    line.align = "l".to_string();
+                    if first_indent < 0.0 {
+                        line.hang_bullet = bullet.clone();
+                        line.first_indent = first_indent;
+                    } else {
+                        line.text = format!("{bullet} {body}");
+                        line.first_indent = first_indent;
+                    }
+                } else {
+                    line.align = align.to_string();
+                    line.first_indent = first_indent;
+                }
+            } else if has_bullet {
                 line.align = "l".to_string();
                 line.hang_bullet = bullet.clone();
                 line.margin_left = bullet_indent;
@@ -1765,6 +1817,13 @@ fn dsp_shape_text(sp: &Element) -> String {
         if !text.is_empty() {
             text.push('\n');
         }
+        if let Some((mar, ind)) = paragraph_indent_emu(p) {
+            text.push(PARA_INDENT_MARK);
+            text.push_str(&mar.to_string());
+            text.push(',');
+            text.push_str(&ind.to_string());
+            text.push(PARA_INDENT_MARK);
+        }
         if let Some(bu) = bullet {
             text.push_str(&bu);
             text.push(' ');
@@ -1905,7 +1964,7 @@ fn paint_smartart_node_ex(
     if paras.is_empty() {
         return;
     }
-    let align = if paras.iter().any(|(b, _)| !b.is_empty()) {
+    let align = if paras.iter().any(|(b, _, _)| !b.is_empty()) {
         "l"
     } else {
         "ctr"
