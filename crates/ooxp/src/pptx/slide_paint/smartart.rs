@@ -359,70 +359,8 @@ fn paint_smartart_sp_tree(
                 rgb, width, height, bx, by, bw, bh, prst, geom, fill, alpha, rot, stroke, stroke_px,
             ) {
                 if !text.is_empty() {
-                    paint_smartart_label(
-                        rgb,
-                        width,
-                        height,
-                        dpi,
-                        tbx,
-                        tby,
-                        tbw,
-                        tbh,
-                        &text,
-                        &fonts,
-                        font_color.unwrap_or_else(|| label_contrast_color_alpha(fill, alpha)),
-                        &text_anchor,
-                        &text_align,
-                        label_turn,
-                        false,
-                        None,
-                        font_pt,
-                    );
-                }
-                painted = true;
-                continue;
-            }
-            let ellipse = prst == "ellipse" || prst == "oval";
-            if ellipse && alpha < 255 {
-                paint_smartart_ellipse_alpha(
-                    rgb, width, height, bx, by, bw, bh, fill, alpha, stroke, stroke_px,
-                );
-                if !text.is_empty() {
-                    paint_smartart_label(
-                        rgb,
-                        width,
-                        height,
-                        dpi,
-                        tbx,
-                        tby,
-                        tbw,
-                        tbh,
-                        &text,
-                        &fonts,
-                        font_color.unwrap_or([0x20, 0x20, 0x20]),
-                        &text_anchor,
-                        &text_align,
-                        label_turn,
-                        false,
-                        None,
-                        font_pt,
-                    );
-                }
-                painted = true;
-                continue;
-            }
-            let square = prst == "rect";
-            // Nested Target outer labels use top/left + large bodyPr insets; node_ex always
-            // centers text in the shape box and gets covered by later nested shapes.
-            let needs_text_layout = text_anchor != "ctr" || text_align != "ctr";
-            if needs_text_layout {
-                paint_smartart_node_ex(
-                    rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px,
-                    ellipse, square, "", &fonts, round_adj,
-                );
-                if !text.is_empty() {
-                    let (lbx, lby, lbw, lbh) =
-                        dsp_text_box_with_insets(el, tbx, tby, tbw, tbh, dpi);
+                    let (lbx, lby, lbw, lbh, pads) =
+                        dsp_label_box_and_pads(el, tbx, tby, tbw, tbh, dpi);
                     paint_smartart_label(
                         rgb,
                         width,
@@ -439,8 +377,73 @@ fn paint_smartart_sp_tree(
                         &text_align,
                         label_turn,
                         false,
-                        // Box is already inset by bodyPr; no extra proportional pad.
-                        Some([0, 0, 0, 0]),
+                        Some(pads),
+                        font_pt,
+                    );
+                }
+                painted = true;
+                continue;
+            }
+            let ellipse = prst == "ellipse" || prst == "oval";
+            if ellipse && alpha < 255 {
+                paint_smartart_ellipse_alpha(
+                    rgb, width, height, bx, by, bw, bh, fill, alpha, stroke, stroke_px,
+                );
+                if !text.is_empty() {
+                    let (lbx, lby, lbw, lbh, pads) =
+                        dsp_label_box_and_pads(el, tbx, tby, tbw, tbh, dpi);
+                    paint_smartart_label(
+                        rgb,
+                        width,
+                        height,
+                        dpi,
+                        lbx,
+                        lby,
+                        lbw,
+                        lbh,
+                        &text,
+                        &fonts,
+                        font_color.unwrap_or([0x20, 0x20, 0x20]),
+                        &text_anchor,
+                        &text_align,
+                        label_turn,
+                        false,
+                        Some(pads),
+                        font_pt,
+                    );
+                }
+                painted = true;
+                continue;
+            }
+            let square = prst == "rect";
+            // Nested Target outer labels use top/left + large bodyPr insets; node_ex always
+            // centers text in the shape box and gets covered by later nested shapes.
+            let needs_text_layout = text_anchor != "ctr" || text_align != "ctr";
+            if needs_text_layout {
+                paint_smartart_node_ex(
+                    rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px,
+                    ellipse, square, "", &fonts, round_adj,
+                );
+                if !text.is_empty() {
+                    let (lbx, lby, lbw, lbh, pads) =
+                        dsp_label_box_and_pads(el, tbx, tby, tbw, tbh, dpi);
+                    paint_smartart_label(
+                        rgb,
+                        width,
+                        height,
+                        dpi,
+                        lbx,
+                        lby,
+                        lbw,
+                        lbh,
+                        &text,
+                        &fonts,
+                        font_color.unwrap_or_else(|| label_contrast_color_alpha(fill, alpha)),
+                        &text_anchor,
+                        &text_align,
+                        label_turn,
+                        false,
+                        Some(pads),
                         font_pt,
                     );
                 }
@@ -457,15 +460,17 @@ fn paint_smartart_sp_tree(
                         rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px,
                         ellipse, square, "", &fonts, round_adj,
                     );
+                    let (lbx, lby, lbw, lbh, pads) =
+                        dsp_label_box_and_pads(el, tbx, tby, tbw, tbh, dpi);
                     paint_smartart_label(
                         rgb,
                         width,
                         height,
                         dpi,
-                        tbx,
-                        tby,
-                        tbw,
-                        tbh,
+                        lbx,
+                        lby,
+                        lbw,
+                        lbh,
                         &text,
                         &fonts,
                         font_color.unwrap_or_else(|| label_contrast_color_alpha(fill, alpha)),
@@ -473,7 +478,7 @@ fn paint_smartart_sp_tree(
                         &text_align,
                         label_turn,
                         false,
-                        None,
+                        Some(pads),
                         font_pt,
                     );
                 } else if label_turn.is_some() && !text.is_empty() {
@@ -516,15 +521,17 @@ fn paint_smartart_sp_tree(
         {
             // alpha=0 fill: outline only for stroked presets without solid fill
             if !text.is_empty() {
+                let (lbx, lby, lbw, lbh, pads) =
+                    dsp_label_box_and_pads(el, tbx, tby, tbw, tbh, dpi);
                 paint_smartart_label(
                     rgb,
                     width,
                     height,
                     dpi,
-                    tbx,
-                    tby,
-                    tbw,
-                    tbh,
+                    lbx,
+                    lby,
+                    lbw,
+                    lbh,
                     &text,
                     &fonts,
                     font_color.unwrap_or([0x20, 0x20, 0x20]),
@@ -532,7 +539,7 @@ fn paint_smartart_sp_tree(
                     &text_align,
                     label_turn,
                     false,
-                    None,
+                    Some(pads),
                     font_pt,
                 );
             }
@@ -1456,6 +1463,27 @@ fn dsp_body_insets(sp: &Element, dpi: RenderDpi) -> [i32; 4] {
             .max(0)
     };
     [get("lIns"), get("tIns"), get("rIns"), get("bIns")]
+}
+
+
+/// Label box + pad for dsp-cached SmartArt text.
+/// A distinct txXfrm already places the text frame — do not apply bodyPr again
+/// and do not add the proportional fallback pad. When the text box matches the
+/// shape box, shrink by bodyPr and still suppress the proportional pad so
+/// anchor/bodyPr control placement.
+fn dsp_label_box_and_pads(
+    el: &Element,
+    tbx: i32,
+    tby: i32,
+    tbw: i32,
+    tbh: i32,
+    dpi: RenderDpi,
+) -> (i32, i32, i32, i32, [i32; 4]) {
+    // Text frame is txXfrm when present, else the shape box. Apply bodyPr once
+    // inside that frame and return zero paint-pads so the proportional 12%
+    // fallback does not push labels down a second time.
+    let (x, y, w, h) = dsp_text_box_with_insets(el, tbx, tby, tbw, tbh, dpi);
+    (x, y, w, h, [0, 0, 0, 0])
 }
 
 fn dsp_text_box_with_insets(
