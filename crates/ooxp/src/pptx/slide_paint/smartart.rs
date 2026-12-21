@@ -267,16 +267,42 @@ fn paint_smartart_sp_tree(
         let prst = geom.and_then(|el| el.attr("prst"));
         // Straight connectors use prst=line; stroke the box diagonal/axis even when noFill.
         if prst == Some("line") {
-            let (x0, y0, x1, y1) = if bw >= bh {
-                (bx, by + bh / 2, bx + bw, by + bh / 2)
+            // A line preset runs corner to corner of its box (top-left to
+            // bottom-right, mirrored by flipH/flipV), then turns by the box
+            // rotation about the box centre. Axis-aligned lines keep the
+            // previous mid-axis stroke.
+            let flip_h = matches!(xfrm.attr("flipH"), Some("1") | Some("true"));
+            let flip_v = matches!(xfrm.attr("flipV"), Some("1") | Some("true"));
+            let ang = rot_radians(xfrm.attr("rot")).unwrap_or(0.0);
+            let (mut x0, mut y0, mut x1, mut y1) = if bw > 1 && bh > 1 {
+                let (lx, rx) = (f64::from(bx), f64::from(bx + bw));
+                let (ty, byy) = (f64::from(by), f64::from(by + bh));
+                let (sx, ex) = if flip_h { (rx, lx) } else { (lx, rx) };
+                let (sy, ey) = if flip_v { (byy, ty) } else { (ty, byy) };
+                (sx, sy, ex, ey)
+            } else if bw >= bh {
+                let y = f64::from(by + bh / 2);
+                (f64::from(bx), y, f64::from(bx + bw), y)
             } else {
-                (bx + bw / 2, by, bx + bw / 2, by + bh)
+                let x = f64::from(bx + bw / 2);
+                (x, f64::from(by), x, f64::from(by + bh))
             };
-            if stroke_px > 0 {
-                paint_smartart_line(rgb, width, height, x0, y0, x1, y1, stroke);
-            } else {
-                paint_smartart_line(rgb, width, height, x0, y0, x1, y1, stroke);
+            if ang.abs() > 1e-12 {
+                let ccx = f64::from(bx) + f64::from(bw) * 0.5;
+                let ccy = f64::from(by) + f64::from(bh) * 0.5;
+                (x0, y0) = rotate_about(x0, y0, ccx, ccy, ang);
+                (x1, y1) = rotate_about(x1, y1, ccx, ccy, ang);
             }
+            paint_smartart_line(
+                rgb,
+                width,
+                height,
+                x0.round() as i32,
+                y0.round() as i32,
+                x1.round() as i32,
+                y1.round() as i32,
+                stroke,
+            );
             painted = true;
             continue;
         }
