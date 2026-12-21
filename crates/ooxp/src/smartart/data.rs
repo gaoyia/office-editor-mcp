@@ -60,7 +60,7 @@ fn resolve_points(layout: LayoutKind, points: Option<&[NewPoint]>) -> Vec<Resolv
             .collect();
     }
     match layout {
-        LayoutKind::List | LayoutKind::Cycle => (1..=3)
+        LayoutKind::List | LayoutKind::Cycle | LayoutKind::Process => (1..=3)
             .map(|i| ResolvedPt {
                 model_id: i.to_string(),
                 parent: None,

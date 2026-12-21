@@ -76,6 +76,8 @@ pub fn family_of(uid: &str) -> Option<LayoutKind> {
         Some(LayoutKind::Org)
     } else if tail == "cycle2" || tail.starts_with("cycle") {
         Some(LayoutKind::Cycle)
+    } else if tail == "process1" || tail == "process2" {
+        Some(LayoutKind::Process)
     } else {
         None
     }

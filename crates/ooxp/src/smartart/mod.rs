@@ -77,16 +77,19 @@ pub const DEFAULT_CY: i64 = 3_200_400;
 const UID_LIST: &str = "urn:microsoft.com/office/officeart/2005/8/layout/default";
 const UID_ORG: &str = "urn:microsoft.com/office/officeart/2005/8/layout/orgChart1";
 const UID_CYCLE: &str = "urn:microsoft.com/office/officeart/2005/8/layout/cycle2";
+const UID_PROCESS: &str = "urn:microsoft.com/office/officeart/2005/8/layout/process1";
 
 const LAYOUT_LIST: &str = include_str!("../../templates/smartart/layout-list.xml");
 const LAYOUT_ORG: &str = include_str!("../../templates/smartart/layout-org.xml");
 const LAYOUT_CYCLE: &str = include_str!("../../templates/smartart/layout-cycle.xml");
+const LAYOUT_PROCESS: &str = include_str!("../../templates/smartart/layout-process.xml");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutKind {
     List,
     Org,
     Cycle,
+    Process,
 }
 
 impl LayoutKind {
@@ -95,6 +98,7 @@ impl LayoutKind {
             "list" => Some(Self::List),
             "org" => Some(Self::Org),
             "cycle" => Some(Self::Cycle),
+            "process" => Some(Self::Process),
             _ => None,
         }
     }
@@ -104,6 +108,7 @@ impl LayoutKind {
             Self::List => UID_LIST,
             Self::Org => UID_ORG,
             Self::Cycle => UID_CYCLE,
+            Self::Process => UID_PROCESS,
         }
     }
 
@@ -112,12 +117,13 @@ impl LayoutKind {
             Self::List => LAYOUT_LIST,
             Self::Org => LAYOUT_ORG,
             Self::Cycle => LAYOUT_CYCLE,
+            Self::Process => LAYOUT_PROCESS,
         }
     }
 
     /// 列表与循环都是一层子点，不要 asst，也不要更深的 parent。
     pub fn is_flat(self) -> bool {
-        matches!(self, Self::List | Self::Cycle)
+        matches!(self, Self::List | Self::Cycle | Self::Process)
     }
 }
 
