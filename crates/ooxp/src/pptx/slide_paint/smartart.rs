@@ -2041,6 +2041,41 @@ fn paint_vlist6_fallback(
 // sibSp = 0.15 node w; text on inner ring, arcs between nodes clockwise with heads.
 
 #[allow(clippy::too_many_arguments)]
+fn cycle1_inside_node(radius: f64, ang: f64, node_ang: f64, half: f64) -> bool {
+    let dx = (radius * ang.cos() - radius * node_ang.cos()).abs();
+    let dy = (radius * ang.sin() - radius * node_ang.sin()).abs();
+    dx <= half && dy <= half
+}
+
+fn cycle1_boundary(radius: f64, node_ang: f64, half: f64, clockwise: bool) -> f64 {
+    let dir = if clockwise { 1.0 } else { -1.0 };
+    let mut a = node_ang;
+    let step = 0.0005;
+    for _ in 0..8000 {
+        let next = a + dir * step;
+        if !cycle1_inside_node(radius, next, node_ang, half) {
+            return next;
+        }
+        a = next;
+    }
+    a
+}
+
+fn cycle1_arrow_geom(adj1: i64, adj2: i64, adj3: i64, adj4: i64, adj5: i64) -> Element {
+    let mut geom = Element::new("a:prstGeom").with_attr("prst", "circularArrow");
+    let mut av = Element::new("a:avLst");
+    for (name, val) in [("adj1", adj1), ("adj2", adj2), ("adj3", adj3), ("adj4", adj4), ("adj5", adj5)] {
+        av.children.push(crate::xml::Node::Element(
+            Element::new("a:gd")
+                .with_attr("name", name)
+                .with_attr("fmla", format!("val {val}")),
+        ));
+    }
+    geom.children.push(crate::xml::Node::Element(av));
+    geom
+}
+
+#[allow(clippy::too_many_arguments)]
 fn paint_cycle1_fallback(
     pkg: &Package,
     host_part: &str,
@@ -2065,35 +2100,80 @@ fn paint_cycle1_fallback(
     let n = nodes.len();
     let fw = f64::from(w);
     let fh = f64::from(h);
-    let diam = fw.min(fh);
-    let span = std::f64::consts::TAU / n.max(1) as f64;
-    // node square ~ from native 138/520 of diam
-    let node = diam * 0.266;
-    let stem = (0.11 * diam).max(4.0);
-    let radius = diam * 0.5 - stem * 0.35;
-    let cx = f64::from(x) + fw * 0.5;
-    let cy = f64::from(y) + fh * 0.5;
+    let span = std::f64::consts::TAU / n as f64;
+    // 相邻节点中心弦长 = 节点宽 + 连接宽(0.5 节点宽) + 间隔块宽(2.8 * 0.15 节点宽)。
+    let chord_ratio = 1.0 + 0.5 + 2.8 * 0.15;
+    let rho = if n >= 2 { chord_ratio / (2.0 * (std::f64::consts::PI / n as f64).sin()) } else { 0.0 };
+    let mut angles = Vec::with_capacity(n);
+    for i in 0..n {
+        angles.push(-std::f64::consts::FRAC_PI_2 + span * (i as f64 + 0.5));
+    }
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for &ang in &angles {
+        let px = rho * ang.cos();
+        let py = rho * ang.sin();
+        min_x = min_x.min(px - 0.5);
+        max_x = max_x.max(px + 0.5);
+        min_y = min_y.min(py - 0.5);
+        max_y = max_y.max(py + 0.5);
+    }
+    let unit_w = (max_x - min_x).max(1.0);
+    let unit_h = (max_y - min_y).max(1.0);
+    let node = (fw / unit_w).min(fh / unit_h);
+    let radius = rho * node;
+    let cx = f64::from(x) + fw * 0.5 - (min_x + max_x) * 0.5 * node;
+    let cy = f64::from(y) + fh * 0.5 - (min_y + max_y) * 0.5 * node;
     let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
     let dark = theme_scheme(pkg, "dk1").unwrap_or([0, 0, 0]);
     let fonts = minor_fonts(pkg);
-    let start = -std::f64::consts::FRAC_PI_2;
-    let gap = span * 0.10;
-    // arcs first (behind text)
-    for i in 0..n {
-        let a0 = start + span * i as f64 + gap;
-        let a1 = start + span * (i as f64 + 1.0) - gap;
-        paint_smartart_arc_arrow(rgb, width, height, cx, cy, radius, a0, a1, stem, fill);
+    if n >= 2 {
+        let thickness = 0.195 * node;
+        let diam = 2.0 * (radius + thickness);
+        let adj1 = ((thickness / diam) * 100000.0).round() as i64;
+        let adj5 = ((adj1 as f64) * 6060.0 / 5195.0).round() as i64;
+        let adj2 = 335506;
+        let half = node * 0.5;
+        let bx = (cx - diam * 0.5).round() as i32;
+        let by = (cy - diam * 0.5).round() as i32;
+        let bd = diam.round() as i32;
+        for i in 0..n {
+            let exit = cycle1_boundary(radius, angles[i], half, true);
+            let entry = cycle1_boundary(radius, angles[(i + 1) % n], half, false);
+            let mut start = exit;
+            let mut tip = entry;
+            while tip <= start { tip += std::f64::consts::TAU; }
+            let deg = 180.0 / std::f64::consts::PI;
+            let norm = |a: f64| {
+                let mut d = a * deg;
+                while d < 0.0 { d += 360.0; }
+                while d >= 360.0 { d -= 360.0; }
+                d
+            };
+            let start_deg = norm(start);
+            let tip_deg = start_deg + (tip - start) * deg;
+            let head_deg = adj2 as f64 / 60000.0;
+            let end_deg = (tip_deg - head_deg).max(start_deg + 0.5);
+            let adj4 = (start_deg * 60000.0).round() as i64;
+            let mut end_norm = end_deg;
+            if end_norm >= 360.0 { end_norm -= 360.0; }
+            let adj3 = (end_norm * 60000.0).round() as i64;
+            let geom = cycle1_arrow_geom(adj1, adj2, adj3, adj4, adj5);
+            smartart_paint_preset_fill(
+                rgb, width, height, bx, by, bd, bd, "circularArrow", Some(&geom), fill, 255, None, fill, 0,
+            );
+        }
     }
-    // text nodes: no shape fill; square boxes on slightly inner radius
-    let text_r = radius * 0.72;
+    let bw = node.round() as i32;
+    let bh = bw;
     for (i, node_i) in nodes.iter().enumerate() {
-        if node_i.text.is_empty() { continue; }
-        let ang = start + span * i as f64;
-        let bw = node.round() as i32;
-        let bh = bw;
-        let tx = (cx + text_r * ang.cos() - node * 0.5).round() as i32;
-        let ty = (cy + text_r * ang.sin() - node * 0.5).round() as i32;
-        let pt = linear_process_font_pt(&node_i.text, dpi, &fonts, bw, bh, dark, 0.1);
+        if node_i.text.trim().is_empty() { continue; }
+        let ang = angles[i];
+        let tx = (cx + radius * ang.cos() - node * 0.5).round() as i32;
+        let ty = (cy + radius * ang.sin() - node * 0.5).round() as i32;
+        let pt = linear_process_font_pt(&node_i.text, dpi, &fonts, bw, bh, dark, 0.1).min(65.0);
         paint_smartart_label(
             rgb, width, height, dpi, tx, ty, bw, bh, &node_i.text, &fonts, dark, "ctr", "ctr",
             None, true, Some([0, 0, 0, 0]), Some(pt),
