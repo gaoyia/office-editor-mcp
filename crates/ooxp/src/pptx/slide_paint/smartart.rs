@@ -146,7 +146,7 @@ fn paint_smartart(
     for (node, (bx, by, bw, bh)) in nodes.iter().zip(boxes) {
         paint_smartart_node_ex(
             rgb, width, height, dpi, bx, by, bw, bh, fill, 255, stroke, 3, ellipse, square, &node.text,
-            &fonts,
+            &fonts, None,
         );
     }
 }
@@ -292,6 +292,13 @@ fn paint_smartart_sp_tree(
             }
         }
         let prst = prst.unwrap_or("roundRect");
+        // roundRect corner radius follows its adj (fraction of the shorter side, capped at
+        // half); a roundRect without adj keeps the default 16667.
+        let round_adj = if prst == "roundRect" {
+            Some(smartart_round_rect_adj(geom))
+        } else {
+            None
+        };
         let (text, text_anchor, text_align) = dsp_shape_text_layout(el);
         // Some presets (pie wedges, etc.) place labels in dsp:txXfrm instead of spPr/xfrm.
         let (tbx, tby, tbw, tbh) = el
@@ -353,7 +360,7 @@ fn paint_smartart_sp_tree(
             if needs_text_layout {
                 paint_smartart_node_ex(
                     rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
-                    square, "", &fonts,
+                    square, "", &fonts, round_adj,
                 );
                 if !text.is_empty() {
                     let (lbx, lby, lbw, lbh) =
@@ -374,7 +381,7 @@ fn paint_smartart_sp_tree(
                 if tx_box_off_centre && !text.is_empty() {
                     paint_smartart_node_ex(
                         rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
-                        square, "", &fonts,
+                        square, "", &fonts, round_adj,
                     );
                     paint_smartart_label(
                         rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts,
@@ -384,7 +391,7 @@ fn paint_smartart_sp_tree(
                     // Rotated node label: draw the node, then the label turned with it.
                     paint_smartart_node_ex(
                         rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
-                        square, "", &fonts,
+                        square, "", &fonts, round_adj,
                     );
                     paint_smartart_label(
                         rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts,
@@ -393,7 +400,7 @@ fn paint_smartart_sp_tree(
                 } else {
                     paint_smartart_node_ex(
                         rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px, ellipse,
-                        square, &text, &fonts,
+                        square, &text, &fonts, round_adj,
                     );
                 }
             }
@@ -1453,6 +1460,26 @@ fn paragraph_bullet_char(p: &Element) -> Option<String> {
     None
 }
 
+/// roundRect adj from prstGeom/avLst (val N), default 16667 when absent.
+fn smartart_round_rect_adj(geom: Option<&Element>) -> i64 {
+    let Some(av) = geom.and_then(|g| g.child_by_local("avLst")) else {
+        return 16_667;
+    };
+    for gd in av.element_children() {
+        if gd.local_name() != "gd" || gd.attr("name") != Some("adj") {
+            continue;
+        }
+        if let Some(v) = gd
+            .attr("fmla")
+            .and_then(|f| f.strip_prefix("val "))
+            .and_then(|v| v.trim().parse::<i64>().ok())
+        {
+            return v;
+        }
+    }
+    16_667
+}
+
 fn paint_smartart_node(
     rgb: &mut [u8],
     width: u32,
@@ -1471,7 +1498,7 @@ fn paint_smartart_node(
 ) {
     paint_smartart_node_ex(
         rgb, width, height, dpi, bx, by, bw, bh, fill, 255, stroke, stroke_px, ellipse, false, text,
-        fonts,
+        fonts, None,
     );
 }
 
@@ -1492,6 +1519,7 @@ fn paint_smartart_node_ex(
     square: bool,
     text: &str,
     fonts: &MinorFonts,
+    round_adj: Option<i64>,
 ) {
     if bw <= 0 || bh <= 0 {
         return;
@@ -1502,7 +1530,8 @@ fn paint_smartart_node_ex(
         let radius = if square {
             0
         } else {
-            ((bw.min(bh) as f64) * 16667.0 / 100_000.0).round() as i32
+            let adj = round_adj.unwrap_or(16_667).clamp(0, 50_000);
+            ((bw.min(bh) as f64) * adj as f64 / 100_000.0).round() as i32
         };
         fill_round(
             rgb,
