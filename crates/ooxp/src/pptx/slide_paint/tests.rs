@@ -3003,3 +3003,47 @@
             }
         }
     }
+    #[test]
+    fn quad_arrow_reads_av_and_keeps_inner_corners() {
+        let xml = concat!(
+            r#"<a:prstGeom xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" prst="quadArrow">"#,
+            r#"<a:avLst>"#,
+            r#"<a:gd name="adj1" fmla="val 2000"/>"#,
+            r#"<a:gd name="adj2" fmla="val 4000"/>"#,
+            r#"<a:gd name="adj3" fmla="val 5000"/>"#,
+            r#"</a:avLst></a:prstGeom>"#,
+        );
+        let doc = crate::xml::parse(xml.as_bytes()).expect("xml");
+        let geom = &doc.root;
+        assert_eq!(av_val(Some(geom), "adj1", -1), 2000);
+        let ss = 1000.0;
+        let pts = quad_arrow_poly(ss, ss, ss, Some(geom));
+        assert_eq!(pts.len(), 24);
+        // Inner NE corner must exist so the shaft stays thin.
+        assert!(
+            pts.iter().any(|&(x, y)| (x - 510.0).abs() < 1e-6 && (y - 490.0).abs() < 1e-6),
+            "missing inner corner {:?}",
+            pts
+        );
+        let w = 400u32;
+        let h = 400u32;
+        let mut rgb = vec![255u8; (w * h * 3) as usize];
+        assert!(smartart_paint_preset_fill(
+            &mut rgb, w, h, 0, 0, 400, 400, "quadArrow", Some(geom),
+            [120, 120, 120], 255, None, [0, 0, 0], 0,
+        ));
+        let mut best = 0i32;
+        let mut run = 0i32;
+        for y in 0..h {
+            let i = ((y * w + 300) * 3) as usize;
+            if rgb[i] < 250 {
+                run += 1;
+                best = best.max(run);
+            } else {
+                run = 0;
+            }
+        }
+        assert!(best <= 12, "shaft thickness at x=300 want ~8 got {}", best);
+    }
+
+

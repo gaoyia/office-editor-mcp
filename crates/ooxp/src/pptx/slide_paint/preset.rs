@@ -1323,37 +1323,53 @@ fn left_right_arrow_poly(w: f64, h: f64, ss: f64, geom: Option<&Element>) -> Vec
 }
 
 fn quad_arrow_poly(w: f64, h: f64, ss: f64, geom: Option<&Element>) -> Vec<(f64, f64)> {
-    let a1 = pin(av_val(geom, "adj1", 22_500), 0, 50_000) as f64 / 100_000.0;
-    let a2 = pin(av_val(geom, "adj2", 22_500), 0, 50_000) as f64 / 100_000.0;
-    let a3 = pin(av_val(geom, "adj3", 22_500), 0, 50_000) as f64 / 100_000.0;
-    let hl = (ss * a2).min(w / 2.0).min(h / 2.0);
-    let hw = (ss * a1).min(w / 2.0).min(h / 2.0);
-    let sh = (ss * a3 / 2.0).min(hw).min(w / 2.0).min(h / 2.0);
+    // Preset guides: adj1 shaft thickness, adj2 arrowhead width, adj3 arrowhead
+    // length (each as a fraction of ss). Pins follow the preset maxAdj chain.
+    // Path must include the four inner corners; skipping them draws diagonal
+    // chords across the empty quadrants and fills a blunt thick cross.
+    let raw2 = av_val(geom, "adj2", 22_500);
+    let a2 = pin(raw2, 0, 50_000) as f64 / 100_000.0;
+    let max_adj1 = (raw2 * 2).clamp(0, 100_000);
+    let raw1 = av_val(geom, "adj1", 22_500);
+    let a1 = pin(raw1, 0, max_adj1) as f64 / 100_000.0;
+    let max_adj3 = ((100_000 - max_adj1) / 2).max(0);
+    let raw3 = av_val(geom, "adj3", 22_500);
+    let a3 = pin(raw3, 0, max_adj3) as f64 / 100_000.0;
+    // x1=ss*a3/100000, dx2=ss*a2/100000, dx3=ss*a1/200000
+    let hl = (ss * a3).min(w / 2.0).min(h / 2.0);
+    let hw = (ss * a2).min(w / 2.0).min(h / 2.0);
+    let sh = (ss * a1 / 2.0).min(hw).min(w / 2.0).min(h / 2.0);
     let cx = w / 2.0;
     let cy = h / 2.0;
     vec![
         (cx, 0.0),
         (cx + hw, hl),
         (cx + sh, hl),
+        (cx + sh, cy - sh),
         (w - hl, cy - sh),
         (w - hl, cy - hw),
         (w, cy),
         (w - hl, cy + hw),
         (w - hl, cy + sh),
+        (cx + sh, cy + sh),
         (cx + sh, h - hl),
         (cx + hw, h - hl),
         (cx, h),
         (cx - hw, h - hl),
         (cx - sh, h - hl),
+        (cx - sh, cy + sh),
         (hl, cy + sh),
         (hl, cy + hw),
         (0.0, cy),
         (hl, cy - hw),
         (hl, cy - sh),
+        (cx - sh, cy - sh),
         (cx - sh, hl),
         (cx - hw, hl),
     ]
 }
+
+
 
 fn lightning_poly(w: f64, h: f64) -> Vec<(f64, f64)> {
     const UNIT: [(f64, f64); 11] = [
