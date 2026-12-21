@@ -1100,7 +1100,7 @@ fn paint_smartart_label_turned(
     }
     let (pad, mut pt, label_align) = if node_sizing {
         let pad = ((bh.min(bw) as f64) * 0.28).round() as i32;
-        let align = if paras.iter().any(|(b, _, _)| !b.is_empty()) {
+        let align = if paras.iter().any(|(b, _, _, _)| !b.is_empty()) {
             "l"
         } else {
             "ctr"
@@ -1333,7 +1333,7 @@ fn split_para_indent_mark(raw: &str) -> (Option<(i64, i64)>, &str) {
     (parsed, tail)
 }
 
-fn split_smartart_label_paras(text: &str) -> Vec<(String, String, Option<(i64, i64)>)> {
+fn split_smartart_label_paras(text: &str) -> Vec<(String, String, Option<(i64, i64)>, bool)> {
     text.split('\n')
         .filter_map(|raw| {
             let raw = raw.trim_end_matches('\r');
@@ -1341,6 +1341,12 @@ fn split_smartart_label_paras(text: &str) -> Vec<(String, String, Option<(i64, i
                 return None;
             }
             let (indent, raw) = split_para_indent_mark(raw);
+            let bold = raw.starts_with(PARA_BOLD_MARK);
+            let raw = if bold {
+                &raw[PARA_BOLD_MARK.len_utf8()..]
+            } else {
+                raw
+            };
             let mut chars = raw.chars();
             let first = chars.next();
             if first == Some('\u{2022}') {
@@ -1348,16 +1354,16 @@ fn split_smartart_label_paras(text: &str) -> Vec<(String, String, Option<(i64, i
                 if rest.is_empty() {
                     return None;
                 }
-                Some(("\u{2022}".to_string(), rest.to_string(), indent))
+                Some(("\u{2022}".to_string(), rest.to_string(), indent, bold))
             } else {
-                Some((String::new(), raw.to_string(), indent))
+                Some((String::new(), raw.to_string(), indent, bold))
             }
         })
         .collect()
 }
 
 fn build_smartart_text_lines(
-    paras: &[(String, String, Option<(i64, i64)>)],
+    paras: &[(String, String, Option<(i64, i64)>, bool)],
     pt: f64,
     dpi: RenderDpi,
     fonts: &MinorFonts,
@@ -1367,9 +1373,10 @@ fn build_smartart_text_lines(
     let bullet_indent = dpi.pt_to_px_font(pt) * 1.15;
     paras
         .iter()
-        .map(|(bullet, body, indent)| {
+        .map(|(bullet, body, indent, bold)| {
             let has_bullet = !bullet.is_empty();
             let mut line = smartart_text_line(body, pt, dpi, fonts);
+            line.bold = *bold;
             line.color = color;
             if let Some((mar, ind)) = indent {
                 // Paragraph marL/indent are absolute lengths, independent of font size.
@@ -1883,6 +1890,9 @@ fn dsp_shape_text(sp: &Element) -> String {
             text.push_str(&ind.to_string());
             text.push(PARA_INDENT_MARK);
         }
+        if paragraph_bold(p) {
+            text.push(PARA_BOLD_MARK);
+        }
         if let Some(bu) = bullet {
             text.push_str(&bu);
             text.push(' ');
@@ -1890,6 +1900,37 @@ fn dsp_shape_text(sp: &Element) -> String {
         text.push_str(&body);
     }
     text
+}
+
+
+/// Marks a paragraph whose resolved run weight is bold.
+const PARA_BOLD_MARK: char = '\u{2062}';
+
+fn smartart_on_off_attr(el: &Element, name: &str) -> Option<bool> {
+    match el.attr(name) {
+        Some("1") | Some("true") | Some("on") => Some(true),
+        Some("0") | Some("false") | Some("off") => Some(false),
+        _ => None,
+    }
+}
+
+/// Bold from the first run rPr/@b, otherwise paragraph pPr/defRPr/@b.
+fn paragraph_bold(p: &Element) -> bool {
+    for child in p.element_children() {
+        if child.local_name() != "r" {
+            continue;
+        }
+        if let Some(r_pr) = child.child_by_local("rPr") {
+            if let Some(b) = smartart_on_off_attr(r_pr, "b") {
+                return b;
+            }
+        }
+        break;
+    }
+    p.child_by_local("pPr")
+        .and_then(|p_pr| p_pr.child_by_local("defRPr"))
+        .and_then(|def| smartart_on_off_attr(def, "b"))
+        .unwrap_or(false)
 }
 
 fn paragraph_bullet_char(p: &Element) -> Option<String> {
@@ -2023,7 +2064,7 @@ fn paint_smartart_node_ex(
     if paras.is_empty() {
         return;
     }
-    let align = if paras.iter().any(|(b, _, _)| !b.is_empty()) {
+    let align = if paras.iter().any(|(b, _, _, _)| !b.is_empty()) {
         "l"
     } else {
         "ctr"
