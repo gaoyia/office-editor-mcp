@@ -212,6 +212,10 @@ fn paint_smartart_sp_tree(
         group.map(xfrm_child_space).unwrap_or((0, 0, 0, 0));
     let fonts = minor_fonts(pkg);
     let mut painted = false;
+    // Text-only shapes (no fill, no line) can sit before the filled shape they
+    // label, e.g. a picture placeholder drawn after its caption. Their labels are
+    // painted after every shape fill so later fills do not cover them.
+    let mut deferred_labels: Vec<SmartArtDeferredLabel> = Vec::new();
     for el in tree.element_children() {
         let name = el.local_name();
         if name != "sp" && name != "cxnSp" {
@@ -419,14 +423,50 @@ fn paint_smartart_sp_tree(
             }
             painted = true;
         } else if !text.is_empty() {
-            paint_smartart_label(
-                rgb, width, height, dpi, tbx, tby, tbw, tbh, &text, &fonts, [0x20, 0x20, 0x20],
-                        &text_anchor, &text_align, label_turn, false,
-                    );
+            deferred_labels.push(SmartArtDeferredLabel {
+                bx: tbx,
+                by: tby,
+                bw: tbw,
+                bh: tbh,
+                text,
+                anchor: text_anchor,
+                align: text_align,
+                turn: label_turn,
+            });
             painted = true;
         }
     }
+    for label in &deferred_labels {
+        paint_smartart_label(
+            rgb,
+            width,
+            height,
+            dpi,
+            label.bx,
+            label.by,
+            label.bw,
+            label.bh,
+            &label.text,
+            &fonts,
+            [0x20, 0x20, 0x20],
+            &label.anchor,
+            &label.align,
+            label.turn,
+            false,
+        );
+    }
     painted
+}
+
+struct SmartArtDeferredLabel {
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    text: String,
+    anchor: String,
+    align: String,
+    turn: Option<SmartArtLabelTurn>,
 }
 
 
