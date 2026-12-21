@@ -1293,7 +1293,8 @@ fn paint_hierarchy_fallback(
 
 // ---- 无绘图缓存的基本块列表（list1）----
 // 布局约束：parentText 宽 = 0.7×可用宽，左边距 = 0.05×可用宽；节点高 = 0.82×字号，
-// 块间距 = 0.15×字号；字号从 65pt 起缩小。节点为圆角矩形，accent1 填充、lt1 描边。
+// 块间距 = 0.15×字号。每个条目下方有 childText 线框（高 0.7 字号，负间距 -0.41 字号叠在横条下部，
+// accent1 描边），子节点文字写在线框内横条右侧。整体按高度铺满。节点为圆角矩形，accent1 填充。
 
 /// 无缓存 list1：成功绘制返回 true。
 #[allow(clippy::too_many_arguments)]
@@ -1333,31 +1334,95 @@ fn paint_list_fallback(
     if nodes.is_empty() || w <= 0 || h <= 0 {
         return false;
     }
-    let n = nodes.len() as f64;
-    // 总高度（以磅为单位）：n×0.82×pt + (n-1)×0.15×pt，再换成像素后与框高比较。
-    let mut pt = 65.0_f64;
-    let (bw, gap, nh, ox, oy) = loop {
-        let unit = dpi.pt_to_px_font(pt);
-        let nh = unit * 0.82;
-        let gap = unit * 0.15;
-        let total = n * nh + (n - 1.0).max(0.0) * gap;
-        let bw = f64::from(w) * 0.7;
-        if (total <= f64::from(h) && bw >= 8.0) || pt <= 8.0 {
-            let ox = f64::from(x) + f64::from(w) * 0.05;
-            let oy = f64::from(y) + (f64::from(h) - total).max(0.0) / 2.0;
-            break (bw, gap, nh, ox, oy);
-        }
-        pt -= 1.0;
-    };
+    // 只排顶层条目；其子节点的文字落在条目下方的线框里。
+    let ids: std::collections::HashSet<&str> = nodes.iter().map(|n| n.model_id.as_str()).collect();
+    let tops: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.parent.as_deref().map(|p| !ids.contains(p)).unwrap_or(true))
+        .map(|(i, _)| i)
+        .collect();
+    if tops.is_empty() {
+        return false;
+    }
+    let n = tops.len() as f64;
+    // 每条占 1.11 字号：横条高 0.82 字号，线框高 0.7 字号，负间距 -0.41 字号使线框上移叠在横条下部；
+    // 相邻两条之间 spaceBetweenRectangles = 0.15 字号。整体等比放大或缩小以铺满对象高度，宽度方向
+    // 横条宽 0.7 对象宽、左边距 0.05 对象宽，线框占满对象宽。
+    let unit_total = n * 1.11 + (n - 1.0).max(0.0) * 0.15;
+    let unit = f64::from(h) / unit_total;
+    let pt = unit * 72.0 / dpi.pt_to_px_font(72.0);
+    let nh = unit * 0.82;
+    let bw = f64::from(w) * 0.7;
+    let ox = f64::from(x) + f64::from(w) * 0.05;
+    let oy = f64::from(y);
     let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
     let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
     let fonts = minor_fonts(pkg);
-    let thick = (dpi.pt_to_px_font(1.5).round() as i32).max(1);
+    let thick = (dpi.pt_to_px_font(1.0).round() as i32).max(1);
     let label = label_contrast_color_alpha(fill, 255);
-    // 节点高已按 0.82×字号排出；列表布局的左右边距相对宽度而非字号，这里直接用该字号。
-    for (i, node) in nodes.iter().enumerate() {
+    let child_label = theme_scheme(pkg, "dk1").unwrap_or([0, 0, 0]);
+    // 下一条横条顶 = 本条线框底 + 0.15 字号 = 本条横条顶 + 1.26 字号。
+    let pitch = unit * 1.26;
+    // 线框先画，横条盖在上面。
+    for (i, &ti) in tops.iter().enumerate() {
+        let by = oy + i as f64 * pitch;
+        let fy = by + unit * 0.41;
+        let fh = unit * 0.7;
+        stroke_smartart_round(
+            rgb,
+            width,
+            height,
+            x,
+            fy.round() as i32,
+            w,
+            fh.round() as i32,
+            0,
+            thick,
+            fill,
+        );
+        let kids: Vec<&SmartArtNode> = nodes
+            .iter()
+            .filter(|c| c.parent.as_deref() == Some(nodes[ti].model_id.as_str()))
+            .collect();
+        let lines: Vec<&str> = kids
+            .iter()
+            .map(|c| c.text.as_str())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if lines.is_empty() {
+            continue;
+        }
+        // 子文字区从横条右边开始，到线框右边；左边距 0.22×子文字区宽。
+        let tx0 = ox + bw;
+        let tw = (f64::from(x + w) - tx0).max(1.0);
+        let text = lines.join("\n");
+        let inset = (tw * 0.22).round() as i32;
+        let cpt = pt * 0.7;
+        paint_smartart_label(
+            rgb,
+            width,
+            height,
+            dpi,
+            tx0.round() as i32,
+            fy.round() as i32,
+            tw.round() as i32,
+            fh.round() as i32,
+            &text,
+            &fonts,
+            child_label,
+            "ctr",
+            "l",
+            None,
+            true,
+            Some([inset, 0, 0, 0]),
+            Some(cpt),
+        );
+    }
+    for (i, &ti) in tops.iter().enumerate() {
+        let node = &nodes[ti];
         let bx = ox.round() as i32;
-        let by = (oy + i as f64 * (nh + gap)).round() as i32;
+        let by = (oy + i as f64 * pitch).round() as i32;
         let bw_i = bw.round() as i32;
         let bh_i = nh.round() as i32;
         paint_smartart_node_ex(
@@ -1369,9 +1434,11 @@ fn paint_list_fallback(
         }
         // 布局 parentText 左右边距 = 0.075×节点宽。
         let side = (bw * 0.075).round() as i32;
+        // 字号用布局给定的 65pt 起算，放不进横条时缩小；横条随对象放大时字号不随之放大。
+        let font_pt = linear_process_font_pt(&node.text, dpi, &fonts, bw_i, bh_i, label, 0.0).min(pt);
         paint_smartart_label(
             rgb, width, height, dpi, bx, by, bw_i, bh_i, &node.text, &fonts, label, "ctr", "l",
-            None, true, Some([side, 0, side, 0]), Some(pt),
+            None, true, Some([side, 0, side, 0]), Some(font_pt),
         );
     }
     true
@@ -1380,6 +1447,94 @@ fn paint_list_fallback(
 // ---- 无绘图缓存的基本循环（cycle5）----
 // 布局约束：节点 h = 0.65 w，同级间距 sibSp = 0.15×节点宽；cycle 算法绕圆心均分，
 // 第一节点在顶部。节点为圆角矩形；节点间曲线箭头，颜色取 accent1 淡色。
+
+/// cycle5 的同级过渡：connRout=curve 的细弧线箭头，沿节点中心所在圆，颜色 accent1 tint 60%，
+/// 两端各留 0.2×连接距离的空隙，末端小箭头。
+#[allow(clippy::too_many_arguments)]
+fn paint_cycle5_thin_arrows(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    boxes: &[(i32, i32, i32, i32)],
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    color: [u8; 3],
+    thick: i32,
+) {
+    let n = boxes.len();
+    if n < 2 || radius <= 1.0 {
+        return;
+    }
+    let half = (thick / 2).max(0);
+    let inside_node = |px: f64, py: f64| -> bool {
+        boxes.iter().any(|&(bx, by, bw, bh)| {
+            px >= f64::from(bx) - 1.0
+                && px <= f64::from(bx + bw) + 1.0
+                && py >= f64::from(by) - 1.0
+                && py <= f64::from(by + bh) + 1.0
+        })
+    };
+    let put = |rgb: &mut [u8], px: f64, py: f64| {
+        let x0 = px.round() as i32 - half;
+        let y0 = py.round() as i32 - half;
+        for yy in y0..=y0 + 2 * half {
+            for xx in x0..=x0 + 2 * half {
+                if xx >= 0 && yy >= 0 && (xx as u32) < width && (yy as u32) < height {
+                    let i = (yy as usize * width as usize + xx as usize) * 3;
+                    rgb[i] = color[0];
+                    rgb[i + 1] = color[1];
+                    rgb[i + 2] = color[2];
+                }
+            }
+        }
+    };
+    let span = std::f64::consts::TAU / n as f64;
+    for i in 0..n {
+        let (x0, y0, w0, h0) = boxes[i];
+        let a0 = (f64::from(y0) + f64::from(h0) * 0.5 - cy)
+            .atan2(f64::from(x0) + f64::from(w0) * 0.5 - cx);
+        let a1 = a0 + span;
+        // 沿弧采样，去掉落在节点框内的部分，再在两端各留 0.2×空隙。
+        let steps = ((span * radius).ceil() as i32).clamp(8, 720);
+        let mut vis: Vec<f64> = Vec::new();
+        for s in 0..=steps {
+            let a = a0 + span * f64::from(s) / f64::from(steps);
+            if !inside_node(cx + radius * a.cos(), cy + radius * a.sin()) {
+                vis.push(a);
+            }
+        }
+        if vis.len() < 3 {
+            continue;
+        }
+        let lo = vis[0];
+        let hi = *vis.last().unwrap_or(&lo);
+        let pad = (hi - lo) * 0.2;
+        let start = lo + pad;
+        let end = hi - pad;
+        if end <= start {
+            continue;
+        }
+        let _ = a1;
+        let arc_steps = (((end - start) * radius).ceil() as i32).clamp(2, 720);
+        for s in 0..=arc_steps {
+            let a = start + (end - start) * f64::from(s) / f64::from(arc_steps);
+            put(rgb, cx + radius * a.cos(), cy + radius * a.sin());
+        }
+        let tip = (cx + radius * end.cos(), cy + radius * end.sin());
+        let tang = (-end.sin(), end.cos());
+        let norm = (end.cos(), end.sin());
+        let hl = (f64::from(boxes[i].2) * 0.08).clamp(5.0, 14.0);
+        let hw = hl * 0.5;
+        let base = (tip.0 - tang.0 * hl, tip.1 - tang.1 * hl);
+        let tri = [
+            tip,
+            (base.0 + norm.0 * hw, base.1 + norm.1 * hw),
+            (base.0 - norm.0 * hw, base.1 - norm.1 * hw),
+        ];
+        fill_poly(rgb, width, height, &tri, color);
+    }
+}
 
 /// 无缓存 cycle5：成功绘制返回 true。
 #[allow(clippy::too_many_arguments)]
@@ -1450,7 +1605,7 @@ fn paint_cycle_fallback(
     let arrow = dml_tint(fill, 0.6);
     let fonts = minor_fonts(pkg);
     let thick = (dpi.pt_to_px_font(1.5).round() as i32).max(1);
-    paint_smartart_cycle_arrows(rgb, width, height, &boxes, arrow);
+    paint_cycle5_thin_arrows(rgb, width, height, &boxes, cx, cy, radius, arrow, thick);
     let label = label_contrast_color_alpha(fill, 255);
     let marg = layout_text_margin_factor(pkg, host_part, layout_rid).unwrap_or(0.3);
     for (node, (bx, by, bw, bh)) in nodes.iter().zip(&boxes) {
