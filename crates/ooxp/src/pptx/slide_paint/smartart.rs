@@ -509,6 +509,35 @@ fn paint_smartart_sp_tree(
                         None,
                         font_pt,
                     );
+                } else if font_pt.is_some() && !text.is_empty() {
+                    // The drawing cache writes the displayed run size (a:rPr sz). A centred
+                    // label on a rect/roundRect/ellipse uses that size instead of the
+                    // node-box auto size, which comes out smaller than the cached size.
+                    paint_smartart_node_ex(
+                        rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px,
+                        ellipse, square, "", &fonts, round_adj,
+                    );
+                    let (lbx, lby, lbw, lbh, pads) =
+                        dsp_label_box_and_pads(el, tbx, tby, tbw, tbh, dpi);
+                    paint_smartart_label(
+                        rgb,
+                        width,
+                        height,
+                        dpi,
+                        lbx,
+                        lby,
+                        lbw,
+                        lbh,
+                        &text,
+                        &fonts,
+                        font_color.unwrap_or_else(|| label_contrast_color_alpha(fill, alpha)),
+                        &text_anchor,
+                        &text_align,
+                        None,
+                        false,
+                        Some(pads),
+                        font_pt,
+                    );
                 } else {
                     paint_smartart_node_ex(
                         rgb, width, height, dpi, bx, by, bw, bh, fill, alpha, stroke, stroke_px,
