@@ -1717,7 +1717,10 @@ fn minor_fonts(pkg: &Package) -> MinorFonts {
         latin: "Calibri".to_string(),
         ea: "微软雅黑".to_string(),
     };
-    let Ok(bytes) = pkg.get("/ppt/theme/theme1.xml") else {
+    let Ok(bytes) = pkg
+        .get("/ppt/theme/theme1.xml")
+        .or_else(|_| pkg.get("/word/theme/theme1.xml"))
+    else {
         return fonts;
     };
     let Ok(doc) = crate::xml::parse(bytes) else {

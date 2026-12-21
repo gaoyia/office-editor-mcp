@@ -150,12 +150,15 @@ fn paint_smartart(
 }
 
 fn theme_scheme(pkg: &Package, name: &str) -> Option<[u8; 3]> {
-    let bytes = pkg.get("/ppt/theme/theme1.xml").ok()?;
+    let bytes = pkg
+        .get("/ppt/theme/theme1.xml")
+        .or_else(|_| pkg.get("/word/theme/theme1.xml"))
+        .ok()?;
     let doc = crate::xml::parse(bytes).ok()?;
     theme_color(&doc.root, name)
 }
 
-fn paint_smartart_cache(
+pub(super) fn paint_smartart_cache(
     pkg: &Package,
     slide_part: &str,
     data_part: &str,

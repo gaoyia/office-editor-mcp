@@ -24,7 +24,7 @@ mod ole;
 mod op_fields;
 mod opc;
 mod password;
-mod pptx;
+pub(crate) mod pptx;
 mod props;
 mod raster;
 pub(crate) mod render_dpi;

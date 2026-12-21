@@ -46,3 +46,24 @@ include!("raster.rs");
 mod tests {
     include!("tests.rs");
 }
+
+
+/// Paint a host SmartArt drawing cache into an RGB buffer. Returns false when no cache paints.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_host_smartart_cache(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    frame_x: i32,
+    frame_y: i32,
+    frame_w: i32,
+    frame_h: i32,
+) -> bool {
+    paint_smartart_cache(
+        pkg, host_part, data_part, rgb, width, height, dpi, frame_x, frame_y, frame_w, frame_h,
+    )
+}

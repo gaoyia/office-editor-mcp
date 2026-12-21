@@ -1109,6 +1109,33 @@ pub(super) fn try_decode_hosted_smartart(
     let ids = crate::smartart::rel_ids(frame);
     let dm = ids.dm.filter(|s| !s.is_empty()).ok_or_else(unsupported)?;
     let data_part = opc::resolve_id(pkg, doc_part, &dm).map_err(|_| unsupported())?;
+    // Word stores a drawing cache for SmartArt. Paint that cache with the same
+    // cache renderer used for slides, instead of the no-cache grid.
+    if width_px > 0 && height_px > 0 {
+        let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
+        if crate::pptx::paint_host_smartart_cache(
+            pkg,
+            doc_part,
+            &data_part,
+            &mut rgb,
+            width_px,
+            height_px,
+            dpi,
+            0,
+            0,
+            width_px as i32,
+            height_px as i32,
+        ) {
+            let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
+            for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
+                dst[0] = src[0];
+                dst[1] = src[1];
+                dst[2] = src[2];
+                dst[3] = 255;
+            }
+            return Ok(Some(rgba));
+        }
+    }
     let bytes = pkg.get(&data_part).map_err(|_| unsupported())?;
     let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
     let texts = diagram_visible_texts(&doc.root);
