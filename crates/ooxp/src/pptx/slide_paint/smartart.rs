@@ -182,6 +182,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_text_card_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_cycle1_fallback(
         pkg,
         slide_part,
@@ -2163,6 +2179,116 @@ fn paint_chevron_list_fallback(
             let cx = ox + big * 0.87 + j as f64 * cw * 0.86;
             fill_poly(rgb, width, height, &chevron_poly(cx, cy, cw, ch), child_fill);
             draw_text(rgb, &nodes[ci].text, cx, cy, cw, ch, child_label);
+        }
+    }
+    true
+}
+
+
+// ---- 无绘图缓存的文本卡片（TextCardSideLineNumbered）----
+// 顶层节点是卡片，按行排列（snake，从左到右）。卡片数不超过 4 时一行排完；超过 4 时按平衡断点分行。
+// 卡片宽：一行 4 张时为对象宽的 0.22，其余为 0.3；卡片之间的间距为卡片宽的 0.076。
+// 卡片高为所在行高的 0.61，行内垂直居中。
+// 卡片内：左侧竖线宽 0.008 卡片宽、高同卡片，填 dkBgShp（accent1 阴影 80%）；
+// 编号框 l=0.07w t=0.02h w=0.93w h=0.3h，左对齐、底端锚定，48pt 加粗；
+// 标题框 t=0.34h h=0.22h，左对齐、垂直居中，18pt；正文框 t=0.58h h=0.42h，左对齐、顶端锚定，14pt。
+// 卡片高度不够时三档字号按同一比例缩小。
+
+#[allow(clippy::too_many_arguments)]
+fn paint_text_card_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "TextCardSideLineNumbered") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let tops = smartart_children_ordered(&doc.root, &nodes, None);
+    if tops.is_empty() {
+        return false;
+    }
+    let n = tops.len();
+    let cols = if n <= 4 { n } else { n.div_ceil(2) };
+    let nrows = n.div_ceil(cols);
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let wf = if n == 4 { 0.22 } else { 0.3 };
+    let mut cw = fw * wf;
+    let row_h = fh / nrows as f64;
+    let mut chh = 0.61 * row_h;
+    // 多行时卡片高度随行高变小，宽度按同样比例收窄，保持卡片比例。
+    if nrows > 1 {
+        cw /= nrows as f64;
+    }
+    let gap = 0.076 * cw;
+    let accent = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let line_fill = apply_shade(accent, 80_000);
+    let dark = theme_scheme(pkg, "tx1").unwrap_or([0, 0, 0]);
+    let fonts = minor_fonts(pkg);
+    let scale = (chh / (0.61 * fh)).min(1.0);
+    let num_pt = 48.0 * scale;
+    let title_pt = 18.0 * scale;
+    let body_pt = 14.0 * scale;
+    for (i, &ti) in tops.iter().enumerate() {
+        let r = i / cols;
+        let c = i % cols;
+        let in_row = (n - r * cols).min(cols) as f64;
+        let row_w = in_row * cw + (in_row - 1.0) * gap;
+        let cx = f64::from(x) + (fw - row_w) * 0.5 + c as f64 * (cw + gap);
+        let cy = f64::from(y) + r as f64 * row_h + (row_h - chh) * 0.5;
+        let lw = (0.008 * cw).ceil().max(1.0) as i32;
+        fill_round(
+            rgb, width, height, cx.round() as i32, cy.round() as i32, lw, chh.round() as i32, 0,
+            RgbaFill { color: line_fill, alpha: 255, on: true }, None,
+        );
+        let tx = cx + 0.07 * cw;
+        let tw = 0.93 * cw;
+        let num = format!("\u{2062}{}", i + 1);
+        paint_smartart_label(
+            rgb, width, height, dpi, tx.round() as i32, (cy + 0.02 * chh).round() as i32,
+            tw.round() as i32, (0.3 * chh).round() as i32, &num, &fonts, dark, "b", "l", None, true,
+            Some([0, 0, 0, 0]), Some(num_pt),
+        );
+        let title = nodes[ti].text.trim();
+        if !title.is_empty() {
+            paint_smartart_label(
+                rgb, width, height, dpi, tx.round() as i32, (cy + 0.34 * chh).round() as i32,
+                tw.round() as i32, (0.22 * chh).round() as i32, title, &fonts, dark, "ctr", "l", None,
+                true, Some([0, 0, 0, 0]), Some(title_pt),
+            );
+        }
+        let kids = smartart_children_ordered(&doc.root, &nodes, Some(nodes[ti].model_id.as_str()));
+        let body: Vec<String> = kids
+            .iter()
+            .map(|&k| nodes[k].text.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !body.is_empty() {
+            let text = body.join("\n");
+            paint_smartart_label(
+                rgb, width, height, dpi, tx.round() as i32, (cy + 0.58 * chh).round() as i32,
+                tw.round() as i32, (0.42 * chh).round() as i32, &text, &fonts, dark, "t", "l", None,
+                true, Some([0, 0, 0, 0]), Some(body_pt),
+            );
         }
     }
     true
