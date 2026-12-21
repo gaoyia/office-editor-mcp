@@ -2427,7 +2427,7 @@ fn paint_target_list_fallback(
             .iter()
             .map(|&c| nodes[c].text.trim().to_string())
             .filter(|s| !s.is_empty())
-            .map(|s| format!("\u{2022} {}", s))
+            .map(|s| format!("\u{2063}285750,-285750\u{2063}\u{2022} {}", s))
             .collect();
         let parent = nodes[ti].text.trim().to_string();
         let pw = if lines.is_empty() { rect_w } else { rect_w * 0.5 };
@@ -2442,11 +2442,14 @@ fn paint_target_list_fallback(
         if !lines.is_empty() {
             let text = lines.join("\n");
             let cw = rect_w * 0.5;
-            let pt = linear_process_font_pt(&text, dpi, &fonts, cw.round() as i32, rh.round() as i32, dark, 0.1);
+            // Child text is the level-1 bullet paragraph; the official drawing stores it at 38 pt
+            // with hanging indent marL=285750, indent=-285750, and margins of 0.3 x font size.
+            let pt = 38.0_f64;
+            let ins = (dpi.pt_to_px_font(pt) * 0.3).round() as i32;
             paint_smartart_label(
                 rgb, width, height, dpi, (cx + cw).round() as i32, rt.round() as i32, cw.round() as i32,
                 rh.round() as i32, &text, &fonts, dark, "ctr", "l", None, true,
-                Some([0, 0, 0, 0]), Some(pt),
+                Some([ins, ins, ins, ins]), Some(pt),
             );
         }
     }
