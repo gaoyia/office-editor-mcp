@@ -86,6 +86,22 @@ fn paint_smartart(
     let Ok(doc) = crate::xml::parse(bytes) else {
         return;
     };
+    if paint_linear_process_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     let nodes = smartart_nodes(&doc.root);
     if nodes.is_empty() || w <= 0 || h <= 0 {
         return;
@@ -147,6 +163,277 @@ fn paint_smartart(
             &node.text, &fonts, None,
         );
     }
+}
+
+
+/// 无绘图缓存时，基本流程（process1，横向）与垂直流程（process2，纵向）按布局定义里的
+/// 线性约束排版：
+/// process1：节点 h = 0.6 w，相邻过渡宽 = 0.4 节点宽；process2：节点 w = 1.8 h，相邻过渡高 = 0.5 节点高。
+/// 沿排列方向铺满对象，另一方向居中；放不下时整体等比缩小。节点为圆角矩形（adj 0.1），无描边。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LinearProcessDir {
+    Horizontal,
+    Vertical,
+}
+
+fn linear_process_dir(uid: &str) -> Option<LinearProcessDir> {
+    match uid
+        .rsplit('/')
+        .next()
+        .unwrap_or(uid)
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "process1" => Some(LinearProcessDir::Horizontal),
+        "process2" => Some(LinearProcessDir::Vertical),
+        _ => None,
+    }
+}
+
+fn linear_process_boxes(
+    dir: LinearProcessDir,
+    n: usize,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let nf = n as f64;
+    let gaps = (n - 1) as f64;
+    let (wf, hf) = (f64::from(w), f64::from(h));
+    let (mut nw, mut nh, gap_f) = match dir {
+        LinearProcessDir::Horizontal => {
+            let mut nw = wf / (nf + 0.4 * gaps);
+            let mut nh = 0.6 * nw;
+            if nh > hf {
+                nh = hf;
+                nw = nh / 0.6;
+            }
+            (nw, nh, 0.4)
+        }
+        LinearProcessDir::Vertical => {
+            let mut nh = hf / (nf + 0.5 * gaps);
+            let mut nw = 1.8 * nh;
+            if nw > wf {
+                nw = wf;
+                nh = nw / 1.8;
+            }
+            (nw, nh, 0.5)
+        }
+    };
+    nw = nw.max(1.0);
+    nh = nh.max(1.0);
+    let mut out = Vec::with_capacity(n);
+    match dir {
+        LinearProcessDir::Horizontal => {
+            let gap = gap_f * nw;
+            let total = nf * nw + gaps * gap;
+            let x0 = f64::from(x) + (wf - total) / 2.0;
+            let by = (f64::from(y) + (hf - nh) / 2.0).round() as i32;
+            for i in 0..n {
+                let bx = (x0 + i as f64 * (nw + gap)).round() as i32;
+                let bx2 = (x0 + i as f64 * (nw + gap) + nw).round() as i32;
+                out.push((bx, by, (bx2 - bx).max(1), nh.round() as i32));
+            }
+        }
+        LinearProcessDir::Vertical => {
+            let gap = gap_f * nh;
+            let total = nf * nh + gaps * gap;
+            let y0 = f64::from(y) + (hf - total) / 2.0;
+            let bx = (f64::from(x) + (wf - nw) / 2.0).round() as i32;
+            for i in 0..n {
+                let by = (y0 + i as f64 * (nh + gap)).round() as i32;
+                let by2 = (y0 + i as f64 * (nh + gap) + nh).round() as i32;
+                out.push((bx, by, nw.round() as i32, (by2 - by).max(1)));
+            }
+        }
+    }
+    out
+}
+
+fn paint_linear_process_arrow(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dir: LinearProcessDir,
+    a: (i32, i32, i32, i32),
+    b: (i32, i32, i32, i32),
+    color: [u8; 3],
+) {
+    match dir {
+        LinearProcessDir::Horizontal => {
+            let g0 = f64::from(a.0 + a.2);
+            let g1 = f64::from(b.0);
+            let gap = g1 - g0;
+            if gap <= 1.0 {
+                return;
+            }
+            let len = 0.5 * gap;
+            let x0 = g0 + (gap - len) / 2.0;
+            let x1 = x0 + len;
+            let cy = f64::from(a.1) + f64::from(a.3) / 2.0;
+            let shaft = 0.36 * gap / 2.0;
+            let head = 0.60 * gap / 2.0;
+            let hx = x0 + len / 2.0;
+            let pts = [
+                (x0, cy - shaft),
+                (hx, cy - shaft),
+                (hx, cy - head),
+                (x1, cy),
+                (hx, cy + head),
+                (hx, cy + shaft),
+                (x0, cy + shaft),
+            ];
+            fill_poly(rgb, width, height, &pts, color);
+        }
+        LinearProcessDir::Vertical => {
+            let g0 = f64::from(a.1 + a.3);
+            let g1 = f64::from(b.1);
+            let gap = g1 - g0;
+            if gap <= 1.0 {
+                return;
+            }
+            let len = 0.75 * gap;
+            let y0 = g0 + (gap - len) / 2.0;
+            let y1 = y0 + len;
+            let cx = f64::from(a.0) + f64::from(a.2) / 2.0;
+            let shaft = 0.54 * gap / 2.0;
+            let head = 0.875 * gap / 2.0;
+            let hy = y0 + len / 2.0;
+            let pts = [
+                (cx - shaft, y0),
+                (cx + shaft, y0),
+                (cx + shaft, hy),
+                (cx + head, hy),
+                (cx, y1),
+                (cx - head, hy),
+                (cx - shaft, hy),
+            ];
+            fill_poly(rgb, width, height, &pts, color);
+        }
+    }
+}
+
+/// 流程节点文字：从布局给定的 65pt 起逐磅缩小，直到文字放进扣除 0.3 倍字号边距后的节点框。
+fn linear_process_font_pt(
+    text: &str,
+    dpi: RenderDpi,
+    fonts: &MinorFonts,
+    bw: i32,
+    bh: i32,
+    color: [u8; 3],
+) -> f64 {
+    let paras = split_smartart_label_paras(text);
+    let mut pt = 65.0_f64;
+    if paras.is_empty() {
+        return pt;
+    }
+    loop {
+        let built = build_smartart_text_lines(&paras, pt, dpi, fonts, color, "ctr");
+        let max_w = built
+            .iter()
+            .map(|line| piece_width(line, &line.text, None))
+            .fold(0.0_f64, f64::max);
+        let total_h = built.iter().map(line_em).sum::<f64>();
+        let marg = dpi.pt_to_px_font(pt) * 0.3;
+        if (max_w <= f64::from(bw) - 2.0 * marg && total_h <= f64::from(bh) - 2.0 * marg)
+            || pt <= 5.0
+        {
+            return pt;
+        }
+        pt -= 1.0;
+    }
+}
+
+/// 无缓存的 process1/process2：成功绘制返回 true，其它布局返回 false 交给原回退。
+#[allow(clippy::too_many_arguments)]
+fn paint_linear_process_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(uid) = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+    else {
+        return false;
+    };
+    let Some(dir) = linear_process_dir(&uid) else {
+        return false;
+    };
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let arrow = dml_tint(fill, 0.6);
+    let fonts = minor_fonts(pkg);
+    let boxes = linear_process_boxes(dir, nodes.len(), x, y, w, h);
+    for pair in boxes.windows(2) {
+        paint_linear_process_arrow(rgb, width, height, dir, pair[0], pair[1], arrow);
+    }
+    let label = label_contrast_color_alpha(fill, 255);
+    for (node, (bx, by, bw, bh)) in nodes.iter().zip(boxes) {
+        paint_smartart_node_ex(
+            rgb,
+            width,
+            height,
+            dpi,
+            bx,
+            by,
+            bw,
+            bh,
+            fill,
+            255,
+            fill,
+            0,
+            false,
+            false,
+            "",
+            &fonts,
+            Some(10_000),
+        );
+        if node.text.is_empty() {
+            continue;
+        }
+        let pt = linear_process_font_pt(&node.text, dpi, &fonts, bw, bh, label);
+        paint_smartart_label(
+            rgb,
+            width,
+            height,
+            dpi,
+            bx,
+            by,
+            bw,
+            bh,
+            &node.text,
+            &fonts,
+            label,
+            "ctr",
+            "ctr",
+            None,
+            true,
+            Some([0, 0, 0, 0]),
+            Some(pt),
+        );
+    }
+    true
 }
 
 fn theme_scheme(pkg: &Package, name: &str) -> Option<[u8; 3]> {

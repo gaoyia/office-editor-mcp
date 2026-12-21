@@ -47,6 +47,25 @@ mod tests {
     include!("tests.rs");
 }
 
+/// Paint a host SmartArt without drawing cache for the basic/vertical process
+/// layouts. Returns false when the layout is not one of them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_host_smartart_linear_process(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    frame_w: i32,
+    frame_h: i32,
+) -> bool {
+    paint_linear_process_fallback(
+        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
+    )
+}
 
 /// Paint a host SmartArt drawing cache into an RGB buffer. Returns false when no cache paints.
 #[allow(clippy::too_many_arguments)]
