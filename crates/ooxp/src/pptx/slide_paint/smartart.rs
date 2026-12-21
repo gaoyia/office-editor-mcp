@@ -150,6 +150,38 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_process5_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
+    if paint_matrix_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_linear_process_fallback(
         pkg,
         slide_part,
@@ -1385,6 +1417,302 @@ fn paint_cycle_fallback(
         paint_smartart_label(
             rgb, width, height, dpi, *bx, *by, *bw, *bh, &node.text, &fonts, label, "ctr", "ctr",
             None, true, Some([0, 0, 0, 0]), Some(font_pt),
+        );
+    }
+    true
+}
+
+
+
+// ---- 无绘图缓存的蛇形流程（process5，样本里的 bend / snake）----
+// 布局：snake 算法，按行从左上起排，满行后换行并反向；节点 h = 0.6 w，
+// 同级箭头宽 = 0.4×节点宽。节点圆角矩形，箭头为 accent1 淡色。
+
+fn process5_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    // 令节点宽为 u、箭头宽 0.4u：一行 k 个占宽 u*(1.4k-0.4)，r 行占高 u*(0.6r+0.4*(r-1))。
+    // 在放得下的分行里取使 u 最大的方案（满画布断行）。
+    let mut best_k = 1usize;
+    let mut best_u = 0.0_f64;
+    for k in 1..=n {
+        let need_w = 1.4 * k as f64 - 0.4;
+        let rows = n.div_ceil(k);
+        let need_h = 0.6 * rows as f64 + 0.4 * (rows as f64 - 1.0).max(0.0);
+        if need_w <= 0.0 || need_h <= 0.0 {
+            continue;
+        }
+        let u = (f64::from(w) / need_w).min(f64::from(h) / need_h);
+        if u > best_u {
+            best_u = u;
+            best_k = k;
+        }
+    }
+    let per_row = best_k;
+    let rows = n.div_ceil(per_row);
+    let u = best_u;
+    let nh = u * 0.6;
+    let gap = u * 0.4;
+    let row_pitch = nh + gap;
+    let mut out = Vec::with_capacity(n);
+    // 各行共用完整每行格数的列网格；反向行从右侧列往左填，末行不足时右对齐。
+    let row_w = per_row as f64 * u + (per_row as f64 - 1.0).max(0.0) * gap;
+    let ox = f64::from(x) + (f64::from(w) - row_w) / 2.0;
+    let oy = f64::from(y)
+        + (f64::from(h) - (rows as f64 * nh + (rows as f64 - 1.0).max(0.0) * gap)) / 2.0;
+    for i in 0..n {
+        let r = i / per_row;
+        let c = i % per_row;
+        let col = if r % 2 == 0 {
+            c
+        } else {
+            per_row - 1 - c
+        };
+        let bx = (ox + col as f64 * (u + gap)).round() as i32;
+        let by = (oy + r as f64 * row_pitch).round() as i32;
+        out.push((bx, by, u.round() as i32, nh.round() as i32));
+    }
+    out
+}
+
+fn paint_process5_arrow(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    a: (i32, i32, i32, i32),
+    b: (i32, i32, i32, i32),
+    color: [u8; 3],
+) {
+    let (ax, ay, aw, ah) = a;
+    let (bx, by, bw, bh) = b;
+    let acx = f64::from(ax) + f64::from(aw) * 0.5;
+    let acy = f64::from(ay) + f64::from(ah) * 0.5;
+    let bcx = f64::from(bx) + f64::from(bw) * 0.5;
+    let bcy = f64::from(by) + f64::from(bh) * 0.5;
+    let dx = bcx - acx;
+    let dy = bcy - acy;
+    // 水平或垂直主方向。
+    if dx.abs() >= dy.abs() {
+        let left = if dx >= 0.0 { ax + aw } else { bx + bw };
+        let right = if dx >= 0.0 { bx } else { ax };
+        let y = ((acy + bcy) * 0.5).round() as i32;
+        let thick = ((ah.min(bh) as f64) * 0.10).round() as i32;
+        let head = ((right - left).abs() as f64 * 0.35).round() as i32;
+        let head = head.max(6).min((right - left).abs() / 2);
+        let mid = (left + right) / 2;
+        let dir = if dx >= 0.0 { 1 } else { -1 };
+        let shaft_end = mid + dir * ((right - left).abs() / 2 - head);
+        paint_org_seg(
+            rgb,
+            width,
+            height,
+            f64::from(left),
+            f64::from(y),
+            f64::from(shaft_end),
+            f64::from(y),
+            thick,
+            color,
+        );
+        let tip_x = if dx >= 0.0 { right } else { left };
+        let pts = [
+            (f64::from(shaft_end), f64::from(y - thick)),
+            (f64::from(tip_x), f64::from(y)),
+            (f64::from(shaft_end), f64::from(y + thick)),
+        ];
+        fill_poly(rgb, width, height, &pts, color);
+    } else {
+        let top = if dy >= 0.0 { ay + ah } else { by + bh };
+        let bot = if dy >= 0.0 { by } else { ay };
+        let x = ((acx + bcx) * 0.5).round() as i32;
+        let thick = ((aw.min(bw) as f64) * 0.10).round() as i32;
+        let head = ((bot - top).abs() as f64 * 0.35).round() as i32;
+        let head = head.max(6).min((bot - top).abs() / 2);
+        let mid = (top + bot) / 2;
+        let dir = if dy >= 0.0 { 1 } else { -1 };
+        let shaft_end = mid + dir * ((bot - top).abs() / 2 - head);
+        paint_org_seg(
+            rgb,
+            width,
+            height,
+            f64::from(x),
+            f64::from(top),
+            f64::from(x),
+            f64::from(shaft_end),
+            thick,
+            color,
+        );
+        let tip_y = if dy >= 0.0 { bot } else { top };
+        let pts = [
+            (f64::from(x - thick), f64::from(shaft_end)),
+            (f64::from(x), f64::from(tip_y)),
+            (f64::from(x + thick), f64::from(shaft_end)),
+        ];
+        fill_poly(rgb, width, height, &pts, color);
+    }
+}
+
+/// 无缓存 process5：成功绘制返回 true。
+#[allow(clippy::too_many_arguments)]
+fn paint_process5_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(uid) = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+    else {
+        return false;
+    };
+    if !uid
+        .rsplit('/')
+        .next()
+        .unwrap_or(&uid)
+        .eq_ignore_ascii_case("process5")
+    {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let boxes = process5_boxes(nodes.len(), x, y, w, h);
+    if boxes.len() != nodes.len() {
+        return false;
+    }
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let arrow = dml_tint(fill, 0.6);
+    let fonts = minor_fonts(pkg);
+    let thick = (dpi.pt_to_px_font(1.5).round() as i32).max(1);
+    for pair in boxes.windows(2) {
+        paint_process5_arrow(rgb, width, height, pair[0], pair[1], arrow);
+    }
+    let label = label_contrast_color_alpha(fill, 255);
+    let marg = layout_text_margin_factor(pkg, host_part, layout_rid).unwrap_or(0.3);
+    for (node, (bx, by, bw, bh)) in nodes.iter().zip(&boxes) {
+        paint_smartart_node_ex(
+            rgb, width, height, dpi, *bx, *by, *bw, *bh, fill, 255, white, thick, false, false, "",
+            &fonts, None,
+        );
+        if node.text.is_empty() {
+            continue;
+        }
+        let pt = linear_process_font_pt(&node.text, dpi, &fonts, *bw, *bh, label, marg);
+        paint_smartart_label(
+            rgb, width, height, dpi, *bx, *by, *bw, *bh, &node.text, &fonts, label, "ctr", "ctr",
+            None, true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    true
+}
+
+// ---- 无绘图缓存的矩阵（matrix3）----
+// 布局：整体正方形；四象限各占 0.39 宽高；背后有菱形底纹。节点圆角矩形。
+
+/// 无缓存 matrix3：成功绘制返回 true。
+#[allow(clippy::too_many_arguments)]
+fn paint_matrix_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(uid) = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+    else {
+        return false;
+    };
+    if !uid
+        .rsplit('/')
+        .next()
+        .unwrap_or(&uid)
+        .eq_ignore_ascii_case("matrix3")
+    {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let side = f64::from(w.min(h));
+    let ox = f64::from(x) + (f64::from(w) - side) / 2.0;
+    let oy = f64::from(y) + (f64::from(h) - side) / 2.0;
+    let qw = side * 0.39;
+    let gap = side - 2.0 * qw;
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let band = dml_tint(fill, 0.4);
+    let fonts = minor_fonts(pkg);
+    let thick = (dpi.pt_to_px_font(1.5).round() as i32).max(1);
+    // 菱形底纹：正方形旋转 45°，外接于 side。
+    let cx = ox + side * 0.5;
+    let cy = oy + side * 0.5;
+    let r = side * 0.5;
+    let diamond = [
+        (cx, cy - r),
+        (cx + r, cy),
+        (cx, cy + r),
+        (cx - r, cy),
+    ];
+    fill_poly(rgb, width, height, &diamond, band);
+    let slots = [
+        (ox, oy),
+        (ox + qw + gap, oy),
+        (ox, oy + qw + gap),
+        (ox + qw + gap, oy + qw + gap),
+    ];
+    let label = label_contrast_color_alpha(fill, 255);
+    let marg = layout_text_margin_factor(pkg, host_part, layout_rid).unwrap_or(0.3);
+    for (i, node) in nodes.iter().enumerate() {
+        if i >= 4 {
+            break;
+        }
+        let (bx, by) = slots[i];
+        let (bx, by, bw, bh) = (
+            bx.round() as i32,
+            by.round() as i32,
+            qw.round() as i32,
+            qw.round() as i32,
+        );
+        paint_smartart_node_ex(
+            rgb, width, height, dpi, bx, by, bw, bh, fill, 255, white, thick, false, false, "",
+            &fonts, None,
+        );
+        if node.text.is_empty() {
+            continue;
+        }
+        let pt = linear_process_font_pt(&node.text, dpi, &fonts, bw, bh, label, marg);
+        paint_smartart_label(
+            rgb, width, height, dpi, bx, by, bw, bh, &node.text, &fonts, label, "ctr", "ctr", None,
+            true, Some([0, 0, 0, 0]), Some(pt),
         );
     }
     true

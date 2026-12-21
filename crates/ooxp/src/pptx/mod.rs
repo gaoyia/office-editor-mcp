@@ -41,6 +41,8 @@ pub(crate) use slide_paint::paint_host_smartart_org_chart;
 pub(crate) use slide_paint::paint_host_smartart_hierarchy;
 pub(crate) use slide_paint::paint_host_smartart_list;
 pub(crate) use slide_paint::paint_host_smartart_cycle;
+pub(crate) use slide_paint::paint_host_smartart_process5;
+pub(crate) use slide_paint::paint_host_smartart_matrix;
 mod slides;
 mod smartart;
 mod table;
