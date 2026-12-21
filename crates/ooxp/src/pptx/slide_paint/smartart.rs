@@ -1434,8 +1434,12 @@ fn paint_list_fallback(
         }
         // 布局 parentText 左右边距 = 0.075×节点宽。
         let side = (bw * 0.075).round() as i32;
-        // 字号用布局给定的 65pt 起算，放不进横条时缩小；横条随对象放大时字号不随之放大。
-        let font_pt = linear_process_font_pt(&node.text, dpi, &fonts, bw_i, bh_i, label, 0.0).min(pt);
+        // 变体测量：条数 2/3/4/6、长文字、不同框尺寸下，字号约为横条高度（磅）的 0.44 倍，
+        // 并受布局给定的 65pt 上限约束；文字放不进横条时再缩小。
+        let bar_pt = nh / dpi.pt_to_px_font(1.0);
+        let font_pt = linear_process_font_pt(&node.text, dpi, &fonts, bw_i, bh_i, label, 0.0)
+            .min(pt)
+            .min(bar_pt * 0.44);
         paint_smartart_label(
             rgb, width, height, dpi, bx, by, bw_i, bh_i, &node.text, &fonts, label, "ctr", "l",
             None, true, Some([side, 0, side, 0]), Some(font_pt),
@@ -1536,6 +1540,49 @@ fn paint_cycle5_thin_arrows(
     }
 }
 
+
+/// cycle5：求半径 / 节点宽，使节点中心所在圆落在节点框内的弧长约占一半。
+fn cycle5_radius_ratio(n: usize) -> f64 {
+    if n < 2 {
+        return 1.0;
+    }
+    let span = std::f64::consts::TAU / n as f64;
+    let inside_fraction = |r: f64| -> f64 {
+        let steps = 1440usize;
+        let mut inside = 0usize;
+        for s in 0..steps {
+            let a = std::f64::consts::TAU * s as f64 / steps as f64;
+            let px = r * a.cos();
+            let py = r * a.sin();
+            let mut hit = false;
+            for k in 0..n {
+                let ang = -std::f64::consts::FRAC_PI_2 + span * k as f64;
+                let dx = (px - r * ang.cos()).abs();
+                let dy = (py - r * ang.sin()).abs();
+                if dx <= 0.5 && dy <= 0.325 {
+                    hit = true;
+                    break;
+                }
+            }
+            if hit {
+                inside += 1;
+            }
+        }
+        inside as f64 / steps as f64
+    };
+    let mut lo = 0.2_f64;
+    let mut hi = 8.0_f64;
+    for _ in 0..48 {
+        let mid = (lo + hi) * 0.5;
+        if inside_fraction(mid) > 0.5 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    (lo + hi) * 0.5
+}
+
 /// 无缓存 cycle5：成功绘制返回 true。
 #[allow(clippy::too_many_arguments)]
 fn paint_cycle_fallback(
@@ -1575,24 +1622,35 @@ fn paint_cycle_fallback(
         return false;
     }
     let n = nodes.len();
-    let pad = (f64::from(w.min(h)) * 0.04).max(2.0);
-    // 节点宽：在圆环上为每个节点和 0.15 倍间距留出弧长。
-    let span = std::f64::consts::TAU / n as f64;
-    let max_chord = f64::from(w.min(h)) * 0.5 - pad;
-    // chord ≈ node_w + 0.15*node_w = 1.15*node_w；chord ≈ 2*R*sin(span/2)
-    // 先取半径，再反推节点宽，使节点外接于半径内侧。
-    let mut node_w = (f64::from(w.min(h)) * 0.30).max(12.0);
-    let mut radius = (max_chord - node_w * 0.5).max(node_w);
-    // 若节点沿弧过密，缩小。
-    let chord_need = node_w * 1.15;
-    let chord_have = 2.0 * radius * (span * 0.5).sin();
-    if chord_have > 1.0 && chord_need > chord_have {
-        node_w *= chord_have / chord_need;
+    let span = std::f64::consts::TAU / n.max(1) as f64;
+    // 半径与节点宽之比：3 到 8 个节点的变体里，节点中心所在圆约有一半弧长落在节点框内。
+    // 在单位节点宽上二分求这个比值。
+    let ratio = cycle5_radius_ratio(n);
+    let node_h_ratio = 0.65;
+    let mut min_cx = f64::INFINITY;
+    let mut max_cx = f64::NEG_INFINITY;
+    let mut min_cy = f64::INFINITY;
+    let mut max_cy = f64::NEG_INFINITY;
+    for i in 0..n {
+        let ang = -std::f64::consts::FRAC_PI_2 + span * i as f64;
+        let px = ratio * ang.cos();
+        let py = ratio * ang.sin();
+        min_cx = min_cx.min(px);
+        max_cx = max_cx.max(px);
+        min_cy = min_cy.min(py);
+        max_cy = max_cy.max(py);
     }
-    let node_h = node_w * 0.65;
-    radius = (max_chord - node_w * 0.5).max(node_w * 0.5);
-    let cx = f64::from(x) + f64::from(w) * 0.5;
-    let cy = f64::from(y) + f64::from(h) * 0.5;
+    let unit_w = (max_cx - min_cx) + 1.0;
+    let unit_h = (max_cy - min_cy) + node_h_ratio;
+    let mut node_w = (f64::from(w) / unit_w).min(f64::from(h) / unit_h);
+    if !node_w.is_finite() || node_w <= 0.0 {
+        node_w = 12.0;
+    }
+    let node_h = node_w * node_h_ratio;
+    let radius = ratio * node_w;
+    // 水平居中；垂直方向节点外框贴对象顶部。
+    let cx = f64::from(x) + f64::from(w) * 0.5 - (min_cx + max_cx) * 0.5 * node_w;
+    let cy = f64::from(y) + node_h * 0.5 - min_cy * node_w;
     let mut boxes = Vec::with_capacity(n);
     for i in 0..n {
         let ang = -std::f64::consts::FRAC_PI_2 + span * i as f64;
@@ -1695,64 +1753,55 @@ fn paint_process5_arrow(
     let bcy = f64::from(by) + f64::from(bh) * 0.5;
     let dx = bcx - acx;
     let dy = bcy - acy;
-    // 水平或垂直主方向。
-    if dx.abs() >= dy.abs() {
-        let left = if dx >= 0.0 { ax + aw } else { bx + bw };
-        let right = if dx >= 0.0 { bx } else { ax };
-        let y = ((acy + bcy) * 0.5).round() as i32;
-        let thick = ((ah.min(bh) as f64) * 0.10).round() as i32;
-        let head = ((right - left).abs() as f64 * 0.35).round() as i32;
-        let head = head.max(6).min((right - left).abs() / 2);
-        let mid = (left + right) / 2;
-        let dir = if dx >= 0.0 { 1 } else { -1 };
-        let shaft_end = mid + dir * ((right - left).abs() / 2 - head);
-        paint_org_seg(
-            rgb,
-            width,
-            height,
-            f64::from(left),
-            f64::from(y),
-            f64::from(shaft_end),
-            f64::from(y),
-            thick,
-            color,
-        );
-        let tip_x = if dx >= 0.0 { right } else { left };
-        let pts = [
-            (f64::from(shaft_end), f64::from(y - thick)),
-            (f64::from(tip_x), f64::from(y)),
-            (f64::from(shaft_end), f64::from(y + thick)),
-        ];
-        fill_poly(rgb, width, height, &pts, color);
+    // 过渡为块箭头（rightArrow，杆厚 0.6×箭头高，头部 0.5×箭头长）。
+    // 过渡框沿流向的长度为间距，垂直流向的高度 = 0.62×过渡宽，即箭头厚度。
+    // 两端留白取 0.22 与 0.25 间距，箭头长 0.53×间距，在间距内居中。
+    let (g0, g1, horiz, sign) = if dx.abs() >= dy.abs() {
+        let (g0, g1) = if dx >= 0.0 {
+            (f64::from(ax + aw), f64::from(bx))
+        } else {
+            (f64::from(bx + bw), f64::from(ax))
+        };
+        (g0, g1, true, if dx >= 0.0 { 1.0 } else { -1.0 })
     } else {
-        let top = if dy >= 0.0 { ay + ah } else { by + bh };
-        let bot = if dy >= 0.0 { by } else { ay };
-        let x = ((acx + bcx) * 0.5).round() as i32;
-        let thick = ((aw.min(bw) as f64) * 0.10).round() as i32;
-        let head = ((bot - top).abs() as f64 * 0.35).round() as i32;
-        let head = head.max(6).min((bot - top).abs() / 2);
-        let mid = (top + bot) / 2;
-        let dir = if dy >= 0.0 { 1 } else { -1 };
-        let shaft_end = mid + dir * ((bot - top).abs() / 2 - head);
-        paint_org_seg(
-            rgb,
-            width,
-            height,
-            f64::from(x),
-            f64::from(top),
-            f64::from(x),
-            f64::from(shaft_end),
-            thick,
-            color,
-        );
-        let tip_y = if dy >= 0.0 { bot } else { top };
-        let pts = [
-            (f64::from(x - thick), f64::from(shaft_end)),
-            (f64::from(x), f64::from(tip_y)),
-            (f64::from(x + thick), f64::from(shaft_end)),
-        ];
-        fill_poly(rgb, width, height, &pts, color);
+        let (g0, g1) = if dy >= 0.0 {
+            (f64::from(ay + ah), f64::from(by))
+        } else {
+            (f64::from(by + bh), f64::from(ay))
+        };
+        (g0, g1, false, if dy >= 0.0 { 1.0 } else { -1.0 })
+    };
+    let gap = g1 - g0;
+    if gap <= 1.0 {
+        return;
     }
+    let len = 0.53 * gap;
+    let thick = 0.62 * gap;
+    let shaft = 0.6 * thick;
+    let head = 0.5 * len.min(thick);
+    let tail = g0 + (gap - len) * 0.5;
+    let tip = tail + len;
+    let neck = tip - head;
+    // 沿流向坐标 s（从起点向终点），横向偏移 q。
+    let place = |s: f64, q: f64| -> (f64, f64) {
+        if horiz {
+            let px = if sign > 0.0 { s } else { g0 + g1 - s };
+            (px, (acy + bcy) * 0.5 + q)
+        } else {
+            let py = if sign > 0.0 { s } else { g0 + g1 - s };
+            ((acx + bcx) * 0.5 + q, py)
+        }
+    };
+    let pts = [
+        place(tail, -shaft * 0.5),
+        place(neck, -shaft * 0.5),
+        place(neck, -thick * 0.5),
+        place(tip, 0.0),
+        place(neck, thick * 0.5),
+        place(neck, shaft * 0.5),
+        place(tail, shaft * 0.5),
+    ];
+    fill_poly(rgb, width, height, &pts, color);
 }
 
 /// 无缓存 process5：成功绘制返回 true。
@@ -1869,7 +1918,9 @@ fn paint_matrix_fallback(
     let ox = f64::from(x) + (f64::from(w) - side) / 2.0;
     let oy = f64::from(y) + (f64::from(h) - side) / 2.0;
     let qw = side * 0.39;
-    let gap = side - 2.0 * qw;
+    // 象限中心位于 0.29 与 0.71 边长处，外缘留 0.095 边长，相邻象限间距 0.03 边长。
+    let c0 = side * 0.29 - qw * 0.5;
+    let c1 = side * 0.71 - qw * 0.5;
     let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
     let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
     let band = dml_tint(fill, 0.4);
@@ -1887,10 +1938,10 @@ fn paint_matrix_fallback(
     ];
     fill_poly(rgb, width, height, &diamond, band);
     let slots = [
-        (ox, oy),
-        (ox + qw + gap, oy),
-        (ox, oy + qw + gap),
-        (ox + qw + gap, oy + qw + gap),
+        (ox + c0, oy + c0),
+        (ox + c1, oy + c0),
+        (ox + c0, oy + c1),
+        (ox + c1, oy + c1),
     ];
     let label = label_contrast_color_alpha(fill, 255);
     let marg = layout_text_margin_factor(pkg, host_part, layout_rid).unwrap_or(0.3);
