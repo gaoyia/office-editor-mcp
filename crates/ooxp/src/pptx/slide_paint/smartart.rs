@@ -246,6 +246,22 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_equation_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_linear_process_fallback(
         pkg,
         slide_part,
@@ -1818,6 +1834,146 @@ fn paint_process5_arrow(
         place(tail, shaft * 0.5),
     ];
     fill_poly(rgb, width, height, &pts, color);
+}
+
+// ---- 无绘图缓存的公式（equation1）----
+// 布局约束：节点为圆，高 = 宽；相邻过渡宽 = 0.58 节点宽，过渡两侧各有 0.14 过渡宽的空白，
+// 因此相邻圆心距 = 节点宽 + 0.7424 节点宽。整行沿宽度铺满对象，纵向居中；高度放不下时整体等比缩小。
+// 最后一个过渡为等号，其余过渡为加号；符号按形状定义绘制（外形只占符号框宽的 0.7349）。
+// 节点填充主题 accent1，1.5pt 白色描边；符号填充 accent1 tint 60%。
+#[allow(clippy::too_many_arguments)]
+fn paint_equation_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Some(uid) = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo))
+    else {
+        return false;
+    };
+    if !uid
+        .rsplit('/')
+        .next()
+        .unwrap_or(&uid)
+        .eq_ignore_ascii_case("equation1")
+    {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let ids: std::collections::HashSet<&str> = nodes.iter().map(|n| n.model_id.as_str()).collect();
+    let tops: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.parent.as_deref().map(|p| !ids.contains(p)).unwrap_or(true))
+        .map(|(i, _)| i)
+        .collect();
+    if tops.is_empty() {
+        return false;
+    }
+    let n = tops.len() as f64;
+    let gap_ratio = 0.58 * 1.28;
+    let span = n + (n - 1.0) * gap_ratio;
+    let mut d = f64::from(w) / span;
+    if d > f64::from(h) {
+        d = f64::from(h);
+    }
+    let total = d * span;
+    let ox = f64::from(x) + (f64::from(w) - total) * 0.5;
+    let cy = f64::from(y) + f64::from(h) * 0.5;
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let op = dml_tint(fill, 0.6);
+    let fonts = minor_fonts(pkg);
+    let label = label_contrast_color_alpha(fill, 255);
+    let stroke_px = (dpi.pt_to_px_font(1.5).round() as i32).max(1);
+    let pitch = d * (1.0 + gap_ratio);
+    let count = tops.len();
+    for k in 0..count.saturating_sub(1) {
+        let left = ox + k as f64 * pitch + d;
+        let gap = pitch - d;
+        let s = 0.58 * d;
+        let bx = left + (gap - s) * 0.5;
+        let by = cy - s * 0.5;
+        let hc = bx + s * 0.5;
+        let vc = by + s * 0.5;
+        let dx1 = s * 73490.0 / 200000.0;
+        if k + 2 == count {
+            let dy1 = s * 23520.0 / 100000.0;
+            let dy2 = s * 11760.0 / 200000.0;
+            let y2 = vc - dy2;
+            let y3 = vc + dy2;
+            let y1 = y2 - dy1;
+            let y4 = y3 + dy1;
+            fill_poly(
+                rgb,
+                width,
+                height,
+                &[(hc - dx1, y1), (hc + dx1, y1), (hc + dx1, y2), (hc - dx1, y2)],
+                op,
+            );
+            fill_poly(
+                rgb,
+                width,
+                height,
+                &[(hc - dx1, y3), (hc + dx1, y3), (hc + dx1, y4), (hc - dx1, y4)],
+                op,
+            );
+        } else {
+            let dx2 = s * 23520.0 / 200000.0;
+            let dy1 = s * 73490.0 / 200000.0;
+            let (x1, x2, x3, x4) = (hc - dx1, hc - dx2, hc + dx2, hc + dx1);
+            let (y1, y2, y3, y4) = (vc - dy1, vc - dx2, vc + dx2, vc + dy1);
+            let pts = [
+                (x1, y2),
+                (x2, y2),
+                (x2, y1),
+                (x3, y1),
+                (x3, y2),
+                (x4, y2),
+                (x4, y3),
+                (x3, y3),
+                (x3, y4),
+                (x2, y4),
+                (x2, y3),
+                (x1, y3),
+            ];
+            fill_poly(rgb, width, height, &pts, op);
+        }
+    }
+    for (k, &idx) in tops.iter().enumerate() {
+        let bx = (ox + k as f64 * pitch).round() as i32;
+        let by = (cy - d * 0.5).round() as i32;
+        let bd = d.round() as i32;
+        fill_smartart_ellipse(rgb, width, height, bx, by, bd, bd, fill, white, stroke_px);
+        let node = &nodes[idx];
+        if node.text.is_empty() {
+            continue;
+        }
+        let pt = linear_process_font_pt(&node.text, dpi, &fonts, bd, bd, label, 0.1);
+        paint_smartart_label(
+            rgb, width, height, dpi, bx, by, bd, bd, &node.text, &fonts, label, "ctr", "ctr", None,
+            true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    true
 }
 
 // ---- 无绘图缓存的基本 V 形流程（chevron1）----
