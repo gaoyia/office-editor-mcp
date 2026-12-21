@@ -182,6 +182,54 @@ fn paint_smartart(
     ) {
         return;
     }
+    if paint_hbullet_list_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
+    if paint_pyramid_list_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
+    if paint_segmented_pyramid_fallback(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    ) {
+        return;
+    }
     if paint_pyramid_fallback(
         pkg,
         slide_part,
@@ -3057,9 +3105,117 @@ fn paint_matrix_fallback(
 
 
 
-// ---- 无绘图缓存的棱锥图（pyramid1）----
+// ---- no-cache horizontal bullet list (hList1) ----
+// columns share width; gap = 0.14 column width; title/body height from font factors 0.8/1.22 plus margins;
+// title accent1, body accent1 tint 40%; child text uses bullets.
+#[allow(clippy::too_many_arguments)]
+fn paint_hbullet_list_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "hList1") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let tops = smartart_children_ordered(&doc.root, &nodes, None);
+    if tops.is_empty() {
+        return false;
+    }
+    let n = tops.len() as f64;
+    let fw = f64::from(w);
+    let fh = f64::from(h);
+    let col = fw / (n + 0.14 * (n - 1.0).max(0.0));
+    let gap = 0.14 * col;
+    let mut font_px = dpi.pt_to_px_font(65.0);
+    let mut title_h = (0.8 + 0.64) * font_px;
+    let mut body_h = (1.22 + 1.05) * font_px;
+    if title_h + body_h > fh {
+        let k = fh / (title_h + body_h);
+        title_h *= k;
+        body_h *= k;
+        font_px *= k;
+    }
+    let total_h = title_h + body_h;
+    let oy = f64::from(y) + (fh - total_h) * 0.5;
+    let ox = f64::from(x);
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let body_fill = dml_tint(fill, 0.4);
+    let fonts = minor_fonts(pkg);
+    let title_label = label_contrast_color_alpha(fill, 255);
+    let body_label = label_contrast_color_alpha(body_fill, 255);
+    for (i, &ti) in tops.iter().enumerate() {
+        let cx = ox + i as f64 * (col + gap);
+        let (tbx, tby, tbw, tbh) = (
+            cx.round() as i32,
+            oy.round() as i32,
+            col.round() as i32,
+            title_h.round() as i32,
+        );
+        fill_round(
+            rgb, width, height, tbx, tby, tbw, tbh, 0,
+            RgbaFill { color: fill, alpha: 255, on: true }, None,
+        );
+        let node = &nodes[ti];
+        if !node.text.is_empty() {
+            let pt = linear_process_font_pt(&node.text, dpi, &fonts, tbw, tbh, title_label, 0.32);
+            paint_smartart_label(
+                rgb, width, height, dpi, tbx, tby, tbw, tbh, &node.text, &fonts, title_label,
+                "ctr", "ctr", None, true, Some([0, 0, 0, 0]), Some(pt),
+            );
+        }
+        let kids = smartart_children_ordered(&doc.root, &nodes, Some(node.model_id.as_str()));
+        let lines: Vec<String> = kids
+            .iter()
+            .map(|&c| nodes[c].text.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("\u{2022} {}", s))
+            .collect();
+        let (bbx, bby, bbw, bbh) = (
+            cx.round() as i32,
+            (oy + title_h).round() as i32,
+            col.round() as i32,
+            body_h.round() as i32,
+        );
+        fill_round(
+            rgb, width, height, bbx, bby, bbw, bbh, 0,
+            RgbaFill { color: body_fill, alpha: 255, on: true }, None,
+        );
+        if lines.is_empty() {
+            continue;
+        }
+        let text = lines.join("\n");
+        let pt = linear_process_font_pt(&text, dpi, &fonts, bbw, bbh, body_label, 0.42);
+        let ins = (0.42 * dpi.pt_to_px_font(pt)).round() as i32;
+        paint_smartart_label(
+            rgb, width, height, dpi, bbx, bby, bbw, bbh, &text, &fonts, body_label,
+            "t", "l", None, true,
+            Some([ins, ins, ins, (0.63 * dpi.pt_to_px_font(pt)).round() as i32]), Some(pt),
+        );
+    }
+    true
+}
+// ---- 无绘图缓存的棱锥图（pyramid1）与倒棱锥（pyramid3）----
 // pyra 算法把节点排成等高的梯形条带，左右边共线成三角形；条带之间留细白缝。
-// levelTx 边距为 0.1×primFontSz；文字样式为 revTx（深色字）。
+// pyramid1 顶窄底宽，pyramid3 顶宽底窄；levelTx 边距为 0.1×primFontSz；文字为深色字。
 
 /// 无缓存 pyramid1：成功绘制返回 true。
 #[allow(clippy::too_many_arguments)]
@@ -3081,14 +3237,16 @@ fn paint_pyramid_fallback(
     else {
         return false;
     };
-    if !uid
+    let tail = uid
         .rsplit('/')
         .next()
         .unwrap_or(&uid)
-        .eq_ignore_ascii_case("pyramid1")
-    {
-        return false;
-    }
+        .to_ascii_lowercase();
+    let inverted = match tail.as_str() {
+        "pyramid1" => false,
+        "pyramid3" => true,
+        _ => return false,
+    };
     let Ok(bytes) = pkg.get(data_part) else {
         return false;
     };
@@ -3117,9 +3275,12 @@ fn paint_pyramid_fallback(
         let t1 = (i + 1) as f64 / n as f64;
         let y0 = fy + t0 * fh;
         let y1 = fy + t1 * fh - if i + 1 < n { gap } else { 0.0 };
-        // 顶边宽随深度线性增大，顶点宽为 0，底边宽为对象宽。
-        let w0 = fw * t0;
-        let w1 = fw * t1;
+        // pyramid1：顶窄底宽；pyramid3：顶宽底窄（倒棱锥）。
+        let (w0, w1) = if inverted {
+            (fw * (1.0 - t0), fw * (1.0 - t1))
+        } else {
+            (fw * t0, fw * t1)
+        };
         let pts = [
             (cx - w0 * 0.5, y0),
             (cx + w0 * 0.5, y0),
@@ -3141,6 +3302,194 @@ fn paint_pyramid_fallback(
         paint_smartart_label(
             rgb, width, height, dpi, bx, by, bw, bh, &node.text, &fonts, label, "ctr", "ctr", None,
             true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    true
+}
+
+
+// ---- 无绘图缓存的棱锥列表（pyramid2）----
+// 布局约束：棱锥为正方形三角形，边长 = 对象高；列表高 0.8 对象高、宽 0.65 对象高，左边落在棱锥
+// 中线、纵向与棱锥居中对齐；整体按“棱锥左到列表右”居中。列表内节点为圆角矩形，白底、accent1
+// 描边；相邻间距取节点高的 0.1。文字从 65pt 起缩小到放进扣除 0.3 字号边距的框。
+
+#[allow(clippy::too_many_arguments)]
+fn paint_pyramid_list_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "pyramid2") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let tops = smartart_children_ordered(&doc.root, &nodes, None);
+    if tops.is_empty() {
+        return false;
+    }
+    let s = f64::from(h);
+    let list_w = 0.65 * s;
+    let list_h = 0.8 * s;
+    let total_w = 0.5 * s + list_w;
+    let ox = f64::from(x) + (f64::from(w) - total_w) * 0.5;
+    let oy = f64::from(y) + (f64::from(h) - s) * 0.5;
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let dark = theme_scheme(pkg, "dk1").unwrap_or([0, 0, 0]);
+    let fonts = minor_fonts(pkg);
+    let stroke = (dpi.pt_to_px_font(1.5).round() as i32).max(1);
+    // 棱锥三角形
+    let tri = [
+        (ox + s * 0.5, oy),
+        (ox + s, oy + s),
+        (ox, oy + s),
+    ];
+    fill_poly(rgb, width, height, &tri, fill);
+    // 列表
+    let n = tops.len() as f64;
+    let node_h = list_h / (n + 0.1 * (n - 1.0).max(0.0));
+    let gap = 0.1 * node_h;
+    let lx = ox + s * 0.5;
+    let ly = oy + (s - list_h) * 0.5;
+    let radius = (node_h.min(list_w) * 0.12).round() as i32;
+    for (k, &ti) in tops.iter().enumerate() {
+        let ty = ly + k as f64 * (node_h + gap);
+        let (bx, by, bw, bh) = (
+            lx.round() as i32,
+            ty.round() as i32,
+            list_w.round() as i32,
+            node_h.round() as i32,
+        );
+        fill_round(
+            rgb,
+            width,
+            height,
+            bx,
+            by,
+            bw,
+            bh,
+            radius,
+            RgbaFill {
+                color: white,
+                alpha: 230,
+                on: true,
+            },
+            None,
+        );
+        stroke_smartart_round(rgb, width, height, bx, by, bw, bh, radius, stroke, fill);
+        let node = &nodes[ti];
+        if node.text.is_empty() {
+            continue;
+        }
+        let pt = linear_process_font_pt(&node.text, dpi, &fonts, bw, bh, dark, 0.3);
+        paint_smartart_label(
+            rgb, width, height, dpi, bx, by, bw, bh, &node.text, &fonts, dark, "ctr", "ctr", None,
+            true, Some([0, 0, 0, 0]), Some(pt),
+        );
+    }
+    true
+}
+
+// ---- 无绘图缓存的分段棱锥（pyramid4）----
+// 布局约束：大正方形边长 = 对象高，居中；均分成上、下两半。上半一个朝上的三角形；下半左、右各一个
+// 朝上三角形，中间一个朝下三角形。节点按顺序填入上、左、中；右块无节点时留空。文字居中。
+
+#[allow(clippy::too_many_arguments)]
+fn paint_segmented_pyramid_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "pyramid4") {
+        return false;
+    }
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return false;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return false;
+    }
+    let tops = smartart_children_ordered(&doc.root, &nodes, None);
+    if tops.is_empty() {
+        return false;
+    }
+    let s = f64::from(h.min(w));
+    let ox = f64::from(x) + (f64::from(w) - s) * 0.5;
+    let oy = f64::from(y) + (f64::from(h) - s) * 0.5;
+    let half = s * 0.5;
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let fonts = minor_fonts(pkg);
+    let label = label_contrast_color_alpha(fill, 255);
+    let gap = (s * 0.006).max(1.0).min(3.0);
+    // four bounding boxes: top, left, center(inverted), right
+    let boxes = [
+        (ox + half * 0.5, oy, half, half, false),
+        (ox, oy + half, half, half, false),
+        (ox + half * 0.5, oy + half, half, half, true),
+        (ox + half, oy + half, half, half, false),
+    ];
+    for (i, (bx, by, bw, bh, inv)) in boxes.iter().enumerate() {
+        let (bx, by, bw, bh) = (*bx, *by, *bw, *bh);
+        let pts = if *inv {
+            [
+                (bx + gap, by + gap),
+                (bx + bw - gap, by + gap),
+                (bx + bw * 0.5, by + bh - gap),
+            ]
+        } else {
+            [
+                (bx + bw * 0.5, by + gap),
+                (bx + bw - gap, by + bh - gap),
+                (bx + gap, by + bh - gap),
+            ]
+        };
+        fill_poly(rgb, width, height, &pts, fill);
+        let Some(&ti) = tops.get(i) else {
+            continue;
+        };
+        let node = &nodes[ti];
+        if node.text.is_empty() {
+            continue;
+        }
+        let ibx = (bx + bw * 0.15).round() as i32;
+        let iby = (by + bh * 0.2).round() as i32;
+        let ibw = (bw * 0.7).round() as i32;
+        let ibh = (bh * 0.55).round() as i32;
+        let pt = linear_process_font_pt(&node.text, dpi, &fonts, ibw, ibh, label, 0.1);
+        paint_smartart_label(
+            rgb, width, height, dpi, ibx, iby, ibw, ibh, &node.text, &fonts, label, "ctr", "ctr",
+            None, true, Some([0, 0, 0, 0]), Some(pt),
         );
     }
     true
