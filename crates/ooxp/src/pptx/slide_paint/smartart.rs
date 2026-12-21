@@ -446,6 +446,74 @@ fn linear_process_boxes(
     out
 }
 
+/// 流程过渡箭头颜色：颜色定义里有过渡样式（sibTrans…）时用其中的填充色，通常是 accent1 tint 60%；
+/// 颜色定义没有过渡样式时，过渡按默认黑色绘制。
+fn linear_process_arrow_color(
+    pkg: &Package,
+    host_part: &str,
+    layout_rid: Option<&str>,
+    fill: [u8; 3],
+) -> [u8; 3] {
+    let tinted = dml_tint(fill, 0.6);
+    let Some(lo) = layout_rid else {
+        return tinted;
+    };
+    let Ok(bytes) = pkg.get(host_part) else {
+        return tinted;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return tinted;
+    };
+    let mut cs_rid = None;
+    for el in ink_descendants(&doc.root) {
+        if el.local_name() == "relIds" && el.attr_local("lo") == Some(lo) {
+            cs_rid = el.attr_local("cs").map(str::to_string);
+            break;
+        }
+    }
+    let Some(cs) = cs_rid.filter(|s| !s.is_empty()) else {
+        return tinted;
+    };
+    let Ok(cs_part) = crate::opc::resolve_id(pkg, host_part, &cs) else {
+        return tinted;
+    };
+    let Ok(cs_bytes) = pkg.get(&cs_part) else {
+        return tinted;
+    };
+    let Ok(cs_doc) = crate::xml::parse(cs_bytes) else {
+        return tinted;
+    };
+    for el in ink_descendants(&cs_doc.root) {
+        if el.local_name() != "styleLbl" {
+            continue;
+        }
+        let name = el.attr_local("name").unwrap_or("");
+        if !name.contains("sibTrans") {
+            continue;
+        }
+        let Some(list) = el.child_by_local("fillClrLst") else {
+            continue;
+        };
+        let Some(clr) = list.child_by_local("schemeClr") else {
+            continue;
+        };
+        let base = match clr.attr_local("val") {
+            Some("accent1") | None => fill,
+            Some(v) => theme_scheme(pkg, v).unwrap_or(fill),
+        };
+        let tint = clr
+            .child_by_local("tint")
+            .and_then(|t| t.attr_local("val"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|v| v / 100000.0);
+        return match tint {
+            Some(t) => dml_tint(base, t),
+            None => base,
+        };
+    }
+    [0, 0, 0]
+}
+
 fn paint_linear_process_arrow(
     rgb: &mut [u8],
     width: u32,
@@ -463,13 +531,16 @@ fn paint_linear_process_arrow(
             if gap <= 1.0 {
                 return;
             }
-            let len = 0.5 * gap;
+            // 过渡两端留白 0.25 与 0.22 间距，箭头长 0.53 间距；箭头厚 = 过渡高 = 0.62 间距；
+            // 块箭头杆厚 0.6 倍箭头厚，头部 0.5 倍箭头长。
+            let len = 0.53 * gap;
             let x0 = g0 + (gap - len) / 2.0;
             let x1 = x0 + len;
             let cy = f64::from(a.1) + f64::from(a.3) / 2.0;
-            let shaft = 0.36 * gap / 2.0;
-            let head = 0.60 * gap / 2.0;
-            let hx = x0 + len / 2.0;
+            let thick = 0.62 * gap;
+            let shaft = 0.6 * thick / 2.0;
+            let head = thick / 2.0;
+            let hx = x1 - 0.5 * len;
             let pts = [
                 (x0, cy - shaft),
                 (hx, cy - shaft),
@@ -602,7 +673,7 @@ fn paint_linear_process_fallback(
         return false;
     }
     let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
-    let arrow = dml_tint(fill, 0.6);
+    let arrow = linear_process_arrow_color(pkg, host_part, layout_rid, fill);
     let fonts = minor_fonts(pkg);
     let boxes = linear_process_boxes(dir, nodes.len(), x, y, w, h);
     for pair in boxes.windows(2) {
