@@ -290,7 +290,7 @@ apply 插入工作表 SmartArt 时，可能再新建 `/xl/diagrams/` 下 data / 
  / quickStyle（CT 分别为 `application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml`、
 `…diagramLayout+xml`、`…diagramColors+xml`、`…diagramQuickStyle+xml`），
 四条关系写在 **drawing** `.rels` 上（`diagramData` / `diagramLayout` / `diagramColors` / `diagramQuickStyle`），不要写到工作表 `.rels`。
-改点时若对不上 diagram drawing 缓存，可能删除该缓存部件。`insertChartSheet` 再新建 `/xl/chartsheets/sheetN.xml`（CT
+插入时写出 `/xl/diagrams/drawingN.xml` 与 `diagramDrawing` 关系。改点或改布局后重写该缓存。`insertChartSheet` 再新建 `/xl/chartsheets/sheetN.xml`（CT
 `application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml`），workbook 关系 Type 以 `/chartsheet` 结尾；
 drawing 上写一张 `absoluteAnchor` 的 `xdr:graphicFrame`。
 `insertSheet` 新建 `/xl/worksheets/sheetN.xml`（CT
@@ -411,7 +411,7 @@ apply 或 create 插入 SmartArt 时，可能新建 `/word/diagrams/` 下的 dat
  / quickStyle（CT 分别为 `application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml`、
 `…diagramLayout+xml`、`…diagramColors+xml`、`…diagramQuickStyle+xml`），
 四条关系写在宿主 `.rels` 上（`diagramData` / `diagramLayout` / `diagramColors` / `diagramQuickStyle`）。
-改点时若对不上 diagram drawing 缓存，可能删除该缓存部件。apply 或 create 插入 OLE 时，可能新建 `/word/embeddings/…`（Office 文件用对应格式的 Content Type；
+插入时写出 `/word/diagrams/drawingN.xml` 与 `diagramDrawing` 关系。改点或改布局后重写该缓存。apply 或 create 插入 OLE 时，可能新建 `/word/embeddings/…`（Office 文件用对应格式的 Content Type；
 Package 为 `application/vnd.openxmlformats-officedocument.oleObject`）以及占位预览图 `/word/media/imageN.png`。
 Office 文件的关系 Type 为 `http://schemas.openxmlformats.org/officeDocument/2006/relationships/package`（与 Word 16.0 另存一致）；
 Package 为 `http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject`。
@@ -635,7 +635,7 @@ apply 插入幻灯片 SmartArt 时，可能新建 `/ppt/diagrams/` 下的 data /
  / quickStyle（CT 分别为 `application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml`、
 `…diagramLayout+xml`、`…diagramColors+xml`、`…diagramQuickStyle+xml`）。
 该页 `.rels` 补四条 diagram 关系。宿主是 `p:graphicFrame`，`a:graphicData/@uri` 为 diagram URI，`dgm:relIds` 指向这四条。
-create 给了 `slides[].smartArts` 时同样写入。不写 Fallback 位图，不写 diagram drawing 缓存。改点对不上缓存时删掉该缓存。
+create 给了 `slides[].smartArts` 时同样写入。不写 Fallback 位图。插入时写出 diagram drawing 缓存。改点或改布局后重写该缓存。
 
 apply 新建备注页时，可能写入 `/ppt/notesSlides/notesSlideN.xml`（CT
 `application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml`）和 `/ppt/notesMasters/notesMaster1.xml`（CT `…notesMaster+xml`）。

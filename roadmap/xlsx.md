@@ -13,7 +13,6 @@ docx 见 [`roadmap/docx.md`](docx.md)。pptx 见 [`roadmap/pptx.md`](pptx.md)。
 - 做一套 VML 绘图引擎。未点名的 VML / `legacyDrawing` 原样写回。真源在 VML 的对象见已过 51
 - 默认把图片字节或 chart 部件塞进 inspect 树
 - xlsx 上的 `exportChartData`（数据在本工作簿单元格里）
-- SmartArt 版式算法
 - 执行宏、打印本身
 - `.xls`
 
@@ -135,6 +134,7 @@ docx 见 [`roadmap/docx.md`](docx.md)。pptx 见 [`roadmap/pptx.md`](pptx.md)。
 | 85 | `.plan/2026年-12月-17日-✅-Excel与Word原生形状及单元格渐变.md` | 原生形状圆角、填充与单元格渐变读写 |
 | 50 | `.plan/2026年-11月-10日-✅-xlsx公式求值对照.md` | 11 类函数切片（53–63）已 ✅。父计划收口见 `.plan/2026年-11月-16日-✅-xlsx-公式求值对照收口.md`。有显示缓存的类已求值并写入。条件格式、数据验证不写进文件。`#GETTING_DATA` 见已过 67 🚫。计算链见已过 80，迷你图取值见已过 81 |
 | 51 | `.plan/2026年-11月-11日-✅-三家-VML真源对象.md` | 另存已做并已收口，见 `.plan/2026年-11月-16日-✅-三家-VML真源对象收口.md`。窗体见已过 64，旧式页眉图见已过 65，批注框见已过 66。不新开 VML 绘图引擎。与 docx / pptx 的 C22 同一份 |
+| 86 | `.plan/2026年-12月-22日-✅-SmartArt版式与工作表出图.md` | 84 已接上工作表 PNG。SmartArt 画进锚点框，画不出改占位。与 pptx 61、docx 82 同一份计划 |
 
 ## 待做
 

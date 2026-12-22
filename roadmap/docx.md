@@ -12,7 +12,7 @@ xlsx 见 [`roadmap/xlsx.md`](xlsx.md)。pptx 见 [`roadmap/pptx.md`](pptx.md)。
 - 做一套 VML 绘图引擎。未点名的 VML / `w:pict` 原样写回。删 AlternateContent 时整段带走 Fallback。Word 另存后真源变成 VML 的水印见 C22
 - 把页眉页脚图改挂到页眉段落上（已验收契约不拆）
 - 默认把图片、embedding、chart 部件字节塞进 inspect 树
-- 公式排版引擎、SmartArt 版式算法
+- 公式排版引擎
 - 框内再套框：Word 16.0 另存只写出故事级兄弟框，不手写嵌套 XML（见已过 39）
 - 执行宏、执行邮件合并、打印本身。`settings.xml` 里的 `w:mailMerge` 是文件记录，先探测再挂，不在这里禁掉
 - `.doc`
@@ -130,6 +130,7 @@ xlsx 见 [`roadmap/xlsx.md`](xlsx.md)。pptx 见 [`roadmap/pptx.md`](pptx.md)。
 | 79 | `.plan/2026年-11月-14日-🚫-docx-水印旧版副本.md` | 水印（28）已过。Choice 仍是 DrawingML，不改 Fallback |
 | 80 | `.plan/2026年-11月-14日-⚠️-docx-页面出图.md` | C23。没有字的页按 96 dpi 画白图。单段一行 Calibri 已画，官方 PDF 金样本轮未写出 |
 | 81 | `.plan/2026年-12月-17日-✅-Excel与Word原生形状及单元格渐变.md` | 普通形状和文本框的原生圆角与填充 |
+| 82 | `.plan/2026年-12月-22日-✅-SmartArt版式与工作表出图.md` | SmartArt 已过。插入写出 drawing 缓存。与 pptx 61、xlsx 86 同一份计划 |
 
 页眉改字、距边界、链接前节、图文混排已过，见对应 ✅ 计划。第一期段落改字见总计划。
 
@@ -146,6 +147,9 @@ xlsx 见 [`roadmap/xlsx.md`](xlsx.md)。pptx 见 [`roadmap/pptx.md`](pptx.md)。
 C22 `.plan/2026年-11月-11日-✅-三家-VML真源对象.md` 另存已做。Word 水印旧版副本见已过 79，本格式 🚫。DrawingML 水印（28）不重做。
 
 页面出图见 80，⚠️。没有字的页在画。有字的页从 `.plan/2026年-11月-16日-⚠️-docx-一段Calibri出图.md` 起拆切片；换行/多段 ⚠️；正文图 ✅（不透明 inline 1:1）；表格出图 ⚠️（无文字填色+边线 0 差子集）；页眉 ⚠️（default 布局齐、有字 px 灰阶 FAIL，见 `.plan/2026年-11月-16日-⚠️-docx-页眉出图.md`）。C23 已过。
+
+| 序 | 计划 | 前置 |
+| --- | --- | --- |
 
 ## 先探测再进待做
 

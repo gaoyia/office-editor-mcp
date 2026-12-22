@@ -1246,7 +1246,7 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - docx 与 pptx 上发 `exportSparklineImage` 报 `InvalidField`
 - `exportSheetImage` 找不到工作表报 `IdNotFound`
 - `exportSheetImage` 的 id 不是 `sheet:{name}` 报 `InvalidId`
-- 画不了已用区域，或宽高不在 1 到 4096 像素之间，`exportSheetImage` 报 `NotImplemented`。压到出图范围上、这一刀画不了的图片和形状改画报错占位，不因此整表失败。图表和编组里画不了的对象仍报 `NotImplemented`
+- 画不了已用区域，或宽高不在 1 到 4096 像素之间，`exportSheetImage` 报 `NotImplemented`。压到出图范围上、这一刀画不了的图片和形状改画报错占位，不因此整表失败。工作表上的 SmartArt 按缓存、专用回退和家族方块画；画不出时同样改占位。图表和编组里画不了的对象仍报 `NotImplemented`
 - 数字格式只有分号、分成两段到四段且每段都空时，数字不画。四段时文字和布尔也不画。其它带分号或方括号的格式报 `NotImplemented`
 - `timePeriod` 用规则里的公式，按 `expression` 同一套求值。纯色差分可以铺。没有公式、求不了，或带差分边框，报 `NotImplemented`
 - 两种纯色的图案可以画。虚线、点线、发丝、双线、点划线和斜点划线也可以画。斜线边框、渐变填充、半透明图案色、认不出的图案，以及条件格式里的图案，仍报 `NotImplemented`

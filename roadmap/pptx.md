@@ -13,7 +13,6 @@ pptx 模块不要引用 `docx::` 或 `xlsx::`。`c:chart`（§21.2）用 `crates
 - 做一套 VML 绘图引擎。未点名的 VML / `p:legacyDrawing` 原样写回。PowerPoint 16.0 若不再把对象写在这里，C22 对本格式标 🚫
 - 默认把图片字节或 embedding 塞进 inspect 树
 - 把 `p:pic` 当成 `slide:…/shape:…`（形状只收带 `p:txBody` 的 `p:sp`，已验收契约不拆）
-- SmartArt 版式算法
 - 执行宏、打印本身
 - `.ppt`
 
@@ -118,6 +117,7 @@ pptx 模块不要引用 `docx::` 或 `xlsx::`。`c:chart`（§21.2）用 `crates
 | 60 | `.plan/2026年-12月-17日-✅-pptx-原生圆角调整.md` | 原生圆角读写。PowerPoint 16.0 另存保留圆角与内嵌色带 |
 | C19 | `.plan/2026年-10月-31日-🚫-docx-pptx-墨迹批注回复与改字.md` | 批注墨迹。PowerPoint 16.0 另存丢掉空 `ink`，回复和改字放弃 |
 | C20 | `.plan/2026年-11月-1日-✅-三家-chartex缓存缺失时按引用取值.md` | C17 已过。缺缓存时按 `cx:f` 读单元格。PowerPoint 不写定义名 |
+| 61 | `.plan/2026年-12月-22日-✅-SmartArt版式与工作表出图.md` | 59 的无缓存出图已接上。插入写出 drawing 缓存。与 xlsx 86、docx 82 同一份计划 |
 
 0 与 2 不要合成一份。图是 `p:pic`，图表是 `p:graphicFrame`，位置是画布 `a:xfrm`。第一期页名单和 `setShapeText` 见总计划。
 

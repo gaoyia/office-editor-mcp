@@ -13,7 +13,7 @@ xlsx / docx / pptx 的稳定 id、inspect、create 与专用 apply 分别见 [js
 xlsx、docx、pptx 的 inspect、create、apply 已经按本文实现。docx 另有 `exportMedia` 与 `exportChartData`。
 xlsx 另有 `exportChartImage`：按图表 id 把簇状柱形图、簇状条形图、普通折线图、带标记的散点图、普通面积图或普通饼图画成 PNG。像素不进 inspect。
 xlsx 另有 `exportSparklineImage`：按迷你图组 id 把一条折线、非负柱形或盈亏画成 PNG；合法日期轴按日期比例定位。像素不进 inspect。
-xlsx 另有 `exportSheetImage`：按工作表 id 把已用区域画成 PNG。像素不进 inspect。画不了的图片和形状改画报错占位。其余画不了的对象让整表失败。
+xlsx 另有 `exportSheetImage`：按工作表 id 把已用区域画成 PNG。像素不进 inspect。画不了的图片和形状改画报错占位。工作表上的 SmartArt 要画进锚点框，不让整表失败。其余画不了的对象让整表失败。
 `exportChartImage`、`exportSparklineImage`、`exportSheetImage`、`exportSlideImage` 与 `exportPageImage` 可写可选整数字段 `dpi`（24 到 600）。省略或 `96` 时与现有 96 dpi 出图像素一致。`exportPageImage` 可写可选布尔字段 `includeSupported`：省略或 `false` 时，画不了的页只返回短句「这一页还不能画出 PNG。」；为 `true` 时错误文案附上已支持与还不画的清单。不改出图结果。按该 DPI 原生计算坐标、字体、描边和间距，不是先画 96 再拉伸位图。只影响本次 PNG，不改源包，也不改系统 DPI。非默认 DPI 会写入 pHYs（像素/米）；省略或 96 不写该块，以免改既有字节。宽或高超出 1 到 4096 像素仍报 NotImplemented。Word 与 PowerPoint 按请求 DPI 一次换算（twip×dpi/1440 四舍五入、EMU×dpi/914400、磅×dpi/72）；Word 嵌入图 extent 仍按 EMU 截断，与历史 96 dpi 截断一致。不要把 Excel 先按 96 量化再放大的行高等特例套到 Word / PowerPoint。这是每次出图请求上的参数，不是包级或进程全局开关。
 
 示例（库默认仍是 96；对照官方 106 dpi 窗口时显式传入）：
@@ -2558,10 +2558,12 @@ xlsx 规则与图相同：`oneCell` / `absolute` 改 `xdr:ext`，`twoCell` 改�
 
 xlsx 认同一套 SmartArt op，但几何走工作表锚点：用 `setSmartArtAnchor`，
 不用 `setSmartArtPos` / `setSmartArtWrap`（这两条在 xlsx 上报 `InvalidField`）。
-pptx 认同一套 SmartArt op。改点只动 data 部件里对应 `dgm:pt` 的 `dgm:t`，以及必要的 `cxnLst`。不自己算版式坐标、连接线或形状几何。
-包里若有 diagram drawing 缓存（常见 `/word/diagrams/drawingN.xml` 或 `/xl/diagrams/drawingN.xml`，
+pptx 认同一套 SmartArt op。改点只动 data 部件里对应 `dgm:pt` 的 `dgm:t`，以及必要的 `cxnLst`。
+版式算法按布局 uniqueId 和可见点算出形状框、连接线和文字位置。
+包里若有 diagram drawing 缓存（常见 `/word/diagrams/drawingN.xml`、`/ppt/diagrams/drawingN.xml` 或 `/xl/diagrams/drawingN.xml`，
 关系 Type 含 `diagramDrawing`）：改字时同步改缓存里对应形状的可见 `a:t`；
-对不上 modelId 则删掉该缓存部件及其关系，让 Office 打开时重排。插入不写这份缓存。
+对不上 modelId 则按当前点和布局重写该缓存。插入时写出这份缓存。
+缓存几何求可辨认，不宣称与 Office 16.0 逐像素一致。Office 打开后可以按自己的版式重排。
 
 库内模板写在 `crates/ooxp` 资源里，不从 Office 安装目录抄。`list` 与 `cycle` 的 layout 部件必须让 PowerPoint 16.0 打开后仍是列表或循环，不能被修成另一种布局。PowerPoint 16.0 打开库插入的 `cycle` 后，可能把 uniqueId 改成 `urn:microsoft.com/office/officeart/2005/8/layout/cycle2#1`，图示仍是基本循环。layout 短名与 uniqueId：
 
@@ -2682,7 +2684,7 @@ pptx：在该宿主 `p:spTree` 插入 `p:graphicFrame`。新建 `/ppt/diagrams/`
 `id` 为 `slide:{n}/notes` 且该页还没有 notesSlide 时，按 `setNotesText` 同一套规则新建最小备注页再插入。
 对图 id、图表 id、图示 id、点 id、形状 id、批注 id 或 `pptx:presentation` 发此 op 报 `InvalidId`。找不到页报 `IdNotFound`。
 
-`dgm:relIds` 的 `r:dm` / `r:lo` / `r:qs` / `r:cs` 指向这四条。不强制套 `mc:AlternateContent`，不写 Fallback 位图，不写 diagram drawing 缓存。
+`dgm:relIds` 的 `r:dm` / `r:lo` / `r:qs` / `r:cs` 指向这四条。不强制套 `mc:AlternateContent`，不写 Fallback 位图。插入后按当前布局和可见点写出 diagram drawing 缓存，并补上 `diagramDrawing` 关系。
 
 省略 `points` 时：一层布局写三个可见点，文本为 `文本 1`、`文本 2`、`文本 3`，都挂在文档根点下；`org` 写一个根点 `文本 1`，再写两个子点 `文本 2`、`文本 3`。
 给了 `points` 则按数组顺序写；`parent` 越界、指向自身或成环报 `InvalidField`。`layout` 不认识报 `InvalidField`。
@@ -2718,6 +2720,7 @@ pptx 删 `p:graphicFrame`；若在 Choice 里同样整段 `AlternateContent` 删
   - 层次：`orgChart1`、`hierarchy1`、`hierarchy2`、`hierarchy3`、`hierarchy4`、`hierarchy5`、`hierarchy6`、`HorizontalOrganizationChart`、`HalfCircleOrganizationChart`、`HorizontalMultiLevelHierarchy`、`NameandTitleOrganizationalChart`
   - 关系：`CircleRelationship`、`balance1`、`PlusandMinus`、`OpposingIdeas`、`arrow1`、`arrow2`、`arrow3`、`arrow4`、`arrow5`、`arrow6`、`AlternatingHexagons`、`HexagonCluster`、`RadialCluster`
   - 棱锥、矩阵、公式、射线、目标、维恩：`pyramid1`、`pyramid2`、`pyramid3`、`pyramid4`、`matrix1`、`matrix2`、`matrix3`、`equation1`、`equation2`、`radial1`、`radial2`、`radial3`、`radial4`、`radial5`、`target1`、`target2`、`venn1`、`venn2`、`venn3`、`chart3`
+  - 图库其余：`hList2`、`CloudGridList`、`AlternatingWaveProcess`、`NumberedDropPinTimeline`、`OrgChartCircle`、`OrgChartOval`、`ConnectedCircleProcess`、`VerticalBubblesTimeline`
 - `default` 按基本列表画：蛇形矩形，节点高为宽的 0.6 倍，间距为宽的 0.1 倍，末行居中。
 - `cycle2` 按基本循环画：椭圆节点，第一项在顶部，其后顺时针排列，节点之间画右箭头。
 - `hList6` 按梯形列表画：每个顶层节点是左高右低的梯形，横排铺满对象，文字居中写白字。
@@ -2851,7 +2854,7 @@ pptx 删 `p:graphicFrame`；若在 Choice 里同样整段 `AlternateContent` 删
 
 Word 的 `exportPageImage` 有缓存时复用同一套缓存绘制。没有缓存时，专用回退与幻灯片相同。库插入的 `list`、`cycle`、`org` 分别走 `default`、`cycle2`、`orgChart1`。对不上专用回退时，其余可见点在 1 到 8 个之间画格子，超过 8 个则该页失败。
 
-Excel 的 `exportSheetImage` 遇到 SmartArt 仍让整表失败。
+Excel 的 `exportSheetImage` 遇到 SmartArt 时，按与幻灯片相同的顺序画：有 drawing 缓存只画缓存，没有缓存走专用回退，再对不上走家族方块。画不出时在锚点框画报错占位，整表继续。
 
 ### setSmartArtSize
 
@@ -2892,7 +2895,7 @@ xlsx 规则与图相同：`oneCell` / `absolute` 改 `xdr:ext`，`twoCell` 改�
 
 不认识的短名报 `InvalidField`。当前 uniqueId 已经是目标那一条：空操作，仍计入 `opsApplied`。
 当前 uniqueId 属于库内八族之一：把 layout 部件换成库内对应模板，并改 `r:lo`；可见点与 `parOf` 连接不动。
-目标是一层布局时，助手点改成普通节点，以免文字在新版式里消失。删掉 diagram drawing 缓存，让 Office 打开时重排。
+目标是一层布局时，助手点改成普通节点，以免文字在新版式里消失。按新布局和当前可见点重写 diagram drawing 缓存。
 当前 uniqueId 不在这八族里报 `NotImplemented`，不写文件。不要写出 Word / PowerPoint 要修复的包。找不到图示报 `IdNotFound`。id 不是图示 id 报 `InvalidId`。
 
 ### setShapeText
@@ -3321,7 +3324,7 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 
 ## exportSheetImage
 
-按工作表 id 把已用区域画成 PNG，写到本地。只读。不改源包，不把像素放进 inspect。图里是格子。没有描边或仅有 1/2 像素实线描边、没有字的纯色矩形可以画。PNG（含索引色、灰度、tRNS 和直通 alpha），以及各平台的 JPEG、GIF（只取第一帧）、BMP、TIFF、WebP，在目标框正好等于要贴的像素时可以画，整像素裁剪（含裁后再放大到目标）也画。没有裁剪时，把整张图缩进锚点框：Windows 用已有的 GDI+ 窗口缩放，其它平台用与幻灯片相同的双线性。带透明像素的缩小也走这一套，并保留 alpha。图片可按 `a:xfrm` 先水平或垂直翻转，再绕锚点中心顺时针旋转。这几档不宣称与 Office 差 0。半透明像素按与幻灯片相同的 SourceOver 叠到已画格子上。Windows 上的 EMF、WMF 直接画进锚点框，不先按图元名义像素采样；其它平台解不开图元文件。同一单元格里、变换是恒等的组合，里面只有这种矩形时也画。图片或形状这一刀画不了时，在锚点框里画报错占位，整表继续。占位是浅蓝底、1 像素蓝边、框内居中短字，不是官方像素。只有绘图、格子已用区域只有左上角时，出图范围扩到这些锚点所在的格。
+按工作表 id 把已用区域画成 PNG，写到本地。只读。不改源包，不把像素放进 inspect。图里是格子。没有描边或仅有 1/2 像素实线描边、没有字的纯色矩形可以画。PNG（含索引色、灰度、tRNS 和直通 alpha），以及各平台的 JPEG、GIF（只取第一帧）、BMP、TIFF、WebP，在目标框正好等于要贴的像素时可以画，整像素裁剪（含裁后再放大到目标）也画。没有裁剪时，把整张图缩进锚点框：Windows 用已有的 GDI+ 窗口缩放，其它平台用与幻灯片相同的双线性。带透明像素的缩小也走这一套，并保留 alpha。图片可按 `a:xfrm` 先水平或垂直翻转，再绕锚点中心顺时针旋转。这几档不宣称与 Office 差 0。半透明像素按与幻灯片相同的 SourceOver 叠到已画格子上。Windows 上的 EMF、WMF 直接画进锚点框，不先按图元名义像素采样；其它平台解不开图元文件。同一单元格里、变换是恒等的组合，里面只有这种矩形时也画。图片或形状这一刀画不了时，在锚点框里画报错占位，整表继续。占位是浅蓝底、1 像素蓝边、框内居中短字，不是官方像素。工作表上的 SmartArt 按幻灯片同一套缓存、专用回退和家族方块画进锚点框；画不出时同样改占位，不让整表失败。只有绘图、格子已用区域只有左上角时，出图范围扩到这些锚点所在的格。
 
 ``json
 {

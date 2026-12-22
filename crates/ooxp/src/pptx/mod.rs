@@ -35,6 +35,7 @@ pub(crate) mod shape;
 mod shape3d;
 mod show;
 mod slide_paint;
+pub(crate) use slide_paint::paint_host_smartart;
 pub(crate) use slide_paint::paint_host_smartart_cache;
 pub(crate) use slide_paint::paint_host_smartart_dedicated;
 mod slides;

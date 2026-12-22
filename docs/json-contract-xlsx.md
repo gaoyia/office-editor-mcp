@@ -282,7 +282,7 @@ xlsx 改几何请用 `setTextBoxSize` / `setTextBoxAnchor`。出现 `x` / `y` �
 点 id 为 `{图示 id}/pt:{modelId}`，规则与 docx / pptx 相同。
 只认 `xdr:graphicFrame` 且 `a:graphicData/@uri` 为 `http://schemas.openxmlformats.org/drawingml/2006/diagram`（可带尾斜杠）。
 `dgm:relIds` 的四条关系写在 **drawing** `.rels` 上（Excel 16.0 另存如此；不要写到工作表 `.rels`）。组合里符合条件的框要展开；几何仍取外层锚点。页眉页脚里的图示本期不进树。
-`mc:AlternateContent` 只进第一个 `Choice`。drawing 缓存按 docx / pptx：对不上 `modelId` 则删缓存。
+`mc:AlternateContent` 只进第一个 `Choice`。drawing 缓存按 docx / pptx：插入时写出；改字对不上 `modelId`、改点或改布局后按当前点和布局重写。
 
 `insertSmartArt` 的 `id` 必须是 `sheet:{name}`，且该表 `kind` 为 `worksheet`。
 对图示 id、点 id、图 id、图表 id、文本框 id、单元格 id 或 `xlsx:workbook` 发 `insertSmartArt` 报 `InvalidId`。

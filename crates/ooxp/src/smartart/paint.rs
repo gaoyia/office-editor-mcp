@@ -160,6 +160,8 @@ fn paint_family_by_tail(tail: &str) -> Option<PaintFamily> {
         | "bullettimelineinverted"
         | "alternatingwaveprocess"
         | "numbereddroppintimeline"
+        | "connectedcircleprocess"
+        | "verticalbubblestimeline"
         | "ascendingpictureaccentprocess"
         | "descendingprocess"
         | "staggeredprocess"

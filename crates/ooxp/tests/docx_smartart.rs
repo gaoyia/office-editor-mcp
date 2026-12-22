@@ -271,6 +271,11 @@ fn insert_list_and_delete() {
     assert_eq!(added["kind"], "anchor");
     assert_eq!(added["wrap"], "square");
     assert_eq!(added["layout"], UID_LIST);
+    let names = zip_names(&ins);
+    assert!(
+        names.iter().any(|n| n.contains("diagrams/drawing")),
+        "插入后应写出 drawing 缓存"
+    );
 
     let del = tmp_dir().join("del-out.docx");
     apply_ops(

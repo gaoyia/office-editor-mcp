@@ -228,6 +228,18 @@ pub fn insert_smartart(
     );
     draw_doc.root.push_element(anchor);
     super::list_pin::write_part(pkg, &drawing_part, &draw_doc)?;
+    if let Some(dm) = rids.dm.as_deref() {
+        if let Ok(data_part) = crate::opc::resolve_id(pkg, &drawing_part, dm) {
+            smartart::rewrite_drawing_cache(
+                pkg,
+                &drawing_part,
+                &data_part,
+                op.layout.unique_id(),
+                cx,
+                cy,
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -456,7 +468,23 @@ pub fn apply_text(
         &op.target.model_id,
         &op.text,
     )? {
-        smartart::drop_drawing_caches(pkg, &drawing_part, &data_part)?;
+        let uid = layout_unique_id(
+            pkg,
+            &draw.root,
+            &drawing_part,
+            &op.target.diagram.key,
+            &op.id,
+            i,
+        )
+        .unwrap_or_default();
+        smartart::rewrite_drawing_cache(
+            pkg,
+            &drawing_part,
+            &data_part,
+            &uid,
+            DEFAULT_CX,
+            DEFAULT_CY,
+        )?;
     }
     Ok(())
 }
@@ -506,7 +534,8 @@ pub fn apply_add_point(
     smartart::append_visible_pt(&mut data.root, &pt_id, op.role, &op.text);
     smartart::append_par_of(&mut data.root, &cxn_id, &parent_id, &pt_id);
     super::list_pin::write_part(pkg, &data_part, &data)?;
-    smartart::drop_drawing_caches(pkg, &drawing_part, &data_part)?;
+    let uid = layout_uid.unwrap_or_default();
+    smartart::rewrite_drawing_cache(pkg, &drawing_part, &data_part, &uid, DEFAULT_CX, DEFAULT_CY)?;
     Ok(())
 }
 
@@ -550,7 +579,16 @@ pub fn apply_delete_point(
     }
     smartart::delete_points_and_cxns(&mut data.root, &doomed);
     super::list_pin::write_part(pkg, &data_part, &data)?;
-    smartart::drop_drawing_caches(pkg, &drawing_part, &data_part)?;
+    let uid = layout_unique_id(
+        pkg,
+        &draw.root,
+        &drawing_part,
+        &op.target.diagram.key,
+        &op.id,
+        i,
+    )
+    .unwrap_or_default();
+    smartart::rewrite_drawing_cache(pkg, &drawing_part, &data_part, &uid, DEFAULT_CX, DEFAULT_CY)?;
     Ok(())
 }
 
@@ -710,7 +748,14 @@ pub fn apply_layout(
             smartart::demote_asst(&mut data.root);
             super::list_pin::write_part(pkg, &data_part, &data)?;
         }
-        smartart::drop_drawing_caches(pkg, &drawing_part, &data_part)?;
+        smartart::rewrite_drawing_cache(
+            pkg,
+            &drawing_part,
+            &data_part,
+            op.layout.unique_id(),
+            DEFAULT_CX,
+            DEFAULT_CY,
+        )?;
     }
     super::list_pin::write_part(pkg, &drawing_part, &draw)?;
     Ok(())

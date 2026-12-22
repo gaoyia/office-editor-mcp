@@ -96,23 +96,52 @@ fn paint_smartart(
     ) {
         return;
     }
-    let Ok(bytes) = pkg.get(&data_part) else {
-        return;
+    paint_smartart_family(
+        pkg,
+        slide_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        x,
+        y,
+        w,
+        h,
+    );
+}
+
+/// 对不上专用回退时，按出图算法族画通用方块。
+#[allow(clippy::too_many_arguments)]
+fn paint_smartart_family(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    let Ok(bytes) = pkg.get(data_part) else {
+        return false;
     };
     let Ok(doc) = crate::xml::parse(bytes) else {
-        return;
+        return false;
     };
     let nodes = smartart_nodes(&doc.root);
     if nodes.is_empty() || w <= 0 || h <= 0 {
-        return;
+        return false;
     };
     let fill = theme_accent1(pkg).unwrap_or([0x4F, 0x81, 0xBD]);
     let stroke = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
     let fonts = minor_fonts(pkg);
-    let uid = ids
-        .lo
-        .as_deref()
-        .and_then(|lo| crate::smartart::unique_id_of(pkg, slide_part, lo));
+    let uid = layout_rid.and_then(|lo| crate::smartart::unique_id_of(pkg, host_part, lo));
     let family = uid
         .as_deref()
         .map(crate::smartart::paint_family_of)
@@ -163,6 +192,7 @@ fn paint_smartart(
             &node.text, &fonts, None,
         );
     }
+    true
 }
 
 
@@ -12631,6 +12661,46 @@ fn paint_smartart_dedicated(
     ) {
         return true;
     }
+    if paint_hlist2_fallback(
+        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, x, y, w, h,
+    ) {
+        return true;
+    }
+    if paint_cloud_grid_list_fallback(
+        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, x, y, w, h,
+    ) {
+        return true;
+    }
+    if paint_alternating_wave_process_fallback(
+        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, x, y, w, h,
+    ) {
+        return true;
+    }
+    if paint_numbered_drop_pin_timeline_fallback(
+        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, x, y, w, h,
+    ) {
+        return true;
+    }
+    if paint_org_chart_circle_fallback(
+        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, x, y, w, h,
+    ) {
+        return true;
+    }
+    if paint_org_chart_oval_fallback(
+        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, x, y, w, h,
+    ) {
+        return true;
+    }
+    if paint_connected_circle_process_fallback(
+        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, x, y, w, h,
+    ) {
+        return true;
+    }
+    if paint_vertical_bubbles_timeline_fallback(
+        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, x, y, w, h,
+    ) {
+        return true;
+    }
     false
 }
 
@@ -20637,4 +20707,512 @@ fn paint_smartart_org_links(
         paint_smartart_line(rgb, width, height, parent_x, mid_y, child_x, mid_y, color);
         paint_smartart_line(rgb, width, height, child_x, mid_y, child_x, child_y, color);
     }
+}
+
+fn gallery_fallback_fill(pkg: &Package) -> ([u8; 3], [u8; 3], MinorFonts) {
+    let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
+    let label = label_contrast_color_alpha(fill, 255);
+    (fill, label, minor_fonts(pkg))
+}
+
+/// 无缓存 hList2：每行左侧色块、右侧正文条。
+#[allow(clippy::too_many_arguments)]
+fn paint_hlist2_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "hList2") {
+        return false;
+    }
+    let Some((_doc, nodes, tops)) = smartart_fallback_nodes(pkg, data_part) else {
+        return false;
+    };
+    if w <= 0 || h <= 0 {
+        return false;
+    }
+    let (fill, label, fonts) = gallery_fallback_fill(pkg);
+    let n = tops.len() as i32;
+    let gap = (h / (n * 8).max(1)).max(2);
+    let row_h = ((h - gap * (n + 1)) / n.max(1)).max(8);
+    let mark = (row_h * 3 / 4).min(w / 5).max(8);
+    for (i, &ti) in tops.iter().enumerate() {
+        let by = y + gap + i as i32 * (row_h + gap);
+        fill_rect(rgb, width, height, x + gap, by, mark, row_h, fill);
+        paint_sa_rect_text(
+            rgb,
+            width,
+            height,
+            dpi,
+            x + gap + mark + gap,
+            by,
+            (w - mark - gap * 3).max(8),
+            row_h,
+            fill,
+            nodes[ti].text.trim(),
+            &fonts,
+            label,
+        );
+    }
+    true
+}
+
+/// 无缓存 CloudGridList：圆角云块按网格排。
+#[allow(clippy::too_many_arguments)]
+fn paint_cloud_grid_list_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "CloudGridList") {
+        return false;
+    }
+    let Some((_doc, nodes, tops)) = smartart_fallback_nodes(pkg, data_part) else {
+        return false;
+    };
+    if w <= 0 || h <= 0 {
+        return false;
+    }
+    let (fill, label, fonts) = gallery_fallback_fill(pkg);
+    let n = tops.len();
+    let cols = ((n as f64).sqrt().ceil() as usize).max(1);
+    let rows = n.div_ceil(cols);
+    let gap = 6;
+    let cw = ((w - gap * (cols as i32 + 1)) / cols as i32).max(8);
+    let ch = ((h - gap * (rows as i32 + 1)) / rows as i32).max(8);
+    for (i, &ti) in tops.iter().enumerate() {
+        let r = i / cols;
+        let c = i % cols;
+        let bx = x + gap + c as i32 * (cw + gap);
+        let by = y + gap + r as i32 * (ch + gap);
+        fill_smartart_ellipse(rgb, width, height, bx, by, cw, ch, fill, fill, 0);
+        paint_smartart_label(
+            rgb,
+            width,
+            height,
+            dpi,
+            bx,
+            by,
+            cw,
+            ch,
+            nodes[ti].text.trim(),
+            &fonts,
+            label,
+            "ctr",
+            "ctr",
+            None,
+            true,
+            Some([0, 0, 0, 0]),
+            None,
+        );
+    }
+    true
+}
+
+/// 无缓存 AlternatingWaveProcess：节点沿横轴上下交替。
+#[allow(clippy::too_many_arguments)]
+fn paint_alternating_wave_process_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "AlternatingWaveProcess") {
+        return false;
+    }
+    let Some((_doc, nodes, tops)) = smartart_fallback_nodes(pkg, data_part) else {
+        return false;
+    };
+    if w <= 0 || h <= 0 {
+        return false;
+    }
+    let (fill, label, fonts) = gallery_fallback_fill(pkg);
+    let n = tops.len() as i32;
+    let nw = (w / (n * 2).max(1)).max(12);
+    let nh = (h / 3).max(12);
+    let mid = y + h / 2;
+    paint_smartart_line(rgb, width, height, x, mid, x + w, mid, fill);
+    for (i, &ti) in tops.iter().enumerate() {
+        let cx = x + (i as i32 * 2 + 1) * w / (n * 2).max(1);
+        let by = if i % 2 == 0 { y + 4 } else { y + h - nh - 4 };
+        paint_sa_rect_text(
+            rgb,
+            width,
+            height,
+            dpi,
+            cx - nw / 2,
+            by,
+            nw,
+            nh,
+            fill,
+            nodes[ti].text.trim(),
+            &fonts,
+            label,
+        );
+        paint_smartart_line(
+            rgb,
+            width,
+            height,
+            cx,
+            if i % 2 == 0 { by + nh } else { by },
+            cx,
+            mid,
+            fill,
+        );
+    }
+    true
+}
+
+/// 无缓存 NumberedDropPinTimeline：横轴上的编号圆点，文字在点下方。
+#[allow(clippy::too_many_arguments)]
+fn paint_numbered_drop_pin_timeline_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "NumberedDropPinTimeline") {
+        return false;
+    }
+    let Some((_doc, nodes, tops)) = smartart_fallback_nodes(pkg, data_part) else {
+        return false;
+    };
+    if w <= 0 || h <= 0 {
+        return false;
+    }
+    let (fill, label, fonts) = gallery_fallback_fill(pkg);
+    let n = tops.len() as i32;
+    let mid = y + h / 3;
+    let d = (h / 5).max(12);
+    paint_smartart_line(rgb, width, height, x + 4, mid, x + w - 4, mid, fill);
+    for (i, &ti) in tops.iter().enumerate() {
+        let cx = x + (i as i32 * 2 + 1) * w / (n * 2).max(1);
+        fill_smartart_ellipse(
+            rgb,
+            width,
+            height,
+            cx - d / 2,
+            mid - d / 2,
+            d,
+            d,
+            fill,
+            fill,
+            0,
+        );
+        let num = format!("{}", i + 1);
+        paint_smartart_label(
+            rgb,
+            width,
+            height,
+            dpi,
+            cx - d / 2,
+            mid - d / 2,
+            d,
+            d,
+            &num,
+            &fonts,
+            label,
+            "ctr",
+            "ctr",
+            None,
+            true,
+            Some([0, 0, 0, 0]),
+            None,
+        );
+        paint_smartart_label(
+            rgb,
+            width,
+            height,
+            dpi,
+            cx - w / (n * 2).max(1),
+            mid + d,
+            (w / n.max(1)).max(8),
+            (h / 2).max(8),
+            nodes[ti].text.trim(),
+            &fonts,
+            theme_scheme(pkg, "dk1").unwrap_or([0, 0, 0]),
+            "ctr",
+            "t",
+            None,
+            true,
+            Some([0, 0, 0, 0]),
+            None,
+        );
+    }
+    true
+}
+
+fn paint_org_round_nodes(
+    pkg: &Package,
+    data_part: &str,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    oval: bool,
+) -> bool {
+    let Some((_doc, nodes, tops)) = smartart_fallback_nodes(pkg, data_part) else {
+        return false;
+    };
+    if w <= 0 || h <= 0 || tops.is_empty() {
+        return false;
+    }
+    let (fill, label, fonts) = gallery_fallback_fill(pkg);
+    let boxes = smartart_org_boxes(&nodes, x, y, w, h);
+    paint_smartart_org_links(rgb, width, height, &nodes, &boxes, fill);
+    for (i, node) in nodes.iter().enumerate() {
+        let (bx, by, bw, bh) = boxes[i];
+        let (nw, nh) = if oval {
+            (bw, (bh * 3 / 4).max(8))
+        } else {
+            let d = bw.min(bh);
+            (d, d)
+        };
+        let nx = bx + (bw - nw) / 2;
+        let ny = by + (bh - nh) / 2;
+        fill_smartart_ellipse(rgb, width, height, nx, ny, nw, nh, fill, fill, 0);
+        paint_smartart_label(
+            rgb,
+            width,
+            height,
+            dpi,
+            nx,
+            ny,
+            nw,
+            nh,
+            node.text.trim(),
+            &fonts,
+            label,
+            "ctr",
+            "ctr",
+            None,
+            true,
+            Some([0, 0, 0, 0]),
+            None,
+        );
+    }
+    true
+}
+
+/// 无缓存 OrgChartCircle：组织图节点改成圆。
+#[allow(clippy::too_many_arguments)]
+fn paint_org_chart_circle_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "OrgChartCircle") {
+        return false;
+    }
+    paint_org_round_nodes(
+        pkg, data_part, rgb, width, height, dpi, x, y, w, h, false,
+    )
+}
+
+/// 无缓存 OrgChartOval：组织图节点改成椭圆。
+#[allow(clippy::too_many_arguments)]
+fn paint_org_chart_oval_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "OrgChartOval") {
+        return false;
+    }
+    paint_org_round_nodes(pkg, data_part, rgb, width, height, dpi, x, y, w, h, true)
+}
+
+/// 无缓存 ConnectedCircleProcess：圆节点横排，中间连线。
+#[allow(clippy::too_many_arguments)]
+fn paint_connected_circle_process_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "ConnectedCircleProcess") {
+        return false;
+    }
+    let Some((_doc, nodes, tops)) = smartart_fallback_nodes(pkg, data_part) else {
+        return false;
+    };
+    if w <= 0 || h <= 0 {
+        return false;
+    }
+    let (fill, label, fonts) = gallery_fallback_fill(pkg);
+    let n = tops.len() as i32;
+    let d = (w / (n * 2).max(1)).min(h * 2 / 3).max(12);
+    let cy = y + h / 2;
+    let mut prev: Option<i32> = None;
+    for (i, &ti) in tops.iter().enumerate() {
+        let cx = x + (i as i32 * 2 + 1) * w / (n * 2).max(1);
+        if let Some(px) = prev {
+            paint_smartart_line(rgb, width, height, px + d / 2, cy, cx - d / 2, cy, fill);
+        }
+        fill_smartart_ellipse(
+            rgb,
+            width,
+            height,
+            cx - d / 2,
+            cy - d / 2,
+            d,
+            d,
+            fill,
+            fill,
+            0,
+        );
+        paint_smartart_label(
+            rgb,
+            width,
+            height,
+            dpi,
+            cx - d / 2,
+            cy - d / 2,
+            d,
+            d,
+            nodes[ti].text.trim(),
+            &fonts,
+            label,
+            "ctr",
+            "ctr",
+            None,
+            true,
+            Some([0, 0, 0, 0]),
+            None,
+        );
+        prev = Some(cx);
+    }
+    true
+}
+
+/// 无缓存 VerticalBubblesTimeline：竖轴两侧交替气泡。
+#[allow(clippy::too_many_arguments)]
+fn paint_vertical_bubbles_timeline_fallback(
+    pkg: &Package,
+    host_part: &str,
+    data_part: &str,
+    layout_rid: Option<&str>,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> bool {
+    if !smartart_layout_tail_is(pkg, host_part, layout_rid, "VerticalBubblesTimeline") {
+        return false;
+    }
+    let Some((_doc, nodes, tops)) = smartart_fallback_nodes(pkg, data_part) else {
+        return false;
+    };
+    if w <= 0 || h <= 0 {
+        return false;
+    }
+    let (fill, label, fonts) = gallery_fallback_fill(pkg);
+    let n = tops.len() as i32;
+    let mid = x + w / 2;
+    let d = (h / (n * 2).max(1)).min(w / 3).max(12);
+    paint_smartart_line(rgb, width, height, mid, y + 4, mid, y + h - 4, fill);
+    for (i, &ti) in tops.iter().enumerate() {
+        let cy = y + (i as i32 * 2 + 1) * h / (n * 2).max(1);
+        let left = i % 2 == 0;
+        let bx = if left { mid - d - w / 8 } else { mid + w / 8 };
+        fill_smartart_ellipse(rgb, width, height, bx, cy - d / 2, d, d, fill, fill, 0);
+        paint_smartart_line(
+            rgb,
+            width,
+            height,
+            if left { bx + d } else { bx },
+            cy,
+            mid,
+            cy,
+            fill,
+        );
+        paint_smartart_label(
+            rgb,
+            width,
+            height,
+            dpi,
+            bx,
+            cy - d / 2,
+            d,
+            d,
+            nodes[ti].text.trim(),
+            &fonts,
+            label,
+            "ctr",
+            "ctr",
+            None,
+            true,
+            Some([0, 0, 0, 0]),
+            None,
+        );
+    }
+    true
 }

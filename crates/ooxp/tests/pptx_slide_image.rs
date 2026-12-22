@@ -22423,12 +22423,23 @@ fn rewrite_smartart_layout_tail(src: &std::path::Path, tag: &str, tail: &str) ->
             let name = file.name().to_string();
             let mut data = Vec::new();
             std::io::Read::read_to_end(&mut file, &mut data).expect("read entry");
+            if name.contains("diagrams/drawing") {
+                continue;
+            }
             if name.contains("diagrams/layout") && name.ends_with(".xml") {
                 let xml = String::from_utf8(data).expect("layout utf8");
                 data = xml
                     .replace("/layout/default", &format!("/layout/{tail}"))
                     .replace("/layout/orgChart1", &format!("/layout/{tail}"))
                     .into_bytes();
+            }
+            if name.ends_with(".rels") {
+                let xml = String::from_utf8(data).expect("rels utf8");
+                data = strip_diagram_drawing_rels(&xml).into_bytes();
+            }
+            if name == "[Content_Types].xml" {
+                let xml = String::from_utf8(data).expect("ct utf8");
+                data = strip_drawing_content_types(&xml).into_bytes();
             }
             zout.start_file(&name, opts).unwrap();
             zout.write_all(&data).unwrap();
@@ -22437,6 +22448,38 @@ fn rewrite_smartart_layout_tail(src: &std::path::Path, tag: &str, tail: &str) ->
     }
     std::fs::write(&dest, buf).expect("write rewritten deck");
     dest
+}
+
+fn strip_diagram_drawing_rels(xml: &str) -> String {
+    let mut out = String::new();
+    for part in xml.split("<Relationship ") {
+        if part.contains("diagramDrawing") {
+            continue;
+        }
+        if out.is_empty() {
+            out.push_str(part);
+        } else {
+            out.push_str("<Relationship ");
+            out.push_str(part);
+        }
+    }
+    out
+}
+
+fn strip_drawing_content_types(xml: &str) -> String {
+    let mut out = String::new();
+    for part in xml.split("<Override ") {
+        if part.contains("diagramDrawing") {
+            continue;
+        }
+        if out.is_empty() {
+            out.push_str(part);
+        } else {
+            out.push_str("<Override ");
+            out.push_str(part);
+        }
+    }
+    out
 }
 
 fn accent_pixel(px: [u8; 3]) -> bool {
@@ -22469,6 +22512,33 @@ fn smartart_vlist2_paints_full_width_bars() {
     assert!(accent_pixel(pixel(&rgb, w, 500, 130)), "first bar");
     assert!(accent_pixel(pixel(&rgb, w, 560, 246)), "second bar");
     assert!(accent_pixel(pixel(&rgb, w, 500, 360)), "third bar");
+}
+
+#[test]
+fn smartart_gallery_remainders_use_dedicated_fallbacks() {
+    let cases = [
+        ("hList2", 220u32, 130u32),
+        ("CloudGridList", 280, 160),
+        ("AlternatingWaveProcess", 250, 130),
+        ("NumberedDropPinTimeline", 250, 180),
+        ("OrgChartCircle", 350, 150),
+        ("OrgChartOval", 350, 150),
+        ("ConnectedCircleProcess", 250, 246),
+        ("VerticalBubblesTimeline", 300, 160),
+    ];
+    for (tail, x, y) in cases {
+        let deck = rewrite_smartart_layout_tail(
+            &smartart_list_deck(&format!("sa-{tail}-src")),
+            &format!("sa-{tail}"),
+            tail,
+        );
+        let (w, rgb) = export_slide_png(&deck, &format!("sa-{tail}-out"));
+        assert!(
+            accent_pixel(pixel(&rgb, w, x, y)),
+            "{tail} should paint a dedicated node at ({x},{y}), got {:?}",
+            pixel(&rgb, w, x, y)
+        );
+    }
 }
 
 #[test]
@@ -24564,16 +24634,23 @@ fn inject_smartart_drawing_cache(mid: &std::path::Path, tag: &str) -> PathBuf {
             let name = file.name().to_string();
             let mut data = Vec::new();
             std::io::Read::read_to_end(&mut file, &mut data).expect("read entry");
+            if name == "ppt/diagrams/drawing1.xml" || name == "ppt/diagrams/_rels/data1.xml.rels" {
+                continue;
+            }
             if name == "[Content_Types].xml" {
                 let xml = String::from_utf8(data).unwrap();
-                let needle = "</Types>";
-                let insert = concat!(
-                    r#"<Override PartName="/ppt/diagrams/drawing1.xml" "#,
-                    r#"ContentType="application/vnd.ms-office.drawingml.diagramDrawing+xml"/>"#,
-                );
-                data = xml
-                    .replace(needle, &format!("{insert}{needle}"))
-                    .into_bytes();
+                if !xml.contains("/ppt/diagrams/drawing1.xml") {
+                    let needle = "</Types>";
+                    let insert = concat!(
+                        r#"<Override PartName="/ppt/diagrams/drawing1.xml" "#,
+                        r#"ContentType="application/vnd.ms-office.drawingml.diagramDrawing+xml"/>"#,
+                    );
+                    data = xml
+                        .replace(needle, &format!("{insert}{needle}"))
+                        .into_bytes();
+                } else {
+                    data = xml.into_bytes();
+                }
             }
             zout.start_file(&name, opts).unwrap();
             zout.write_all(&data).unwrap();

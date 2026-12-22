@@ -223,7 +223,7 @@ fn insert_inspect_id_is_smartdiagram_3() {
     let names = part_names(&out);
     assert!(names.iter().any(|n| n == "ppt/diagrams/data1.xml"));
     assert!(names.iter().any(|n| n == "ppt/diagrams/layout1.xml"));
-    assert!(!names.iter().any(|n| n.contains("diagrams/drawing")));
+    assert!(names.iter().any(|n| n.contains("diagrams/drawing")));
 }
 
 #[test]

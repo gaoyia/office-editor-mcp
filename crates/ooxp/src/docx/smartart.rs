@@ -1,4 +1,4 @@
-//! 正文、页眉页脚、文本框、脚注、尾注与批注里的 SmartArt：名单、改字、增删点、插删、配色与版式。不实现版式算法。
+//! 正文、页眉页脚、文本框、脚注、尾注与批注里的 SmartArt：名单、改字、增删点、插删、配色与版式。插入和改点后写出 drawing 缓存。
 
 use std::collections::HashMap;
 
@@ -474,6 +474,18 @@ pub fn apply_insert(
     picture::apply_wrap(&mut drawing, op.spec.kind, op.spec.wrap, &op.spec.pos)
         .map_err(|e| e.at(format!("ops[{i}]")))?;
     picture::insert_drawing_into_para(p, drawing);
+    if let Some(dm) = rids.dm.as_deref() {
+        if let Ok(data_part) = crate::opc::resolve_id(pkg, &host, dm) {
+            smartart::rewrite_drawing_cache(
+                pkg,
+                &host,
+                &data_part,
+                op.spec.layout.unique_id(),
+                op.spec.cx,
+                op.spec.cy,
+            )?;
+        }
+    }
     dirty.insert(host, ());
     Ok(())
 }
@@ -503,6 +515,18 @@ pub fn attach_to_para(
     let mut drawing = build_drawing(doc_pr, &rids, spec.cx, spec.cy);
     picture::apply_wrap(&mut drawing, spec.kind, spec.wrap, &spec.pos)?;
     picture::insert_drawing_into_para(para, drawing);
+    if let Some(dm) = rids.dm.as_deref() {
+        if let Ok(data_part) = crate::opc::resolve_id(pkg, host, dm) {
+            smartart::rewrite_drawing_cache(
+                pkg,
+                host,
+                &data_part,
+                spec.layout.unique_id(),
+                spec.cx,
+                spec.cy,
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -612,7 +636,9 @@ pub fn apply_text(
     smartart::set_point_text(pt, &op.text);
     pkg.set(&data_part, data.to_bytes()?)?;
     if !smartart::sync_drawing_text(pkg, &host, &data_part, &op.target.model_id, &op.text)? {
-        smartart::drop_drawing_caches(pkg, &host, &data_part)?;
+        let uid =
+            layout_unique_id(pkg, docs, &host, &op.target.diagram, &op.id, i).unwrap_or_default();
+        smartart::rewrite_drawing_cache(pkg, &host, &data_part, &uid, DEFAULT_CX, DEFAULT_CY)?;
     }
     Ok(())
 }
@@ -670,7 +696,8 @@ pub fn apply_add_point(
     smartart::append_visible_pt(&mut data.root, &pt_id, op.role, &op.text);
     smartart::append_par_of(&mut data.root, &cxn_id, &parent_id, &pt_id);
     pkg.set(&data_part, data.to_bytes()?)?;
-    smartart::drop_drawing_caches(pkg, &host, &data_part)?;
+    let uid = layout_uid.unwrap_or_default();
+    smartart::rewrite_drawing_cache(pkg, &host, &data_part, &uid, DEFAULT_CX, DEFAULT_CY)?;
     Ok(())
 }
 
@@ -708,7 +735,8 @@ pub fn apply_delete_point(
     }
     smartart::delete_points_and_cxns(&mut data.root, &doomed);
     pkg.set(&data_part, data.to_bytes()?)?;
-    smartart::drop_drawing_caches(pkg, &host, &data_part)?;
+    let uid = layout_unique_id(pkg, docs, &host, &op.target.diagram, &op.id, i).unwrap_or_default();
+    smartart::rewrite_drawing_cache(pkg, &host, &data_part, &uid, DEFAULT_CX, DEFAULT_CY)?;
     Ok(())
 }
 
@@ -880,7 +908,14 @@ pub fn apply_layout(
             smartart::demote_asst(&mut data.root);
             pkg.set(&data_part, data.to_bytes()?)?;
         }
-        smartart::drop_drawing_caches(pkg, &host, &data_part)?;
+        smartart::rewrite_drawing_cache(
+            pkg,
+            &host,
+            &data_part,
+            op.layout.unique_id(),
+            DEFAULT_CX,
+            DEFAULT_CY,
+        )?;
     }
     Ok(())
 }

@@ -188,6 +188,12 @@ fn insert_smartart_list_and_delete() {
     assert!(!pts.is_empty());
     let id = arts[0]["id"].as_str().unwrap().to_string();
     assert!(id.starts_with("sheet:Sheet1/smartdiagram:"));
+    let file = std::fs::File::open(&inserted).unwrap();
+    let zip = zip::ZipArchive::new(file).unwrap();
+    assert!(
+        zip.file_names().any(|n| n.contains("diagrams/drawing")),
+        "插入后应写出 drawing 缓存"
+    );
 
     let gone = tmp("art-del");
     apply(

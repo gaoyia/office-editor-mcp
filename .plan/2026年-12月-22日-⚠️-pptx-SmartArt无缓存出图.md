@@ -3,7 +3,7 @@
 状态：⚠️
 日期：2026-12-22
 
-对应 `roadmap/pptx.md` 待做 **59**。只读 PNG，不把版式坐标写回包。路线图「SmartArt 版式算法」仍指 apply / create 不自己算连接线或形状几何。
+对应 `roadmap/pptx.md` 待做 **59**。只读 PNG，不把版式坐标写回包。版式算法改由 `.plan/2026年-12月-22日-✅-SmartArt版式与工作表出图.md` 做。
 
 分支：`feat/smartart-20261221`。
 
@@ -40,7 +40,7 @@
 - `target3` 三同级父文字从 65 磅按文字框往下收。同一对象框下库图约 57 磅，Office 金样为 55 磅。
 - `gear1` 环形箭头改按 accent1 的 60% 淡色。
 
-Excel 工作表出图遇到 SmartArt 仍整表失败，本切片不接。
+Excel 工作表出图遇到 SmartArt 改由 `.plan/2026年-12月-22日-✅-SmartArt版式与工作表出图.md` 接。
 
 ## 验收
 

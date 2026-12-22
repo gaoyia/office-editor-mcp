@@ -42,6 +42,63 @@ include!("effects.rs");
 include!("picture.rs");
 include!("raster.rs");
 
+/// 宿主 SmartArt：先画缓存，再专用回退，再家族方块。画出任一节点返回 true。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_host_smartart(
+    pkg: &Package,
+    host_part: &str,
+    frame: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    frame_w: i32,
+    frame_h: i32,
+) -> bool {
+    let ids = crate::smartart::rel_ids(frame);
+    let Some(dm) = ids.dm.filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Ok(data_part) = crate::opc::resolve_id(pkg, host_part, &dm) else {
+        return false;
+    };
+    if paint_smartart_cache(
+        pkg, host_part, &data_part, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
+    ) {
+        return true;
+    }
+    if paint_smartart_dedicated(
+        pkg,
+        host_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        0,
+        0,
+        frame_w,
+        frame_h,
+    ) {
+        return true;
+    }
+    paint_smartart_family(
+        pkg,
+        host_part,
+        &data_part,
+        ids.lo.as_deref(),
+        rgb,
+        width,
+        height,
+        dpi,
+        0,
+        0,
+        frame_w,
+        frame_h,
+    )
+}
+
 /// 宿主上没有绘图缓存时，按幻灯片同一套 uniqueId 专用回退画。对不上返回 false。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_host_smartart_dedicated(
