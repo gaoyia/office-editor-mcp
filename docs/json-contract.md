@@ -2563,16 +2563,31 @@ pptx 认同一套 SmartArt op。改点只动 data 部件里对应 `dgm:pt` 的 `
 关系 Type 含 `diagramDrawing`）：改字时同步改缓存里对应形状的可见 `a:t`；
 对不上 modelId 则删掉该缓存部件及其关系，让 Office 打开时重排。插入不写这份缓存。
 
-库内模板写在 `crates/ooxp` 资源里，不从 Office 安装目录抄。三份 layout 短名与 uniqueId：
+库内模板写在 `crates/ooxp` 资源里，不从 Office 安装目录抄。`list` 与 `cycle` 的 layout 部件必须让 PowerPoint 16.0 打开后仍是列表或循环，不能被修成另一种布局。PowerPoint 16.0 打开库插入的 `cycle` 后，可能把 uniqueId 改成 `urn:microsoft.com/office/officeart/2005/8/layout/cycle2#1`，图示仍是基本循环。layout 短名与 uniqueId：
 
 | 短名 | uniqueId |
 | --- | --- |
 | `list` | `urn:microsoft.com/office/officeart/2005/8/layout/default` |
 | `org` | `urn:microsoft.com/office/officeart/2005/8/layout/orgChart1` |
 | `cycle` | `urn:microsoft.com/office/officeart/2005/8/layout/cycle2` |
+| `process` | `urn:microsoft.com/office/officeart/2005/8/layout/process1` |
+| `equation` | `urn:microsoft.com/office/officeart/2005/8/layout/equation1` |
+| `pyramid` | `urn:microsoft.com/office/officeart/2005/8/layout/pyramid1` |
+| `chevron` | `urn:microsoft.com/office/officeart/2005/8/layout/chevron1` |
+| `matrix` | `urn:microsoft.com/office/officeart/2005/8/layout/matrix1` |
 
-家族按 uniqueId 最后一个 `/` 之后的末段判定（大小写不敏感）：`default`，或以 `hList` / `vList` 开头，属 `list`；`orgChart1`，或以 `orgChart` 开头，属 `org`；
-`cycle2`，或以 `cycle` 开头，属 `cycle`。其余 uniqueId 不属于这三族。
+家族按 uniqueId 最后一个 `/` 之后的末段判定（大小写不敏感）。末段若带 `#` 加编号，判定时去掉 `#` 及其后的编号：
+
+- `default`，或以 `hList` / `vList` 开头，属 `list`
+- `orgChart1`，或以 `orgChart` 开头，属 `org`
+- `cycle2`，或以 `cycle` 开头，属 `cycle`
+- `process1` 或 `process2`，属 `process`
+- 以 `equation` 开头，属 `equation`
+- 以 `pyramid` 开头，属 `pyramid`
+- 以 `chevron` 开头，或末段为 `hchevron3`，属 `chevron`
+- 以 `matrix` 开头，属 `matrix`
+
+其余 uniqueId 不属于这八族。`list`、`cycle`、`process`、`equation`、`pyramid`、`chevron`、`matrix` 都是一层子点，不要 `asst`，也不要更深的 `parent`。
 
 ### setSmartArtText
 
@@ -2620,7 +2635,7 @@ pptx 认同一套 SmartArt op。改点只动 data 部件里对应 `dgm:pt` 的 `
   - xlsx：工作表 id `sheet:{name}`
   - pptx：页 id `slide:{n}`、备注容器 id `slide:{n}/notes`、母版 id `master:{n}` 或版式 id `master:{n}/layout:{k}`
 - **`layout`**
-  - `list`、`org` 或 `cycle`
+  - `list`、`org`、`cycle`、`process`、`equation`、`pyramid`、`chevron` 或 `matrix`
 - **`points`**
   - 可选
   - 可见点数组
@@ -2669,9 +2684,9 @@ pptx：在该宿主 `p:spTree` 插入 `p:graphicFrame`。新建 `/ppt/diagrams/`
 
 `dgm:relIds` 的 `r:dm` / `r:lo` / `r:qs` / `r:cs` 指向这四条。不强制套 `mc:AlternateContent`，不写 Fallback 位图，不写 diagram drawing 缓存。
 
-省略 `points` 时：`list` / `cycle` 写三个可见点，文本为 `文本 1`、`文本 2`、`文本 3`，都挂在文档根点下；`org` 写一个根点 `文本 1`，再写两个子点 `文本 2`、`文本 3`。
+省略 `points` 时：一层布局写三个可见点，文本为 `文本 1`、`文本 2`、`文本 3`，都挂在文档根点下；`org` 写一个根点 `文本 1`，再写两个子点 `文本 2`、`文本 3`。
 给了 `points` 则按数组顺序写；`parent` 越界、指向自身或成环报 `InvalidField`。`layout` 不认识报 `InvalidField`。
-`list` / `cycle` 上出现 `role` 为 `asst`，或 `parent` 指向另一个可见点（深度大于 1）报 `InvalidField`。
+一层布局上出现 `role` 为 `asst`，或 `parent` 指向另一个可见点（深度大于 1）报 `InvalidField`。
 
 Content Type：data 为 `application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml`，
 layout 为 `…diagramLayout+xml`，colors 为 `…diagramColors+xml`，quickStyle 为 `…diagramQuickStyle+xml`。
@@ -2690,6 +2705,153 @@ layout 为 `…diagramLayout+xml`，colors 为 `…diagramColors+xml`，quickSty
 pptx 删 `p:graphicFrame`；若在 Choice 里同样整段 `AlternateContent` 删掉。
 重新解析关系之后，若该图示的 data / layout / colors / quickStyle / drawing 缓存再无人引用，删掉这些部件、关系条目和对应内容类型。Fallback 用过的媒体部件若再无人引用也删。
 找不到报 `IdNotFound`。id 不是图示 id 报 `InvalidId`。
+
+### SmartArt 出图
+
+`exportSlideImage` 画幻灯片上的 SmartArt 时，像素不进 inspect，也不改包。
+
+- 包里有 drawing 缓存时，只按缓存里的形状和文字画。
+- 没有缓存时，按 layout uniqueId 的末段走专用回退。末段若带 `#` 加编号，先去掉再匹配。已经有专用回退的末段包括：
+  - 列表：`default`、`list1`、`hList1`、`hList3`、`hList6`、`hList9`、`vList2`、`vList5`、`vList6`、`LinedList`、`lProcess1`、`lProcess2`、`lProcess3`、`target3`、`TextCardSideLineNumbered`、`SquareAccentList`、`VerticalAccentList`、`VerticalCircleList`、`VerticalCurvedList`、`VerticalActionList`、`HorizontalActionList`、`BlockDescendingList`、`ReverseList`、`NumberedTitleList`、`NumberedTitleCardList`、`NumberedDotsVertical`、`NumberedDotsHorizontal`、`SmallDotsVertical`、`SmallDotsHorizontal`、`TextCardShortLine`、`TextCardShortLineNumber`、`TextCardShortLineQuote`、`TextCardShortLineWide`、`IconCircleLabelList`、`MeetTheTeam`、`MeetTheTeamCard`、`MeetTheTeamOval`、`MeetTheTeamCardVertical`、`TextCardSideLineIcon`、`TextCardSideLineQuote`、`TitledPictureBlocks`、`TitlePictureLineup`、`vList4`、`vList3`、`FramedTextPicture`、`AlternatingPictureBlocks`、`AlternatingPictureCircles`、`SnapshotPictureList`、`hList7`、`SpiralPicture`、`BubblePictureList`、`BendingPictureSemiTransparentText`、`BendingPictureBlocks`、`BendingPictureCaption`、`BendingPictureCaptionList`、`bList2`、`AscendingPictureAccentProcess`、`pList2`、`CaptionedPictures`、`PictureLineup`、`pList1`、`PictureStrips`、`PictureGrid`、`PictureAccentBlocks`、`PictureAccentList`、`hProcess10`、`CircularPictureCallout`、`CirclePictureHierarchy`、`AccentedPicture`、`TextCardSideLineWideImage`
+  - 流程：`process1`、`process2`、`process3`、`process4`、`process5`、`chevron1`、`chevron2`、`hChevron3`、`hProcess3`、`hProcess4`、`hProcess6`、`hProcess7`、`hProcess9`、`hProcess11`、`DescendingProcess`、`StepDownProcess`、`StepUpProcess`、`IncreasingArrowsProcess`、`CircleArrowProcess`、`PhasedProcess`、`PieProcess`、`IncreasingCircleProcess`、`bProcess2`、`bProcess3`、`bProcess4`、`vProcess5`、`SubStepProcess`、`funnel1`、`NumberedLinearArrowProcess`、`AlternatingCircleProcess`、`RandomtoResultProcess`、`CircleAccentTimeline`、`BulletTimeline`、`BulletTimelineInverted`
+  - 循环：`cycle1`、`cycle2`、`cycle3`、`cycle4`、`cycle5`、`cycle6`、`cycle7`、`cycle8`、`gear1`、`radial6`
+  - 层次：`orgChart1`、`hierarchy1`、`hierarchy2`、`hierarchy3`、`hierarchy4`、`hierarchy5`、`hierarchy6`、`HorizontalOrganizationChart`、`HalfCircleOrganizationChart`、`HorizontalMultiLevelHierarchy`、`NameandTitleOrganizationalChart`
+  - 关系：`CircleRelationship`、`balance1`、`PlusandMinus`、`OpposingIdeas`、`arrow1`、`arrow2`、`arrow3`、`arrow4`、`arrow5`、`arrow6`、`AlternatingHexagons`、`HexagonCluster`、`RadialCluster`
+  - 棱锥、矩阵、公式、射线、目标、维恩：`pyramid1`、`pyramid2`、`pyramid3`、`pyramid4`、`matrix1`、`matrix2`、`matrix3`、`equation1`、`equation2`、`radial1`、`radial2`、`radial3`、`radial4`、`radial5`、`target1`、`target2`、`venn1`、`venn2`、`venn3`、`chart3`
+- `default` 按基本列表画：蛇形矩形，节点高为宽的 0.6 倍，间距为宽的 0.1 倍，末行居中。
+- `cycle2` 按基本循环画：椭圆节点，第一项在顶部，其后顺时针排列，节点之间画右箭头。
+- `hList6` 按梯形列表画：每个顶层节点是左高右低的梯形，横排铺满对象，文字居中写白字。
+- `target3` 按目标图列表画：左侧是同心左半圆，右侧是白底描边矩形。多个顶层节点时每项一行。只有一个顶层且带下级时，父文字写在矩形左半，下级以项目符号写在右半。
+- `vList5` 按垂直块列表画：多个顶层节点时，圆角矩形宽为对象宽的 0.36 倍，纵向铺满，间距为行高的 0.05 倍，整列水平居中。只有一个顶层节点且带下级时，左侧父块宽 0.36，右侧下级板宽 0.64，下级板高度为父块的 0.8 倍并垂直居中。
+- `hList9` 按堆叠列表画：每个顶层节点左侧是圆，右侧是矩形。多个顶层节点横排。只有一个顶层节点且带下级时，下级矩形在圆的右侧纵向堆叠。
+- `vList2` 按垂直项目符号列表画：顶层节点是通栏圆角矩形；下级写成项目符号行，不铺底色。各行纵向铺满对象。
+- `LinedList` 按线型列表画：多个顶层节点时，每行上方一条横线，文字写在横线下方。只有一个顶层节点且带下级时，父文字在左侧，约占对象宽的 0.2 倍，下级在右侧分行，行间画横线。
+- `lProcess1` 按流程列表画：多个顶层节点时横排圆角矩形，节点宽为高的 4 倍，间距为节点宽的 0.14 倍，整行垂直居中。只有一个顶层节点且带下级时，父节点与下级改成纵向排列，节点之间画向下箭头。
+- `cycle6` 按不定向循环画：圆角矩形节点高为宽的 0.65 倍，第一项在顶部，其后顺时针排列，节点背后画圆环，不画箭头。
+- `hierarchy3` 按层次结构列表画：多个顶层节点时横排圆角矩形，间距为节点宽的 0.25 倍。只有一个根且带下级时，根在上方居中，下级在下方纵向排列，下级框为浅底描边，并用折线连到根。
+- `hList3` 按表格列表画：多个顶层节点时，各行通栏矩形纵向铺满，行间留细缝。只有一个顶层且带下级时，第一行是表头，下级在下方作为表体行。Office 16.0 会把三个同级节点收成表头加空表体，无缓存回退仍把同级节点画成表行。
+- `VerticalCircleList` 按垂直圆形列表画：各行纵向铺满，左侧是圆，文字写在圆的右侧，不铺底色。
+- `VerticalAccentList` 按垂直重点列表画：每行上方写文字，下方画一排平行四边形短条。
+- `cycle7` 按多向循环画：三个节点时，第一项在顶部居中，第二项在右下，第三项在左下，节点之间画双向箭头。
+- `SquareAccentList` 按方形重点列表画：多个顶层节点横排，每项上方写文字，下方是带左侧小方块的色条。
+- `lProcess2` 按分组列表画：多个顶层节点横排通高圆角矩形，间距约为节点宽的 0.08 倍。
+- `BlockDescendingList` 按降序基本块列表画：各块等宽横排，底边对齐，高度从左到右递减。
+- `radial2` 按射线列表画：左侧是空心圆，右侧节点沿弧排列，并用直线连到左侧圆。
+- `ReverseList` 按反转列表画：左右两块圆角矩形，上下各一条环形箭头。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `cycle4` 按循环矩阵画：圆分成四块扇形，前三个节点依次放在左上、右上、右下，左下留空，圆心画一对反向环形箭头。
+- `VerticalCurvedList` 按垂直曲形列表画：左侧一条弧线和白色圆点，右侧横条写文字，中间一条比上下两条更靠右、更短。
+- `VerticalActionList` 按垂直操作列表画：各行纵向铺满，左侧是色块，右侧是白底描边圆角矩形。
+- `hierarchy4` 按表层次结构画：多个顶层节点时横排通高圆角矩形。只有一个顶层且带下级时，顶层在上，下级在下方分列。
+- `process4` 按分段流程画：各节点通栏纵向排列，除最后一项外，每项底部带向下箭头。
+- `hProcess9` 按连续块状流程画：背后一条向右的大箭头，前面横排圆角矩形。
+- `DescendingProcess` 按降序流程画：一条向下弯曲的箭头，文字沿箭头从左上排到右下。
+- `hChevron3` 按闭合 V 形流程画：节点横排相接，第一项是右端带尖的底板，其后各项是 V 形。
+- `StepDownProcess` 按步骤下移流程画：节点从左上到右下阶梯排列，相邻节点之间画折线箭头。
+- `bProcess4` 按垂直蛇形流程画：前两项在左侧上下排列，第三项在右下，节点之间画连接条。
+- `funnel1` 按漏斗画：上方是漏斗轮廓，节点圆放在漏斗内，最后一项写在漏斗下方。
+- `target1` 按基本目标图画：左侧同心圆，右侧文字列出各项，并用折线指向对应圆环。
+- `venn1` 按基本维恩图画：三个半透明圆交叠，第一项在上，第二项在右下，第三项在左下。
+- `hierarchy5` 按水平标记的层次结构画：多个顶层节点时，第一项作为前景横幅，其余项在后方分列。只有一个顶层且带下级时，下级在后方分列，顶层横幅盖在前方。
+- `HorizontalActionList` 按水平操作列表画：各列横排，上方是色条标题，下方是白底描边圆角矩形。
+- `StepUpProcess` 按步骤上移流程画：各步从左下排到右上，每步是左竖上横的折角，文字写在折角内侧，相邻步骤之间画向上的小三角。
+- `IncreasingArrowsProcess` 按递增箭头流程画：各条右箭头从上到下排列，后一条比前一条更短、更靠右，文字写在箭头左侧。
+- `hProcess3` 按连续箭头流程画：背后一条通栏右箭头，各项文字横排写在箭头杆上。
+- `gear1` 按齿轮画：第一项是较大的九齿轮，其余项是较小的六齿轮，齿轮之间画环形箭头。环形箭头填 accent1 的 60% 淡色。齿轮和箭头按对象框比例排列。文字写在齿轮内孔。
+- `target2` 按嵌套目标图画：圆角矩形层层内收，第一项铺满对象，其后各项从上往下叠在内侧，文字写在各层左上。Office 16.0 可能打乱同级节点的显示顺序，无缓存回退仍按数据顺序由外向内叠。
+- `venn2` 按堆积维恩图画：椭圆层层内收且底边对齐，第一项最大，文字写在各层上部。
+- `radial6` 按射线循环画：中间是圆心，其余项沿圆环排列。只有一个顶层且带下级时，顶层在圆心，下级沿圆环。多个顶层节点时，第一项在圆心，其余项沿圆环。
+- `CircleRelationship` 按循环关系画：第一项是中间大圆，其余项作为卫星圆分列左右，周围点缀小圆。只有一个顶层且带下级时，顶层在中间，下级作卫星。多个顶层节点时，第一项在中间，其余项作卫星。
+- `hProcess6` 按流程箭头画：各项左侧是圆，右侧是浅色右箭头，圆压在箭头左端。
+- `CircleArrowProcess` 按圆箭头流程画：各项纵向排列，每项是一段环形箭头，文字写在环心。
+- `venn3` 按线性维恩图画：各圆横排交叠，使用半透明填色。
+- `chart3` 按基本饼图画：圆按节点数等分扇形，第一项略向外移，文字写在各扇形内。
+- `balance1` 按平衡画：上方左右各一块圆角矩形，下方是横梁和三角支点。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `PlusandMinus` 按加和减画：中间一块矩形，左侧加号，右侧减号，中间一条竖线。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `OpposingIdeas` 按对立观点画：中间一块圆角矩形，左侧向上箭头，右侧向下箭头。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `hProcess11` 按基本日程表画：中间一条带缺口的右箭头，各项文字上下交错，箭头上对应位置画圆点。
+- `hProcess4` 按交替流画：各项是描边圆角矩形，文字写在色块上。奇数项的色块靠下，偶数项的色块靠上。相邻项之间画环形箭头，末项后面不画箭头。
+- `hProcess7` 按详细流程画：各项是横排通高圆角矩形，文字写在左上。相邻矩形之间的下方画白色右三角。
+- `PhasedProcess` 按分阶段流程画：各项文字横排，相邻项之间画一对相对的弧线。
+- `PieProcess` 按饼图流程画：各项上方是左半圆，蓝色扇形随项序增大，文字写在半圆下方。
+- `IncreasingCircleProcess` 按递增循环流程画：各项左侧是圆，圆内蓝色填充从下往上增加，文字写在圆的右侧。
+- `radial3` 按射线维恩图画：中间大圆，其余项作为小圆叠在上下。只有一个顶层且带下级时，顶层在中间，下级作卫星。多个顶层节点时，第一项在中间，其余项作卫星。Office 16.0 对三个同级节点只显示第一项，无缓存回退仍画出全部节点。
+- `radial4` 按聚合射线画：中间是圆，其余项是两侧圆角矩形，并用箭头指向中间。只有一个顶层且带下级时，顶层在中间，下级在两侧。多个顶层节点时，第一项在中间，其余项在两侧。Office 16.0 对三个同级节点只显示第一项，无缓存回退仍画出全部节点。
+- `radial5` 按分离射线画：中间是圆，其余项作为圆分列上下，箭头从中间指向其余项。只有一个顶层且带下级时，顶层在中间，下级在上下。多个顶层节点时，第一项在中间，其余项在上下。Office 16.0 对三个同级节点只显示第一项，无缓存回退仍画出全部节点。
+- `bProcess2` 按环状蛇形流程画：第一项是左上大圆，第二项是左下小圆，第三项是右下大圆，相邻项之间画三角箭头。
+- `bProcess3` 按重复蛇形流程画：前两项在上方左右排列，第三项在左下，项与项之间画折线箭头。
+- `vProcess5` 按交错流程画：各项是圆角矩形，从上到下逐项右移，相邻项之间在右侧画向下箭头。
+- `SubStepProcess` 按子步骤流程画：各项横排成圆。只有一个顶层且带下级时，顶层在左，下级依次向右。Office 16.0 可能把下级提升为同级并打乱顺序，无缓存回退仍按数据顺序排列。
+- `arrow1` 按分叉箭头画：第一项是向上箭头，其后各项是向外分开的箭头。
+- `arrow2` 按向上箭头画：一条从左下弯向右上的 `swooshArrow`，铺满对象宽，高度约为对象高的 0.83。各项沿箭头排列，圆点随项序增大。
+- `AlternatingHexagons` 按交替六边形画：六边形交错堆叠，文字写在交错的六边形上，其余六边形留空。
+- `HexagonCluster` 按六边形群集画：各项是填色六边形，周围点缀空心六边形和小六边形。
+- `arrow3` 按平衡箭头画：左上向下箭头配第一项，右下向上箭头配第二项，中间一条斜向浅色横梁。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `arrow4` 按反向箭头画：左上向上箭头配第一项，左下向下箭头配第二项，文字写在箭头右侧。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `arrow5` 按汇聚箭头画：第一项是向下箭头，其后各项向内汇聚，文字随箭头旋转。
+- `arrow6` 按带形箭头画：左上是向左的带形箭头，右下是向右的带形箭头，中间折带相连。第一项写在左箭头上，第二项写在右箭头上。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `HalfCircleOrganizationChart` 按半圆组织结构图画：每项上下各一段弧，文字居中。多个顶层节点时横排。只有一个顶层且带下级时，顶层在上，下级在下，并用折线相连。Office 16.0 可能打乱同级节点的显示顺序，无缓存回退仍按数据顺序排列。
+- `HorizontalMultiLevelHierarchy` 按水平多层层次结构画：多个顶层节点时竖排细条，文字在竖条上旋转 90 度。只有一个顶层且带下级时，顶层是左侧竖条，下级在右侧纵向排列，并用折线相连。Office 16.0 可能打乱同级节点的显示顺序，无缓存回退仍按数据顺序排列。
+- `NameandTitleOrganizationalChart` 按姓名和职务组织结构图画：每项是姓名色块，下方叠一块白底职务条。多个顶层节点时横排。只有一个顶层且带下级时，顶层在上，下级在下，并用折线相连。Office 16.0 可能打乱同级节点的显示顺序，无缓存回退仍按数据顺序排列。
+- `RadialCluster` 按射线群集画：中间是较大的圆角矩形，其余项是较小的圆角矩形，并用直线连到中间。只有一个顶层且带下级时，顶层在中间，下级分列上下。多个顶层节点时，第一项在中间，其余项分列上下。Office 16.0 对三个同级节点只显示第一项，无缓存回退仍画出全部节点。
+- `NumberedTitleList` 按编号标题列表画：各项是白底描边圆角矩形，上方是带序号的色圆，文字写在圆的下方。
+- `NumberedTitleCardList` 按编号卡片列表画：各项是白底描边圆角矩形，左上写两位序号，文字写在序号下方。
+- `NumberedLinearArrowProcess` 按编号线性箭头流程画：上方是带序号的色圆，圆之间画右箭头，下方是白底描边圆角矩形。
+- `AlternatingCircleProcess` 按交替圆形流程画：各项是交叠的圆，奇数项白底描边，偶数项填色，圆内写序号。奇数项文字在圆下方，偶数项文字在圆上方，并用短线连到圆。
+- `RandomtoResultProcess` 按随机至结果流程画：第一项周围点缀大小圆点，中间项两侧画 V 形箭头，最后一项是填色圆。终点圆直径约为对象高的 0.42 倍。
+- `CircleAccentTimeline` 按圆形重点日程表画：各项是空心圆环，文字写在圆环上方，并顺时针旋转约 45 度。
+- `NumberedDotsVertical` 按垂直编号点画：左侧是带序号的色圆，圆之间画竖线，文字写在圆的右侧。
+- `NumberedDotsHorizontal` 按水平编号点画：各项上方写文字，下方是带序号的色圆，圆之间画横线。
+- `SmallDotsVertical` 按垂直小点画：中间一条竖线，各项在竖线上画小圆点，文字写在圆点左侧。
+- `SmallDotsHorizontal` 按水平小点画：中间一条横线，各项在横线上画小圆点，文字写在圆点上方。
+- `BulletTimeline` 按项目符号时间线画：中间一条向右箭头，各项在箭头上画圆点。奇数项文字在上方，偶数项文字在下方，并用竖线连到圆点。
+- `BulletTimelineInverted` 按项目符号时间轴倒置画：中间一条向右箭头。奇数项圆点在上方，偶数项圆点在下方，并用竖线连到箭头，文字写在竖线旁。
+- `TextCardShortLine` 按文本卡短线画：各项横排，上方一条短横线，文字写在短线下方。
+- `TextCardShortLineNumber` 按文本卡短线编号画：各项横排，上方一条短横线，其下写两位序号，文字写在序号下方。序号字号大于正文。
+- `TextCardShortLineQuote` 按文本卡短线引文画：各项横排，短横线靠近下方，文字写在短线下方。
+- `TextCardShortLineWide` 按文本卡片短线宽画：各项纵向排列，每项上方一条短横线，文字写在短线下方。
+- `IconCircleLabelList` 按图标圆形标签列表画：各项横排，上方是空心圆环，文字写在圆环下方。没有图标时圆环内保持空白。
+- `MeetTheTeam` 按团队介绍画：各项横排，上方是浅色圆，姓名写在圆下方。没有照片时圆内保持浅色填色。
+- `MeetTheTeamCard` 按团队介绍卡片画：各项纵向排列，每项是白底描边圆角卡片，左侧浅色圆，右侧写姓名。
+- `MeetTheTeamOval` 按椭圆形团队介绍画：各项横排，上方是浅色竖向胶囊，姓名写在胶囊下方。
+- `MeetTheTeamCardVertical` 按垂直团队介绍卡片画：各项横排，每项是浅色竖向胶囊，姓名写在上方，下方叠更深的圆。
+- `TextCardSideLineIcon` 按文本卡侧边线图标画：各项横排，左侧一条竖线，竖线右侧上方是色块，文字写在色块下方。
+- `TextCardSideLineQuote` 按文本卡侧边线引文画：各项横排，左侧一条竖线，文字写在竖线右侧靠近下方。
+- `TitledPictureBlocks` 按标题图片块画：每项上方一条色条写标题，下方一块浅色占位矩形。两项以上时按两列排，末行居中。没有图片时占位矩形保持浅色。
+- `TitlePictureLineup` 按标题图片排列画：各项横排，上方色条写标题，下方色块作图片占位，左侧一条竖线向下延伸。
+- `vList4` 按垂直图片列表画：各项是通栏圆角色条，左侧浅色圆角占位块，文字写在色条上。
+- `vList3` 按垂直图片重点列表画：各项左侧浅色圆，右侧向左的五边形色条，文字写在色条上。
+- `FramedTextPicture` 按带框架的文本图片画：每项左上浅色占位块，文字周围四角括号。两项以上时按两列排，末行居中。
+- `AlternatingPictureBlocks` 按交替图片块画：奇数项图片占位在左、文字在右，偶数项对调。
+- `AlternatingPictureCircles` 按交替图片圆形画：中间圆环套浅色圆并写文字，奇数项占位矩形在左，偶数项在右，项间画小圆点。圆内文字小于内圆直径。
+- `SnapshotPictureList` 按快照图片列表画：浅色占位矩形压在偏右下的框上，标题写在占位矩形下沿。两项以上时先填左列再填右列。
+- `hList7` 按连续图片列表画：各项是竖向圆角卡片，上方浅色圆作图片占位，文字写在圆下方，底部画左右箭头。
+- `SpiralPicture` 按螺旋图画：第一项是左侧大占位块，其后各项在右侧由大到小排列，文字写在底部。
+- `BubblePictureList` 按气泡图片列表画：各项是由大到小的圆，文字写在圆旁，周围点缀小圆环。
+- `BendingPictureSemiTransparentText` 按蛇形图片半透明文本画：占位块下方叠半透明色条并写文字。两项以上时按两列排，末行居中。
+- `BendingPictureBlocks` 按蛇形图片块画：浅色占位块左下叠色块并写文字。两项以上时按两列排，末行居中。
+- `BendingPictureCaption` 按蛇形图片题注画：浅色占位块右下叠色条并写文字。两项以上时按两列排，末行居中。
+- `BendingPictureCaptionList` 按蛇形图片题注列表画：浅色占位块下方叠色条并写文字，色条上沿带波浪。两项以上时按两列排，末行居中。
+- `bList2` 按蛇形图片重点列表画：上方白底描边占位块，下方色条写文字，右下叠浅色圆。两项以上时按两列排，末行居中。
+- `AscendingPictureAccentProcess` 按升序图片重点流程画：各项从左下向右上排列，浅色圆叠在圆角色条左侧，文字写在色条上，项间用小圆点相连，顶端画一组小圆点。
+- `pList2` 按水平图片列表画：浅色圆角底板上横排浅色占位块，下方各接一块色条并写文字。文字写在色条上沿，字号小于色条高度。
+- `CaptionedPictures` 按题注图片画：各项是白底描边框，上方浅色占位块，下方写文字。
+- `PictureLineup` 按图片排列画：各项横排，上方色块作图片占位，下方白底写文字，左侧画竖线。文字靠左上，字号小于白底高度。
+- `pList1` 按图片题注列表画：上方圆角色块作图片占位，下方写文字。两项以上时按两列排，末行居中。
+- `PictureStrips` 按图片条纹画：各项纵向排列，左侧浅色占位条压在白底描边横条上，文字写在横条上。
+- `PictureGrid` 按图片网格画：文字写在浅色占位块上方。两项以上时按两列排，末行居中。
+- `PictureAccentBlocks` 按图片重点块画：各项是色块，文字写在色块左侧。两项时左右排列，三项时第三项在右上。
+- `PictureAccentList` 按图片重点列表画：各项是横排圆角色条，文字写在色条上。没有图片时不另画占位块。
+- `hProcess10` 按图片重点流程画：各项横排，浅色占位块在后，圆角色块叠在右下并写文字，项间画向右箭头。
+- `CircularPictureCallout` 按圆形图片标注画：第一项是大浅色圆并写文字，其余项是右侧较小浅色圆，用横线连到大圆，文字写在小圆右侧。
+- `CirclePictureHierarchy` 按圆形图片层次结构画：各项横排，浅色或同色圆在左，文字写在圆右侧。Office 16.0 可能打乱同级节点的显示顺序，无缓存回退仍按数据顺序排列。
+- `AccentedPicture` 按重音图片画：第一项是大圆角浅色块，文字写在左下，其余项是叠在右侧的浅色圆，文字写在圆右侧。
+- `TextCardSideLineWideImage` 按文本卡侧边线宽幅图像画：各项纵向排列，左侧竖线，文字写在竖线右侧，右侧浅色占位矩形。文字靠左，字号小于行高。
+- 对不上专用回退的 uniqueId，按出图算法族画通用方块：列表蛇形、线性流程、弯曲流程、循环、层次、棱锥、矩阵、射线。
+- `target3` 的父文字、子文字，以及 `hList6` 的父文字、子文字，从布局给出的起始字号按 1 磅往下收，直到换行后的段落能放进文字框。长句按可用宽度换行。
+
+Word 的 `exportPageImage` 有缓存时复用同一套缓存绘制。没有缓存时，专用回退与幻灯片相同。库插入的 `list`、`cycle`、`org` 分别走 `default`、`cycle2`、`orgChart1`。对不上专用回退时，其余可见点在 1 到 8 个之间画格子，超过 8 个则该页失败。
+
+Excel 的 `exportSheetImage` 遇到 SmartArt 仍让整表失败。
 
 ### setSmartArtSize
 
@@ -2726,12 +2888,12 @@ xlsx 规则与图相同：`oneCell` / `absolute` 改 `xdr:ext`，`twoCell` 改�
 | --- | --- |
 | `op` | 必须是 `"setSmartArtLayout"` |
 | `id` | 图示 id |
-| `layout` | `list`、`org` 或 `cycle` |
+| `layout` | `list`、`org`、`cycle`、`process`、`equation`、`pyramid`、`chevron` 或 `matrix` |
 
 不认识的短名报 `InvalidField`。当前 uniqueId 已经是目标那一条：空操作，仍计入 `opsApplied`。
-当前 uniqueId 属于库内 `list` / `org` / `cycle` 三族之一：把 layout 部件换成库内对应模板，并改 `r:lo`；可见点与 `parOf` 连接不动。
-目标是 `list` 或 `cycle` 时，助手点改成普通节点，以免文字在新版式里消失。删掉 diagram drawing 缓存，让 Office 打开时重排。
-当前 uniqueId 不在这三族里报 `NotImplemented`，不写文件。不要写出 Word / PowerPoint 要修复的包。找不到图示报 `IdNotFound`。id 不是图示 id 报 `InvalidId`。
+当前 uniqueId 属于库内八族之一：把 layout 部件换成库内对应模板，并改 `r:lo`；可见点与 `parOf` 连接不动。
+目标是一层布局时，助手点改成普通节点，以免文字在新版式里消失。删掉 diagram drawing 缓存，让 Office 打开时重排。
+当前 uniqueId 不在这八族里报 `NotImplemented`，不写文件。不要写出 Word / PowerPoint 要修复的包。找不到图示报 `IdNotFound`。id 不是图示 id 报 `InvalidId`。
 
 ### setShapeText
 

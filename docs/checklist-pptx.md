@@ -923,7 +923,7 @@ OHLC、线框 / 俯视曲面、自定义误差线、chartex 写入。脚本 `man
 | Psa4 | 删整张 | 删除整张后 Fallback 也不在（有则必须一起少） |
 | Psa5 | create | 带一张 `list`，打开无修复 |
 | Psa6 | 跨家族 | 列表改成组织图后可见点文字还在，无修复 |
-| Psa7 | 库外版式 | 当前 uniqueId 不在库内三族时 `setSmartArtLayout` 得 `NotImplemented`，文件未写坏 |
+| Psa7 | 库外版式 | 当前 uniqueId 不在库内八族时 `setSmartArtLayout` 得 `NotImplemented`，文件未写坏 |
 
 ## 备注
 

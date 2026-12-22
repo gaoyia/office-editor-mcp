@@ -22125,20 +22125,51 @@ fn smartart_list_deck(tag: &str) -> PathBuf {
 }
 
 #[test]
+fn smartart_target3_stacks_rings_and_child_text() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_org_deck("sa-target3-src"),
+        "sa-target3",
+        "target3",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-target3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 280, 246)), "target3 inner ring");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 180)), "target3 outer ring");
+}
+
+#[test]
+fn smartart_hlist6_draws_trapezoids() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-hlist6-src"), "sa-hlist6", "hList6");
+    let (w, rgb) = export_slide_png(&deck, "sa-hlist6-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 220, 200)),
+        "hList6 first trapezoid"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 360, 200)),
+        "hList6 second trapezoid"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 500, 200)),
+        "hList6 third trapezoid"
+    );
+}
+
+#[test]
 fn smartart_list_nodes_are_painted() {
     let deck = smartart_list_deck("sa-list");
     let (w, rgb) = export_slide_png(&deck, "sa-list-out");
     assert_eq!(pixel(&rgb, w, 0, 0), [0xAA, 0xBB, 0xCC]);
-    // 蛇形两列框仍在原位置。中心是正文，取框内偏上的填色点。
-    for (x, y) in [(210u32, 130u32), (420, 130), (315, 264)] {
+    // 基本列表按两列蛇形矩形排。中心是正文，取框内偏上的填色点。
+    for (x, y) in [(210u32, 140u32), (430, 140), (315, 270)] {
         let px = pixel(&rgb, w, x, y);
         assert!(
             i16::from(px[2]) > i16::from(px[0]) + 20 && px[1] > px[0],
             "expected accent box at ({x},{y}), got {px:?}"
         );
     }
-    // 甲字中心是镂空，不能取 (287,179)。框内应有浅色正文，边线为 lt1。
-    let edge = pixel(&rgb, w, 192, 179);
+    // 甲字中心是镂空。框内应有浅色正文，边线为 lt1。
+    let edge = pixel(&rgb, w, 192, 180);
     assert!(
         edge[0] > 200 && edge[1] > 200 && edge[2] > 200,
         "expected a light outline, got {edge:?}"
@@ -22374,6 +22405,2075 @@ fn smartart_cycle_arrows_run_between_nodes() {
             "expected a cycle arrow at ({x},{y}), got {px:?}"
         );
     }
+}
+
+fn rewrite_smartart_layout_tail(src: &std::path::Path, tag: &str, tail: &str) -> PathBuf {
+    let dest = tmp(tag);
+    if dest.exists() {
+        let _ = std::fs::remove_file(&dest);
+    }
+    let bytes = std::fs::read(src).expect("read deck");
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("zip");
+    let mut buf = Vec::new();
+    {
+        let mut zout = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = zip::write::SimpleFileOptions::default();
+        for i in 0..zin.len() {
+            let mut file = zin.by_index(i).expect("entry");
+            let name = file.name().to_string();
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut data).expect("read entry");
+            if name.contains("diagrams/layout") && name.ends_with(".xml") {
+                let xml = String::from_utf8(data).expect("layout utf8");
+                data = xml
+                    .replace("/layout/default", &format!("/layout/{tail}"))
+                    .replace("/layout/orgChart1", &format!("/layout/{tail}"))
+                    .into_bytes();
+            }
+            zout.start_file(&name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+        zout.finish().unwrap();
+    }
+    std::fs::write(&dest, buf).expect("write rewritten deck");
+    dest
+}
+
+fn accent_pixel(px: [u8; 3]) -> bool {
+    i16::from(px[2]) > i16::from(px[0]) + 20 && px[1] > px[0]
+}
+
+#[test]
+fn smartart_vlist5_stacks_centered_blocks() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-vlist5-src"), "sa-vlist5", "vList5");
+    let (w, rgb) = export_slide_png(&deck, "sa-vlist5-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 0, 0), page);
+    // 框 192,96 400×300：三块宽 0.36，水平居中，纵向铺满。
+    assert!(accent_pixel(pixel(&rgb, w, 330, 110)), "first block");
+    assert!(accent_pixel(pixel(&rgb, w, 330, 210)), "second block");
+    assert!(accent_pixel(pixel(&rgb, w, 330, 310)), "third block");
+    assert_eq!(
+        pixel(&rgb, w, 220, 130),
+        page,
+        "left of the column stays the page"
+    );
+}
+
+#[test]
+fn smartart_vlist2_paints_full_width_bars() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-vlist2-src"), "sa-vlist2", "vList2");
+    let (w, rgb) = export_slide_png(&deck, "sa-vlist2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 130)), "first bar");
+    assert!(accent_pixel(pixel(&rgb, w, 560, 246)), "second bar");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 360)), "third bar");
+}
+
+#[test]
+fn smartart_lprocess1_places_siblings_in_a_row() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-lproc-src"), "sa-lproc", "lProcess1");
+    let (w, rgb) = export_slide_png(&deck, "sa-lproc-out");
+    let page = rgb_at(0xAABBCC);
+    assert!(accent_pixel(pixel(&rgb, w, 240, 246)), "left process node");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 246)),
+        "middle process node"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 540, 246)), "right process node");
+    assert_eq!(
+        pixel(&rgb, w, 392, 140),
+        page,
+        "row stays vertically centered"
+    );
+}
+
+#[test]
+fn smartart_cycle6_leaves_the_center_open() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-cycle6-src"), "sa-cycle6", "cycle6");
+    let (w, rgb) = export_slide_png(&deck, "sa-cycle6-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 392, 246), page, "cycle6 center stays open");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 110)), "top cycle6 node");
+}
+
+#[test]
+fn smartart_hierarchy3_places_sibling_roots_in_a_row() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hier3-src"),
+        "sa-hier3",
+        "hierarchy3",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hier3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 230)), "left root");
+    assert!(accent_pixel(pixel(&rgb, w, 370, 230)), "middle root");
+    assert!(accent_pixel(pixel(&rgb, w, 560, 260)), "right root");
+}
+
+#[test]
+fn smartart_linedlist_draws_rules_without_filled_bars() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-lined-src"), "sa-lined", "LinedList");
+    let (w, rgb) = export_slide_png(&deck, "sa-lined-out");
+    let page = rgb_at(0xAABBCC);
+    let rule = pixel(&rgb, w, 392, 96);
+    assert!(
+        accent_pixel(rule) || (rule[2] > rule[0] && rule[1] > rule[0]),
+        "expected a top rule, got {rule:?}"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 392, 140),
+        page,
+        "lined list body stays the page"
+    );
+}
+
+#[test]
+fn smartart_hlist9_paints_circles_beside_panels() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-hlist9-src"), "sa-hlist9", "hList9");
+    let (w, rgb) = export_slide_png(&deck, "sa-hlist9-out");
+    assert!(accent_pixel(pixel(&rgb, w, 210, 230)), "left circle");
+    assert!(accent_pixel(pixel(&rgb, w, 340, 230)), "middle circle");
+    assert!(accent_pixel(pixel(&rgb, w, 470, 230)), "right circle");
+}
+
+#[test]
+fn smartart_hlist3_paints_full_width_rows() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-hlist3-src"), "sa-hlist3", "hList3");
+    let (w, rgb) = export_slide_png(&deck, "sa-hlist3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 140)), "first table row");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 246)), "second table row");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 350)), "third table row");
+}
+
+#[test]
+fn smartart_vertical_circle_list_paints_left_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-vcircle-src"),
+        "sa-vcircle",
+        "VerticalCircleList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-vcircle-out");
+    let page = rgb_at(0xAABBCC);
+    assert!(accent_pixel(pixel(&rgb, w, 242, 146)), "first circle");
+    assert!(accent_pixel(pixel(&rgb, w, 242, 246)), "second circle");
+    assert!(accent_pixel(pixel(&rgb, w, 242, 346)), "third circle");
+    assert_eq!(pixel(&rgb, w, 500, 146), page, "text side stays the page");
+}
+
+#[test]
+fn smartart_vertical_accent_list_draws_parallelogram_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-vaccent-src"),
+        "sa-vaccent",
+        "VerticalAccentList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-vaccent-out");
+    let page = rgb_at(0xAABBCC);
+    assert!(accent_pixel(pixel(&rgb, w, 250, 215)), "first accent bar");
+    assert_eq!(pixel(&rgb, w, 250, 190), page, "text row stays the page");
+}
+
+#[test]
+fn smartart_cycle7_places_three_nodes_around_arrows() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-cycle7-src"), "sa-cycle7", "cycle7");
+    let (w, rgb) = export_slide_png(&deck, "sa-cycle7-out");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 110)), "top cycle7 node");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 330)), "left cycle7 node");
+    assert!(accent_pixel(pixel(&rgb, w, 530, 330)), "right cycle7 node");
+}
+
+#[test]
+fn smartart_square_accent_list_paints_bars_under_labels() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-sqaccent-src"),
+        "sa-sqaccent",
+        "SquareAccentList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-sqaccent-out");
+    let page = rgb_at(0xAABBCC);
+    assert!(accent_pixel(pixel(&rgb, w, 270, 132)), "left accent bar");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 132)), "middle accent bar");
+    assert!(accent_pixel(pixel(&rgb, w, 520, 132)), "right accent bar");
+    assert_eq!(
+        pixel(&rgb, w, 392, 200),
+        page,
+        "below the bars stays the page"
+    );
+}
+
+#[test]
+fn smartart_lprocess2_places_full_height_columns() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-lproc2-src"),
+        "sa-lproc2",
+        "lProcess2",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-lproc2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 240, 150)), "left column");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 150)), "middle column");
+    assert!(accent_pixel(pixel(&rgb, w, 540, 150)), "right column");
+}
+
+#[test]
+fn smartart_block_descending_list_shortens_to_the_right() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bdesc-src"),
+        "sa-bdesc",
+        "BlockDescendingList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bdesc-out");
+    let page = rgb_at(0xAABBCC);
+    assert!(accent_pixel(pixel(&rgb, w, 250, 220)), "tall left block");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 250)), "middle block");
+    assert!(accent_pixel(pixel(&rgb, w, 530, 320)), "short right block");
+    assert_eq!(
+        pixel(&rgb, w, 530, 140),
+        page,
+        "right block top stays the page"
+    );
+}
+
+#[test]
+fn smartart_reverse_list_paints_two_panels() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-reverse-src"),
+        "sa-reverse",
+        "ReverseList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-reverse-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 230)), "left reverse panel");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 430, 230)),
+        "right reverse panel"
+    );
+}
+
+#[test]
+fn smartart_cycle4_fills_three_quadrants() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-cycle4-src"), "sa-cycle4", "cycle4");
+    let (w, rgb) = export_slide_png(&deck, "sa-cycle4-out");
+    assert!(accent_pixel(pixel(&rgb, w, 320, 180)), "top-left wedge");
+    assert!(accent_pixel(pixel(&rgb, w, 460, 180)), "top-right wedge");
+    assert!(accent_pixel(pixel(&rgb, w, 460, 310)), "bottom-right wedge");
+}
+
+#[test]
+fn smartart_vertical_curved_list_paints_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-vcurved-src"),
+        "sa-vcurved",
+        "VerticalCurvedList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-vcurved-out");
+    assert!(accent_pixel(pixel(&rgb, w, 400, 150)), "first curved bar");
+    assert!(accent_pixel(pixel(&rgb, w, 430, 246)), "middle curved bar");
+    assert!(accent_pixel(pixel(&rgb, w, 400, 340)), "third curved bar");
+}
+
+#[test]
+fn smartart_vertical_action_list_paints_left_tabs() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-vaction-src"),
+        "sa-vaction",
+        "VerticalActionList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-vaction-out");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 140)), "first action tab");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 246)), "second action tab");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 350)), "third action tab");
+}
+
+#[test]
+fn smartart_hierarchy4_places_columns() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hier4-src"),
+        "sa-hier4",
+        "hierarchy4",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hier4-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 200)),
+        "left hierarchy column"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 400, 200)),
+        "middle hierarchy column"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 540, 200)),
+        "right hierarchy column"
+    );
+}
+
+#[test]
+fn smartart_process4_stacks_full_width_segments() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-process4-src"),
+        "sa-process4",
+        "process4",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-process4-out");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 120)), "top segment");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 230)), "middle segment");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 370)), "bottom segment");
+}
+
+#[test]
+fn smartart_hprocess9_places_blocks_on_an_arrow() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hprocess9-src"),
+        "sa-hprocess9",
+        "hProcess9",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hprocess9-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 200)), "left process block");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 200)),
+        "middle process block"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 540, 200)),
+        "right process block"
+    );
+}
+
+#[test]
+fn smartart_descending_process_draws_a_falling_arrow() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-descend-src"),
+        "sa-descend",
+        "DescendingProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-descend-out");
+    assert!(accent_pixel(pixel(&rgb, w, 320, 180)), "falling arrow");
+}
+
+#[test]
+fn smartart_hchevron3_places_closed_chevrons() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hchev3-src"),
+        "sa-hchev3",
+        "hChevron3",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hchev3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 246)), "first chevron");
+    assert!(accent_pixel(pixel(&rgb, w, 360, 246)), "second chevron");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 246)), "third chevron");
+}
+
+#[test]
+fn smartart_step_down_places_nodes_on_a_stair() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-stepdown-src"),
+        "sa-stepdown",
+        "StepDownProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-stepdown-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 140)), "top step");
+    assert!(accent_pixel(pixel(&rgb, w, 360, 246)), "middle step");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 350)), "bottom step");
+}
+
+#[test]
+fn smartart_bprocess4_places_a_vertical_bend() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bproc4-src"),
+        "sa-bproc4",
+        "bProcess4",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bproc4-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 160)),
+        "top-left process node"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 300)),
+        "bottom-left process node"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 500, 300)),
+        "bottom-right process node"
+    );
+}
+
+#[test]
+fn smartart_funnel_places_nodes_in_the_cone() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-funnel-src"), "sa-funnel", "funnel1");
+    let (w, rgb) = export_slide_png(&deck, "sa-funnel-out");
+    assert!(accent_pixel(pixel(&rgb, w, 350, 200)), "first funnel node");
+    assert!(accent_pixel(pixel(&rgb, w, 390, 230)), "second funnel node");
+}
+
+#[test]
+fn smartart_target1_paints_rings_beside_labels() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-target1-src"),
+        "sa-target1",
+        "target1",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-target1-out");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 280)), "outer target ring");
+}
+
+#[test]
+fn smartart_venn1_overlaps_three_circles() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-venn1-src"), "sa-venn1", "venn1");
+    let (w, rgb) = export_slide_png(&deck, "sa-venn1-out");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 150)), "top venn circle");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 300)), "left venn circle");
+    assert!(accent_pixel(pixel(&rgb, w, 480, 300)), "right venn circle");
+}
+
+#[test]
+fn smartart_hierarchy5_overlays_the_front_band() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hier5-src"),
+        "sa-hier5",
+        "hierarchy5",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hier5-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 250)),
+        "front hierarchy band"
+    );
+}
+
+#[test]
+fn smartart_horizontal_action_list_paints_header_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-haction-src"),
+        "sa-haction",
+        "HorizontalActionList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-haction-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 145)),
+        "first action header"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 145)),
+        "second action header"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 530, 145)),
+        "third action header"
+    );
+}
+
+#[test]
+fn smartart_step_up_places_corners_on_a_stair() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-stepup-src"),
+        "sa-stepup",
+        "StepUpProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-stepup-out");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 300)), "first step corner");
+    assert!(accent_pixel(pixel(&rgb, w, 358, 200)), "second step corner");
+    assert!(accent_pixel(pixel(&rgb, w, 496, 160)), "third step corner");
+}
+
+#[test]
+fn smartart_increasing_arrows_shrink_to_the_right() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-incarrow-src"),
+        "sa-incarrow",
+        "IncreasingArrowsProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-incarrow-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 220)), "first long arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 400, 240)), "second arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 260)), "third short arrow");
+}
+
+#[test]
+fn smartart_hprocess3_paints_one_long_arrow() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hproc3-src"),
+        "sa-hproc3",
+        "hProcess3",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hproc3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 246)), "arrow shaft left");
+    assert!(accent_pixel(pixel(&rgb, w, 470, 246)), "arrow shaft right");
+}
+
+#[test]
+fn smartart_gear_places_three_gears() {
+    let deck = rewrite_smartart_layout_tail(&smartart_list_deck("sa-gear-src"), "sa-gear", "gear1");
+    let (w, rgb) = export_slide_png(&deck, "sa-gear-out");
+    assert!(accent_pixel(pixel(&rgb, w, 430, 330)), "large gear");
+    assert!(accent_pixel(pixel(&rgb, w, 328, 250)), "left gear");
+    assert!(accent_pixel(pixel(&rgb, w, 398, 170)), "top gear");
+}
+
+#[test]
+fn smartart_target2_nests_rounded_layers() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-target2-src"),
+        "sa-target2",
+        "target2",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-target2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 120)), "outer target layer");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 200)),
+        "middle target layer"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 280, 300)), "inner target layer");
+}
+
+#[test]
+fn smartart_venn2_stacks_nested_ellipses() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-venn2-src"), "sa-venn2", "venn2");
+    let (w, rgb) = export_slide_png(&deck, "sa-venn2-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 340, 130)),
+        "outer stacked ellipse"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 340, 200)),
+        "middle stacked ellipse"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 350, 310)),
+        "inner stacked ellipse"
+    );
+}
+
+#[test]
+fn smartart_radial6_places_nodes_on_the_ring() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-radial6-src"),
+        "sa-radial6",
+        "radial6",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-radial6-out");
+    assert!(accent_pixel(pixel(&rgb, w, 360, 246)), "radial hub");
+    assert!(accent_pixel(pixel(&rgb, w, 370, 130)), "top radial node");
+}
+
+#[test]
+fn smartart_circle_relationship_places_satellite_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-circlerel-src"),
+        "sa-circlerel",
+        "CircleRelationship",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-circlerel-out");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 246)), "center circle");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 200)), "left satellite");
+    assert!(accent_pixel(pixel(&rgb, w, 540, 160)), "right satellite");
+}
+
+#[test]
+fn smartart_hprocess6_places_circles_on_arrows() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hproc6-src"),
+        "sa-hproc6",
+        "hProcess6",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hproc6-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 216, 230)),
+        "first process circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 348, 230)),
+        "second process circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 478, 230)),
+        "third process circle"
+    );
+}
+
+#[test]
+fn smartart_circle_arrow_process_stacks_rings() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-circlearrow-src"),
+        "sa-circlearrow",
+        "CircleArrowProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-circlearrow-out");
+    assert!(accent_pixel(pixel(&rgb, w, 430, 130)), "top circular arrow");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 350, 246)),
+        "middle circular arrow"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 430, 350)),
+        "bottom circular arrow"
+    );
+}
+
+#[test]
+fn smartart_venn3_overlaps_a_row_of_circles() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-venn3-src"), "sa-venn3", "venn3");
+    let (w, rgb) = export_slide_png(&deck, "sa-venn3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 246)), "left linear venn");
+    assert!(accent_pixel(pixel(&rgb, w, 350, 246)), "middle linear venn");
+    assert!(accent_pixel(pixel(&rgb, w, 530, 246)), "right linear venn");
+}
+
+#[test]
+fn smartart_chart3_splits_a_pie() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-chart3-src"), "sa-chart3", "chart3");
+    let (w, rgb) = export_slide_png(&deck, "sa-chart3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 450, 200)), "first pie slice");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 320)), "second pie slice");
+    assert!(accent_pixel(pixel(&rgb, w, 330, 200)), "third pie slice");
+}
+
+#[test]
+fn smartart_balance1_places_two_pans() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-balance-src"),
+        "sa-balance",
+        "balance1",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-balance-out");
+    assert!(accent_pixel(pixel(&rgb, w, 280, 120)), "left balance pan");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 120)), "right balance pan");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 340)), "balance beam");
+}
+
+#[test]
+fn smartart_plus_and_minus_paints_signs() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-plusminus-src"),
+        "sa-plusminus",
+        "PlusandMinus",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-plusminus-out");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 180)), "plus sign");
+    assert!(accent_pixel(pixel(&rgb, w, 560, 175)), "minus sign");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 280)), "plus minus panel");
+}
+
+#[test]
+fn smartart_opposing_ideas_places_side_arrows() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-opposing-src"),
+        "sa-opposing",
+        "OpposingIdeas",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-opposing-out");
+    assert!(accent_pixel(pixel(&rgb, w, 350, 246)), "opposing panel");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 214, 280)),
+        "left opposing arrow"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 566, 280)),
+        "right opposing arrow"
+    );
+}
+
+#[test]
+fn smartart_hprocess11_places_dots_on_the_arrow() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hproc11-src"),
+        "sa-hproc11",
+        "hProcess11",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hproc11-out");
+    assert!(accent_pixel(pixel(&rgb, w, 258, 246)), "first timeline dot");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 246)),
+        "second timeline dot"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 526, 246)), "third timeline dot");
+}
+
+#[test]
+fn smartart_hprocess4_alternates_labels() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hproc4-src"),
+        "sa-hproc4",
+        "hProcess4",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hproc4-out");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 290)), "first lower label");
+    assert!(accent_pixel(pixel(&rgb, w, 360, 190)), "second upper label");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 290)), "third lower label");
+}
+
+#[test]
+fn smartart_hprocess7_places_detail_blocks() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hproc7-src"),
+        "sa-hproc7",
+        "hProcess7",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hproc7-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 280)), "first detail block");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 360, 280)),
+        "second detail block"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 500, 280)), "third detail block");
+}
+
+#[test]
+fn smartart_phased_process_draws_phase_arcs() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-phased-src"),
+        "sa-phased",
+        "PhasedProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-phased-out");
+    assert!(accent_pixel(pixel(&rgb, w, 318, 200)), "first phase arc");
+    assert!(accent_pixel(pixel(&rgb, w, 430, 200)), "second phase arc");
+}
+
+#[test]
+fn smartart_pie_process_grows_half_pies() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-pieproc-src"),
+        "sa-pieproc",
+        "PieProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-pieproc-out");
+    assert!(accent_pixel(pixel(&rgb, w, 248, 128)), "first pie slice");
+    assert!(accent_pixel(pixel(&rgb, w, 380, 128)), "second pie slice");
+    assert!(accent_pixel(pixel(&rgb, w, 512, 128)), "third pie slice");
+}
+
+#[test]
+fn smartart_increasing_circle_process_fills_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-inccircle-src"),
+        "sa-inccircle",
+        "IncreasingCircleProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-inccircle-out");
+    assert!(accent_pixel(pixel(&rgb, w, 214, 118)), "first fill circle");
+    assert!(accent_pixel(pixel(&rgb, w, 348, 118)), "second fill circle");
+    assert!(accent_pixel(pixel(&rgb, w, 482, 112)), "third fill circle");
+}
+
+#[test]
+fn smartart_radial3_stacks_satellite_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-radial3-src"),
+        "sa-radial3",
+        "radial3",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-radial3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 340, 220)), "radial3 hub");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 400, 140)),
+        "radial3 top satellite"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 370)),
+        "radial3 bottom satellite"
+    );
+}
+
+#[test]
+fn smartart_radial4_points_side_nodes_inward() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-radial4-src"),
+        "sa-radial4",
+        "radial4",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-radial4-out");
+    assert!(accent_pixel(pixel(&rgb, w, 370, 300)), "radial4 hub");
+    assert!(accent_pixel(pixel(&rgb, w, 240, 180)), "radial4 left node");
+    assert!(accent_pixel(pixel(&rgb, w, 540, 180)), "radial4 right node");
+}
+
+#[test]
+fn smartart_radial5_stacks_outward_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-radial5-src"),
+        "sa-radial5",
+        "radial5",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-radial5-out");
+    assert!(accent_pixel(pixel(&rgb, w, 380, 270)), "radial5 hub");
+    assert!(accent_pixel(pixel(&rgb, w, 400, 140)), "radial5 top node");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 360, 348)),
+        "radial5 bottom node"
+    );
+}
+
+#[test]
+fn smartart_bprocess2_places_circle_steps() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bproc2-src"),
+        "sa-bproc2",
+        "bProcess2",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bproc2-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 140)),
+        "bprocess2 first circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 270, 320)),
+        "bprocess2 second circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 450, 300)),
+        "bprocess2 third circle"
+    );
+}
+
+#[test]
+fn smartart_bprocess3_places_repeat_blocks() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bproc3-src"),
+        "sa-bproc3",
+        "bProcess3",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bproc3-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 230, 150)),
+        "bprocess3 first block"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 470, 150)),
+        "bprocess3 second block"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 230, 320)),
+        "bprocess3 third block"
+    );
+}
+
+#[test]
+fn smartart_vprocess5_staggers_round_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-vproc5-src"),
+        "sa-vproc5",
+        "vProcess5",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-vproc5-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 130)),
+        "vprocess5 first bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 280, 230)),
+        "vprocess5 second bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 310, 340)),
+        "vprocess5 third bar"
+    );
+}
+
+#[test]
+fn smartart_substep_process_places_row_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-substep-src"),
+        "sa-substep",
+        "SubStepProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-substep-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 240, 230)),
+        "substep first circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 370, 230)),
+        "substep second circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 510, 230)),
+        "substep third circle"
+    );
+}
+
+#[test]
+fn smartart_arrow1_forks_three_arrows() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-arrow1-src"), "sa-arrow1", "arrow1");
+    let (w, rgb) = export_slide_png(&deck, "sa-arrow1-out");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 140)), "arrow1 up arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 470, 300)), "arrow1 right arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 300)), "arrow1 left arrow");
+}
+
+#[test]
+fn smartart_arrow2_follows_rising_curve() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-arrow2-src"), "sa-arrow2", "arrow2");
+    let (w, rgb) = export_slide_png(&deck, "sa-arrow2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 330)), "arrow2 first dot");
+    assert!(accent_pixel(pixel(&rgb, w, 360, 250)), "arrow2 second dot");
+    assert!(accent_pixel(pixel(&rgb, w, 480, 170)), "arrow2 third dot");
+}
+
+#[test]
+fn smartart_alternating_hexagons_stack_labels() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hexalt-src"),
+        "sa-hexalt",
+        "AlternatingHexagons",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hexalt-out");
+    assert!(accent_pixel(pixel(&rgb, w, 400, 130)), "hexalt first label");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 250)),
+        "hexalt second label"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 400, 330)), "hexalt third label");
+}
+
+#[test]
+fn smartart_hexagon_cluster_places_filled_hexes() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hexcluster-src"),
+        "sa-hexcluster",
+        "HexagonCluster",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hexcluster-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 310)),
+        "hexcluster first hex"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 430, 250)),
+        "hexcluster second hex"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 320, 190)),
+        "hexcluster third hex"
+    );
+}
+
+#[test]
+fn smartart_arrow3_balances_two_arrows() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-arrow3-src"), "sa-arrow3", "arrow3");
+    let (w, rgb) = export_slide_png(&deck, "sa-arrow3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 150)), "arrow3 down arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 480, 330)), "arrow3 up arrow");
+}
+
+#[test]
+fn smartart_arrow4_stacks_opposing_arrows() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-arrow4-src"), "sa-arrow4", "arrow4");
+    let (w, rgb) = export_slide_png(&deck, "sa-arrow4-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 180)), "arrow4 up arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 290, 330)), "arrow4 down arrow");
+}
+
+#[test]
+fn smartart_arrow5_converges_three_arrows() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-arrow5-src"), "sa-arrow5", "arrow5");
+    let (w, rgb) = export_slide_png(&deck, "sa-arrow5-out");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 140)), "arrow5 top arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 470, 300)), "arrow5 right arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 300)), "arrow5 left arrow");
+}
+
+#[test]
+fn smartart_arrow6_draws_opposing_ribbons() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-arrow6-src"), "sa-arrow6", "arrow6");
+    let (w, rgb) = export_slide_png(&deck, "sa-arrow6-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 246)), "arrow6 left ribbon");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 530, 246)),
+        "arrow6 right ribbon"
+    );
+}
+
+#[test]
+fn smartart_halfcircle_org_draws_arc_pairs() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-halfcircle-src"),
+        "sa-halfcircle",
+        "HalfCircleOrganizationChart",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-halfcircle-out");
+    assert_eq!(
+        pixel(&rgb, w, 258, 200),
+        [79, 129, 189],
+        "halfcircle first arc"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 392, 200),
+        [79, 129, 189],
+        "halfcircle second arc"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 526, 200),
+        [79, 129, 189],
+        "halfcircle third arc"
+    );
+}
+
+#[test]
+fn smartart_hmultilevel_stacks_vertical_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hmultilevel-src"),
+        "sa-hmultilevel",
+        "HorizontalMultiLevelHierarchy",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hmultilevel-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 376, 140)),
+        "hmultilevel first bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 376, 200)),
+        "hmultilevel second bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 376, 350)),
+        "hmultilevel third bar"
+    );
+}
+
+#[test]
+fn smartart_nameandtitle_places_title_cards() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-nameandtitle-src"),
+        "sa-nameandtitle",
+        "NameandTitleOrganizationalChart",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-nameandtitle-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 230)),
+        "nameandtitle first card"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 230)),
+        "nameandtitle second card"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 534, 230)),
+        "nameandtitle third card"
+    );
+}
+
+#[test]
+fn smartart_radial_cluster_places_sats_around_hub() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-radialcluster-src"),
+        "sa-radialcluster",
+        "RadialCluster",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-radialcluster-out");
+    assert!(accent_pixel(pixel(&rgb, w, 360, 220)), "radialcluster hub");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 120)),
+        "radialcluster top sat"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 370, 370)),
+        "radialcluster bottom sat"
+    );
+}
+
+#[test]
+fn smartart_numbered_title_list_places_numbered_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-numtitle-src"),
+        "sa-numtitle",
+        "NumberedTitleList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-numtitle-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 160)),
+        "numtitle first circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 160)),
+        "numtitle second circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 534, 160)),
+        "numtitle third circle"
+    );
+}
+
+#[test]
+fn smartart_numbered_title_card_draws_outlined_cards() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-numcard-src"),
+        "sa-numcard",
+        "NumberedTitleCardList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-numcard-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 197, 245)),
+        "numcard first stroke"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 329, 245)),
+        "numcard second stroke"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 461, 245)),
+        "numcard third stroke"
+    );
+}
+
+#[test]
+fn smartart_numbered_linear_arrow_places_dots_and_cards() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-numarrow-src"),
+        "sa-numarrow",
+        "NumberedLinearArrowProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-numarrow-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 160)), "numarrow first dot");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 160)),
+        "numarrow second dot"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 534, 160)), "numarrow third dot");
+}
+
+#[test]
+fn smartart_alternating_circle_process_overlaps_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-altcircle-src"),
+        "sa-altcircle",
+        "AlternatingCircleProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-altcircle-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 209, 237)),
+        "altcircle first ring"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 246)),
+        "altcircle second fill"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 574, 237)),
+        "altcircle third ring"
+    );
+}
+
+#[test]
+fn smartart_random_to_result_ends_in_a_circle() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-random-src"),
+        "sa-random",
+        "RandomtoResultProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-random-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 200)), "random first dots");
+    assert!(accent_pixel(pixel(&rgb, w, 530, 246)), "random last circle");
+}
+
+#[test]
+fn smartart_circle_accent_timeline_draws_donuts() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-cactime-src"),
+        "sa-cactime",
+        "CircleAccentTimeline",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-cactime-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 250)),
+        "cactime first donut"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 250)),
+        "cactime second donut"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 534, 250)),
+        "cactime third donut"
+    );
+}
+
+#[test]
+fn smartart_numbered_dots_vertical_stacks_numbered_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-numdotsv-src"),
+        "sa-numdotsv",
+        "NumberedDotsVertical",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-numdotsv-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 140)), "numdotsv first dot");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 230, 246)),
+        "numdotsv second dot"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 230, 350)), "numdotsv third dot");
+}
+
+#[test]
+fn smartart_numbered_dots_horizontal_places_numbered_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-numdotsh-src"),
+        "sa-numdotsh",
+        "NumberedDotsHorizontal",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-numdotsh-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 246)), "numdotsh first dot");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 246)),
+        "numdotsh second dot"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 534, 246)), "numdotsh third dot");
+}
+
+#[test]
+fn smartart_small_dots_vertical_places_dots_on_a_line() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-smalldotsv-src"),
+        "sa-smalldotsv",
+        "SmallDotsVertical",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-smalldotsv-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 328, 146)),
+        "smalldotsv first dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 328, 246)),
+        "smalldotsv second dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 328, 346)),
+        "smalldotsv third dot"
+    );
+}
+
+#[test]
+fn smartart_small_dots_horizontal_places_dots_on_a_line() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-smalldotsh-src"),
+        "sa-smalldotsh",
+        "SmallDotsHorizontal",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-smalldotsh-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 259, 246)),
+        "smalldotsh first dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 246)),
+        "smalldotsh second dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 525, 246)),
+        "smalldotsh third dot"
+    );
+}
+
+#[test]
+fn smartart_bullet_timeline_alternates_labels() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bullettime-src"),
+        "sa-bullettime",
+        "BulletTimeline",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bullettime-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 272, 246)),
+        "bullettime first dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 368, 246)),
+        "bullettime second dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 464, 246)),
+        "bullettime third dot"
+    );
+}
+
+#[test]
+fn smartart_bullet_timeline_inverted_places_end_dots() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bullettimeinv-src"),
+        "sa-bullettimeinv",
+        "BulletTimelineInverted",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bullettimeinv-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 272, 150)),
+        "bullettimeinv first dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 368, 342)),
+        "bullettimeinv second dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 464, 150)),
+        "bullettimeinv third dot"
+    );
+}
+
+#[test]
+fn smartart_text_card_short_line_draws_short_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-tcshort-src"),
+        "sa-tcshort",
+        "TextCardShortLine",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-tcshort-out");
+    assert!(accent_pixel(pixel(&rgb, w, 204, 144)), "tcshort first bar");
+    assert!(accent_pixel(pixel(&rgb, w, 337, 144)), "tcshort second bar");
+    assert!(accent_pixel(pixel(&rgb, w, 470, 144)), "tcshort third bar");
+}
+
+#[test]
+fn smartart_text_card_short_line_number_draws_short_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-tcshortnum-src"),
+        "sa-tcshortnum",
+        "TextCardShortLineNumber",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-tcshortnum-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 204, 144)),
+        "tcshortnum first bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 337, 144)),
+        "tcshortnum second bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 470, 144)),
+        "tcshortnum third bar"
+    );
+}
+
+#[test]
+fn smartart_text_card_short_line_quote_draws_low_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-tcshortquote-src"),
+        "sa-tcshortquote",
+        "TextCardShortLineQuote",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-tcshortquote-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 204, 312)),
+        "tcshortquote first bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 337, 312)),
+        "tcshortquote second bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 470, 312)),
+        "tcshortquote third bar"
+    );
+}
+
+#[test]
+fn smartart_text_card_short_line_wide_stacks_short_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-tcshortwide-src"),
+        "sa-tcshortwide",
+        "TextCardShortLineWide",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-tcshortwide-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 204, 112)),
+        "tcshortwide first bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 204, 212)),
+        "tcshortwide second bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 204, 312)),
+        "tcshortwide third bar"
+    );
+}
+
+#[test]
+fn smartart_icon_circle_label_list_draws_rings() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-iconcircle-src"),
+        "sa-iconcircle",
+        "IconCircleLabelList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-iconcircle-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 222, 215)),
+        "iconcircle first ring"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 359, 215)),
+        "iconcircle second ring"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 496, 215)),
+        "iconcircle third ring"
+    );
+}
+
+#[test]
+fn smartart_meet_the_team_draws_pale_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-meettheteam-src"),
+        "sa-meettheteam",
+        "MeetTheTeam",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-meettheteam-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 220)),
+        "meettheteam first circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 384, 220)),
+        "meettheteam second circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 518, 220)),
+        "meettheteam third circle"
+    );
+}
+
+#[test]
+fn smartart_meet_the_team_card_stacks_cards() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-meettheteamcard-src"),
+        "sa-meettheteamcard",
+        "MeetTheTeamCard",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-meettheteamcard-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 168)),
+        "meettheteamcard first circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 246)),
+        "meettheteamcard second circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 324)),
+        "meettheteamcard third circle"
+    );
+}
+
+#[test]
+fn smartart_meet_the_team_oval_draws_capsules() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-meettheteamoval-src"),
+        "sa-meettheteamoval",
+        "MeetTheTeamOval",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-meettheteamoval-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 258, 220)),
+        "meettheteamoval first capsule"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 220)),
+        "meettheteamoval second capsule"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 526, 220)),
+        "meettheteamoval third capsule"
+    );
+}
+
+#[test]
+fn smartart_meet_the_team_card_vertical_stacks_discs() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-meettheteamcardv-src"),
+        "sa-meettheteamcardv",
+        "MeetTheTeamCardVertical",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-meettheteamcardv-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 290)),
+        "meettheteamcardv first disc"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 388, 290)),
+        "meettheteamcardv second disc"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 526, 290)),
+        "meettheteamcardv third disc"
+    );
+}
+
+#[test]
+fn smartart_text_card_side_line_icon_draws_squares() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-textcardsideicon-src"),
+        "sa-textcardsideicon",
+        "TextCardSideLineIcon",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-textcardsideicon-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 229, 176)),
+        "textcardsideicon first square"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 358, 176)),
+        "textcardsideicon second square"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 487, 176)),
+        "textcardsideicon third square"
+    );
+}
+
+#[test]
+fn smartart_text_card_side_line_quote_draws_side_lines() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-textcardsidequote-src"),
+        "sa-textcardsidequote",
+        "TextCardSideLineQuote",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-textcardsidequote-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 203, 240)),
+        "textcardsidequote first line"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 332, 240)),
+        "textcardsidequote second line"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 461, 240)),
+        "textcardsidequote third line"
+    );
+}
+
+#[test]
+fn smartart_titled_picture_blocks_draws_title_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-titledpic-src"),
+        "sa-titledpic",
+        "TitledPictureBlocks",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-titledpic-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 110)),
+        "titledpic first title"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 500, 110)),
+        "titledpic second title"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 260)),
+        "titledpic third title"
+    );
+}
+
+#[test]
+fn smartart_title_picture_lineup_draws_title_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-titlelineup-src"),
+        "sa-titlelineup",
+        "TitlePictureLineup",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-titlelineup-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 130)),
+        "titlelineup first title"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 383, 130)),
+        "titlelineup second title"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 516, 130)),
+        "titlelineup third title"
+    );
+}
+
+#[test]
+fn smartart_vlist4_draws_picture_bars() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-vlist4-src"), "sa-vlist4", "vList4");
+    let (w, rgb) = export_slide_png(&deck, "sa-vlist4-out");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 140)), "vlist4 first bar");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 246)), "vlist4 second bar");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 350)), "vlist4 third bar");
+}
+
+#[test]
+fn smartart_vlist3_draws_home_plates() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-vlist3-src"), "sa-vlist3", "vList3");
+    let (w, rgb) = export_slide_png(&deck, "sa-vlist3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 420, 140)), "vlist3 first plate");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 420, 246)),
+        "vlist3 second plate"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 420, 350)), "vlist3 third plate");
+}
+
+#[test]
+fn smartart_framed_text_picture_draws_corners() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-framedpic-src"),
+        "sa-framedpic",
+        "FramedTextPicture",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-framedpic-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 268, 160)),
+        "framedpic first corner"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 468, 160)),
+        "framedpic second corner"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 368, 310)),
+        "framedpic third corner"
+    );
+}
+
+#[test]
+fn smartart_alternating_picture_blocks_draws_rows() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-altpicblocks-src"),
+        "sa-altpicblocks",
+        "AlternatingPictureBlocks",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-altpicblocks-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 500, 140)),
+        "altpicblocks first text"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 280, 246)),
+        "altpicblocks second text"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 500, 350)),
+        "altpicblocks third text"
+    );
+}
+
+#[test]
+fn smartart_alternating_picture_circles_draws_rings() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-altpiccircles-src"),
+        "sa-altpiccircles",
+        "AlternatingPictureCircles",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-altpiccircles-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 112)),
+        "altpiccircles first ring"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 212)),
+        "altpiccircles second ring"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 312)),
+        "altpiccircles third ring"
+    );
+}
+
+#[test]
+fn smartart_snapshot_picture_list_draws_frames() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-snapshot-src"),
+        "sa-snapshot",
+        "SnapshotPictureList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-snapshot-out");
+    let first = pixel(&rgb, w, 250, 160);
+    let second = pixel(&rgb, w, 250, 310);
+    let third = pixel(&rgb, w, 450, 160);
+    assert_ne!(first, [0xAA, 0xBB, 0xCC], "snapshot first placeholder");
+    assert_ne!(second, [0xAA, 0xBB, 0xCC], "snapshot second placeholder");
+    assert_ne!(third, [0xAA, 0xBB, 0xCC], "snapshot third placeholder");
+}
+
+#[test]
+fn smartart_hlist7_draws_cards_and_arrow() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-hlist7-src"), "sa-hlist7", "hList7");
+    let (w, rgb) = export_slide_png(&deck, "sa-hlist7-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 257, 160)),
+        "hList7 first pale circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 369)),
+        "hList7 bottom arrow"
+    );
+}
+
+#[test]
+fn smartart_spiral_picture_draws_large_block() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-spiral-src"),
+        "sa-spiral",
+        "SpiralPicture",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-spiral-out");
+    assert!(accent_pixel(pixel(&rgb, w, 272, 194)), "spiral left block");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 160)), "spiral right block");
+}
+
+#[test]
+fn smartart_bubble_picture_list_draws_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bubblepic-src"),
+        "sa-bubblepic",
+        "BubblePictureList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bubblepic-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 280)),
+        "bubble first circle"
+    );
+}
+
+#[test]
+fn smartart_bending_picture_semi_draws_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bendsemi-src"),
+        "sa-bendsemi",
+        "BendingPictureSemiTransparentText",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bendsemi-out");
+    assert_ne!(
+        pixel(&rgb, w, 254, 130),
+        [0xAA, 0xBB, 0xCC],
+        "semi first placeholder"
+    );
+    assert_ne!(
+        pixel(&rgb, w, 392, 286),
+        [0xAA, 0xBB, 0xCC],
+        "semi last placeholder"
+    );
+}
+
+#[test]
+fn smartart_bending_picture_blocks_draws_captions() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bendblocks-src"),
+        "sa-bendblocks",
+        "BendingPictureBlocks",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bendblocks-out");
+    assert_ne!(
+        pixel(&rgb, w, 254, 130),
+        [0xAA, 0xBB, 0xCC],
+        "blocks first placeholder"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 220, 185)),
+        "blocks first caption"
+    );
+}
+
+#[test]
+fn smartart_bending_picture_caption_draws_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bendcaption-src"),
+        "sa-bendcaption",
+        "BendingPictureCaption",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bendcaption-out");
+    assert_ne!(
+        pixel(&rgb, w, 254, 130),
+        [0xAA, 0xBB, 0xCC],
+        "caption first placeholder"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 330, 188)), "caption first bar");
+}
+
+#[test]
+fn smartart_bending_picture_caption_list_draws_callouts() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bendcaptionlist-src"),
+        "sa-bendcaptionlist",
+        "BendingPictureCaptionList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bendcaptionlist-out");
+    assert_ne!(
+        pixel(&rgb, w, 254, 130),
+        [0xAA, 0xBB, 0xCC],
+        "caption list first placeholder"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 188)),
+        "caption list first bar"
+    );
+}
+
+#[test]
+fn smartart_blist2_draws_bars_and_circles() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-blist2-src"), "sa-blist2", "bList2");
+    let (w, rgb) = export_slide_png(&deck, "sa-blist2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 200)), "blist2 first bar");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 360, 200)),
+        "blist2 first circle"
+    );
+}
+
+#[test]
+fn smartart_ascending_picture_accent_draws_steps() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-ascendpic-src"),
+        "sa-ascendpic",
+        "AscendingPictureAccentProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-ascendpic-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 280, 340)),
+        "ascending first bar"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 430, 200)), "ascending last bar");
+}
+
+#[test]
+fn smartart_plist2_draws_picture_cards() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-plist2-src"), "sa-plist2", "pList2");
+    let (w, rgb) = export_slide_png(&deck, "sa-plist2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 280)), "plist2 first bar");
+    assert_ne!(
+        pixel(&rgb, w, 250, 150),
+        [0xAA, 0xBB, 0xCC],
+        "plist2 first placeholder"
+    );
+}
+
+#[test]
+fn smartart_captioned_pictures_draws_frames() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-captioned-src"),
+        "sa-captioned",
+        "CaptionedPictures",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-captioned-out");
+    assert_ne!(
+        pixel(&rgb, w, 250, 200),
+        [0xAA, 0xBB, 0xCC],
+        "captioned first placeholder"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 192, 180)),
+        "captioned first frame"
+    );
+}
+
+#[test]
+fn smartart_picture_lineup_draws_columns() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-piclineup-src"),
+        "sa-piclineup",
+        "PictureLineup",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-piclineup-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 150)),
+        "lineup first picture"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 192, 280)), "lineup first rule");
+}
+
+#[test]
+fn smartart_plist1_draws_rounded_pictures() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-plist1-src"), "sa-plist1", "pList1");
+    let (w, rgb) = export_slide_png(&deck, "sa-plist1-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 270, 140)),
+        "plist1 first picture"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 300)),
+        "plist1 last picture"
+    );
+}
+
+#[test]
+fn smartart_picture_strips_draws_rows() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-picstrips-src"),
+        "sa-picstrips",
+        "PictureStrips",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-picstrips-out");
+    assert_ne!(
+        pixel(&rgb, w, 210, 140),
+        [0xAA, 0xBB, 0xCC],
+        "strips first placeholder"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 208, 110)),
+        "strips first bar stroke"
+    );
+}
+
+#[test]
+fn smartart_picture_grid_draws_tiles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-picgrid-src"),
+        "sa-picgrid",
+        "PictureGrid",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-picgrid-out");
+    assert_ne!(
+        pixel(&rgb, w, 270, 170),
+        [0xAA, 0xBB, 0xCC],
+        "grid first tile"
+    );
+    assert_ne!(
+        pixel(&rgb, w, 392, 310),
+        [0xAA, 0xBB, 0xCC],
+        "grid last tile"
+    );
+}
+
+#[test]
+fn smartart_picture_accent_blocks_draws_squares() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-picaccent-src"),
+        "sa-picaccent",
+        "PictureAccentBlocks",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-picaccent-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 320, 300)),
+        "accent first square"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 500, 160)), "accent last square");
+}
+
+#[test]
+fn smartart_picture_accent_list_draws_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-picaccentlist-src"),
+        "sa-picaccentlist",
+        "PictureAccentList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-picaccentlist-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 246)),
+        "accent list first bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 500, 246)),
+        "accent list last bar"
+    );
+}
+
+#[test]
+fn smartart_hprocess10_draws_picture_steps() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hproc10-src"),
+        "sa-hproc10",
+        "hProcess10",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hproc10-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 215, 300)),
+        "hProcess10 first caption"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 480, 300)),
+        "hProcess10 last caption"
+    );
+}
+
+#[test]
+fn smartart_circular_picture_callout_draws_hub() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-circallout-src"),
+        "sa-circallout",
+        "CircularPictureCallout",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-circallout-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 250)), "callout hub");
+    assert!(accent_pixel(pixel(&rgb, w, 450, 160)), "callout satellite");
+}
+
+#[test]
+fn smartart_circle_picture_hierarchy_draws_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-circhier-src"),
+        "sa-circhier",
+        "CirclePictureHierarchy",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-circhier-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 220, 246)),
+        "hierarchy first circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 480, 246)),
+        "hierarchy last circle"
+    );
+}
+
+#[test]
+fn smartart_accented_picture_draws_card_and_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-accentpic-src"),
+        "sa-accentpic",
+        "AccentedPicture",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-accentpic-out");
+    assert!(accent_pixel(pixel(&rgb, w, 280, 250)), "accented card");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 460, 180)),
+        "accented first circle"
+    );
+}
+
+#[test]
+fn smartart_text_card_side_line_wide_image_draws_rows() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-wideimg-src"),
+        "sa-wideimg",
+        "TextCardSideLineWideImage",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-wideimg-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 193, 140)),
+        "wide image first rule"
+    );
+    assert_ne!(
+        pixel(&rgb, w, 520, 140),
+        [0xAA, 0xBB, 0xCC],
+        "wide image first placeholder"
+    );
+}
+
+#[test]
+fn smartart_radial2_places_nodes_beside_the_hub() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-radial2-src"),
+        "sa-radial2",
+        "radial2",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-radial2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 246)), "left hub");
+    assert!(accent_pixel(pixel(&rgb, w, 420, 246)), "middle radial node");
 }
 
 #[test]

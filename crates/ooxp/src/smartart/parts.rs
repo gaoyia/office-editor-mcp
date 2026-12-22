@@ -69,7 +69,7 @@ fn next_numbered(pkg: &Package, dir: &str, stem: &str, ext: &str) -> String {
 }
 
 pub fn family_of(uid: &str) -> Option<LayoutKind> {
-    let tail = uid.rsplit('/').next().unwrap_or(uid).to_ascii_lowercase();
+    let tail = crate::smartart::layout_tail(uid).to_ascii_lowercase();
     if tail == "default" || tail.starts_with("hlist") || tail.starts_with("vlist") {
         Some(LayoutKind::List)
     } else if tail == "orgchart1" || tail.starts_with("orgchart") {

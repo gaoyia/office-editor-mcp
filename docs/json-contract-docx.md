@@ -2312,7 +2312,7 @@ pptx 母版 `theme.fonts` 同一套字段。pptx 页级 `themeOverride` 挂在�
   - 不要 `text`
   - 规则与 DrawingML `insertHyperlink` 相同
 
-| `smartArts[].layout` | 必须。`list`、`org` 或 `cycle`，与 `insertSmartArt` 相同 |
+| `smartArts[].layout` | 必须。`list`、`org`、`cycle`、`process`、`equation`、`pyramid`、`chevron` 或 `matrix`，与 `insertSmartArt` 相同 |
 | `smartArts[].points` | 可选。与 `insertSmartArt` 相同；省略则用该版式的缺省占位点 |
 | `smartArts[].kind` / `wrap` / `cx` / `cy` | 可选。与 `insertSmartArt` 相同 |
 | `smartArts[].hyperlink` | 可选。规则与 `pictures[].hyperlink` 相同 |

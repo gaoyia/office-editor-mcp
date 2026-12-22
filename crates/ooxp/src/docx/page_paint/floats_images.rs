@@ -1142,29 +1142,16 @@ pub(super) fn try_decode_hosted_smartart(
     if texts.is_empty() {
         return Err(unsupported());
     }
-    // Prefer paint families used by PPTX fallback so Word no-cache SmartArt is
-    // not limited to CRUD List/Cycle. Packing still uses the measured grid helper.
-    let _family = ids
-        .lo
-        .as_deref()
-        .and_then(|lo| crate::smartart::unique_id_of(pkg, doc_part, lo))
-        .as_deref()
-        .map(crate::smartart::paint_family_of)
-        .unwrap_or(crate::smartart::PaintFamily::ListSnake);
-    if !(1..=8).contains(&texts.len()) {
-        return Err(unsupported());
-    }
     if width_px == 0 || height_px == 0 {
         return Err(unsupported());
     }
     if u64::from(width_px).saturating_mul(u64::from(height_px)) > MAX_PX.saturating_mul(MAX_PX) {
         return Err(unsupported());
     }
-    // No drawing cache: basic and vertical process use the layout's linear
-    // constraints, the same placement the cached drawing shows.
+    // 没有绘图缓存时，专用回退与幻灯片相同。
     {
         let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
-        if crate::pptx::paint_host_smartart_linear_process(
+        if crate::pptx::paint_host_smartart_dedicated(
             pkg,
             doc_part,
             &data_part,
@@ -1186,166 +1173,8 @@ pub(super) fn try_decode_hosted_smartart(
             return Ok(Some(rgba));
         }
     }
-    {
-        let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
-        if crate::pptx::paint_host_smartart_org_chart(
-            pkg,
-            doc_part,
-            &data_part,
-            ids.lo.as_deref(),
-            &mut rgb,
-            width_px,
-            height_px,
-            dpi,
-            width_px as i32,
-            height_px as i32,
-        ) {
-            let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
-            for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
-                dst[0] = src[0];
-                dst[1] = src[1];
-                dst[2] = src[2];
-                dst[3] = 255;
-            }
-            return Ok(Some(rgba));
-        }
-    }
-    {
-        let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
-        if crate::pptx::paint_host_smartart_hierarchy(
-            pkg,
-            doc_part,
-            &data_part,
-            ids.lo.as_deref(),
-            &mut rgb,
-            width_px,
-            height_px,
-            dpi,
-            width_px as i32,
-            height_px as i32,
-        ) {
-            let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
-            for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
-                dst[0] = src[0];
-                dst[1] = src[1];
-                dst[2] = src[2];
-                dst[3] = 255;
-            }
-            return Ok(Some(rgba));
-        }
-    }
-    {
-        let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
-        if crate::pptx::paint_host_smartart_list(
-            pkg,
-            doc_part,
-            &data_part,
-            ids.lo.as_deref(),
-            &mut rgb,
-            width_px,
-            height_px,
-            dpi,
-            width_px as i32,
-            height_px as i32,
-        ) {
-            let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
-            for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
-                dst[0] = src[0];
-                dst[1] = src[1];
-                dst[2] = src[2];
-                dst[3] = 255;
-            }
-            return Ok(Some(rgba));
-        }
-    }
-    {
-        let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
-        if crate::pptx::paint_host_smartart_cycle(
-            pkg,
-            doc_part,
-            &data_part,
-            ids.lo.as_deref(),
-            &mut rgb,
-            width_px,
-            height_px,
-            dpi,
-            width_px as i32,
-            height_px as i32,
-        ) {
-            let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
-            for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
-                dst[0] = src[0];
-                dst[1] = src[1];
-                dst[2] = src[2];
-                dst[3] = 255;
-            }
-            return Ok(Some(rgba));
-        }
-    }
-    {
-        let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
-        if crate::pptx::paint_host_smartart_process5(
-            pkg, doc_part, &data_part, ids.lo.as_deref(), &mut rgb, width_px, height_px, dpi,
-            width_px as i32, height_px as i32,
-        ) {
-            let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
-            for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
-                dst[0] = src[0]; dst[1] = src[1]; dst[2] = src[2]; dst[3] = 255;
-            }
-            return Ok(Some(rgba));
-        }
-    }
-    {
-        let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
-        if crate::pptx::paint_host_smartart_matrix(
-            pkg, doc_part, &data_part, ids.lo.as_deref(), &mut rgb, width_px, height_px, dpi,
-            width_px as i32, height_px as i32,
-        ) {
-            let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
-            for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
-                dst[0] = src[0]; dst[1] = src[1]; dst[2] = src[2]; dst[3] = 255;
-            }
-            return Ok(Some(rgba));
-        }
-    }
-    {
-        let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
-        if crate::pptx::paint_host_smartart_pyramid(
-            pkg, doc_part, &data_part, ids.lo.as_deref(), &mut rgb, width_px, height_px, dpi,
-            width_px as i32, height_px as i32,
-        ) {
-            let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
-            for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
-                dst[0] = src[0]; dst[1] = src[1]; dst[2] = src[2]; dst[3] = 255;
-            }
-            return Ok(Some(rgba));
-        }
-    }
-    {
-        let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
-        if crate::pptx::paint_host_smartart_radial(
-            pkg, doc_part, &data_part, ids.lo.as_deref(), &mut rgb, width_px, height_px, dpi,
-            width_px as i32, height_px as i32,
-        ) {
-            let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
-            for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
-                dst[0] = src[0]; dst[1] = src[1]; dst[2] = src[2]; dst[3] = 255;
-            }
-            return Ok(Some(rgba));
-        }
-    }
-    {
-        let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
-        if crate::pptx::paint_host_smartart_horg(
-            pkg, doc_part, &data_part, ids.lo.as_deref(), &mut rgb, width_px, height_px, dpi,
-            width_px as i32, height_px as i32,
-        ) {
-            let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
-            for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
-                dst[0] = src[0]; dst[1] = src[1]; dst[2] = src[2]; dst[3] = 255;
-            }
-            return Ok(Some(rgba));
-        }
+    if !(1..=8).contains(&texts.len()) {
+        return Err(unsupported());
     }
     let boxes =
         word_cycle_boxes(texts.len(), width_px as i32, height_px as i32).ok_or_else(unsupported)?;

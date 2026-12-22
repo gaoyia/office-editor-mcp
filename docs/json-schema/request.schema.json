@@ -20020,7 +20020,12 @@
       "enum": [
         "list",
         "org",
-        "cycle"
+        "cycle",
+        "process",
+        "equation",
+        "pyramid",
+        "chevron",
+        "matrix"
       ]
     },
     "smartArtRole": {

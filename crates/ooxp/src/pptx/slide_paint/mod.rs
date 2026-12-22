@@ -42,15 +42,9 @@ include!("effects.rs");
 include!("picture.rs");
 include!("raster.rs");
 
-#[cfg(test)]
-mod tests {
-    include!("tests.rs");
-}
-
-/// Paint a host SmartArt without drawing cache for the basic/vertical process
-/// layouts. Returns false when the layout is not one of them.
+/// 宿主上没有绘图缓存时，按幻灯片同一套 uniqueId 专用回退画。对不上返回 false。
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_host_smartart_linear_process(
+pub(crate) fn paint_host_smartart_dedicated(
     pkg: &Package,
     host_part: &str,
     data_part: &str,
@@ -62,180 +56,7 @@ pub(crate) fn paint_host_smartart_linear_process(
     frame_w: i32,
     frame_h: i32,
 ) -> bool {
-    paint_linear_process_fallback(
-        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
-    )
-}
-
-/// Paint a host SmartArt without drawing cache for the organization chart layout.
-/// Returns false when the layout is not an organization chart.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_host_smartart_org_chart(
-    pkg: &Package,
-    host_part: &str,
-    data_part: &str,
-    layout_rid: Option<&str>,
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    dpi: RenderDpi,
-    frame_w: i32,
-    frame_h: i32,
-) -> bool {
-    paint_org_chart_fallback(
-        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
-    )
-}
-
-/// Paint a host SmartArt without drawing cache for the hierarchy layouts.
-/// Returns false when the layout is not a supported hierarchy layout.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_host_smartart_hierarchy(
-    pkg: &Package,
-    host_part: &str,
-    data_part: &str,
-    layout_rid: Option<&str>,
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    dpi: RenderDpi,
-    frame_w: i32,
-    frame_h: i32,
-) -> bool {
-    paint_hierarchy_fallback(
-        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
-    )
-}
-
-/// Paint a host SmartArt without drawing cache for the basic block list layout.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_host_smartart_list(
-    pkg: &Package,
-    host_part: &str,
-    data_part: &str,
-    layout_rid: Option<&str>,
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    dpi: RenderDpi,
-    frame_w: i32,
-    frame_h: i32,
-) -> bool {
-    paint_list_fallback(
-        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
-    )
-}
-
-/// Paint a host SmartArt without drawing cache for the basic cycle layout.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_host_smartart_cycle(
-    pkg: &Package,
-    host_part: &str,
-    data_part: &str,
-    layout_rid: Option<&str>,
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    dpi: RenderDpi,
-    frame_w: i32,
-    frame_h: i32,
-) -> bool {
-    paint_cycle_fallback(
-        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
-    )
-}
-
-/// Paint a host SmartArt without drawing cache for the bending / snake process layout.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_host_smartart_process5(
-    pkg: &Package,
-    host_part: &str,
-    data_part: &str,
-    layout_rid: Option<&str>,
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    dpi: RenderDpi,
-    frame_w: i32,
-    frame_h: i32,
-) -> bool {
-    paint_process5_fallback(
-        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
-    )
-}
-
-/// Paint a host SmartArt without drawing cache for the matrix layout.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_host_smartart_matrix(
-    pkg: &Package,
-    host_part: &str,
-    data_part: &str,
-    layout_rid: Option<&str>,
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    dpi: RenderDpi,
-    frame_w: i32,
-    frame_h: i32,
-) -> bool {
-    paint_matrix_fallback(
-        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
-    )
-}
-
-/// Paint a host SmartArt without drawing cache for the pyramid1 layout.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_host_smartart_pyramid(
-    pkg: &Package,
-    host_part: &str,
-    data_part: &str,
-    layout_rid: Option<&str>,
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    dpi: RenderDpi,
-    frame_w: i32,
-    frame_h: i32,
-) -> bool {
-    paint_pyramid_fallback(
-        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
-    )
-}
-
-/// Paint a host SmartArt without drawing cache for the radial1 layout.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_host_smartart_radial(
-    pkg: &Package,
-    host_part: &str,
-    data_part: &str,
-    layout_rid: Option<&str>,
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    dpi: RenderDpi,
-    frame_w: i32,
-    frame_h: i32,
-) -> bool {
-    paint_radial_fallback(
-        pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
-    )
-}
-
-/// Paint a host SmartArt without drawing cache for the HorizontalOrganizationChart layout.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_host_smartart_horg(
-    pkg: &Package,
-    host_part: &str,
-    data_part: &str,
-    layout_rid: Option<&str>,
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
-    dpi: RenderDpi,
-    frame_w: i32,
-    frame_h: i32,
-) -> bool {
-    paint_horg_fallback(
+    paint_smartart_dedicated(
         pkg, host_part, data_part, layout_rid, rgb, width, height, dpi, 0, 0, frame_w, frame_h,
     )
 }
@@ -258,4 +79,9 @@ pub(crate) fn paint_host_smartart_cache(
     paint_smartart_cache(
         pkg, host_part, data_part, rgb, width, height, dpi, frame_x, frame_y, frame_w, frame_h,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    include!("tests.rs");
 }

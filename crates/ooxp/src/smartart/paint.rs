@@ -30,9 +30,15 @@ impl PaintFamily {
     }
 }
 
+/// uniqueId 最后一个 `/` 之后的末段。末段若带 `#` 加编号，去掉 `#` 及其后的编号。
+pub fn layout_tail(uid: &str) -> &str {
+    let tail = uid.rsplit('/').next().unwrap_or(uid);
+    tail.split('#').next().unwrap_or(tail)
+}
+
 /// 由 layout uniqueId 推断出图算法族。
 pub fn paint_family_of(uid: &str) -> PaintFamily {
-    let tail = uid.rsplit('/').next().unwrap_or(uid).to_ascii_lowercase();
+    let tail = layout_tail(uid).to_ascii_lowercase();
     if let Some(fam) = paint_family_by_tail(&tail) {
         return fam;
     }
@@ -274,6 +280,14 @@ mod tests {
         assert_eq!(
             paint_family_of("urn:microsoft.com/office/officeart/2005/8/layout/matrix1"),
             PaintFamily::Matrix
+        );
+        assert_eq!(
+            paint_family_of("urn:microsoft.com/office/officeart/2005/8/layout/cycle2#1"),
+            PaintFamily::Cycle
+        );
+        assert_eq!(
+            layout_tail("urn:microsoft.com/office/officeart/2005/8/layout/cycle2#1"),
+            "cycle2"
         );
     }
 }

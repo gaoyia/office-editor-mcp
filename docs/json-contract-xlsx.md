@@ -1688,7 +1688,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
 | `shapes[].prst` | 可选。省略为 `rect`。必须是 pptx `insertShape` 那份可写预设名。连接线几何名报 `InvalidField` |
 | `textBoxes[]` / `shapes[]` / `connectors[]` 的 `flipH` / `flipV` / `rot` | 可选。与 `setShapeXfrm` 相同。`false` 与 `0` 不写属性 |
 | `connectors[].prst` | 可选。缺省 `straightConnector1`。允许取值与 `insertConnector` 相同 |
-| `smartArts[].layout` | 必须。`list` / `org` / `cycle` |
+| `smartArts[].layout` | 必须。`list` / `org` / `cycle` / `process` / `equation` / `pyramid` / `chevron` / `matrix` |
 | `smartArts[].points` | 可选。字段与 `insertSmartArt` 相同 |
 | `kind: chartsheet` 的 `type` / `series` / `dataFrom` | 必须。与 `insertChartSheet` 相同 |
 | `kind: chartsheet` 的 `dataSheet` | 可选。承接 `dataFrom` 的普通表名。省略则取 `sheets[]` 里第一张 `worksheet` |
