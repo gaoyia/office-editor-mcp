@@ -15405,18 +15405,86 @@ fn paint_cycle3_fallback(
 }
 
 // ---- 无绘图缓存的基本循环（cycle2）----
-// 椭圆节点排在圆环上，第一项在顶部，其后顺时针。节点直径按短边和同级间距 0.5×直径收进框内。
+// 椭圆节点排在圆环上，第一项在顶部，其后顺时针。同级间距为直径的一半。
 // 相邻节点之间画右箭头，颜色为 accent1 的 60% 淡色。有子节点时，子文字以项目符号写在父文字下面。
 
-fn cycle2_node_diameter(n: usize, w: i32, h: i32) -> f64 {
-    let side = f64::from(w.min(h));
+struct Cycle2Ring {
+    center_x: f64,
+    center_y: f64,
+    radius: f64,
+    node_diameter: f64,
+}
+
+fn cycle2_angle(index: usize, n: usize) -> f64 {
+    -std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU * index as f64 / n as f64
+}
+
+fn cycle2_ring(n: usize, w: i32, h: i32) -> Cycle2Ring {
+    let (w, h) = (f64::from(w), f64::from(h));
     if n <= 1 {
-        return (side * 0.42).max(8.0);
+        return Cycle2Ring {
+            center_x: w * 0.5,
+            center_y: h * 0.5,
+            radius: 0.0,
+            node_diameter: (w.min(h) * 0.42).max(8.0),
+        };
     }
-    let half_chord = (std::f64::consts::PI / n as f64).sin().max(0.15);
     // 圆心距取 1.5×直径，对应布局 sibSp = 0.5×节点宽。
-    let denom = 0.5 + 0.75 / half_chord;
-    (side * 0.5 / denom).max(8.0)
+    let radius_per_diameter = 0.75 / (std::f64::consts::PI / n as f64).sin().max(0.15);
+    if n == 2 {
+        let node_diameter = (w.min(h) / (1.0 + 2.0 * radius_per_diameter)).max(8.0);
+        return Cycle2Ring {
+            center_x: w * 0.5,
+            center_y: h * 0.5,
+            radius: node_diameter * radius_per_diameter,
+            node_diameter,
+        };
+    }
+
+    // PowerPoint 16.0 居中的是椭圆节点的实际外包络。奇数节点的上下极值
+    // 不对称，不能用完整圆环的直径限制短边，也不能把环心直接放在对象中心。
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+    for i in 0..n {
+        let (y, x) = cycle2_angle(i, n).sin_cos();
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    let span_w = 1.0 + (max_x - min_x) * radius_per_diameter;
+    let span_h = 1.0 + (max_y - min_y) * radius_per_diameter;
+    let node_diameter = (w / span_w).min(h / span_h).max(8.0);
+    let radius = node_diameter * radius_per_diameter;
+    Cycle2Ring {
+        center_x: (w - (min_x + max_x) * radius) * 0.5,
+        center_y: (h - (min_y + max_y) * radius) * 0.5,
+        radius,
+        node_diameter,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn cycle2_node_size_matches_office_envelope_for_wide_and_tall_frames() {
+    // PowerPoint 16.0 原生缓存的椭圆直径和环心，单位为 96 dpi 像素。
+    // 缓存以 EMU 表示，本地对象尺寸换算为像素时会取整。
+    for (count, w, h, diameter, center_x, center_y) in [
+        (3, 800, 467, 202.734, 400.0, 277.291),
+        (4, 800, 467, 149.414, 400.0, 233.333),
+        (5, 800, 467, 141.016, 400.0, 250.517),
+        (6, 800, 467, 116.406, 400.0, 233.333),
+        (5, 467, 467, 136.035, 233.333, 249.926),
+        (5, 333, 573, 97.168, 166.667, 298.519),
+    ] {
+        let ring = cycle2_ring(count, w, h);
+        for (actual, expected) in [
+            (ring.node_diameter, diameter),
+            (ring.center_x, center_x),
+            (ring.center_y, center_y),
+        ] {
+            assert!((actual - expected).abs() < 0.5, "{count}: {actual} ≠ {expected}");
+        }
+    }
 }
 
 fn paint_cycle2_arrow(
@@ -15490,14 +15558,11 @@ fn paint_cycle2_fallback(
         return false;
     }
     let n = tops.len();
-    let node_d = cycle2_node_diameter(n, w, h);
-    let radius = if n <= 1 {
-        0.0
-    } else {
-        (1.5 * node_d) / (2.0 * (std::f64::consts::PI / n as f64).sin().max(0.15))
-    };
-    let cx = f64::from(x) + f64::from(w) * 0.5;
-    let cy = f64::from(y) + f64::from(h) * 0.5;
+    let ring = cycle2_ring(n, w, h);
+    let node_d = ring.node_diameter;
+    let radius = ring.radius;
+    let cx = f64::from(x) + ring.center_x;
+    let cy = f64::from(y) + ring.center_y;
     let fill = theme_scheme(pkg, "accent1").unwrap_or([0x4F, 0x81, 0xBD]);
     let white = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
     let arrow = dml_tint(fill, 0.6);
@@ -15506,7 +15571,7 @@ fn paint_cycle2_fallback(
     let label = label_contrast_color_alpha(fill, 255);
     let mut boxes = Vec::with_capacity(n);
     for i in 0..n {
-        let ang = -std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU * (i as f64) / (n as f64);
+        let ang = cycle2_angle(i, n);
         let bx = (cx + radius * ang.cos() - node_d * 0.5).round() as i32;
         let by = (cy + radius * ang.sin() - node_d * 0.5).round() as i32;
         boxes.push((bx, by, node_d.round() as i32, node_d.round() as i32, ang));
