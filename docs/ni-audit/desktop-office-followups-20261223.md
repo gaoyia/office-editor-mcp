@@ -114,6 +114,9 @@
   - 同为 12240 twip 宽、量化后横坐标为 60.60 磅时，纸高 15840 和 14000 twip 的相位不同。不能把 0.024 磅写成固定偏移，也不能只按纸宽决定。所测 10、11、14 磅的 `Tf` 分别为 9.96、11.04、14.04 磅；未扩大字号范围。
   - 对 A4 与 Letter 的 4 份临界样本，只切换行首的 0.024 磅相位。三档 DPI 的 12 组 WinRT 页图中，3 组改变了 62 至 161 个像素。此前 1440 twip 边距下的零差异不能推广到其它横坐标。结果见 `%TEMP%/office-word-x-phase-effect-wmhr8wx4/observations.json`。
   - 横坐标证据见 `%TEMP%/office-word-tm-x-phase-479e2931` 的 `raw-tm.json` 和 `report.json`。下一步用公开页面设备度量检查横、纵坐标的转换是否来自同一设备模型，正式代码仍不读取参考 PDF。
+  - 用 Word 16.0 的公开 `Page.EnhMetaFileBits` 获取 10 份既有副本的整页 EMF。窗口范围跟随文档纸张；文本参考点落在 600 DPI 整数网格上。`Range.EnhMetaFileBits` 只提供正文范围，不能替代整页参考。源件哈希保持不变。
+  - 在 10 份样本中，直接换算的 EMF 行首横坐标有 5 份与 PDF 一致，另 5 份少 0.024 磅。所有首行纵坐标都是 687 个设备像素，但有 5 份 PDF 的页顶距为 82.46 磅，不等于 EMF 的 82.44 磅。
+  - EMF 的页面窗口与参考设备尺寸可不同。例如 Letter 窗口为 5100×6600，参考设备仍为 4961×7016。按窗口、画框或设备毫米尺寸直接换算都不能复现全部 PDF 坐标。证据见 `%TEMP%/office-word-emf-page-probe-c12348ad9580/findings.json`。
   - 补上竖线制表位保护后，同一份含 `w:val="bar"` 的异色换行夹具从产生 PNG 改为返回 `NotImplemented`。四张无制表位的复验图与原试作逐像素相同。试作仍不启用，原件留原位。
   - 本轮独立复验的逐例结果见 `%TEMP%/office-word-808-followup-acceptance-wd6f47y8/results.json`。
   - 逐例分页和像素位置见 `%TEMP%/office-word-pagination-acceptance-zknmc320` 的 `results.json` 和 `word-808-pixels.json`。实施范围和后续验收见[多 run 显式换行切片](../../.plan/2026年-12月-23日-⚠️-docx-正文多段文字显式换行.md)。
