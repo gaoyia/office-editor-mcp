@@ -141,6 +141,10 @@
 - 后续先用孤立横竖边测定分轴坐标量化及覆盖，再核对角点、内线端点和合并区域。保持单元格条带、透明度和已对齐的直边像素不变。证据见 `%TEMP%/office-table-grid-k3tca7gm` 与 `%TEMP%/office-table-grid-z13rv17w`。
 - 随后三批逐页复查共 44 包、198 份源件和 243 页。其中 PowerPoint 成功导出 242 页，库导出 243 页；70 页逐像素相同，无整包通过。`pr-ni-pptx-ink-probe` 的 `ink-msink.pptx` 再次无法由 PowerPoint 正常导出，不作金样。证据见 `%TEMP%/office-pptx-all-pages-qumirg34`、`%TEMP%/office-pptx-all-pages-mhnihbo0`、`%TEMP%/office-pptx-all-pages-u62x2nmr`。
 - 另复查 11 包、81 份源件，共 81 页。PowerPoint 和库均能导出，5 页逐像素相同，无整包通过。`pr-ni-pptx-webp-待审` 名下实际含 WebP、EMF 和 WMF 三类。两张 WebP 与两张 EMF 均逐像素相同；同组 WMF 原尺寸差 183 个像素，放大后差 12357 个像素。将剩余偏差归入 59.4 的图元渲染，不当作 WebP 格式缺失。证据见 `%TEMP%/office-pptx-all-pages-dksk6ok9`。
+  - 该包六份原件在三档 DPI 下重新导出，源件哈希保持不变。两份 WebP 虽以 `.png` 部件存放，文件头仍为 `RIFF…WEBP`；它们与两份 EMF 在三档均逐像素一致。两份 WMF 共用同一段 124 字节的媒体，32 像素框和 256 像素框在三档分别差 183／12357、284／27710、732／50443 像素。
+  - 历史 WMF 的 `META_CREATEPENINDIRECT` 只占 14 字节；[MS-WMF 的画笔记录](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-wmf/bdb95c1f-c3e7-41cf-8b56-879c6f3441c3)要求 6 字节记录头加 10 字节画笔对象。缺少的是 `ColorRef` 的后两个字节。PowerPoint 的 PDF 将这份样本导出为黑边和绿色填充；仅改短记录的笔样式没有效果。补足记录及更新头部长度后，`PS_NULL` 的矢量导出无描边，合法红色实线画笔则有红边。旧包能出图说明 Office 做了容错，不代表它是合法的无描边金样。
+  - 7 种媒体变体、6 种目标框与 3 档 DPI 共 126 个对象对照。现行 PowerPoint 路径通过 `decode_device_raster` 先按图元名义尺寸生成位图，随后用图像缩放路径处理目标框。公开 GDI+ 直接在目标框绘图的探针改善了 104 组，其中 10 组逐像素一致。历史放大原件的三档差异分别降为 1526、3056、4080 像素；补足记录的无描边样本在相同放大框中仍差 509、765、1531 像素。
+  - 后续先用合法 WMF 推导目标分辨率下的图元绘制、边界及覆盖，再用旧样本独立验证容错。不把旧黑边编码为通用规则，不改共享位图插值，也不据此调整已一致的 EMF／WebP 路径。10 项现有图元写入与检查测试通过，它们不校验本项出图。渲染实现未改，整包留原位。三档 PNG、官方 PDF 和对照数据见 `%TEMP%/office-pptx-wmf-scale-a_5vdo2g`。
 - 再复查 11 包、99 份源件和 99 页，PowerPoint 与库均能导出，2 页逐像素相同，无整包通过。涉及表格样式、单元格排印、图表与复合描边。逐页证据见 `%TEMP%/office-pptx-all-pages-avc07se3`。
 - 又复查 17 包、212 份源件和 212 页，PowerPoint 与库均能导出，4 页逐像素相同。`pr-ni-pptx-shape3d-thicken-probe` 的 34 个文件均有 SHA-256 相同的正式包副本。两个目录的 13 对同源页独立重导结论相同，试验包归档，正式包仍有偏差。证据见 `%TEMP%/office-pptx-all-pages-v68gfhg8` 与 `%TEMP%/office-pptx-all-pages-_zurw6qd`。
 - 最后一批仅含 `.pptx` 原件的材料是 `pr-ni-pptx-chart-other-labels-3d-leaders-待审`。本包 16 份源件各一页，PowerPoint 和库均可导出，16 页均有像素差。本轮纯 PowerPoint 待审包已全部尝试逐页复查；这不包括跨格式或缺原件的材料，也不表示未通过的偏差已处理。证据见 `%TEMP%/office-pptx-all-pages-dwfr50o7`。
