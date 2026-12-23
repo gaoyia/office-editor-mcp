@@ -30,7 +30,14 @@
   - 本例正文实际高度为 13958 twip，当前库量化后只用 13668 twip。空段向下取整为 268 twip，文字行按 Calibri 度量四舍五入为 269 twip。因此 49 空段加两行需要 13670 twip，50 空段加一行需要 13669 twip，都超过当前截断值。直接改用 13958 twip 又会让 50 空段后的两行都落在第一页，与 Word 不符。
   - 修复应在累计行高和边界判断之间统一度量及取整，再用不同边距、字体和正文尺寸校验边界；保留原位容纳、允许拆分和成组换页三个对照。49 份行距及分页副本和逐页数据见 `%TEMP%/office-word-line-matrix-slwloe6p`。
 - **80.6：复核高 DPI 页图画布取整。** 合字开关不影响样本的尺寸差。A4 源件 `w:pgSz` 为 11906×16838 twip，Word PDF 的页面盒约为 595.320×841.920 磅。按 192 DPI 换算，Word 的宽为 1588，按源 twip 直接取整的库宽为 1587；高度均为 2245。96 DPI 下尺寸相同，Letter 的 192 DPI 对照也相同。
-  - 先分离 A4、Letter、横向和自定义尺寸，核对 PDF 页面盒与常用 DPI 的边界；不做 1 像素的全局补偿。复验记录为 `%TEMP%/office-word-combine-matrix-68tafg19/raster-off-results.json`。
+  - Word 16.0 重导 59 份同源副本，包含 8 种纸张的两个方向、两组相邻 twip 尺寸，以及空页、有字和 `orient` 对照。省略 `w:pgSz` 的对照为 Letter；其余 58 份的 COM 页面宽高与源 twip 一致，PDF 的 116 条边却都落在 0.12 磅的网格上。
+  - 以源尺寸为起点，0.12 磅就近四舍五入只解释 113 条边，3 条反例均在半格上。例如 9978 twip 是 498.90 磅，Word 导出 498.84 磅；11910 twip 是 595.50 磅，Word 却导出 595.56 磅。横向尺寸跟随源宽高，`orient` 本身不交换两边；本批空页与有字的 A4 页面盒相同。
+  - 57 组纸张与 DPI 的实图对照中，39 组尺寸相同，11 组不同。3 组库图因超过 4096 像素按契约拒绝导出。另 4 组在本机显示缩放下未能用 WinRT 生成目标尺寸的参考图，不计入库图偏差。
+  - A4 纵向 300 DPI 的参考图为 2481×3508，库为 2480×3508。B5 纵向 300 DPI 的参考图为 2078×2952，库为 2079×2953。相邻尺寸的偏差在 106 和 144 DPI 已可复现，不能仅按纸型名称或高 DPI 档位补偿。
+  - PDF 页面盒还不能直接代替 WinRT 的尺寸输入。例如 A4 的 PDF 宽为 595.32 磅，按十进制计算，300 DPI 的宽恰为 2480.5 像素；WinRT 实际提供约 793.760009765625 DIP，换算后为 2480.5000305 像素，最终取 2481。成功生成的 53 张参考图全部与实测 WinRT 目标一致。
+  - `docs/json-contract.md` 规定画布按节的 `w:pgSz` 直接换算，即 `twip × dpi / 1440` 四舍五入。库按该契约执行；本项是契约与 Word PDF 参考路径不一致，不是 twip 换算回归。
+  - 如果采用 Word PDF 的画布语义，应先验证半格和 WinRT 的像素舍入，再用不同纸型与多节文件复验。修改应限定在 Word 输出画布，不改正文的 twip 几何、分页、其他格式的换算或源文件。不做全局加减 1 像素，也不拉伸参考图。
+  - 页面盒、实图与 WinRT 测量分别见 `%TEMP%/office-word-page-canvas-_xsg4b_4` 的 `metrics.json`、`raster-results.json` 和 `winrt-dip-results.json`。
 - 本次补跑了此前没有同名参考图的全部 207 份 Word 源件。Word 16.0 只读导出 205 份，库成功画出其全部 236 页；用 PyMuPDF 按 96 DPI 初筛，其中 16 页零差异。暂无可直接归档的整包结果。后续整包验收仍用仓库的 Word PDF 栅格路径。
 - Word 16.0 拒绝打开 `pr-ni-docx-comments-待审/cmt-ink.docx` 和 `pr-ni-docx-float-wrap-待审/tight-as-square.docx`。这两件不能作金样，分别保留给批注墨迹、浮图绕排的原生文件复查。
 - 初筛逐页结果在 `%TEMP%` 下的 `office-word-unpaired-xq7t6515`、`office-word-unpaired-7t9tks7f` 和 `office-word-unpaired-xg8y1d0q`。
