@@ -127,6 +127,9 @@
   - Calibri 11 磅的上边距从 1440 改为 1439 twip 后，首行由 687 变为 686 个设备像素。若先把上边距取为整数像素，两者都会成为 600，无法解释此差。四对段落标记字号控制的逐页坐标均不变；该结论不扩展到空段或混合字号正文。
   - Calibri 10.5、14.5 磅的实际首行分别为 684、716 个设备像素，原字体度量预测为 683、715。Arial 11 磅结果也不能推广到 10.5 或 14 磅。公开 GDI 整数升部和固定字体单位均不满足已测字号；后续核对其它公开字体度量接口，不把反推区间作为代码输入。
   - 控制矩阵和区间见 `%TEMP%/office-word-emf-baseline-origin-probe` 的 `plan.json`、`raw-lines.json` 和 `infer-origin.json`。
+  - 使用已核对的本机 Calibri 和 Arial 字体测量 DirectWrite 自然布局及 GDI 兼容布局。23 份文档的首页中，自然基线只有 3 页匹配全部行坐标，共命中 792／1046 行；11 份留出字号中仅 1 份的首行基线落在所需区间内。
+  - 自然布局给出的基线与此前的字体度量计算相同。直接使用 `GetGdiCompatibleMetrics` 的升部只在 1 页匹配全部行，采用 GDI 兼容文本布局也只有 3 页；这些结果不否定 Direct2D 在已知原点时的字形覆盖对照。
+  - 另以设计行高扣除就近取整的兼容字体下降量，Calibri 的 15 页有 12 页匹配，但 8 页 Arial 均未匹配。这仍不是通用规则。DirectWrite 测量和逐份对照见 `%TEMP%/office-word-dwrite-baseline-origin-4d9986a5f0cb` 的 `probe-raw.json` 与 `comparison.json`。
   - 补上竖线制表位保护后，同一份含 `w:val="bar"` 的异色换行夹具从产生 PNG 改为返回 `NotImplemented`。四张无制表位的复验图与原试作逐像素相同。试作仍不启用，原件留原位。
   - 本轮独立复验的逐例结果见 `%TEMP%/office-word-808-followup-acceptance-wd6f47y8/results.json`。
   - 逐例分页和像素位置见 `%TEMP%/office-word-pagination-acceptance-zknmc320` 的 `results.json` 和 `word-808-pixels.json`。实施范围和后续验收见[多 run 显式换行切片](../../.plan/2026年-12月-23日-⚠️-docx-正文多段文字显式换行.md)。
