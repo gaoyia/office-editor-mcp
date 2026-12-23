@@ -83,6 +83,10 @@
   - 用 PDF 文本基线乘以 PNG 像素高度与 PDF 页高的比值，再减 9 像素取整，可以解释本批 214 个 Calibri 标记的位置。另用未参与拟合的 42 个 80.8 标记复验，位置全部匹配。按名义 `96 / 72` 比例换算时，同一个字形所需偏移的跨度超过 1 像素，无统一取整阈值。
   - 把 96 DPI 的 9 像素按 DPI 等比放大，144 DPI 只命中 14 个标记中的 4 个，192 DPI 命中 14 个中的 9 个。这个对照使用 Word PDF 已给出的基线，只能帮助定位设备坐标换算；库仍需独立恢复该基线和字形覆盖。没有加入按位置或 DPI 填补的规则。
   - 以上基线结果见 `%TEMP%/office-word-plain-baseline-ixzmw12i`、`%TEMP%/office-word-plain-baseline-h53lj9pi` 和 `%TEMP%/office-word-plain-baseline-dpi-w4ani0bs` 的 `observations.json`。下一步分开验证 DOCX 到 PDF 基线的度量、目标像素映射和字形覆盖。
+  - 对齐墨迹外框后，Calibri 的 A 和 B 分别差 30、34 个像素。其中 28、31 个位置两边均有墨迹，但覆盖率不同，其余为库图独有的淡边。Arial 的 A 反而是金样多出 27 个墨迹像素，整字差 39 个像素。
+  - 同一覆盖率没有产生不同颜色。Calibri 的 B 中，库图覆盖率 51 对应金样的 45 或 76，255 对应 224 或 255。不能用逐值映射修复。直接改用 GDI `GetGlyphOutline` Gray8 后，A、B 分别差 38、42 个像素；所测的分数坐标 GDI+ 则分别差 44、53 个像素。
+  - 独立检查 `p076`、`p013` 的 PDF 子集：Calibri 和 Arial 的 A、B 轮廓、字形 hinting 指令及 `cvt `、`prep`、`fpgm` 与本机完整字体一致。就这两字而言，差异不来自换字形或子集改写指令；仍需核对栅格器如何处理字号、设备坐标和抗锯齿。
+  - 字形逐点对照见 `%TEMP%/office-word-plain-raster-acceptance-9p76w89h/observations.json`。现有栅格未替换；后续只在单 run 的受控探针里比较实际 PDF 文本尺寸和绘字位置，再验证能否替换 Word 正文路径。
   - 补上竖线制表位保护后，同一份含 `w:val="bar"` 的异色换行夹具从产生 PNG 改为返回 `NotImplemented`。四张无制表位的复验图与原试作逐像素相同。试作仍不启用，原件留原位。
   - 本轮独立复验的逐例结果见 `%TEMP%/office-word-808-followup-acceptance-wd6f47y8/results.json`。
   - 逐例分页和像素位置见 `%TEMP%/office-word-pagination-acceptance-zknmc320` 的 `results.json` 和 `word-808-pixels.json`。实施范围和后续验收见[多 run 显式换行切片](../../.plan/2026年-12月-23日-⚠️-docx-正文多段文字显式换行.md)。
