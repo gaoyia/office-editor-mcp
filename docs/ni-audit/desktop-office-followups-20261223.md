@@ -90,6 +90,10 @@
   - 对 3 份现有 PDF 另存副本，只改文本字号或文本矩阵的一个坐标。32 次 WinRT 出图覆盖 96、144、192 DPI；未改绘字参数的副本全部复现已有参考图的标记。把 `11.04 Tf` 改为 `11 Tf`，11 组标记的位置和覆盖值均未变。
   - 横向移动 0.12 磅后，11 组标记即使重新对齐外框，覆盖仍全部改变。纵向移动相同距离，96 DPI 下 5 组覆盖不变，其中 1 组外框移位；144 和 192 DPI 下 6 组的覆盖全部改变。候选栅格探针必须保留 PDF 原点的分数坐标，不能只比较整数对齐后的字形外框。
   - 逐个标记的字号、坐标、WinRT 输出尺寸和覆盖值见 `%TEMP%/office-word-pdf-phase-o43tmb5c/observations.json`。
+  - Direct2D 默认灰度按官方 PDF 原点绘制时，首批 11 个 Calibri／Arial 标记的墨迹外框全部对齐。复跑时发现两类残差：Calibri 只差源颜色通道的末位；Arial 的 `p013` 第 1 页 A 在 96 DPI 另有 4 个覆盖像素不同。不能把后一类也归为混色。
+  - 对照的 Word PDF 把 `B00000` 和 `0000B0` 的非零分量写成 `0.69`。仅将 PDF 副本的该分量改回 `176/255` 时，覆盖不变，但对应彩色通道在部分像素上从 195 变成 196。Direct2D 使用 PDF 的浮点分量后，Calibri 的末位差消失。
+  - 进一步按 PNG 实际宽、高与 PDF 页盒宽、高分别设置设备缩放。该横向变换消除了 Arial 96 DPI 剩余的 4 个覆盖差。补齐 Arial A 和另一组 Calibri B 的 144、192 DPI 对照后，两种字体共 15 个标记逐像素一致。
+  - 上述探针仍从参考 PDF 取得文本原点、页面尺寸和颜色。下一步须从 DOCX 独立产生这些输入，并对不同颜色、连续文字、折行和非 A4 页面验证。结果见 `%TEMP%/office-word-d2d-round-dpjcnx7a/observations.json` 和 `%TEMP%/office-word-dwrite-raster-134e587f1d/d2d-transform-comparison.json`。
   - 补上竖线制表位保护后，同一份含 `w:val="bar"` 的异色换行夹具从产生 PNG 改为返回 `NotImplemented`。四张无制表位的复验图与原试作逐像素相同。试作仍不启用，原件留原位。
   - 本轮独立复验的逐例结果见 `%TEMP%/office-word-808-followup-acceptance-wd6f47y8/results.json`。
   - 逐例分页和像素位置见 `%TEMP%/office-word-pagination-acceptance-zknmc320` 的 `results.json` 和 `word-808-pixels.json`。实施范围和后续验收见[多 run 显式换行切片](../../.plan/2026年-12月-23日-⚠️-docx-正文多段文字显式换行.md)。
