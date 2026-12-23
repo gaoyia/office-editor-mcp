@@ -1164,6 +1164,102 @@ pub(super) fn text_alignment_unmeasured_stacks_stay_ni() {
 }
 
 #[cfg(windows)]
+fn ink_bands(rgb: &[u8], w: u32, h: u32) -> Vec<(u32, u32)> {
+    let mut bands = Vec::new();
+    let mut start = None;
+    for y in 0..h {
+        let mut ink = false;
+        for x in 0..w {
+            let i = ((y * w + x) * 3) as usize;
+            if rgb[i] != 255 || rgb[i + 1] != 255 || rgb[i + 2] != 255 {
+                ink = true;
+                break;
+            }
+        }
+        match (start, ink) {
+            (None, true) => start = Some(y),
+            (Some(s), false) => {
+                bands.push((s, y - 1));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        bands.push((s, h - 1));
+    }
+    bands
+}
+
+#[cfg(windows)]
+fn latin_line_doc(tag: &str, face: &str, sz: u32, spacing: &str, text: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": text }, { "text": "B" }] }
+    }));
+    let sized = rewrite_document_xml(&src, &format!("{tag}-fmt"), |xml| {
+        let rpr = format!(
+            r#"<w:rPr><w:rFonts w:ascii="{face}" w:hAnsi="{face}" w:cs="{face}" w:eastAsia="{face}"/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr>"#
+        );
+        xml.replacen(
+            &format!("<w:t>{text}</w:t>"),
+            &format!("{rpr}<w:t>{text}</w:t>"),
+            1,
+        )
+    });
+    inject_ppr_child(&sized, &format!("{tag}-spc"), spacing)
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn body_at_least_line_baseline_matches_word_ink_bands() {
+    // Word 16.0 96 DPI：Calibri 11 磅 Hgj。低于单倍的 atLeast 与 auto 逐字节相同；
+    // 撑大到 480 后首行落到 115–126，下一段 B 仍在 133–141。
+    let auto = latin_line_doc(
+        "atleast-auto",
+        "Calibri",
+        22,
+        r#"<w:spacing w:line="240" w:lineRule="auto"/>"#,
+        "Hgj",
+    );
+    let (_, _, auto_rgb) = decode_png(&export(&auto, "page:1").unwrap());
+    assert_eq!(
+        ink_bands(&auto_rgb, 794, 1123),
+        vec![(101, 112), (119, 127)]
+    );
+
+    let below = latin_line_doc(
+        "atleast-120",
+        "Calibri",
+        22,
+        r#"<w:spacing w:line="120" w:lineRule="atLeast"/>"#,
+        "Hgj",
+    );
+    let (_, _, below_rgb) = decode_png(&export(&below, "page:1").unwrap());
+    assert_eq!(
+        below_rgb, auto_rgb,
+        "atLeast below the single line stays auto"
+    );
+
+    let wide = latin_line_doc(
+        "atleast-480",
+        "Calibri",
+        22,
+        r#"<w:spacing w:line="480" w:lineRule="atLeast"/>"#,
+        "Hgj",
+    );
+    let (_, _, wide_rgb) = decode_png(&export(&wide, "page:1").unwrap());
+    assert_eq!(
+        ink_bands(&wide_rgb, 794, 1123),
+        vec![(115, 126), (133, 141)],
+        "atLeast 480 should keep Calibri single-line descent"
+    );
+}
+
+#[cfg(windows)]
 #[test]
 pub(super) fn outline_lvl_1_is_ignored_on_plain_hello() {
     // Official Export does not paint outline packing; val=1 is a no-op on a short Hello.

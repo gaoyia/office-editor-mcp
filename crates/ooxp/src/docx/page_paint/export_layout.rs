@@ -3492,6 +3492,12 @@ pub(super) fn layout_story(
                 let gap_eligible = join_body_spacing
                     && wrap_boxes.is_empty()
                     && text_body_gap_eligible(line, item.floats.is_empty());
+                // 普通正文才改最小行距撑大后的绘制顶。分栏、绕排、边框和其它文字故事保持旧绘制。
+                let plain_body_baseline = is_body
+                    && n_cols == 1
+                    && wrap_boxes.is_empty()
+                    && item.floats.is_empty()
+                    && line.pbdr.is_none();
                 let full_lead = line.before_twip.max(0).saturating_add(top_pad);
                 let mut first_lead = if pure_body_text {
                     first_lead_for_two_body_text(line, story, idx, at_page_top, top_pad)
@@ -3613,6 +3619,7 @@ pub(super) fn layout_story(
                                 dpi,
                                 i == 0,
                                 i + 1 == n,
+                                plain_body_baseline,
                             )?;
                             capacity.advance(&mut y, &pages, adv);
                             at_page_top = false;
@@ -3671,6 +3678,7 @@ pub(super) fn layout_story(
                         dpi,
                         i == 0,
                         i + 1 == n,
+                        plain_body_baseline,
                     )?;
                     capacity.advance(&mut y, &pages, adv);
                     at_page_top = false;

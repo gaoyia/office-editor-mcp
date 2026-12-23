@@ -650,6 +650,7 @@ pub(super) fn paint_stashed_frames(
             dpi,
             true,
             true,
+            false,
         )?;
     }
     Ok(())
@@ -1921,6 +1922,67 @@ pub(super) fn first_section_text(text: &str) -> &str {
         .unwrap_or(text)
 }
 
+fn body_plain_latin_row(row: &str) -> bool {
+    let mut saw_ink = false;
+    for ch in row.chars() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if !ch.is_ascii() || is_east_asia_char(ch) {
+            return false;
+        }
+        saw_ink = true;
+    }
+    saw_ink
+}
+
+fn body_plain_undecorated(line: &PendingText) -> bool {
+    line.frame.is_none()
+        && line.pbdr.is_none()
+        && line.run_bdr.is_none()
+        && line.highlight.is_none()
+        && line.shd_fill.is_none()
+        && line.underline == UnderlineKind::None
+        && line.strike == StrikeKind::None
+        && line.em == EmKind::None
+        && !line.outline
+        && !line.emboss
+        && !line.imprint
+        && !line.shadow
+        && !line.ea_combine
+        && !line.ea_vert
+        && !line.bidi
+        && !line.super_script
+        && line.vert_align == VertAlign::Baseline
+        && line.list_marker.is_none()
+}
+
+/// 最小行距撑大行框时，按该行有效字体的普通单倍行高下移绘制顶。
+/// 行推进仍由 `line_advance_spaced_for_text` 决定。`atLeast` 不大于 0、未撑大、或缺字体度量时保持原行顶。
+fn at_least_plain_latin_paint_top(
+    plain_body_baseline: bool,
+    line: &PendingText,
+    row: &str,
+    line_top: i64,
+) -> Result<Option<i64>, Error> {
+    let LineSpacing::AtLeast(height) = line.line else {
+        return Ok(None);
+    };
+    if !plain_body_baseline
+        || height <= 0
+        || !body_plain_undecorated(line)
+        || !body_plain_latin_row(row)
+        || face_word_line_ratio(line.sz, &line.fonts.ascii, line.bold, line.italic).is_none()
+    {
+        return Ok(None);
+    }
+    let single = line_advance_twip_for_text(line.sz, row, &line.fonts, line.bold, line.italic)?;
+    if height <= single {
+        return Ok(None);
+    }
+    Ok(Some(line_top.saturating_add(height.saturating_sub(single))))
+}
+
 /// Official typo on default 11 pt Calibri exact line: baseline shift vs
 /// omitted textAlignment is constant across exact 240/480/720.
 /// top +10.44 pt, center +3.84 pt, bottom -1.44 pt, stored as twips.
@@ -2210,8 +2272,12 @@ pub(super) fn place_text_row(
     dpi: RenderDpi,
     first_typo: bool,
     last_typo: bool,
+    plain_body_baseline: bool,
 ) -> Result<(), Error> {
-    let y = y.saturating_add(text_align_dy_twip(line)?);
+    // 先保留行框顶。普通正文的最小行距可下移绘制顶，再叠加已覆盖的 textAlignment 相对位移。
+    let line_top = y;
+    let align_dy = text_align_dy_twip(line)?;
+    let y = line_top.saturating_add(align_dy);
     // Official (t580/t601): combine=1 + vert=1 → half-sz upright stacked (not rotated).
     if line.ea_vert && line.ea_combine {
         return place_ea_combine_vert_row(page, line, row, typo_left, content_w, y, dpi);
@@ -2634,10 +2700,16 @@ pub(super) fn place_text_row(
     )?
     .saturating_add(bdr_shadow_shift)
     .saturating_add(bdr_content_inset);
+    let paint_line_top =
+        match at_least_plain_latin_paint_top(plain_body_baseline, line, row, line_top)? {
+            Some(top) => top.saturating_add(align_dy),
+            None => y,
+        };
     let (paint_sz, top_twip) = if line.vert_align == VertAlign::Baseline {
         (
             line.sz,
-            y.saturating_add(bdr_shadow_shift)
+            paint_line_top
+                .saturating_add(bdr_shadow_shift)
                 .saturating_add(bdr_content_inset),
         )
     } else {
@@ -3231,6 +3303,7 @@ pub(super) fn layout_leading_page_break_text(
         dpi,
         true,
         true,
+        false,
     )?;
     *y = y.saturating_add(adv);
     *at_page_top = false;
@@ -3400,6 +3473,7 @@ pub(super) fn layout_page_break_text(
                 dpi,
                 si == 0 && i == 0,
                 false,
+                false,
             )?;
             *y = y.saturating_add(adv);
             *at_page_top = false;
@@ -3494,6 +3568,7 @@ pub(super) fn layout_trailing_column_break_text(
         *y,
         dpi,
         true,
+        false,
         false,
     )?;
     *y = y.saturating_add(adv);
@@ -3629,6 +3704,7 @@ pub(super) fn layout_column_break_text(
             *y,
             dpi,
             si == 0,
+            false,
             false,
         )?;
         *y = y.saturating_add(adv);
