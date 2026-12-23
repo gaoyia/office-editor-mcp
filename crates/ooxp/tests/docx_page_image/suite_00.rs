@@ -1187,6 +1187,63 @@ pub(super) fn keep_next_moves_pair_to_page_two_when_only_one_line_remains() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn keep_next_respects_next_paragraph_page_split() {
+    // Word 16.0：两行或三行的下一段不能为了 keepNext 单独留一行在页底。
+    // 四行可以拆成两组；关闭孤行控制后，单独使用 keepLines 仍须整段保留。
+    let split = r#"<w:widowControl w:val="0"/>"#;
+    let keep_lines = r#"<w:keepLines/><w:widowControl w:val="0"/>"#;
+    for (count, text, keep_next, properties, expected) in [
+        (49, "B\nC", false, "", [1, 2]),
+        (49, "B\nC", true, "", [0, 3]),
+        (49, "B\nC", true, split, [2, 1]),
+        (49, "B\nC", true, keep_lines, [0, 3]),
+        (48, "B\nC\nD", false, "", [1, 3]),
+        (48, "B\nC\nD", true, "", [0, 4]),
+        (48, "B\nC\nD", true, split, [3, 1]),
+        (48, "B\nC\nD\nE", true, "", [3, 2]),
+    ] {
+        let src = tmp("keep-next-page-split");
+        let mut paras = paragraphs(count);
+        paras.push(json!({ "text": "A" }));
+        paras.push(json!({ "text": text }));
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "create",
+            "path": src.to_string_lossy(),
+            "document": { "paragraphs": paras }
+        }));
+        let mut fixture = src;
+        if keep_next {
+            fixture = inject_ppr_child_at(&fixture, count, "keep-next", "<w:keepNext/>");
+        }
+        if !properties.is_empty() {
+            fixture = inject_ppr_child_at(&fixture, count + 1, "next-properties", properties);
+        }
+        let count_ink_rows = |id| {
+            let (width, _, rgb) = decode_png(&export(&fixture, id).unwrap());
+            let mut in_line = false;
+            let mut lines = 0;
+            for row in rgb.chunks_exact(width as usize * 3) {
+                let ink = row.iter().any(|b| *b < 255);
+                lines += usize::from(ink && !in_line);
+                in_line = ink;
+            }
+            lines
+        };
+        assert_eq!(
+            [count_ink_rows("page:1"), count_ink_rows("page:2")],
+            expected,
+            "{count} empty paragraphs, {text:?}, keepNext={keep_next}, {properties}"
+        );
+        assert_eq!(
+            export(&fixture, "page:3").unwrap_err().code(),
+            ErrorCode::IdNotFound
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn keep_lines_keeps_wrapped_paragraph_together_when_widow_is_off() {
     // A4 上折成两行；在 Word 中，50 个空段后只剩一行空位。
     // 关闭 widowControl 时第一行会留在页 1；keepLines 则两行一起到页 2。

@@ -55,6 +55,7 @@
   - 修复方向是单独保留正文的高精度分页推进量，让空段、可见行和分页预检采用同一份度量。不要按默认字号先截断整页，不改脚注的页底计算，也不把本批页号匹配说成整页像素一致。
   - 已按[正文分页契约](../json-contract-docx.md#正文页底与单倍行高)实现。原能出图的 212 份对照，修复后页数和 A、B 的页号全部与 Word 一致。原不能出图的 101 份错误不变：80 份为文档默认字号限制，21 份为多 run 显式换行限制。
   - 另用 12 份 Calibri 14 磅直接格式对照验证临界高度。Word 与同字号文档默认夹具的页数和标记页号一致；库对直接格式样本的标记页号也全部匹配。结果见 `%TEMP%/office-word-pagination-explicit-14-j2om3pt_`。
+  - 另用 14 份短段对照核实 `keepNext` 与孤行控制的交互。默认孤行控制不拆两行或三行段；四行段可拆成两组。若启用 `keepNext`，前段须随不能留在页底的下一段一起换页。关闭孤行控制后可拆段；同时启用 `keepLines` 则仍整段保留。Word 页文字与夹具见 `%TEMP%/office-word-keep-next-boundary-fu22k6b3`。
   - 10 页 WinRT 参考图与库图尺寸相同，仍有 30 至 1099 个差异像素。相同输入的重复出图一致，313 份副本的哈希均未变化。逐例结果见 `%TEMP%/office-word-pagination-acceptance-qd6x5dgp`；整包尚未通过，材料留原位。
   - 49 份初始行距及分页副本见 `%TEMP%/office-word-line-matrix-slwloe6p`。先导与临界对照的输入、PDF、页号及库出图状态见 `%TEMP%/office-word-pagination-threshold-p73zqlh3` 和 `%TEMP%/office-word-pagination-dense-_68lylpx`。
   - 精确贴底及显式字号的逐例数据分别见 `%TEMP%/office-word-pagination-exact-b6vusfcu` 与 `%TEMP%/office-word-pagination-explicit-style-la5_29ok`。

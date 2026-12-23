@@ -2271,6 +2271,43 @@ fn para_first_need(
     }
 }
 
+// 高精度正文按下一段能够留下的最少行数预检，避免把前段单独留在页底。
+fn para_keep_next_need(
+    para: &StoryPara,
+    body_w: i64,
+    dpi: RenderDpi,
+    capacity: &StoryCapacity,
+) -> Result<i64, Error> {
+    let first = para_first_need(para, body_w, dpi, capacity)?;
+    if !capacity.precise {
+        return Ok(first);
+    }
+    let StoryPara::Text(line) = para else {
+        return Ok(first);
+    };
+    if !line.keep_lines && !line.widow_control {
+        return Ok(first);
+    }
+    let (_, _, first_w, rest_w) = indent_boxes_of(line, 0, body_w)?;
+    let rows = typo_rows_of_text(line, first_w, rest_w, dpi)?.len();
+    let need = if line.keep_lines {
+        rows
+    } else {
+        widow_minimum_start_rows(rows)
+    };
+    let extra = i64::try_from(need.saturating_sub(1)).map_err(|_| unsupported())?;
+    Ok(first.saturating_add(capacity.text_advance(line)?.saturating_mul(extra)))
+}
+
+fn widow_minimum_start_rows(rows: usize) -> usize {
+    // 短段拆不开两组至少两行的内容；较长段可在页底留下两行。
+    if rows < 4 {
+        rows
+    } else {
+        2
+    }
+}
+
 pub(super) fn para_block_height(
     para: &StoryPara,
     body_w: i64,
@@ -2782,14 +2819,14 @@ pub(super) fn layout_story(
                         dpi,
                         &capacity,
                     )?;
-                    let next_first = para_first_need(
+                    let next_need = para_keep_next_need(
                         &resolve_notes_para(next_para, plan)?,
                         paint_w,
                         dpi,
                         &capacity,
                     )?;
                     let (group_here, group_fresh) = {
-                        let mut here = this_h.saturating_add(next_first);
+                        let mut here = this_h.saturating_add(next_need);
                         let mut fresh = here;
                         // 纯文本整篇的预估保持原样。环绕框、下一段硬分页或段内换页分栏时不折抵。
                         if join_body_spacing
@@ -3505,11 +3542,17 @@ pub(super) fn layout_story(
                         // Mid-paragraph page splits of a pBdr box were not official-exported.
                         return Err(unsupported());
                     }
-                    if fit == 1
+                    let minimum = if capacity.precise {
+                        widow_minimum_start_rows(n)
+                    } else {
+                        2
+                    };
+                    if fit > 0
+                        && fit < minimum
                         && !at_page_top
                         && capacity.units(margin_top).saturating_add(total_fresh) <= limit
                     {
-                        // 孤行：第一行不能单独留在页底。
+                        // 短段无法同时满足页底和下页的最少行数时整段换页。
                         start_new_page_in_story(
                             &mut pages,
                             &mut y,
