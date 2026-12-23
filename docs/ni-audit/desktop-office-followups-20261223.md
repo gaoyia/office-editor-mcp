@@ -87,6 +87,9 @@
   - 同一覆盖率没有产生不同颜色。Calibri 的 B 中，库图覆盖率 51 对应金样的 45 或 76，255 对应 224 或 255。不能用逐值映射修复。直接改用 GDI `GetGlyphOutline` Gray8 后，A、B 分别差 38、42 个像素；所测的分数坐标 GDI+ 则分别差 44、53 个像素。
   - 独立检查 `p076`、`p013` 的 PDF 子集：Calibri 和 Arial 的 A、B 轮廓、字形 hinting 指令及 `cvt `、`prep`、`fpgm` 与本机完整字体一致。就这两字而言，差异不来自换字形或子集改写指令；仍需核对栅格器如何处理字号、设备坐标和抗锯齿。
   - 字形逐点对照见 `%TEMP%/office-word-plain-raster-acceptance-9p76w89h/observations.json`。现有栅格未替换；后续只在单 run 的受控探针里比较实际 PDF 文本尺寸和绘字位置，再验证能否替换 Word 正文路径。
+  - 对 3 份现有 PDF 另存副本，只改文本字号或文本矩阵的一个坐标。32 次 WinRT 出图覆盖 96、144、192 DPI；未改绘字参数的副本全部复现已有参考图的标记。把 `11.04 Tf` 改为 `11 Tf`，11 组标记的位置和覆盖值均未变。
+  - 横向移动 0.12 磅后，11 组标记即使重新对齐外框，覆盖仍全部改变。纵向移动相同距离，96 DPI 下 5 组覆盖不变，其中 1 组外框移位；144 和 192 DPI 下 6 组的覆盖全部改变。候选栅格探针必须保留 PDF 原点的分数坐标，不能只比较整数对齐后的字形外框。
+  - 逐个标记的字号、坐标、WinRT 输出尺寸和覆盖值见 `%TEMP%/office-word-pdf-phase-o43tmb5c/observations.json`。
   - 补上竖线制表位保护后，同一份含 `w:val="bar"` 的异色换行夹具从产生 PNG 改为返回 `NotImplemented`。四张无制表位的复验图与原试作逐像素相同。试作仍不启用，原件留原位。
   - 本轮独立复验的逐例结果见 `%TEMP%/office-word-808-followup-acceptance-wd6f47y8/results.json`。
   - 逐例分页和像素位置见 `%TEMP%/office-word-pagination-acceptance-zknmc320` 的 `results.json` 和 `word-808-pixels.json`。实施范围和后续验收见[多 run 显式换行切片](../../.plan/2026年-12月-23日-⚠️-docx-正文多段文字显式换行.md)。
