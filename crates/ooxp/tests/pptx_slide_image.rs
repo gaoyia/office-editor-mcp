@@ -1351,6 +1351,47 @@ fn translucent_solid_rects_blend_over_the_page() {
 }
 
 #[test]
+fn translucent_solid_ellipse_interiors_match_office_with_or_without_stroke() {
+    let deck = tmp("alpha-ellipse");
+    // PowerPoint 16.0 以 96 DPI 导出的实测色。三种配色可区分两种取整规则。
+    let cases = [
+        ("FFEEDD", "2266CC", 40000, [167, 184, 215]),
+        ("AABBCC", "EE4455", 50000, [204, 127, 145]),
+        ("4B5CB6", "24AF9D", 25000, [65, 113, 175]),
+    ];
+    let mut shapes = Vec::new();
+    for (row, &(background, foreground, alpha, _)) in cases.iter().enumerate() {
+        let y = 96 + 160 * row;
+        shapes.push(json!({
+            "prst": "rect", "x": 0, "y": y*9525, "cx": 12192000, "cy": 144*9525,
+            "fill": background, "line": { "color": null }
+        }));
+        for (col, stroke) in [0, 12700, 19050].into_iter().enumerate() {
+            let line = if stroke == 0 {
+                json!({ "color": null })
+            } else {
+                json!({ "color": "2E75B6", "width": stroke })
+            };
+            shapes.push(json!({
+                "prst": "ellipse", "x": (20+305*col)*9525, "y": y*9525, "cx": 288*9525,
+                "cy": 144*9525, "fill": { "type": "solid", "color": foreground, "alpha": alpha },
+                "line": line
+            }));
+        }
+    }
+    run_ok(json!({
+        "schemaVersion": 1, "action": "create", "path": deck,
+        "presentation": { "slides": [{ "shapes": shapes }] }
+    }));
+    let (w, rgb) = export_slide_png(&deck, "alpha-ellipse-out");
+    for (row, &(_, _, _, expected)) in cases.iter().enumerate() {
+        for x in [164, 469, 774] {
+            assert_eq!(pixel(&rgb, w, x, 168 + 160 * row as u32), expected);
+        }
+    }
+}
+
+#[test]
 fn quarter_turn_swaps_the_box_around_its_center() {
     let src = tmp("turn-src");
     run_ok(json!({

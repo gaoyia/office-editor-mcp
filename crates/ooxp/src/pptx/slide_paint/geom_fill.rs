@@ -905,8 +905,9 @@ fn paint_device_ellipse(
     alpha: u8,
 ) -> bool {
     fill_device_ellipse(x, y, w, h, |px, py, cov| {
+        let mix = if cov == 255 { blend_src_over } else { blend };
         let cov = ((u16::from(cov) * u16::from(alpha) + 127) / 255) as u8;
-        blend(rgb, width, height, px, py, color, cov);
+        mix(rgb, width, height, px, py, color, cov);
     })
 }
 
@@ -1007,8 +1008,9 @@ fn paint_translucent_stroked_ellipse(
             let grown = outer.cov[ly as usize * outer.w as usize + lx as usize];
             let fill_cov = cover_at(&inner, px, py);
             if fill_cov > 0 {
+                let mix = if fill_cov == 255 { blend_src_over } else { blend };
                 let cov = ((u16::from(fill_cov) * u16::from(oval.fill.alpha) + 127) / 255) as u8;
-                blend(rgb, width, height, px, py, oval.fill.color, cov);
+                mix(rgb, width, height, px, py, oval.fill.color, cov);
             }
             let mut stroke_cov = grown.saturating_sub(fill_cov);
             if soften_diag && stroke_cov > 0 && erx > 0.0 && ery > 0.0 {
@@ -1139,13 +1141,19 @@ fn fill_ellipse_ramp(rgb: &mut [u8], width: u32, height: u32, oval: &Oval) {
             } else {
                 0.0
             };
+            // 实测只锁定纯色内部。渐变及抗锯齿边缘仍沿用原有混色。
+            let mix_fill = if fill_cov == 1.0 && oval.grad.is_none() {
+                blend_src_over
+            } else {
+                blend
+            };
             if let Some(color) = oval.stroke {
                 if !same && outer_rx > 0.0 && outer_ry > 0.0 {
                     let outer = ellipse_cover(px, py, cx, cy, outer_rx, outer_ry);
                     let stroke_cov = (outer - fill_cov).clamp(0.0, 1.0);
                     if oval.fill.on && fill_cov > 0.0 {
                         let (color, alpha) = paint_color(oval, px, py);
-                        blend(
+                        mix_fill(
                             rgb,
                             width,
                             height,
@@ -1171,7 +1179,7 @@ fn fill_ellipse_ramp(rgb: &mut [u8], width: u32, height: u32, oval: &Oval) {
             }
             if fill_cov > 0.0 {
                 let (color, alpha) = paint_color(oval, px, py);
-                blend(
+                mix_fill(
                     rgb,
                     width,
                     height,
