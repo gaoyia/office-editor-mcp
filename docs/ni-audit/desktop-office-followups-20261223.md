@@ -149,8 +149,11 @@
 - A4 横向在零页边距或 50.4／54 磅默认页边距时，当前库与官方尺寸相同；纵向零页边距则是官方 861×1226、库 863×1225。JIS B5 和 Letter 在两种方向、四边均为 36、54、72 磅时全部匹配。不能给 A4 长边统一加 1 像素。
 - 另做 25 次原生对照，含 1 次原件控制。A4 纵向左右、上下边距各取 0／1.8 或 0.9／0.9 磅时，两组各轴总量相同，但官方宽分别为 860 和 861 像素。横向在同两组中宽分别为 1222 和 1223 像素。因此，先合计两端边距再换算不能解释近零对照。
 - 合计 63 次复查中，`ChartArea` 的磅值换回 106 DPI 后，与官方 PNG 尺寸每轴相差不到 0.00006 像素。这个 COM 读数已与设备像素格对齐，不能用它反推出未经量化的固定纸边内界。
-- 后续应分别验证纸张可用边界、单侧页边距的量化及零边距行为。先在不同缩放和可用的第二种窗口 DPI 上交叉验证，再更新画布契约与共享实现，保留 JIS B5／Letter 和两个导出入口的对照。原生 `Chart.Export` 不等同于打印整页或剪贴板输出。
-- 两轮设置、源件哈希、COM 读数和 PNG 见 `%TEMP%/office-f44-paper-context-gfzbry9_` 与 `%TEMP%/office-f44-paper-thresholds-1viqr7us`。本轮没有修改实现；F44 包仍留原位。
+- 在 106 DPI 下补测了 80% 至 200% 的七档缩放。首轮有 108 次观测，每次的两张原生 PNG 逐字节相同。11 个以 100% 打开的样本在往返缩放时，`ChartArea` 的磅值不变；55 次放大观测均不等于把原生 100% 尺寸乘缩放后取最近整数。JIS B5 和 Letter 在 100% 匹配，在放大时也有差异。
+- 用三个同源样本，只改包内的初始 `zoomScale`，再以 100% 导出。初始 100% 与 125% 的 A4 纵向分别为 757×1120 和 756×1120，A4 默认横向分别为 1077×704 和 1077×703，JIS B5 纵向分别为 640×954 和 640×953。第二个 Excel 会话倒序重开后，21 组可比输出均逐字节相同，其中包含进入图表后先改成 100% 再首次导出的对照，排除了首次导出才锁定尺寸的解释。
+- 两轮合计 156 次观测。在 80%、95%、100% 下，实测 `ChartArea` 换算后向上取整复现全部 71 次原生尺寸，计算时消除了 COM 磅值换算造成的浮点误差。先给 `ChartArea` 的设备像素宽高各加 1，再缩放并向上取整，能解释 150%、200%，但在 105%、125% 存在反例。这些比较使用运行中的 COM 值，不能直接成为库算法。
+- 后续应分开推导首次布局时的纸张可用边界、单侧页边距量化，以及导出时对设备边界的处理，并将初始缩放与当前缩放作为独立对照。本机只检测到一个显示器，实测窗口 DPI 均为 106；第二种 DPI 尚未验证。更新画布契约及共享实现前，保留 JIS B5／Letter 和两个导出入口的回归。原生 `Chart.Export` 不等同于打印整页或剪贴板输出。
+- 纸张与边界证据见 `%TEMP%/office-f44-paper-context-gfzbry9_` 和 `%TEMP%/office-f44-paper-thresholds-1viqr7us`，缩放证据见 `%TEMP%/office-f44-zoom-0uapan2l` 和 `%TEMP%/office-f44-zoom-reopen-ez7i5g4d`。本轮没有修改实现；F44 包仍留原位。
 - `i6` 的四张旧库图与临时证据逐字节相同，并找到了相邻的柱、条、面积和线形三维图工作簿。四份旁证均经 Excel 和库成功重导，画布相同但像素不同。由于原报告未提供这些工作簿的源件哈希，不将其认作原批次的完整替代，也不移动桌面包。
 - 新证据在 `%TEMP%` 下的 `office-legend-viewport-b4c719f33eee494297ebe3ef6f799e22`、`office-legend-anchor-forms-40dinq_n` 和 `office-recovered-excel-e_vidjmm`。
 - Excel 逐图对照保存在 `%TEMP%/office-legend-recheck-gygqfm8b`，移动对照在 `office-legend-origin-84b1a8f1c76d4577bfda82e727751636`。PowerPoint 证据在 `office-round-stroke-matrix-hlfc1keq`、`office-round-stroke-matrix-vx5heeqd`、`office-round-stroke-matrix-otixhpsq` 和 `office-round-default-radius-wsxrac09`。
