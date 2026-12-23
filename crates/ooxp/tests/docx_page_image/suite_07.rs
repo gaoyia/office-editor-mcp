@@ -9357,6 +9357,41 @@ pub(super) fn demo_word_east_asian_layout_vert_combine_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_east_asian_combination_does_not_drop_brackets() {
+    let src = create_text("ea-combine-brackets-src", "AB");
+    let with_layout = |tag: &str, attrs: &str| {
+        rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen(
+                "<w:t>AB</w:t>",
+                &format!(r#"<w:rPr><w:eastAsianLayout {attrs}/></w:rPr><w:t>AB</w:t>"#),
+                1,
+            )
+        })
+    };
+    let combined = with_layout("ea-combine-no-brackets", r#"w:combine="1""#);
+    let explicit_none = with_layout(
+        "ea-combine-explicit-none",
+        r#"w:combineBrackets="none" w:combine="1""#,
+    );
+    assert_eq!(
+        decode_png(&export(&combined, "page:1").unwrap()).2,
+        decode_png(&export(&explicit_none, "page:1").unwrap()).2,
+    );
+    for kind in ["round", "square", "angle", "curly"] {
+        // Word 16.0 会画两侧的括号；库不能把漏画括号的 PNG 当作成功结果。
+        let bracketed = with_layout(
+            &format!("ea-combine-brackets-{kind}"),
+            &format!(r#"w:combineBrackets="{kind}" w:combine="on""#),
+        );
+        let Err(err) = export(&bracketed, "page:1") else {
+            panic!("不应导出漏画 {kind} 括号的页图");
+        };
+        assert_eq!(err.code(), ErrorCode::NotImplemented, "{kind}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_ruby_empty_rt_exports() {
     // Official (t602): empty rt + rubyPr (center/hps/hpsRaise/hpsBase/matchSrc)
     // paints base-only. Residuals vs official remain (AA / ~2px; not auto-pass).

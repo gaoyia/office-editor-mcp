@@ -1267,7 +1267,7 @@ pub(super) fn parse_plain_rpr(
                     let mut seen_vert = false;
                     let mut seen_combine = false;
                     let mut seen_vert_compress = false;
-                    let mut saw_combine_brackets = false;
+                    let mut combine_brackets = None;
                     let mut saw_id = false;
                     for (name, value) in child.attrs.iter() {
                         match local_of(name) {
@@ -1279,7 +1279,7 @@ pub(super) fn parse_plain_rpr(
                             // Official (t512/t513): combineBrackets=none|round|square|angle|curly
                             // with vert/combine=0 ≡ omitted on short Latin Hello.
                             "combineBrackets" => {
-                                if saw_combine_brackets
+                                if combine_brackets.is_some()
                                     || !matches!(
                                         value.as_str(),
                                         "none" | "round" | "square" | "angle" | "curly"
@@ -1287,7 +1287,7 @@ pub(super) fn parse_plain_rpr(
                                 {
                                     return Err(unsupported());
                                 }
-                                saw_combine_brackets = true;
+                                combine_brackets = Some(value != "none");
                             }
                             "vertCompress" => {
                                 // Official (t580): on or off ≡ omitted on short CJK.
@@ -1325,13 +1325,17 @@ pub(super) fn parse_plain_rpr(
                             _ => return Err(unsupported()),
                         }
                     }
+                    // 合字启用时，Word 会画出两侧的括号；当前绘制器只支持无括号的合字。
+                    if seen_combine && ea_layout.combine && combine_brackets == Some(true) {
+                        return Err(unsupported());
+                    }
                     // Official (t514): combineBrackets alone (no vert/combine) ≡ omitted.
                     // Official (t580): vertCompress alone ≡ omitted.
                     if !(seen_vert
                         || seen_combine
                         || seen_vert_compress
                         || saw_id
-                        || saw_combine_brackets)
+                        || combine_brackets.is_some())
                     {
                         return Err(unsupported());
                     }
