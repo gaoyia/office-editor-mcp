@@ -2229,12 +2229,16 @@ pub(super) fn para_keep_next(para: &StoryPara) -> bool {
     }
 }
 
-pub(super) fn para_first_need(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i64, Error> {
+fn para_first_need(
+    para: &StoryPara,
+    body_w: i64,
+    dpi: RenderDpi,
+    capacity: &StoryCapacity,
+) -> Result<i64, Error> {
     match para {
-        StoryPara::Empty(flow) => Ok(flow
-            .before
-            .max(0)
-            .saturating_add(line_advance_spaced(DEFAULT_SZ, flow.line)?)),
+        StoryPara::Empty(flow) => Ok(capacity
+            .units(flow.before.max(0))
+            .saturating_add(capacity.empty_advance(flow)?)),
         StoryPara::Text(line) => {
             if line.frame.is_some() {
                 // Official framed paragraphs are out of typo flow.
@@ -2242,11 +2246,9 @@ pub(super) fn para_first_need(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> 
             }
             let _ = indent_boxes_of(line, 0, body_w)?;
             let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
-            Ok(line
-                .before_twip
-                .max(0)
-                .saturating_add(top_pad)
-                .saturating_add(text_line_advance_twip(line)?))
+            Ok(capacity
+                .units(line.before_twip.max(0).saturating_add(top_pad))
+                .saturating_add(capacity.text_advance(line)?))
         }
         StoryPara::Image(img) => Ok(img.before_twip.max(0).saturating_add(emu_twip(img.cy_emu)?)),
         StoryPara::Mixed(m) => {
@@ -2274,19 +2276,28 @@ pub(super) fn para_block_height(
     body_w: i64,
     dpi: RenderDpi,
 ) -> Result<i64, Error> {
+    para_block_height_with_capacity(para, body_w, dpi, &StoryCapacity::default())
+}
+
+fn para_block_height_with_capacity(
+    para: &StoryPara,
+    body_w: i64,
+    dpi: RenderDpi,
+    capacity: &StoryCapacity,
+) -> Result<i64, Error> {
     match para {
-        StoryPara::Empty(flow) => Ok(flow
-            .before
-            .max(0)
-            .saturating_add(line_advance_spaced(DEFAULT_SZ, flow.line)?)
-            .saturating_add(flow.after.max(0))),
+        StoryPara::Empty(flow) => Ok(capacity
+            .units(flow.before.max(0).saturating_add(flow.after.max(0)))
+            .saturating_add(capacity.empty_advance(flow)?)),
         StoryPara::Text(line) => {
             if line.frame.is_some() {
                 return Ok(0);
             }
             let (_, _, first_w, rest_w) = indent_boxes_of(line, 0, body_w)?;
             let section = first_section_text(&line.text);
-            let rows = if section.contains('\t') {
+            let rows = if capacity.precise {
+                typo_rows_of_text(line, first_w, rest_w, dpi)?
+            } else if section.contains('\t') {
                 if section.contains('\n') {
                     return Err(unsupported());
                 }
@@ -2315,13 +2326,15 @@ pub(super) fn para_block_height(
             }
             let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
             let bottom_pad = line.pbdr.map(ParaBorders::bottom_pad).unwrap_or(0);
-            Ok(line
-                .before_twip
-                .max(0)
-                .saturating_add(top_pad)
-                .saturating_add(text_line_advance_twip(line)?.saturating_mul(n))
-                .saturating_add(bottom_pad)
-                .saturating_add(line.after_twip.max(0)))
+            Ok(capacity
+                .units(
+                    line.before_twip
+                        .max(0)
+                        .saturating_add(top_pad)
+                        .saturating_add(bottom_pad)
+                        .saturating_add(line.after_twip.max(0)),
+                )
+                .saturating_add(capacity.text_advance(line)?.saturating_mul(n)))
         }
         StoryPara::Image(img) => Ok(img
             .before_twip
@@ -2522,6 +2535,129 @@ fn place_story_mixed_line(
     }
 }
 
+// 只在验证过的正文流启用。绘制仍接收整数 twip，分页保留余量。
+#[derive(Default)]
+struct StoryCapacity {
+    precise: bool,
+    page_count: usize,
+    remainder: i64,
+}
+
+impl StoryCapacity {
+    fn new(story: &[StoryItem], plain_body: bool) -> Self {
+        Self {
+            precise: plain_body
+                && story.iter().all(|item| {
+                    item.floats.is_empty()
+                        && match &item.para {
+                            StoryPara::Empty(flow) => {
+                                flow.line == LineSpacing::default()
+                                    && !flow.bidi
+                                    && flow.pbdr.is_none()
+                                    && flow.empty_line_units.is_some()
+                            }
+                            StoryPara::Text(line) => Self::plain_text_advance(line).is_some(),
+                            _ => false,
+                        }
+                }),
+            ..Self::default()
+        }
+    }
+
+    fn plain_text_advance(line: &PendingText) -> Option<i64> {
+        if line.line != LineSpacing::default()
+            || line.pbdr.is_some()
+            || line.run_bdr.is_some()
+            || line.frame.is_some()
+            || line.list_marker.is_some()
+            || line.mid_ptab_jc.is_some()
+            || line.trailing_column_empty_adv.is_some()
+            || line.bidi
+            || line.mirror_indents
+            || line.ea_vert
+            || line.ea_combine
+            || line.fonts.cs_on
+            || line.em != EmKind::None
+            || line.vert_align != VertAlign::Baseline
+            || !line
+                .text
+                .bytes()
+                .all(|b| b == b'\n' || (b' '..=b'~').contains(&b))
+        {
+            return None;
+        }
+        body_single_line_units(line.sz, &line.fonts.ascii, line.bold, line.italic)
+    }
+
+    fn units(&self, twip: i64) -> i64 {
+        if self.precise {
+            twip.saturating_mul(LINE_DEN as i64)
+        } else {
+            twip
+        }
+    }
+
+    fn empty_advance(&self, flow: &ParaFlow) -> Result<i64, Error> {
+        if self.precise {
+            flow.empty_line_units.ok_or_else(unsupported)
+        } else {
+            line_advance_spaced(DEFAULT_SZ, flow.line)
+        }
+    }
+
+    fn text_advance(&self, line: &PendingText) -> Result<i64, Error> {
+        if self.precise {
+            Self::plain_text_advance(line).ok_or_else(unsupported)
+        } else {
+            text_line_advance_twip(line)
+        }
+    }
+
+    fn at(&self, y: i64, pages: &[Page]) -> i64 {
+        self.units(y)
+            .saturating_add(if self.page_count == pages.len() {
+                self.remainder
+            } else {
+                0
+            })
+    }
+
+    fn advance(&mut self, y: &mut i64, pages: &[Page], line: i64) {
+        if self.precise {
+            let pos = self.at(*y, pages).saturating_add(line);
+            let unit = LINE_DEN as i64;
+            *y = pos.saturating_add(unit / 2).div_euclid(unit);
+            self.remainder = pos.saturating_sub(self.units(*y));
+            self.page_count = pages.len();
+        } else {
+            *y = y.saturating_add(line);
+        }
+    }
+
+    fn ensure_space(
+        &self,
+        pages: &mut Vec<Page>,
+        y: &mut i64,
+        at_page_top: &mut bool,
+        margin_top: i64,
+        limit: i64,
+        need: i64,
+        n_cols: i64,
+    ) -> Result<(), Error> {
+        if !self.precise {
+            return ensure_space_in_story(pages, y, at_page_top, margin_top, limit, need, n_cols);
+        }
+        let limit = self.units(limit);
+        if self.at(*y, pages).saturating_add(need) <= limit {
+            return Ok(());
+        }
+        if *at_page_top || self.units(margin_top).saturating_add(need) > limit {
+            return Err(unsupported());
+        }
+        start_new_page_in_story(pages, y, at_page_top, margin_top, n_cols)
+    }
+}
+
 pub(super) fn layout_story(
     story: &[StoryItem],
     margin_left: i64,
@@ -2545,10 +2681,15 @@ pub(super) fn layout_story(
     bookmarks_ready: bool,
     is_body: bool,
 ) -> Result<Vec<Page>, Error> {
-    // 页底仍按 11 磅单倍行整数条数量化，避免 52 空段分页测试漂移。
+    let mut capacity = StoryCapacity::new(story, is_body && n_cols == 1 && fn_reserves.is_empty());
+    // 特殊文字流仍沿用旧页底；普通正文直接使用节的可用高度。
     let adv11 = line_advance_twip(DEFAULT_SZ)?;
     let lines_fit = (body_h as u64).saturating_mul(LINE_DEN) / LINE_NUM;
-    let usable = (lines_fit as i64).saturating_mul(adv11).min(body_h);
+    let usable = if capacity.precise {
+        body_h
+    } else {
+        (lines_fit as i64).saturating_mul(adv11).min(body_h)
+    };
     let page_bottom = margin_top.saturating_add(usable);
     let mut pages: Vec<Page> = vec![Page::default()];
     let body_limit = |pages: &[Page]| -> i64 {
@@ -2635,9 +2776,18 @@ pub(super) fn layout_story(
                 bind(&pages, &mut next_store, &next.para, bookmark_pages)?;
                 let next_para = next_store.as_ref().unwrap_or(&next.para);
                 if !para_page_break_before(next_para) {
-                    let this_h = para_block_height(&resolve_notes_para(para, plan)?, paint_w, dpi)?;
-                    let next_first =
-                        para_first_need(&resolve_notes_para(next_para, plan)?, paint_w, dpi)?;
+                    let this_h = para_block_height_with_capacity(
+                        &resolve_notes_para(para, plan)?,
+                        paint_w,
+                        dpi,
+                        &capacity,
+                    )?;
+                    let next_first = para_first_need(
+                        &resolve_notes_para(next_para, plan)?,
+                        paint_w,
+                        dpi,
+                        &capacity,
+                    )?;
                     let (group_here, group_fresh) = {
                         let mut here = this_h.saturating_add(next_first);
                         let mut fresh = here;
@@ -2654,11 +2804,14 @@ pub(super) fn layout_story(
                                     story_body_gap_eligible(next_para, next.floats.is_empty());
                                 if this_ok && !at_page_top {
                                     if let Some(prev) = prev_body_after {
-                                        here = here.saturating_sub(body_gap_overlap(before, prev));
+                                        here = here.saturating_sub(
+                                            capacity.units(body_gap_overlap(before, prev)),
+                                        );
                                     }
                                 }
                                 if this_ok && next_ok {
-                                    let overlap = body_gap_overlap(next_before, after);
+                                    let overlap =
+                                        capacity.units(body_gap_overlap(next_before, after));
                                     here = here.saturating_sub(overlap);
                                     fresh = fresh.saturating_sub(overlap);
                                 }
@@ -2666,9 +2819,10 @@ pub(super) fn layout_story(
                         }
                         (here, fresh)
                     };
-                    if y.saturating_add(group_here) > body_limit(&pages)
+                    let limit = capacity.units(body_limit(&pages));
+                    if capacity.at(y, &pages).saturating_add(group_here) > limit
                         && !at_page_top
-                        && margin_top.saturating_add(group_fresh) <= body_limit(&pages)
+                        && capacity.units(margin_top).saturating_add(group_fresh) <= limit
                     {
                         start_new_page_in_story(
                             &mut pages,
@@ -2732,13 +2886,14 @@ pub(super) fn layout_story(
                     // Official empty-paragraph pBdr was not measured in this batch.
                     return Err(unsupported());
                 }
-                let adv = line_advance_spaced(DEFAULT_SZ, flow.line)?;
+                let adv = capacity.empty_advance(flow)?;
                 let before_use = flow.before.max(0);
+                let total = capacity.units(before_use).saturating_add(adv);
                 if flow.keep_lines {
-                    let total = before_use.saturating_add(adv);
-                    if y.saturating_add(total) > body_limit(&pages)
+                    let limit = capacity.units(body_limit(&pages));
+                    if capacity.at(y, &pages).saturating_add(total) > limit
                         && !at_page_top
-                        && margin_top.saturating_add(total) <= body_limit(&pages)
+                        && capacity.units(margin_top).saturating_add(total) <= limit
                     {
                         start_new_page_in_story(
                             &mut pages,
@@ -2750,13 +2905,13 @@ pub(super) fn layout_story(
                     }
                 }
                 let fn_limit = body_limit(&pages);
-                ensure_space_in_story(
+                capacity.ensure_space(
                     &mut pages,
                     &mut y,
                     &mut at_page_top,
                     margin_top,
                     fn_limit,
-                    before_use.saturating_add(adv),
+                    total,
                     n_cols,
                 )?;
                 // 换页后段前仍计（文档首页/段起始与 Word COM 一致；见 first-before 探针）。
@@ -2779,7 +2934,7 @@ pub(super) fn layout_story(
                     dpi,
                     0,
                 )?;
-                y = y.saturating_add(adv);
+                capacity.advance(&mut y, &pages, adv);
                 at_page_top = false;
                 y = y.saturating_add(flow.after.max(0));
             }
@@ -3284,7 +3439,7 @@ pub(super) fn layout_story(
                 if n_cols > 1 && line.pbdr.is_some() {
                     return Err(unsupported());
                 }
-                let adv = text_line_advance_twip(line)?;
+                let adv = capacity.text_advance(line)?;
                 let merge_prev = official_pbdr_merged_with_prev(line, story, idx, n)?;
                 let merge_next = official_pbdr_merged_with_next(line, story, idx, n)?;
                 let top_pad = if merge_prev {
@@ -3313,20 +3468,27 @@ pub(super) fn layout_story(
                     .saturating_add(top_pad)
                 };
                 let n_i64 = i64::try_from(n).map_err(|_| unsupported())?;
-                let total_here = first_lead
-                    .saturating_add(adv.saturating_mul(n_i64))
-                    .saturating_add(bottom_pad);
+                let total_here = capacity
+                    .units(first_lead.saturating_add(bottom_pad))
+                    .saturating_add(adv.saturating_mul(n_i64));
                 // 纯文本整篇的换页高度保持原算法。其它正文换到新页时改用完整段前。
                 let total_fresh = if gap_eligible {
-                    full_lead
+                    capacity
+                        .units(full_lead.saturating_add(bottom_pad))
                         .saturating_add(adv.saturating_mul(n_i64))
-                        .saturating_add(bottom_pad)
                 } else {
                     total_here
                 };
-                let fit = lines_fitting_now(y, first_lead, adv, n, body_limit(&pages));
+                let limit = capacity.units(body_limit(&pages));
+                let fit = lines_fitting_now(
+                    capacity.at(y, &pages),
+                    capacity.units(first_lead),
+                    adv,
+                    n,
+                    limit,
+                );
                 if line.keep_lines && fit < n && !at_page_top {
-                    if margin_top.saturating_add(total_fresh) <= body_limit(&pages) {
+                    if capacity.units(margin_top).saturating_add(total_fresh) <= limit {
                         start_new_page_in_story(
                             &mut pages,
                             &mut y,
@@ -3345,7 +3507,7 @@ pub(super) fn layout_story(
                     }
                     if fit == 1
                         && !at_page_top
-                        && margin_top.saturating_add(total_fresh) <= body_limit(&pages)
+                        && capacity.units(margin_top).saturating_add(total_fresh) <= limit
                     {
                         // 孤行：第一行不能单独留在页底。
                         start_new_page_in_story(
@@ -3381,13 +3543,13 @@ pub(super) fn layout_story(
                                 0
                             };
                             let fn_limit = body_limit(&pages);
-                            ensure_space_in_story(
+                            capacity.ensure_space(
                                 &mut pages,
                                 &mut y,
                                 &mut at_page_top,
                                 margin_top,
                                 fn_limit,
-                                lead.saturating_add(adv),
+                                capacity.units(lead).saturating_add(adv),
                                 n_cols,
                             )?;
                             y = y.saturating_add(lead);
@@ -3409,7 +3571,7 @@ pub(super) fn layout_story(
                                 i == 0,
                                 i + 1 == n,
                             )?;
-                            y = y.saturating_add(adv);
+                            capacity.advance(&mut y, &pages, adv);
                             at_page_top = false;
                         }
                         y = y.saturating_add(trailing_two_body_text_spacing(line, story, idx));
@@ -3427,7 +3589,11 @@ pub(super) fn layout_story(
                     let lead = if i > 0 {
                         0
                     } else if gap_eligible
-                        && y.saturating_add(first_lead).saturating_add(adv) > body_limit(&pages)
+                        && capacity
+                            .at(y, &pages)
+                            .saturating_add(capacity.units(first_lead))
+                            .saturating_add(adv)
+                            > capacity.units(body_limit(&pages))
                     {
                         // 首行放不下，`ensure_space_in_story` 将以完整段前换页。
                         full_lead
@@ -3435,13 +3601,13 @@ pub(super) fn layout_story(
                         first_lead
                     };
                     let fn_limit = body_limit(&pages);
-                    ensure_space_in_story(
+                    capacity.ensure_space(
                         &mut pages,
                         &mut y,
                         &mut at_page_top,
                         margin_top,
                         fn_limit,
-                        lead.saturating_add(adv),
+                        capacity.units(lead).saturating_add(adv),
                         n_cols,
                     )?;
                     y = y.saturating_add(lead);
@@ -3463,7 +3629,7 @@ pub(super) fn layout_story(
                         i == 0,
                         i + 1 == n,
                     )?;
-                    y = y.saturating_add(adv);
+                    capacity.advance(&mut y, &pages, adv);
                     at_page_top = false;
                 }
                 if let Some(borders) = line.pbdr {

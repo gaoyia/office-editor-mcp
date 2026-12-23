@@ -751,6 +751,19 @@ fn face_word_line_ratio(sz: u32, name: &str, bold: bool, italic: bool) -> Option
     ratio
 }
 
+// 正文分页用 1/2048 twip 为单位，保留已验证字族的设计行高。
+pub(super) fn body_single_line_units(sz: u32, name: &str, bold: bool, italic: bool) -> Option<i64> {
+    if bold || italic || !matches!(name, "Calibri" | "Arial") {
+        return None;
+    }
+    let ratio = face_word_line_ratio(sz, name, bold, italic)?;
+    let design = ratio * LINE_DEN as f64;
+    if design.fract() != 0.0 {
+        return None;
+    }
+    Some(i64::from(sz) * 10 * design as i64)
+}
+
 /// Single-line advance from the fonts of the characters actually on the line.
 /// East Asian faces use Word's 1.3 cell metric; Latin faces use design line spacing.
 pub(super) fn line_advance_twip_for_text(

@@ -876,6 +876,7 @@ pub(super) struct ParaFlow {
     pub(super) before: i64,
     pub(super) after: i64,
     pub(super) line: LineSpacing,
+    pub(super) empty_line_units: Option<i64>,
     pub(super) page_break_before: bool,
     pub(super) keep_next: bool,
     pub(super) keep_lines: bool,
@@ -923,6 +924,7 @@ impl Default for ParaFlow {
             before: 0,
             after: 0,
             line: LineSpacing::default(),
+            empty_line_units: None,
             page_break_before: false,
             keep_next: false,
             keep_lines: false,
@@ -1442,6 +1444,33 @@ pub(super) fn apply_trailing_column_pending(
     Ok(())
 }
 
+fn empty_body_line_units(
+    para: &Element,
+    defaults: &RunFonts,
+    style: &StyleRunDefaults,
+) -> Option<i64> {
+    let mut fonts = style.fonts.as_ref().unwrap_or(defaults).clone();
+    let mut sz = style.sz.unwrap_or(DEFAULT_SZ);
+    if let Some(mark) = para
+        .child_by_local("pPr")
+        .and_then(|ppr| ppr.child_by_local("rPr"))
+    {
+        for child in mark.element_children() {
+            match child.local_name() {
+                "sz" => sz = parse_sz(child).ok()?,
+                "rFonts" => parse_plain_rpr_fonts_only(child, &mut fonts).ok()?,
+                _ => return None,
+            }
+        }
+    }
+    body_single_line_units(
+        sz,
+        &fonts.ascii,
+        style.bold.unwrap_or(false),
+        style.italic.unwrap_or(false),
+    )
+}
+
 pub(super) fn paragraph_kind(
     pkg: &Package,
     doc_part: &str,
@@ -1561,6 +1590,7 @@ pub(super) fn paragraph_kind(
             // Official empty framed paragraphs were not measured.
             return Err(unsupported());
         }
+        flow.empty_line_units = empty_body_line_units(p, defaults, &style_run);
         return attach_para_bookmarks(
             StoryItem {
                 para: StoryPara::Empty(flow),
@@ -1676,6 +1706,7 @@ pub(super) fn paragraph_kind(
         if flow.frame.is_some() {
             return Err(unsupported());
         }
+        flow.empty_line_units = empty_body_line_units(p, defaults, &style_run);
         return attach_para_bookmarks(
             StoryItem {
                 para: StoryPara::Empty(flow),
