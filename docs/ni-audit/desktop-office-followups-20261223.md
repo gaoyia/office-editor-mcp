@@ -132,6 +132,8 @@
   - 另以设计行高扣除就近取整的兼容字体下降量，Calibri 的 15 页有 12 页匹配，但 8 页 Arial 均未匹配。这仍不是通用规则。DirectWrite 测量和逐份对照见 `%TEMP%/office-word-dwrite-baseline-origin-4d9986a5f0cb` 的 `probe-raw.json` 与 `comparison.json`。
   - 对 9 份普通正文样本（11 页）分别执行默认导出、打印优化、屏幕优化和 PDF/A 导出。与既有默认件逐份比较，36 组页面盒与解压后的完整页面内容流均相同，覆盖 186 个 `Tm`，按页内纵坐标去重为 118 行。
   - 本批 0.024 磅相位和 0.12 磅窗口不随这些导出设置改变。这个结果不能区分正文布局量化与这些模式共用的设备坐标转换，也不涉及位图重采样。调用实参和逐组数据见 `%TEMP%/office-word-pdf-optimize-1c19e07e1303` 的 `export-summary.json` 与 `compare.json`。
+  - 对同一批 9 份样本，用公开 `Range.Information` 在页面布局视图记录 38 次行首位置和 8 次段落起点补测。100% 与 150% 窗口缩放读数相同，均能取到有效页内位置；首行纵坐标为 72 磅，等于上边距，与 PDF 首行基线的 82.44 或 82.46 磅不同。
+  - 两组横向临界对照在该接口中均无差异，PDF 中各差 0.144 磅。同字号相邻两行的纵向读数差为 13.6 磅，PDF 中分别为 13.46 与 13.44 磅。该接口不能提供所需基线或横向相位；仅在本机 106 DPI 下测过，不据此判断其它屏幕设备。原始读数见 `%TEMP%/office-word-range-info-235c624e6c10` 的 `raw-measurements.json` 与 `letter-p053-empty-lines.json`。
   - 补上竖线制表位保护后，同一份含 `w:val="bar"` 的异色换行夹具从产生 PNG 改为返回 `NotImplemented`。四张无制表位的复验图与原试作逐像素相同。试作仍不启用，原件留原位。
   - 本轮独立复验的逐例结果见 `%TEMP%/office-word-808-followup-acceptance-wd6f47y8/results.json`。
   - 逐例分页和像素位置见 `%TEMP%/office-word-pagination-acceptance-zknmc320` 的 `results.json` 和 `word-808-pixels.json`。实施范围和后续验收见[多 run 显式换行切片](../../.plan/2026年-12月-23日-⚠️-docx-正文多段文字显式换行.md)。
