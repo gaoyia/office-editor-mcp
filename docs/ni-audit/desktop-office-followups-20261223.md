@@ -20,6 +20,10 @@
 - 第四批复查 22 包、57 份源件，其中 56 份取得 Word PDF，共 71 页。在 96 DPI 逐页对照外补测 192 和 300 DPI，共复核 87 张图，3 张逐像素相同；库未生成额外页面。`pr-ni-docx-comments-待审/cmt-ink.docx` 再次无法由 Word 正常打开，无整包通过。证据见 `%TEMP%/office-word-all-pages-iy1g0r5h`。
 - 第五批复查 12 包、49 份源件和 53 页。Word 与库均能导出，11 页逐像素相同，其中 `pr-ni-docx-table-theme-fill-corners-priority-待审` 与 `pr-ni-docx-table-theme-fill-flags-待审` 两包各 4 页全部通过。
 - 再次独立用 Word 16.0 重导这 8 份原件，源件哈希保持不变，两个批次经仓库 WinRT 生成的官方 96 DPI 图逐页相同，且与库图逐像素一致。两批均没有额外页面。对旧参考图的差异仍能复现，不能归因于当前库。两包按旧报告的完整范围归档，证据见 `%TEMP%/office-word-all-pages-e30_7mou` 与 `%TEMP%/office-word-all-pages-bcssgdhn`。
+- 再复查 23 包、120 份源件。119 份取得 Word PDF，共 129 页；库也能导出这 129 页，11 页逐像素相同。`tight-as-square.docx` 再次无法正常打开。证据见 `%TEMP%/office-word-all-pages-fsp2o7or` 与 `%TEMP%/office-word-all-pages-a27v8pdn`。
+- `pr-ni-docx-table-theme-fill-cell-corners-待审` 的五份源件另重导一次，两批官方图与库图全部逐像素一致，且未多出页面。旧参考图相差 1067 至 5912 像素，当前不能复现旧结论。包内 22 个文件归档前后哈希相同，重复验证见 `%TEMP%/office-word-all-pages-jmlojile`。
+- 再复查 10 包、61 份源件和 61 页，Word 与库均能导出，全部仍有像素差。涉及段落制表位、公式、节栏和表格边框。证据见 `%TEMP%/office-word-all-pages-4yn1bxao`。
+- 再复查 9 包、63 份源件和 63 页，Word 与库均能导出，全部仍有像素差。涉及双向段落、文档网格、框架、节修订、段落边框、页码子元素及文字样式。证据见 `%TEMP%/office-word-all-pages-ctspwa0b`。
 
 ## PowerPoint 幻灯片出图：序号 59
 
@@ -55,6 +59,13 @@
 - 随后三批逐页复查共 44 包、198 份源件和 243 页。其中 PowerPoint 成功导出 242 页，库导出 243 页；70 页逐像素相同，无整包通过。`pr-ni-pptx-ink-probe` 的 `ink-msink.pptx` 再次无法由 PowerPoint 正常导出，不作金样。证据见 `%TEMP%/office-pptx-all-pages-qumirg34`、`%TEMP%/office-pptx-all-pages-mhnihbo0`、`%TEMP%/office-pptx-all-pages-u62x2nmr`。
 - 另复查 11 包、81 份源件，共 81 页。PowerPoint 和库均能导出，5 页逐像素相同，无整包通过。`pr-ni-pptx-webp-待审` 名下实际含 WebP、EMF 和 WMF 三类。两张 WebP 与两张 EMF 均逐像素相同；同组 WMF 原尺寸差 183 个像素，放大后差 12357 个像素。将剩余偏差归入 59.4 的图元渲染，不当作 WebP 格式缺失。证据见 `%TEMP%/office-pptx-all-pages-dksk6ok9`。
 - 再复查 11 包、99 份源件和 99 页，PowerPoint 与库均能导出，2 页逐像素相同，无整包通过。涉及表格样式、单元格排印、图表与复合描边。逐页证据见 `%TEMP%/office-pptx-all-pages-avc07se3`。
+- 又复查 17 包、212 份源件和 212 页，PowerPoint 与库均能导出，4 页逐像素相同。`pr-ni-pptx-shape3d-thicken-probe` 的 34 个文件均有 SHA-256 相同的正式包副本。两个目录的 13 对同源页独立重导结论相同，试验包归档，正式包仍有偏差。证据见 `%TEMP%/office-pptx-all-pages-v68gfhg8` 与 `%TEMP%/office-pptx-all-pages-_zurw6qd`。
+- 最后一批仅含 `.pptx` 原件的材料是 `pr-ni-pptx-chart-other-labels-3d-leaders-待审`。本包 16 份源件各一页，PowerPoint 和库均可导出，16 页均有像素差。本轮纯 PowerPoint 待审包已全部尝试逐页复查；这不包括跨格式或缺原件的材料，也不表示未通过的偏差已处理。证据见 `%TEMP%/office-pptx-all-pages-dwfr50o7`。
+- **59.6：补绘二维饼图的手动数据标签和可见引导线。** 用 PowerPoint 16.0 将 `chart-labels-pie-leader-outend.pptx` 的首个标签移动 52×28 pt，另存副本后只读重开。开关引导线在原位不改变像素，移动后相差 153 个像素；关闭引导线时，移动标签仍改变 60 个像素。
+  - 另做四份同源副本，只开关 `c:showLeaderLines`，并选择是否增添首标签的 `c:dLbl/c:layout/c:manualLayout`。在 1280×720 下，官方图确认原位开关差 0、移位后开关差 155；关闭引导线的移位对照差 349，证明标签位置和线段可以独立验收。
+  - 在同源副本中，库图在标签原位仍绘制饼图；加入单标签布局后，图表区域退回占位输出，开关引导线也不改变库图。不能把后者解释为「已画完整饼图，只少一条线」。现行契约明确不构造引导线路径，本项作为待补功能记录，不改契约，不归档旧包。
+  - 先验证原生另存的标记层级、手动坐标换算和单标签覆盖，画出饼图、移动标签及不受影响的其它标签。再测引导线的连接点和显隐条件，保留原位开关无效果及移位后关闭的对照。首个实现切片只承诺普通二维饼图，不推广到三维图、其他图表类型或 Excel。
+  - 原件哈希保持不变。PowerPoint 原生另存与同源变量隔离的证据分别见 `%TEMP%/office-pptx-leader-lines-cebfe0bf280d4f01b5dea917275b3139` 和 `%TEMP%/office-pptx-leader-isolated-3khrz13t`。
 - 这些项目沿用现行验收门槛。已经授权近似的项目只按对应范围验收，不将其扩展到未获授权的渲染环节。
 
 ## Excel 图表图例：序号 82
@@ -75,6 +86,8 @@
 - 100% 下，按 `ChartObject` 磅值换成设备坐标，起点向下、终点向上取整，独立复现 41 张历史图的两轴画布尺寸。
 - 用 Excel 单元格命中接口实测了四组网格的设备格距。在 80%、95%、100% 的 12 个对照上，用整数格距累加，再在所在格中按缩放外扩起止偏移，可复现两轴尺寸。
 - 105% 至 150% 的对照仍会低估 1 至 2 像素。候选修复需要保留输出 DPI 对格宽的计算，让边界量化只发生在最终起点和终点。下一步独立验证放大路径的边界外扩条件，并保留超列偏移及隐藏列的现行测试。不把这组候选公式写成已实现契约。
+- 用三个网格、六档缩放做了 180 次边界对照，分别移动起点或终点。在 100% 下，直接对磅值换算后的两端外扩，仅复现 60 项宽高观测中的 59 项；其余缩放存在最多 7 像素的误差。另补测 60 次微小偏移，正反顺序设置相同坐标后，COM 有时会返回相差约 0.00008 pt 的位置。在 95% 和 100% 下，这类重复请求可差 1 个画布像素；没有发现同一组实际 COM 几何对应不同尺寸。
+- 微小偏移样本还给出了 100% 外扩公式的反例。因此，历史 41 图的尺寸一致只适用于已测位置。下一步应以单元格边界及原始锚点偏移为对照，包括偏移刚好落在格线上及隐藏行列；不将运行时的 COM 浮点坐标当作 OOXML 锚点真源。新证据见 `%TEMP%/office-legend-grid-boundary-e205023771ee46188fe596beb914bd57` 与 `%TEMP%/office-legend-grid-boundary-0cf67751c30f41ec91f895ee926ee3fc`。
 - 新证据在 `%TEMP%` 下的 `office-legend-grid-8cc595537791446a8d6523e964376b22`、`office-legend-grid-edges-0813283ac05749a090ed255e018fea31` 和 `office-legend-original-boundaries-00d0f50fee0842329a4d0cd93b9e72e4`。
 - **82.5／F41、F43：补齐图例排印组合。** 找回了 F41 字族、字号两份矩阵和 F43 装饰原件的同哈希副本。Excel 16.0 与库均能导出全部 21 图，20 图画布不同，1 图同尺寸但有像素差。本基础子集不再列为未实现。
 - 排印组合按 [F43 既有支持范围](f43-close-enough-legend-text-decoration-t245.md) 分开验证：先复查带有明确主题和解析字族的合法样本，再分组测试异名字族、旋转／竖排、复杂文字段落。字号、字距、位置及抗锯齿误差另行对照，不由 F41 或 F43 已能出图推出整图一致。
@@ -83,6 +96,10 @@
 - `i6` 的四张旧库图与临时证据逐字节相同，并找到了相邻的柱、条、面积和线形三维图工作簿。四份旁证均经 Excel 和库成功重导，画布相同但像素不同。由于原报告未提供这些工作簿的源件哈希，不将其认作原批次的完整替代，也不移动桌面包。
 - 新证据在 `%TEMP%` 下的 `office-legend-viewport-b4c719f33eee494297ebe3ef6f799e22`、`office-legend-anchor-forms-40dinq_n` 和 `office-recovered-excel-e_vidjmm`。
 - Excel 逐图对照保存在 `%TEMP%/office-legend-recheck-gygqfm8b`，移动对照在 `office-legend-origin-84b1a8f1c76d4577bfda82e727751636`。PowerPoint 证据在 `office-round-stroke-matrix-hlfc1keq`、`office-round-stroke-matrix-vx5heeqd`、`office-round-stroke-matrix-otixhpsq` 和 `office-round-default-radius-wsxrac09`。
+- **82.7：复核自动数值轴的历史结果。** `pr-ni-tick-prefer510-待审` 没有原件哈希，从上一次复核目录找到了四份未锁轴工作簿及三份定值对照。它们是现行轴规则的对照，不是桌面旧样张的全部原件。
+- Excel 16.0 重读后，横条为 0～10、步长 2，雷达为 0～8、步长 2，气泡 X 为 −2～10、Y 为 −2～12、步长均为 2。当前库在 106 DPI 下对三种自动轴的渲染均与对应定值对照逐像素相同，旧报告的轴值结论已被修复。与官方相比，三份仍分别差 29922、11625 和 10252 个像素；散点控制也有整图差异。正式包保留，不把整图偏差归到已经对齐的主单位。
+- 严格锁定依赖下，气泡、横条和雷达的 13 项定向测试均通过。
+- 雷达仅指定主单位时的自动上界、气泡在大气泡或宽图时的额外刻度，仍按[自动刻度记录](automatic-chart-ticks.md)分别复查。当前样本和轴值证据见 `%TEMP%/office-tick-prefer510-314wcf6u`。
 
 ## 地图图表：保留候选，不改变 C17
 
@@ -92,6 +109,6 @@
 
 ## 归档与缺件
 
-- 桌面固定归档的 `逐包索引.csv` 按原目录名记录 603 个候选的位置及证据覆盖。目前 9 个包归档，594 个候选留在原位。本轮新增的两个 Word 包各 18 个文件，移动前后的逐文件 SHA-256 一致。
+- 桌面固定归档的 `逐包索引.csv` 按原目录名记录 603 个候选的位置及证据覆盖。目前 12 项归档，591 项保留原位。归档中的 `pr-ni-tick-prefer510-寰呭` 是名称可无损还原的空目录；正式待审目录的 43 个文件未移动。
 - 目录未附原件时，按报告中记录的文件名与源件 SHA 查找；对于只找到词干相同、旁证图一致的工作簿，记录候选而不认定为同一原件。未找到原件的材料保留原位。
 - 原桌面统一索引的 92 个不同本地链接目标有 58 个不存在。索引本身保留，不把缺链接或缺原件登记为功能未实现。
