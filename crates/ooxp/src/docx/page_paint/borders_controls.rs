@@ -573,6 +573,7 @@ pub(super) fn parse_plain_table(
                                 return Err(unsupported());
                             }
                         }
+                        // 读取样式链后再以表上的条带大小覆盖。
                         "tblStyleRowBandSize" | "tblStyleColBandSize" => {}
                         "tblPrChange" => ignore_pr_change(p, "tblPr")?,
                         "bidiVisual" => {
@@ -628,14 +629,19 @@ pub(super) fn parse_plain_table(
                 table_fill = parse_style_fill(pkg, doc_part, shd)?;
             }
         }
-        if let Some(sz) = pr.child_by_local("tblStyleRowBandSize") {
-            let _ = sz;
-        }
     }
 
     let mut style_def = TableStyleDef::default();
     if let Some(sid) = style_id.as_deref() {
         style_def = load_table_style(pkg, doc_part, sid)?;
+        if let Some(pr) = tbl.child_by_local("tblPr") {
+            if let Some(size) = pr.child_by_local("tblStyleRowBandSize") {
+                style_def.row_band_size = Some(parse_table_band_size(size)?);
+            }
+            if let Some(size) = pr.child_by_local("tblStyleColBandSize") {
+                style_def.col_band_size = Some(parse_table_band_size(size)?);
+            }
+        }
         if !saw_look {
             look = TableLook::word_default();
         }

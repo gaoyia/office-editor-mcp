@@ -8,6 +8,7 @@ use crate::xlsx::Face;
 use crate::xml::{self, Element, Node};
 use std::collections::HashMap;
 use std::io::Cursor;
+use std::num::NonZeroU32;
 
 use super::*;
 
@@ -1943,6 +1944,7 @@ pub(super) enum FillSpec {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct CellStyleBits {
+    has_conditional_properties: bool,
     pub(super) fill: FillSpec,
     pub(super) bold: Option<bool>,
     pub(super) italic: Option<bool>,
@@ -1952,7 +1954,7 @@ pub(super) struct CellStyleBits {
     pub(super) jc: Option<AlignPara>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct TableStyleDef {
     pub(super) whole: CellStyleBits,
     pub(super) first_row: CellStyleBits,
@@ -1968,31 +1970,8 @@ pub(super) struct TableStyleDef {
     pub(super) sw: CellStyleBits,
     pub(super) se: CellStyleBits,
     pub(super) borders: Option<BorderSet>,
-    pub(super) row_band_size: u32,
-    pub(super) col_band_size: u32,
-}
-
-impl Default for TableStyleDef {
-    fn default() -> Self {
-        Self {
-            whole: CellStyleBits::default(),
-            first_row: CellStyleBits::default(),
-            last_row: CellStyleBits::default(),
-            first_col: CellStyleBits::default(),
-            last_col: CellStyleBits::default(),
-            band1_h: CellStyleBits::default(),
-            band2_h: CellStyleBits::default(),
-            band1_v: CellStyleBits::default(),
-            band2_v: CellStyleBits::default(),
-            nw: CellStyleBits::default(),
-            ne: CellStyleBits::default(),
-            sw: CellStyleBits::default(),
-            se: CellStyleBits::default(),
-            borders: None,
-            row_band_size: 1,
-            col_band_size: 1,
-        }
-    }
+    pub(super) row_band_size: Option<NonZeroU32>,
+    pub(super) col_band_size: Option<NonZeroU32>,
 }
 
 pub(super) fn overlay_bits(dst: &mut CellStyleBits, src: &CellStyleBits) {
@@ -2017,6 +1996,21 @@ pub(super) fn overlay_bits(dst: &mut CellStyleBits, src: &CellStyleBits) {
     }
 }
 
+fn first_band(
+    index: usize,
+    count: usize,
+    size: Option<NonZeroU32>,
+    skip_first: bool,
+    skip_last: bool,
+) -> Option<bool> {
+    let size = size?.get() as usize;
+    let start = usize::from(skip_first);
+    let end = count.saturating_sub(usize::from(skip_last));
+    (start..end)
+        .contains(&index)
+        .then(|| ((index - start) / size).is_multiple_of(2))
+}
+
 pub(super) fn resolve_cell_style(
     def: &TableStyleDef,
     look: TableLook,
@@ -2026,39 +2020,24 @@ pub(super) fn resolve_cell_style(
     n_cols: usize,
 ) -> CellStyleBits {
     let mut bits = def.whole.clone();
-    let row_band = def.row_band_size.max(1) as usize;
-    let col_band = def.col_band_size.max(1) as usize;
-    if !look.no_h_band && n_rows > 0 {
-        let start = if look.first_row { 1 } else { 0 };
-        let end = if look.last_row && n_rows > start {
-            n_rows - 1
-        } else {
-            n_rows
-        };
-        if r >= start && r < end && end > start {
-            let band = (r - start) / row_band;
-            if band.is_multiple_of(2) {
-                overlay_bits(&mut bits, &def.band1_h);
-            } else {
-                overlay_bits(&mut bits, &def.band2_h);
-            }
-        }
+    // Word 16.0 只在显式指定大小时应用条带；没有格式的首尾条件不占条带位置。
+    if let Some(first) = first_band(
+        r,
+        n_rows,
+        def.row_band_size.filter(|_| !look.no_h_band),
+        look.first_row && def.first_row.has_conditional_properties,
+        look.last_row && def.last_row.has_conditional_properties,
+    ) {
+        overlay_bits(&mut bits, if first { &def.band1_h } else { &def.band2_h });
     }
-    if !look.no_v_band && n_cols > 0 {
-        let start = if look.first_column { 1 } else { 0 };
-        let end = if look.last_column && n_cols > start {
-            n_cols - 1
-        } else {
-            n_cols
-        };
-        if c >= start && c < end && end > start {
-            let band = (c - start) / col_band;
-            if band.is_multiple_of(2) {
-                overlay_bits(&mut bits, &def.band1_v);
-            } else {
-                overlay_bits(&mut bits, &def.band2_v);
-            }
-        }
+    if let Some(first) = first_band(
+        c,
+        n_cols,
+        def.col_band_size.filter(|_| !look.no_v_band),
+        look.first_column && def.first_col.has_conditional_properties,
+        look.last_column && def.last_col.has_conditional_properties,
+    ) {
+        overlay_bits(&mut bits, if first { &def.band1_v } else { &def.band2_v });
     }
     // Official Word: firstCol/lastCol first, then firstRow/lastRow wins the corner
     // when no explicit nw/ne/sw/se tblStylePr is present.
@@ -3031,6 +3010,13 @@ pub(super) fn apply_style_pr(
     Ok(())
 }
 
+pub(super) fn parse_table_band_size(el: &Element) -> Result<NonZeroU32, Error> {
+    el.attr_local("val")
+        .ok_or_else(unsupported)?
+        .parse()
+        .map_err(|_| unsupported())
+}
+
 pub(super) fn apply_table_style_el(
     pkg: &Package,
     doc_part: &str,
@@ -3046,20 +3032,10 @@ pub(super) fn apply_table_style_el(
                 for p in child.element_children() {
                     match p.local_name() {
                         "tblStyleRowBandSize" => {
-                            let raw = p.attr_local("val").ok_or_else(unsupported)?;
-                            let n: u32 = raw.parse().map_err(|_| unsupported())?;
-                            if n == 0 {
-                                return Err(unsupported());
-                            }
-                            def.row_band_size = n;
+                            def.row_band_size = Some(parse_table_band_size(p)?);
                         }
                         "tblStyleColBandSize" => {
-                            let raw = p.attr_local("val").ok_or_else(unsupported)?;
-                            let n: u32 = raw.parse().map_err(|_| unsupported())?;
-                            if n == 0 {
-                                return Err(unsupported());
-                            }
-                            def.col_band_size = n;
+                            def.col_band_size = Some(parse_table_band_size(p)?);
                         }
                         "tblBorders" => {
                             def.borders = Some(parse_border_set(p, Some((pkg, doc_part)))?)
@@ -3100,6 +3076,11 @@ pub(super) fn apply_table_style_el(
                     _ => return Err(unsupported()),
                 };
                 for p in child.element_children() {
+                    if matches!(p.local_name(), "pPr" | "rPr" | "tblPr" | "trPr" | "tcPr")
+                        && p.element_children().next().is_some()
+                    {
+                        bits.has_conditional_properties = true;
+                    }
                     if is_whole {
                         // Official typo: tblStylePr type=wholeTable does not paint
                         // cell fill; style-root tcPr and firstRow/etc. do.
