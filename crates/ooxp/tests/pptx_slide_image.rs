@@ -8540,6 +8540,204 @@ fn transparent_scale_up_keeps_geometry_on_windows() {
     );
 }
 
+#[cfg(windows)]
+fn premul_over_rgb(dst: [u8; 3], src: [u8; 4]) -> [u8; 3] {
+    let alpha = src[3];
+    if alpha == 255 {
+        return [src[0], src[1], src[2]];
+    }
+    if alpha == 0 {
+        return dst;
+    }
+    let premul = |channel: u8| ((u16::from(channel) * u16::from(alpha) + 127) / 255) as u8;
+    let inv = u16::from(255 - alpha);
+    let mix = |channel: u8, under: u8| {
+        premul(channel).saturating_add(((u16::from(under) * inv + 127) / 255) as u8)
+    };
+    [
+        mix(src[0], dst[0]),
+        mix(src[1], dst[1]),
+        mix(src[2], dst[2]),
+    ]
+}
+
+#[cfg(windows)]
+fn straight_over_rgb(dst: [u8; 3], src: [u8; 4]) -> [u8; 3] {
+    let a = u16::from(src[3]);
+    if a == 255 {
+        return [src[0], src[1], src[2]];
+    }
+    if a == 0 {
+        return dst;
+    }
+    let inv = 255 - a;
+    [
+        ((u16::from(src[0]) * a + u16::from(dst[0]) * inv) / 255) as u8,
+        ((u16::from(src[1]) * a + u16::from(dst[1]) * inv) / 255) as u8,
+        ((u16::from(src[2]) * a + u16::from(dst[2]) * inv) / 255) as u8,
+    ]
+}
+
+#[cfg(windows)]
+#[test]
+fn plain_transparent_png_one_to_one_uses_premul_overlay_on_windows() {
+    let src = [200u8, 40, 40, 128];
+    let png = rgba_png(4, 4, &[src; 16]);
+    let (w, _, rgb) =
+        export_picture_slide(&png, 1828800, 914400, 38100, 38100, "FFFFFF", "premul-11");
+    let want = premul_over_rgb([255, 255, 255], src);
+    assert_eq!(pixel(&rgb, w, 192, 96), want);
+    assert_eq!(pixel(&rgb, w, 195, 99), want);
+    assert_eq!(pixel(&rgb, w, 191, 96), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn shape_blip_transparent_png_keeps_straight_over_on_windows() {
+    let src = [200u8, 40, 40, 128];
+    let png = rgba_png(4, 4, &[src; 16]);
+    let deck = blip_shape_deck("premul-shape", &png, 38100, 38100);
+    let out = tmp("premul-shape-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let want = straight_over_rgb([0xAA, 0xBB, 0xCC], src);
+    assert_eq!(pixel(&rgb, w, 192, 96), want);
+    assert_ne!(want, premul_over_rgb([0xAA, 0xBB, 0xCC], src));
+}
+
+#[cfg(windows)]
+#[test]
+fn flipped_transparent_png_keeps_straight_path_on_windows() {
+    let semi = [201, 41, 43, 128];
+    let png = rgba_png(
+        2,
+        2,
+        &[semi, [10, 20, 30, 255], [0, 0, 255, 0], [255, 255, 0, 64]],
+    );
+    let (w, _, rgb) = export_picture_xfrm(
+        &png,
+        1828800,
+        914400,
+        19050,
+        19050,
+        "FFFFFF",
+        "flipH=\"1\"",
+        "premul-flip",
+    );
+    assert_eq!(pixel(&rgb, w, 192, 96), [10, 20, 30]);
+    let legacy = straight_over_rgb([255, 255, 255], semi);
+    assert_eq!(pixel(&rgb, w, 193, 96), legacy);
+    assert_ne!(legacy, premul_over_rgb([255, 255, 255], semi));
+}
+
+#[cfg(windows)]
+#[test]
+fn inset_transparent_png_keeps_straight_path_on_windows() {
+    let semi = [201, 41, 43, 128];
+    let png = rgba_png(3, 4, &[semi; 12]);
+    let src = picture_deck(
+        &png,
+        1828800,
+        914400,
+        38100,
+        38100,
+        "FFFFFF",
+        "premul-inset",
+    );
+    let deck = tmp("premul-inset-deck");
+    rewrite_slide(&src, &deck, |xml| {
+        swap(xml, "<a:fillRect/>", r#"<a:fillRect l="25000"/>"#)
+    });
+    let out = tmp("premul-inset-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let legacy = straight_over_rgb([255, 255, 255], semi);
+    assert_eq!(pixel(&rgb, w, 192, 96), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 193, 96), legacy);
+    assert_ne!(legacy, premul_over_rgb([255, 255, 255], semi));
+}
+
+#[cfg(windows)]
+#[test]
+fn grouped_transparent_png_keeps_straight_path_on_windows() {
+    let semi = [201, 41, 43, 128];
+    let png = rgba_png(2, 2, &[semi; 4]);
+    let src = picture_deck(
+        &png,
+        1828800,
+        914400,
+        19050,
+        19050,
+        "FFFFFF",
+        "premul-group",
+    );
+    let deck = tmp("premul-group-deck");
+    rewrite_slide(&src, &deck, |xml| {
+        let group = concat!(
+            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="20" name="组合"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"#,
+            r#"<p:grpSpPr><a:xfrm><a:off x="1828800" y="914400"/><a:ext cx="19050" cy="19050"/>"#,
+            r#"<a:chOff x="1828800" y="914400"/><a:chExt cx="19050" cy="19050"/></a:xfrm></p:grpSpPr>"#,
+            "<p:pic"
+        );
+        let xml = swap(xml, "<p:pic", group);
+        swap(xml, "</p:pic>", "</p:pic></p:grpSp>")
+    });
+    let out = tmp("premul-group-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let legacy = straight_over_rgb([255, 255, 255], semi);
+    assert_eq!(pixel(&rgb, w, 192, 96), legacy);
+    assert_ne!(legacy, premul_over_rgb([255, 255, 255], semi));
+}
+
+#[cfg(windows)]
+#[test]
+fn plain_transparent_png_preserves_source_offset_at_clipped_page_edge() {
+    let semi = [201, 41, 43, 128];
+    let png = rgba_png(2, 1, &[[1, 2, 3, 255], semi]);
+    let src = picture_deck(&png, 0, 914400, 19050, 9525, "FFFFFF", "premul-clip");
+    let deck = tmp("premul-clip-deck");
+    rewrite_slide(&src, &deck, |xml| {
+        swap(
+            xml,
+            r#"<a:off x="0" y="914400"/>"#,
+            r#"<a:off x="-9525" y="914400"/>"#,
+        )
+    });
+    let out = tmp("premul-clip-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    assert_eq!(
+        pixel(&rgb, w, 0, 96),
+        premul_over_rgb([255, 255, 255], semi)
+    );
+    assert_eq!(pixel(&rgb, w, 1, 96), [255, 255, 255]);
+}
+
 fn unique_4x4_png() -> Vec<u8> {
     let mut px = Vec::with_capacity(16);
     for (r, g, b) in [

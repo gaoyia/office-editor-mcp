@@ -72,6 +72,21 @@ fn load_blip_png(
     fill: &Element,
     dpi: RenderDpi,
 ) -> Result<Option<Rgba>, Error> {
+    Ok(load_blip_media(pkg, slide_part, fill, dpi)?.map(|loaded| loaded.image))
+}
+
+struct LoadedBlip {
+    image: Rgba,
+    #[cfg(windows)]
+    plain_png: bool,
+}
+
+fn load_blip_media(
+    pkg: &Package,
+    slide_part: &str,
+    fill: &Element,
+    dpi: RenderDpi,
+) -> Result<Option<LoadedBlip>, Error> {
     let Some(blip) = fill.child_by_local("blip") else {
         return Err(unsupported());
     };
@@ -80,13 +95,20 @@ fn load_blip_png(
     };
     let part = opc::resolve_id(pkg, slide_part, rid)?;
     let bytes = pkg.get(&part)?;
+    #[cfg(windows)]
+    let plain_png = bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        && blip.element_children().all(|child| child.local_name() == "extLst");
     // 无法解码的媒体跳过该图，不因此整页失败。未知 blip 色变换仍由 apply_blip_effects 整页失败。
     let mut image = match decode_raster(bytes) {
         Ok(image) => image,
         Err(_) => return Ok(None),
     };
     apply_blip_effects(pkg, slide_part, &mut image, blip, dpi)?;
-    Ok(Some(image))
+    Ok(Some(LoadedBlip {
+        image,
+        #[cfg(windows)]
+        plain_png,
+    }))
 }
 
 fn blit_pic(
@@ -98,13 +120,15 @@ fn blit_pic(
     width: u32,
     height: u32,
     dpi: RenderDpi,
+    #[cfg_attr(not(windows), allow(unused_variables))] ordinary_picture: bool,
 ) -> Result<(), Error> {
     let Some(fill) = pic.child_by_local("blipFill") else {
         return Err(unsupported());
     };
-    let Some(image) = load_blip_png(pkg, slide_part, fill, dpi)? else {
+    let Some(loaded) = load_blip_media(pkg, slide_part, fill, dpi)? else {
         return Ok(());
     };
+    let image = loaded.image;
     let (x, y, cx, cy) = pic_box(pic, chain);
     let (dest_x, dest_y, dest_w_i, dest_h_i) = emu_box_px(x, y, cx, cy, dpi);
     if dest_w_i <= 0 || dest_h_i <= 0 {
@@ -166,6 +190,24 @@ fn blit_pic(
         return Ok(());
     }
     if !flip_h && !flip_v && !rot_is_on(rot) {
+        // 只处理本页未编组、未变换的普通透明 PNG，不改变组合的中间栅格。
+        #[cfg(windows)]
+        if ordinary_picture && chain.is_empty() && !moved && loaded.plain_png
+            && !image_is_opaque(&image)
+        {
+            let effects_empty = match pic.child_by_local("spPr") {
+                Some(sp_pr) => parse_shape_effects(pkg, slide_part, sp_pr)
+                    .map(|effects| effects.is_empty())
+                    .unwrap_or(false),
+                None => true,
+            };
+            if effects_empty {
+                paint_plain_transparent_png(
+                    rgb, width, height, dest_x, dest_y, dest_w, dest_h, &image, crop,
+                )?;
+                return Ok(());
+            }
+        }
         paint_image(
             rgb, width, height, dest_x, dest_y, dest_w, dest_h, &image, crop,
         )?;

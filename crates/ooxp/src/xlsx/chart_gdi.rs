@@ -1781,6 +1781,8 @@ mod win {
     const FONT_STYLE_BOLD: i32 = 1;
     const FONT_STYLE_ITALIC: i32 = 2;
     const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
+    /// 预乘 32 位目标。普通透明 PNG 缩放要保留这份表示，不能再反预乘回直通色。
+    const PIXEL_FORMAT_32BPP_PARGB: i32 = 0x000E_200B;
     /// GenericTypographic 再加不换行、保留行尾空格、不裁切。
     const STRING_FORMAT_TYPO: i32 = 0x7804;
 
@@ -2970,6 +2972,7 @@ mod win {
     /// 按页面上的真实目标原点 `dest_x,dest_y` 进入 GDI+（公开的 `PixelOffsetMode.Half`
     /// 与 `DrawImage` 目标矩形相位在目标位图/Graphics 坐标系里）。先抽出裁剪窗口，
     /// 或画在 (0,0) 的紧位图，会对不上部分裁剪倍率。这不是针对某个 dest_y 的特判。
+    /// 返回直通 RGBA，供既有调用方继续使用。
     pub fn scale_device_rgba_window(
         src: &[u8],
         src_w: u32,
@@ -2983,133 +2986,55 @@ mod win {
         dest_w: u32,
         dest_h: u32,
     ) -> Option<Vec<u8>> {
-        if src_w == 0 || src_h == 0 || sw == 0 || sh == 0 || dest_w == 0 || dest_h == 0 {
-            return None;
-        }
-        if src_w > i32::MAX as u32
-            || src_h > i32::MAX as u32
-            || dest_w > i32::MAX as u32
-            || dest_h > i32::MAX as u32
+        if sw == 0
+            || sh == 0
             || sx.checked_add(sw).is_none_or(|end| end > src_w)
             || sy.checked_add(sh).is_none_or(|end| end > src_h)
         {
             return None;
         }
-        if src.len() != (src_w as usize) * (src_h as usize) * 4 {
+        scale_device_window_impl(
+            src, src_w, src_h, sx as f32, sy as f32, sw as f32, sh as f32, dest_x, dest_y, dest_w,
+            dest_h, false,
+        )
+    }
+
+    /// 与 [`scale_device_rgba_window`] 同一套采样，但目标位图保留预乘颜色，不做反预乘。
+    pub fn scale_device_pargb_window(
+        src: &[u8],
+        src_w: u32,
+        src_h: u32,
+        sx: u32,
+        sy: u32,
+        sw: u32,
+        sh: u32,
+        dest_x: i32,
+        dest_y: i32,
+        dest_w: u32,
+        dest_h: u32,
+    ) -> Option<Vec<u8>> {
+        if sw == 0
+            || sh == 0
+            || sx.checked_add(sw).is_none_or(|end| end > src_w)
+            || sy.checked_add(sh).is_none_or(|end| end > src_h)
+        {
             return None;
         }
-        gdiplus_token()?;
-        let origin_x = dest_x.min(0);
-        let origin_y = dest_y.min(0);
-        let draw_x = dest_x.checked_sub(origin_x)?;
-        let draw_y = dest_y.checked_sub(origin_y)?;
-        let buf_w = (draw_x as u64).checked_add(u64::from(dest_w))?;
-        let buf_h = (draw_y as u64).checked_add(u64::from(dest_h))?;
-        if buf_w > i32::MAX as u64 || buf_h > i32::MAX as u64 {
-            return None;
-        }
-        let buf_w = buf_w as u32;
-        let buf_h = buf_h as u32;
-        let img_w = src_w as i32;
-        let img_h = src_h as i32;
-        let bw = buf_w as i32;
-        let buf_hi = buf_h as i32;
-        let mut src_pixels = vec![0u32; (src_w as usize) * (src_h as usize)];
-        for (i, chunk) in src.as_chunks::<4>().0.iter().enumerate() {
-            src_pixels[i] = (u32::from(chunk[3]) << 24)
-                | (u32::from(chunk[0]) << 16)
-                | (u32::from(chunk[1]) << 8)
-                | u32::from(chunk[2]);
-        }
-        let mut dest_pixels = vec![0u32; (buf_w as usize) * (buf_h as usize)];
-        let ok = unsafe {
-            let mut src_bmp = std::ptr::null_mut();
-            if GdipCreateBitmapFromScan0(
-                img_w,
-                img_h,
-                img_w * 4,
-                PIXEL_FORMAT_32BPP_ARGB,
-                src_pixels.as_mut_ptr().cast(),
-                &mut src_bmp,
-            ) != 0
-                || src_bmp.is_null()
-            {
-                return None;
-            }
-            GdipBitmapSetResolution(src_bmp, 96.0, 96.0);
-            let mut dest_bmp = std::ptr::null_mut();
-            if GdipCreateBitmapFromScan0(
-                bw,
-                buf_hi,
-                bw * 4,
-                PIXEL_FORMAT_32BPP_ARGB,
-                dest_pixels.as_mut_ptr().cast(),
-                &mut dest_bmp,
-            ) != 0
-                || dest_bmp.is_null()
-            {
-                GdipDisposeImage(src_bmp);
-                return None;
-            }
-            GdipBitmapSetResolution(dest_bmp, 96.0, 96.0);
-            let mut graphics = std::ptr::null_mut();
-            if GdipGetImageGraphicsContext(dest_bmp, &mut graphics) != 0 || graphics.is_null() {
-                GdipDisposeImage(dest_bmp);
-                GdipDisposeImage(src_bmp);
-                return None;
-            }
-            GdipSetPageUnit(graphics, UNIT_PIXEL);
-            GdipSetSmoothingMode(graphics, SMOOTHING_NONE);
-            GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF);
-            GdipSetInterpolationMode(graphics, INTERPOLATION_HIGH_QUALITY_BICUBIC);
-            GdipSetCompositingMode(graphics, COMPOSITING_MODE_SOURCE_COPY);
-            GdipSetCompositingQuality(graphics, COMPOSITING_QUALITY_HIGH_QUALITY);
-            let mut attrs = std::ptr::null_mut();
-            if GdipCreateImageAttributes(&mut attrs) != 0 || attrs.is_null() {
-                GdipDeleteGraphics(graphics);
-                GdipDisposeImage(dest_bmp);
-                GdipDisposeImage(src_bmp);
-                return None;
-            }
-            GdipSetImageAttributesWrapMode(attrs, WRAP_MODE_TILE_FLIP_XY, 0, 0);
-            let status = GdipDrawImageRectRect(
-                graphics,
-                src_bmp,
-                draw_x as f32,
-                draw_y as f32,
-                dest_w as f32,
-                dest_h as f32,
-                sx as f32,
-                sy as f32,
-                sw as f32,
-                sh as f32,
-                UNIT_PIXEL,
-                attrs,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            );
-            GdipDisposeImageAttributes(attrs);
-            GdipDeleteGraphics(graphics);
-            GdipDisposeImage(dest_bmp);
-            GdipDisposeImage(src_bmp);
-            status == 0
-        };
-        if !ok {
-            return None;
-        }
-        let buf_w_us = buf_w as usize;
-        let dw_us = dest_w as usize;
-        let mut out = Vec::with_capacity(dw_us * (dest_h as usize) * 4);
-        for row in 0..dest_h as usize {
-            let start = (draw_y as usize + row) * buf_w_us + draw_x as usize;
-            for px in dest_pixels[start..start + dw_us].iter().copied() {
-                out.push(((px >> 16) & 0xff) as u8);
-                out.push(((px >> 8) & 0xff) as u8);
-                out.push((px & 0xff) as u8);
-                out.push(((px >> 24) & 0xff) as u8);
-            }
-        }
-        Some(out)
+        scale_device_window_impl(
+            src, src_w, src_h, sx as f32, sy as f32, sw as f32, sh as f32, dest_x, dest_y, dest_w,
+            dest_h, true,
+        )
+    }
+
+    /// 未裁整图缩放到目标尺寸，返回预乘 RGBA。
+    pub fn scale_device_pargb(
+        src: &[u8],
+        src_w: u32,
+        src_h: u32,
+        dest_w: u32,
+        dest_h: u32,
+    ) -> Option<Vec<u8>> {
+        scale_device_pargb_window(src, src_w, src_h, 0, 0, src_w, src_h, 0, 0, dest_w, dest_h)
     }
 
     /// 从源图的浮点窗口放大到 dest_w×dest_h。
@@ -3127,14 +3052,60 @@ mod win {
         dest_w: u32,
         dest_h: u32,
     ) -> Option<Vec<u8>> {
-        if src_w == 0
-            || src_h == 0
-            || dest_w == 0
-            || dest_h == 0
-            || !(sw.is_finite() && sh.is_finite() && sx.is_finite() && sy.is_finite())
+        if !(sw.is_finite() && sh.is_finite() && sx.is_finite() && sy.is_finite())
             || sw <= 0.0
             || sh <= 0.0
         {
+            return None;
+        }
+        scale_device_window_impl(
+            src, src_w, src_h, sx as f32, sy as f32, sw as f32, sh as f32, dest_x, dest_y, dest_w,
+            dest_h, false,
+        )
+    }
+
+    /// 浮点窗口缩放，目标保留预乘颜色。
+    pub fn scale_device_pargb_window_f(
+        src: &[u8],
+        src_w: u32,
+        src_h: u32,
+        sx: f64,
+        sy: f64,
+        sw: f64,
+        sh: f64,
+        dest_x: i32,
+        dest_y: i32,
+        dest_w: u32,
+        dest_h: u32,
+    ) -> Option<Vec<u8>> {
+        if !(sw.is_finite() && sh.is_finite() && sx.is_finite() && sy.is_finite())
+            || sw <= 0.0
+            || sh <= 0.0
+        {
+            return None;
+        }
+        scale_device_window_impl(
+            src, src_w, src_h, sx as f32, sy as f32, sw as f32, sh as f32, dest_x, dest_y, dest_w,
+            dest_h, true,
+        )
+    }
+
+    /// 共用 GDI+ 窗口缩放。`dest_pargb` 为真时目标用 32bppPARGB，读回预乘字节；为假时保持原来的直通 ARGB。
+    fn scale_device_window_impl(
+        src: &[u8],
+        src_w: u32,
+        src_h: u32,
+        sx: f32,
+        sy: f32,
+        sw: f32,
+        sh: f32,
+        dest_x: i32,
+        dest_y: i32,
+        dest_w: u32,
+        dest_h: u32,
+        dest_pargb: bool,
+    ) -> Option<Vec<u8>> {
+        if src_w == 0 || src_h == 0 || dest_w == 0 || dest_h == 0 {
             return None;
         }
         if src_w > i32::MAX as u32
@@ -3163,6 +3134,12 @@ mod win {
         let img_h = src_h as i32;
         let bw = buf_w as i32;
         let buf_hi = buf_h as i32;
+        let dest_format = if dest_pargb {
+            PIXEL_FORMAT_32BPP_PARGB
+        } else {
+            PIXEL_FORMAT_32BPP_ARGB
+        };
+        // 源始终按直通 ARGB 交给 GDI+，不把同一份缓存再标成预乘。
         let mut src_pixels = vec![0u32; (src_w as usize) * (src_h as usize)];
         for (i, chunk) in src.as_chunks::<4>().0.iter().enumerate() {
             src_pixels[i] = (u32::from(chunk[3]) << 24)
@@ -3191,7 +3168,7 @@ mod win {
                 bw,
                 buf_hi,
                 bw * 4,
-                PIXEL_FORMAT_32BPP_ARGB,
+                dest_format,
                 dest_pixels.as_mut_ptr().cast(),
                 &mut dest_bmp,
             ) != 0
@@ -3228,10 +3205,10 @@ mod win {
                 draw_y as f32,
                 dest_w as f32,
                 dest_h as f32,
-                sx as f32,
-                sy as f32,
-                sw as f32,
-                sh as f32,
+                sx,
+                sy,
+                sw,
+                sh,
                 UNIT_PIXEL,
                 attrs,
                 std::ptr::null_mut(),
@@ -3767,6 +3744,45 @@ mod win {
     }
 
     #[test]
+    fn scale_device_pargb_keeps_premultiplied_channels() {
+        // 半透明源缩放后，预乘通道不得超过 alpha；直通入口仍给出未预乘颜色。
+        let src = [
+            200, 40, 40, 128, 10, 20, 30, 64, 0, 0, 0, 0, 255, 255, 255, 255,
+        ];
+        let straight = scale_device_rgba(&src, 2, 2, 4, 4).expect("GDI+ should scale");
+        let premul = scale_device_pargb(&src, 2, 2, 4, 4).expect("GDI+ should keep PARGB");
+        assert_eq!(straight.len(), premul.len());
+        let mut saw_partial = false;
+        let mut saw_darker_premul = false;
+        for (s, p) in straight
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(premul.as_chunks::<4>().0.iter())
+        {
+            assert_eq!(s[3], p[3], "alpha must stay aligned");
+            if p[3] == 0 {
+                assert_eq!(&p[..3], &[0, 0, 0]);
+                continue;
+            }
+            if p[3] == 255 {
+                assert_eq!(&p[..3], &s[..3]);
+                continue;
+            }
+            saw_partial = true;
+            assert!(p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]);
+            if p[0] < s[0] || p[1] < s[1] || p[2] < s[2] {
+                saw_darker_premul = true;
+            }
+        }
+        assert!(saw_partial);
+        assert!(
+            saw_darker_premul,
+            "PARGB dest must keep premultiplied RGB, not straight color"
+        );
+    }
+
+    #[test]
     fn chart_text_antialiases() {
         let face = Face::open(13.0, false).expect("本机应有图表字体");
         let mut smooth = 0;
@@ -3843,7 +3859,9 @@ pub use win::{
     decode_device_raster, ensure_ms_mincho_cloud_font, fill_device_beziers, fill_device_ellipse,
     fill_device_line, fill_device_opaque_round_rect, fill_device_polyline,
     fill_device_rotated_rect, fill_device_round_rect, fill_device_stroked_rect,
-    render_metafile_rgba, scale_device_rgba, scale_device_rgba_window, scale_device_rgba_window_f,
+    render_metafile_rgba, scale_device_pargb, scale_device_pargb_window,
+    scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window,
+    scale_device_rgba_window_f,
 };
 
 #[cfg(not(windows))]

@@ -24,7 +24,10 @@ use crate::xlsx::{
     fill_device_round_rect, fill_device_stroked_rect, Face,
 };
 #[cfg(windows)]
-use crate::xlsx::{scale_device_rgba, scale_device_rgba_window, scale_device_rgba_window_f};
+use crate::xlsx::{
+    scale_device_pargb, scale_device_pargb_window, scale_device_pargb_window_f, scale_device_rgba,
+    scale_device_rgba_window, scale_device_rgba_window_f,
+};
 
 include!("export.rs");
 include!("background.rs");

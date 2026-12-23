@@ -109,14 +109,18 @@ fn visit(
                 {
                     if let Some(resolved) = resolve_slide_placeholder(pkg, slide_part, child)? {
                         PH_RESOLVED.with(|c| c.set(true));
-                        let painted =
-                            blit_pic(pkg, slide_part, &resolved, chain, rgb, width, height, dpi);
+                        let painted = blit_pic(
+                            pkg, slide_part, &resolved, chain, rgb, width, height, dpi, false,
+                        );
                         PH_RESOLVED.with(|c| c.set(false));
                         painted?;
                         continue;
                     }
                 }
-                blit_pic(pkg, slide_part, child, chain, rgb, width, height, dpi)?;
+                blit_pic(
+                    pkg, slide_part, child, chain, rgb, width, height, dpi,
+                    slide_part_is_slide(slide_part) && shape_ph(child).is_none(),
+                )?;
             }
             "cxnSp" => paint_cxn(pkg, slide_part, child, chain, rgb, width, height, dpi)?,
             "sp" => paint_sp(pkg, slide_part, child, chain, rgb, bg, width, height, dpi)?,

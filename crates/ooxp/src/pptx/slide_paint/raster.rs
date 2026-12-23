@@ -176,6 +176,154 @@ fn image_is_opaque(image: &Rgba) -> bool {
     image.px.as_chunks::<4>().0.iter().all(|px| px[3] == 255)
 }
 
+/// 预乘 RGBA。只给普通透明 PNG 的 `p:pic` 使用，不能再交给直通 `over`。
+#[cfg(windows)]
+struct Pargb {
+    w: u32,
+    h: u32,
+    px: Vec<u8>,
+}
+
+/// 直通通道按 alpha 四舍五入成预乘值。不缩放时只做这一次转换。
+#[cfg(any(windows, test))]
+fn premul_channel(channel: u8, alpha: u8) -> u8 {
+    if alpha == 255 {
+        return channel;
+    }
+    if alpha == 0 {
+        return 0;
+    }
+    ((u16::from(channel) * u16::from(alpha) + 127) / 255) as u8
+}
+
+/// 预乘源加上按剩余 alpha 四舍五入后的底色。透明像素不覆盖，不透明像素原样写入。
+#[cfg(any(windows, test))]
+fn over_premul(dst: [u8; 3], src: [u8; 4]) -> [u8; 3] {
+    let alpha = src[3];
+    if alpha == 255 {
+        return [src[0], src[1], src[2]];
+    }
+    if alpha == 0 {
+        return dst;
+    }
+    let inv = u16::from(255 - alpha);
+    let mix = |premul: u8, under: u8| {
+        let kept = (u16::from(under) * inv + 127) / 255;
+        premul.saturating_add(kept as u8)
+    };
+    [
+        mix(src[0], dst[0]),
+        mix(src[1], dst[1]),
+        mix(src[2], dst[2]),
+    ]
+}
+
+#[cfg(windows)]
+fn extract_pargb_window(image: &Rgba, sx: u32, sy: u32, sw: u32, sh: u32) -> Result<Pargb, Error> {
+    let Rgba { w, h, mut px } = extract_rgba(image, sx, sy, sw, sh)?;
+    for [r, g, b, a] in px.as_chunks_mut::<4>().0 {
+        *r = premul_channel(*r, *a);
+        *g = premul_channel(*g, *a);
+        *b = premul_channel(*b, *a);
+    }
+    Ok(Pargb { w, h, px })
+}
+
+#[cfg(windows)]
+fn blit_pargb_window(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dest_x: i32,
+    dest_y: i32,
+    image: &Pargb,
+) {
+    for row in 0..image.h {
+        let y = i64::from(dest_y) + i64::from(row);
+        if y < 0 || y >= i64::from(height) {
+            continue;
+        }
+        for col in 0..image.w {
+            let x = i64::from(dest_x) + i64::from(col);
+            if x < 0 || x >= i64::from(width) {
+                continue;
+            }
+            let si = ((row as usize) * (image.w as usize) + col as usize) * 4;
+            let src = [
+                image.px[si],
+                image.px[si + 1],
+                image.px[si + 2],
+                image.px[si + 3],
+            ];
+            let di = ((y as usize) * (width as usize) + x as usize) * 3;
+            let dst = [rgb[di], rgb[di + 1], rgb[di + 2]];
+            let mixed = over_premul(dst, src);
+            rgb[di..di + 3].copy_from_slice(&mixed);
+        }
+    }
+}
+
+/// 普通透明 PNG 图片：保持源窗口和目标框，缩放时取 GDI+ 预乘结果再叠放。
+#[cfg(windows)]
+fn paint_plain_transparent_png(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+    image: &Rgba,
+    crop: Option<CropBox>,
+) -> Result<(), Error> {
+    if dest_w == 0 || dest_h == 0 {
+        return Ok(());
+    }
+    let win = crop_window(crop, image);
+    if let Some((sx0, sy0, src_w, src_h)) = win.whole() {
+        if src_w == dest_w && src_h == dest_h {
+            let frame = extract_pargb_window(image, sx0, sy0, src_w, src_h)?;
+            blit_pargb_window(rgb, width, height, dest_x, dest_y, &frame);
+            return Ok(());
+        }
+        if dest_w > MAX_PX || dest_h > MAX_PX {
+            return Err(unsupported());
+        }
+        let scaled = if sx0 == 0 && sy0 == 0 && src_w == image.w && src_h == image.h {
+            scale_device_pargb(&image.px, image.w, image.h, dest_w, dest_h)
+        } else {
+            scale_device_pargb_window(
+                &image.px, image.w, image.h, sx0, sy0, src_w, src_h, dest_x, dest_y, dest_w, dest_h,
+            )
+        };
+        let Some(px) = scaled else {
+            return Err(unsupported());
+        };
+        let frame = Pargb {
+            w: dest_w,
+            h: dest_h,
+            px,
+        };
+        blit_pargb_window(rgb, width, height, dest_x, dest_y, &frame);
+        return Ok(());
+    }
+    if dest_w > MAX_PX || dest_h > MAX_PX || win.w <= 0.0 || win.h <= 0.0 {
+        return Err(unsupported());
+    }
+    let Some(px) = scale_device_pargb_window_f(
+        &image.px, image.w, image.h, win.x, win.y, win.w, win.h, dest_x, dest_y, dest_w, dest_h,
+    ) else {
+        return Err(unsupported());
+    };
+    let frame = Pargb {
+        w: dest_w,
+        h: dest_h,
+        px,
+    };
+    blit_pargb_window(rgb, width, height, dest_x, dest_y, &frame);
+    Ok(())
+}
+
 fn blit_image_window(
     rgb: &mut [u8],
     width: u32,

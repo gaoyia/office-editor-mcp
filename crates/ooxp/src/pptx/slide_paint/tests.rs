@@ -1,6 +1,18 @@
     use super::*;
 
     #[test]
+    fn premul_overlay_rounds_remaining_destination() {
+        // 直通 200@128 预乘后为 100；白底贡献 round(255*127/255)=127，合计 227。
+        assert_eq!(premul_channel(200, 128), 100);
+        assert_eq!(
+            over_premul([255, 255, 255], [100, 20, 20, 128]),
+            [227, 147, 147]
+        );
+        assert_eq!(over_premul([10, 20, 30], [0, 0, 0, 0]), [10, 20, 30]);
+        assert_eq!(over_premul([10, 20, 30], [40, 50, 60, 255]), [40, 50, 60]);
+    }
+
+    #[test]
     fn transparent_resize_uses_alpha_weighted_color_and_keeps_source_edges() {
         let image = Rgba {
             w: 2,

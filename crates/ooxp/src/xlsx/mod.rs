@@ -87,7 +87,10 @@ pub(crate) use chart_gdi::{
 };
 // 这两个只被幻灯片的 Windows 缩放路径引用。非 Windows 上再导出就会变成未使用导入。
 #[cfg(windows)]
-pub(crate) use chart_gdi::{scale_device_rgba, scale_device_rgba_window_f};
+pub(crate) use chart_gdi::{
+    scale_device_pargb, scale_device_pargb_window, scale_device_pargb_window_f, scale_device_rgba,
+    scale_device_rgba_window_f,
+};
 
 #[allow(dead_code)]
 pub(crate) fn render_clustered_chart(

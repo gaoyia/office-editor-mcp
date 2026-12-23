@@ -44,7 +44,7 @@ fn paint_frame(
     let uri = data.attr("uri").or_else(|| data.attr_local("uri"));
     if uri.is_some_and(super::ole::is_ole_uri) {
         if let Some(pic) = super::ole::preview_pic(frame) {
-            return blit_pic(pkg, slide_part, pic, chain, rgb, width, height, dpi);
+            return blit_pic(pkg, slide_part, pic, chain, rgb, width, height, dpi, false);
         }
         return Err(unsupported());
     }
