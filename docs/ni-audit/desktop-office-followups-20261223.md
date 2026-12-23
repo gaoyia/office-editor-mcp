@@ -117,6 +117,9 @@
   - 用 Word 16.0 的公开 `Page.EnhMetaFileBits` 获取 10 份既有副本的整页 EMF。窗口范围跟随文档纸张；文本参考点落在 600 DPI 整数网格上。`Range.EnhMetaFileBits` 只提供正文范围，不能替代整页参考。源件哈希保持不变。
   - 在 10 份样本中，直接换算的 EMF 行首横坐标有 5 份与 PDF 一致，另 5 份少 0.024 磅。所有首行纵坐标都是 687 个设备像素，但有 5 份 PDF 的页顶距为 82.46 磅，不等于 EMF 的 82.44 磅。
   - EMF 的页面窗口与参考设备尺寸可不同。例如 Letter 窗口为 5100×6600，参考设备仍为 4961×7016。按窗口、画框或设备毫米尺寸直接换算都不能复现全部 PDF 坐标。证据见 `%TEMP%/office-word-emf-page-probe-c12348ad9580/findings.json`。
+  - 对 6 份高密文档的 12 页、261 行逐一配对，整页 EMF 与 PDF 的行数都相同。直接将 EMF 纵坐标换成 PDF 坐标，最大差 0.12 磅。249 次行间推进里，逆推整数网格后有 21 次偏移改变，另有 2 次仅原始字符串的行距不同。
+  - 台阶并不能证明正文行推进不同。用 EMF 页高归一化行首纵坐标，对线性缩放和位移的结果取整，诊断拟合可解释 A4、Letter 的全部 261 行。相反，从一份 A4 文件得到的单组系数用于其它文件只命中 197／209 行，尚不能用于正式绘字。
+  - 把该纵轴诊断系数直接用于横轴，在 95 份常见纸型中命中 86 份，在 392 份自定义尺寸中命中 240 份；两轴不能共用该系数。纵轴数据与取整约束见 `%TEMP%/office-word-emf-y-lines-80e8f5beda4e/rounded-affine-review.json`。下一步分开验证 DOCX 到 EMF 整数坐标，以及设备到 PDF 的比例来源。
   - 补上竖线制表位保护后，同一份含 `w:val="bar"` 的异色换行夹具从产生 PNG 改为返回 `NotImplemented`。四张无制表位的复验图与原试作逐像素相同。试作仍不启用，原件留原位。
   - 本轮独立复验的逐例结果见 `%TEMP%/office-word-808-followup-acceptance-wd6f47y8/results.json`。
   - 逐例分页和像素位置见 `%TEMP%/office-word-pagination-acceptance-zknmc320` 的 `results.json` 和 `word-808-pixels.json`。实施范围和后续验收见[多 run 显式换行切片](../../.plan/2026年-12月-23日-⚠️-docx-正文多段文字显式换行.md)。
