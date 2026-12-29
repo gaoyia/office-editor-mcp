@@ -10780,31 +10780,68 @@ fn clustered_bar_legend_follows_visual_series_order() {
     );
 }
 
+fn without_chart_border(xml: &str) -> String {
+    // 移除夹具的外框，避免把边框和圆角当作刻度文字。
+    xml.replace("<c:chart>", r#"<c:roundedCorners val="0"/><c:chart>"#)
+        .replace(
+            "</c:chart>",
+            r#"</c:chart><c:spPr><a:ln xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:noFill/></a:ln></c:spPr>"#,
+        )
+}
+
+fn has_tick_text_band(
+    rgb: &[u8],
+    w: u32,
+    columns: std::ops::Range<u32>,
+    rows: std::ops::Range<u32>,
+) -> bool {
+    let mut run = 0;
+    rows.into_iter().any(|y| {
+        // 灰色字形会跨多行；单行杂点和字形的近黑像素数都不能证明存在刻度文字。
+        let has_ink = columns
+            .clone()
+            .any(|x| pixel_at(rgb, w, x, y).into_iter().all(|c| c < 190));
+        run = if has_ink { run + 1 } else { 0 };
+        run >= 3
+    })
+}
+
 #[test]
 fn clustered_bar_value_axis_follows_category_orientation() {
     let series = line_ser(0, "S1", &[Some(8.0), Some(1.0)], "");
-    let (w, h) = (576u32, 336u32);
-    let band = 36u32;
-    let x0 = w / 5;
-    let x1 = w * 3 / 4;
-
-    let (_, _, top_rgb) =
-        png_rgb(&render_bar(&bar_xml(&series, "", "maxMin", Some("bar"))).unwrap());
-    let top = bar_dark_band(&top_rgb, w, x0, x1, 0, band);
-    let bot = bar_dark_band(&top_rgb, w, x0, x1, h - band, h);
-    assert!(
-        top > bot * 3 && top > 80,
-        "maxMin should put the value axis and tick labels at the top; top={top} bottom={bot}"
-    );
-
-    let (_, _, bot_rgb) =
-        png_rgb(&render_bar(&bar_xml(&series, "", "minMax", Some("bar"))).unwrap());
-    let top = bar_dark_band(&bot_rgb, w, x0, x1, 0, band);
-    let bot = bar_dark_band(&bot_rgb, w, x0, x1, h - band, h);
-    assert!(
-        bot > top * 3 && bot > 80,
-        "minMax should keep the value axis and tick labels at the bottom; top={top} bottom={bot}"
-    );
+    for (orient, want_top) in [("maxMin", true), ("minMax", false)] {
+        let control = without_chart_border(&bar_xml(&series, "", orient, Some("bar")));
+        let hidden = with_val_tick_lbl_pos(&control, "none");
+        for (xml, show_labels) in [(&control, true), (&hidden, false)] {
+            let (w, h, rgb) = png_rgb(&render_bar(xml).unwrap());
+            // 水平数值轴线连续跨过半幅图；垂直网格线不可能满足这个条件。
+            let (y, x0, x1) = (0..h)
+                .flat_map(|y| {
+                    row_ink_runs(&rgb, w, y as i32)
+                        .into_iter()
+                        .map(move |(x0, x1)| (y, x0 as u32, x1 as u32))
+                })
+                .max_by_key(|&(_, x0, x1)| x1 - x0)
+                .expect("expected a horizontal value axis");
+            assert!(x1 - x0 + 1 > w / 2, "{orient}: short axis {x0}..={x1}");
+            assert!(
+                if want_top { y < h / 2 } else { y > h / 2 },
+                "{orient}: value axis is on the wrong side at y={y}"
+            );
+            let tick_gap = TICK_OUT as u32 + 1;
+            let rows = if want_top {
+                0..y.saturating_sub(tick_gap)
+            } else {
+                y + tick_gap + 1..h
+            };
+            // 轴线外侧没有网格，列范围避开两端与类别轴或图例相接的区域。
+            assert_eq!(
+                has_tick_text_band(&rgb, w, x0 + tick_gap..x1.saturating_sub(tick_gap), rows),
+                show_labels,
+                "{orient}: unexpected tick labels outside the value axis at y={y}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -15139,7 +15176,7 @@ fn with_val_tick_lbl_pos(xml: &str, pos: &str) -> String {
 #[test]
 fn val_axis_tick_lbl_pos_none_keeps_axis_line_and_releases_gutter() {
     let values = [-4.0, -1.0, 3.0, 6.0];
-    let mixed = mixed_column_explicit_pm8(&values).replacen(
+    let mixed = without_chart_border(&mixed_column_explicit_pm8(&values)).replacen(
         "<c:ser>",
         r#"<c:ser><c:invertIfNegative val="0"/>"#,
         1,
@@ -15206,9 +15243,7 @@ fn val_axis_tick_lbl_pos_none_keeps_axis_line_and_releases_gutter() {
         (none_x as i32 - del_x as i32).abs() <= 2,
         "tickLblPos=none and delete=true release the same gutter; none={none_x} delete={del_x}"
     );
-    // The leftover value axis is the tallest vertical ink in the left
-    // quarter (first_accent_x is the first column, not the axis).
-    // Labels would sit left of that axis, beyond TICK_OUT=3.
+    // 在左侧四分之一的中央高度内找数值轴线，以免把两端的文字当作轴线。
     let y0 = h / 6;
     let y1 = (h * 5) / 6;
     let tallest_vline = |rgb: &[u8]| {
@@ -15235,26 +15270,20 @@ fn val_axis_tick_lbl_pos_none_keeps_axis_line_and_releases_gutter() {
             none_axis > delete_axis + 20,
             "official tickLblPos=none keeps the value axis line; none={none_axis}@{none_axis_x} delete={delete_axis}"
         );
-    let left_of_ticks = |rgb: &[u8], axis_x: u32| {
-        let mut n = 0u32;
-        let lim = axis_x.saturating_sub(4);
-        for y in y0..y1 {
-            for x in 0..lim {
-                let i = (y as usize * w as usize + x as usize) * 3;
-                if rgb[i] < 40 && rgb[i + 1] < 40 && rgb[i + 2] < 40 {
-                    n += 1;
-                }
-            }
-        }
-        n
+    // 文字检查覆盖完整高度，以免漏掉两端标签；横向只检查短刻度线以外。
+    let value_label_band = |rgb: &[u8], axis_x: u32| {
+        let x1 = axis_x.saturating_sub(TICK_OUT as u32 + 1);
+        has_tick_text_band(rgb, w, 0..x1, 0..h)
     };
-    let none_outside = left_of_ticks(&nrgb, none_axis_x);
     let control_axis_x = tallest_vline(&crgb).0;
-    let control_outside = left_of_ticks(&crgb, control_axis_x);
     assert!(
-            control_outside > 20 && none_outside < 5,
-            "official tickLblPos=none omits value tick labels left of the axis; control_outside={control_outside} none_outside={none_outside} axis={none_axis_x}"
-        );
+        value_label_band(&crgb, control_axis_x),
+        "expected control tick labels left of the value axis at x={control_axis_x}"
+    );
+    assert!(
+        !value_label_band(&nrgb, none_axis_x),
+        "tickLblPos=none should omit labels left of the value axis at x={none_axis_x}"
+    );
 
     render_line(&with_val_tick_lbl_pos(
         &standard_line_xml(
