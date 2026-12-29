@@ -116,15 +116,17 @@ fn apply_schema_matches_parsers() {
 }
 
 /// macOS 自带的是 `python3`，部分 Linux 环境只有 `python`。
+/// Windows Store 的 `python3` 占位程序可以启动，但 `--version` 会失败，这时改试 `python`。
 fn python_program() -> &'static str {
     for name in ["python3", "python"] {
-        let spawned = std::process::Command::new(name)
+        let ok = std::process::Command::new(name)
             .arg("--version")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
-            .is_ok();
-        if spawned {
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if ok {
             return name;
         }
     }
