@@ -1520,10 +1520,11 @@ xlsx / pptx 的 `scope.tables` 不是同一件事：xlsx 仍拒绝；pptx 展开
   `id` 为 `{系列 id}/errorBars:{k}`，`index` 与 `{k}` 从 1 起。`dir` 取 `c:errDir/@val`（`x` / `y`），缺省 `y`。
   `barType` 取 `c:errBarType/@val`（`both` / `plus` / `minus`），缺省 `both`。
   `valType` 取 `c:errValType/@val`（`stdErr` / `stdDev` / `fixedVal` / `percentage` / `cust` / `lCaps`），缺省 `stdErr`。
-  `name` 取系列 `c:tx` 的 cache 或字面量，缺则为 `null`。
-  `categories` / `values` 取 `c:cat` / `c:val`（散点图、气泡图为 `c:xVal` / `c:yVal`）的 cache 或字面量；没有 cache 再读 embedding 里公式指向的单元格。
+  `name` 优先取系列 `c:tx` 公式指向的嵌入簿单元格。读到空单元格时返回 `null`。读不到引用时，从 `c:tx` 取字面量或缓存；没有可用名称时为 `null`。
+  `categories` / `values` 分别取 `c:cat` / `c:val`（散点图、气泡图为 `c:xVal` / `c:yVal`）。有公式且能读取嵌入簿中的引用区域时，优先使用单元格值，其中空单元格为 `""`。没有公式或读不到引用时，使用图表缓存或字面量。
   气泡图的 `sizes` 取 `c:bubbleSize`，规则与 `values` 相同；没有则为 `[]`。非气泡系列不出现 `sizes`。全是数字则 JSON 数字，否则字符串。没有数据则为 `[]`。
-  cache 与 embedding 都有且对不上时以 embedding 为准，并标 `cacheStale`。`legend` 为 `{ "show": bool, "pos": ... }`。
+  `categories`、`values` 或 `sizes` 的图表缓存和嵌入簿均有结果且不一致时，使用嵌入簿结果，并返回 `cacheStale: true`。仅系列名称不同不触发该标记。
+  `legend` 为 `{ "show": bool, "pos": ... }`。
   没有 `c:legend` 则 `show` 为 `false`、`pos` 为 `null`；
   有则 `show` 为 `true`，`pos` 取 `c:legendPos/@val`（`b` / `t` / `l` / `r` / `tr`），缺属性则为 `null`。
   `dataLabels` 为 `{ "show": bool }`：`plotArea` 或任一系列带 `c:dLbls`，
