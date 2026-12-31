@@ -7,6 +7,7 @@ fn paint_tree(
     width: u32,
     height: u32,
     dpi: RenderDpi,
+    hatch_scale: Option<u32>,
 ) -> Result<(), Error> {
     let Some(tree) = root
         .child_by_local("cSld")
@@ -14,7 +15,7 @@ fn paint_tree(
     else {
         return Ok(());
     };
-    visit(pkg, slide_part, tree, &[], rgb, bg, width, height, dpi)
+    visit(pkg, slide_part, tree, &[], rgb, bg, width, height, dpi, hatch_scale)
 }
 
 /// 母版、版式上已经会画的对象先画。页底已经铺好，本页内容还没画。
@@ -39,12 +40,12 @@ fn paint_inherited(
         if let Some(master_part) = linked_part(pkg, &layout_part, "/slideMaster")? {
             let mut master = super::list_pin::parse_part(pkg, &master_part)?;
             drop_inherited_placeholders(&mut master.root);
-            paint_tree(pkg, &master_part, &master.root, rgb, bg, width, height, dpi)?;
+            paint_tree(pkg, &master_part, &master.root, rgb, bg, width, height, dpi, None)?;
         }
     }
     let mut layout = layout;
     drop_inherited_placeholders(&mut layout.root);
-    paint_tree(pkg, &layout_part, &layout.root, rgb, bg, width, height, dpi)
+    paint_tree(pkg, &layout_part, &layout.root, rgb, bg, width, height, dpi, None)
 }
 
 fn shows_master_shapes(root: &Element) -> bool {
@@ -93,6 +94,7 @@ fn visit(
     width: u32,
     height: u32,
     dpi: RenderDpi,
+    hatch_scale: Option<u32>,
 ) -> Result<(), Error> {
     for child in el.element_children() {
         if object_is_hidden(child) {
@@ -123,7 +125,7 @@ fn visit(
                 )?;
             }
             "cxnSp" => paint_cxn(pkg, slide_part, child, chain, rgb, width, height, dpi)?,
-            "sp" => paint_sp(pkg, slide_part, child, chain, rgb, bg, width, height, dpi)?,
+            "sp" => paint_sp(pkg, slide_part, child, chain, rgb, bg, width, height, dpi, hatch_scale)?,
             "graphicFrame" => paint_frame(pkg, slide_part, child, chain, rgb, width, height, dpi)?,
             "grpSp" => {
                 if group_turns(child) {
@@ -133,7 +135,7 @@ fn visit(
                 } else {
                     let mut next = chain.to_vec();
                     next.push(super::layout_check::group_xfrm(child));
-                    visit(pkg, slide_part, child, &next, rgb, bg, width, height, dpi)?;
+                    visit(pkg, slide_part, child, &next, rgb, bg, width, height, dpi, None)?;
                 }
             }
             "contentPart" => {
@@ -141,7 +143,7 @@ fn visit(
             }
             "AlternateContent" => {
                 if let Some(choice) = child.child_by_local("Choice") {
-                    visit(pkg, slide_part, choice, chain, rgb, bg, width, height, dpi)?;
+                    visit(pkg, slide_part, choice, chain, rgb, bg, width, height, dpi, hatch_scale)?;
                 }
             }
             // 未知 spTree 子节点：跳过该对象，继续画其余页面。
@@ -498,7 +500,7 @@ fn paint_rotated_group(
     let mut next = chain.to_vec();
     next.push(super::layout_check::group_xfrm(grp));
     if !rot_is_on(deg) {
-        return visit(pkg, slide_part, grp, &next, rgb, bg, width, height, dpi);
+        return visit(pkg, slide_part, grp, &next, rgb, bg, width, height, dpi, None);
     }
     let pix = (width as usize)
         .checked_mul(height as usize)
@@ -507,10 +509,10 @@ fn paint_rotated_group(
     let mut black = vec![0u8; pix];
     let mut white = vec![255u8; pix];
     visit(
-        pkg, slide_part, grp, &next, &mut black, bg, width, height, dpi,
+        pkg, slide_part, grp, &next, &mut black, bg, width, height, dpi, None,
     )?;
     visit(
-        pkg, slide_part, grp, &next, &mut white, bg, width, height, dpi,
+        pkg, slide_part, grp, &next, &mut white, bg, width, height, dpi, None,
     )?;
     let Some(xfrm) = grp
         .child_by_local("grpSpPr")

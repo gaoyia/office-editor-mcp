@@ -10,6 +10,7 @@ fn paint_page_background(
     width: u32,
     height: u32,
     dpi: RenderDpi,
+    hatch_scale: Option<u32>,
 ) -> Result<(), Error> {
     let layout_part = linked_part(pkg, slide_part, "/slideLayout")?;
     let layout_doc = match &layout_part {
@@ -75,6 +76,16 @@ fn paint_page_background(
             }
             if let Some(fill) = pr.child_by_local("pattFill") {
                 if let Ok(patt) = parse_patt_fill(pkg, part, fill) {
+                    if pr.element_children().all(|child| {
+                        child.local_name() == "pattFill"
+                            || (child.local_name() == "effectLst"
+                                && child.element_children().next().is_none())
+                    }) && paint_page_hatch(
+                        rgb, width, height, [0, 0, i64::from(width), i64::from(height)], fill,
+                        patt, hatch_scale,
+                    ) {
+                        return Ok(());
+                    }
                     paint_patt_box(
                         rgb,
                         width,

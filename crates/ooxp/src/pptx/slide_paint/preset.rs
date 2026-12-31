@@ -9,11 +9,12 @@ fn paint_sp(
     width: u32,
     height: u32,
     dpi: RenderDpi,
+    hatch_scale: Option<u32>,
 ) -> Result<(), Error> {
     if shape_ph(sp).is_some() && slide_part_is_slide(part) && !PH_RESOLVED.with(|c| c.get()) {
         if let Some(resolved) = resolve_slide_placeholder(pkg, part, sp)? {
             PH_RESOLVED.with(|c| c.set(true));
-            let painted = paint_sp(pkg, part, &resolved, chain, rgb, bg, width, height, dpi);
+            let painted = paint_sp(pkg, part, &resolved, chain, rgb, bg, width, height, dpi, None);
             PH_RESOLVED.with(|c| c.set(false));
             return painted;
         }
@@ -26,7 +27,7 @@ fn paint_sp(
         .and_then(|geom| geom.attr("prst"))
         .unwrap_or("");
     match prst {
-        "rect" => paint_rect(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi),
+        "rect" => paint_rect(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi, hatch_scale),
         "ellipse" => paint_ellipse(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi),
         "roundRect" => paint_round(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi),
         "line" | "lineInv" | "straightConnector1" => {
@@ -888,6 +889,67 @@ fn rings_pixel_bounds(parts: &[&[(f64, f64)]]) -> Option<(i32, i32, i32, i32)> {
         max_x.ceil() as i32 + 1,
         max_y.ceil() as i32 + 1,
     ))
+}
+
+fn page_hatch_scale(emu: [i64; 2], pixels: [u32; 2], dpi: RenderDpi) -> Option<u32> {
+    let d = dpi.get() as u32;
+    (cfg!(windows)
+        && matches!(d, 96 | 192)
+        && emu.into_iter().zip(pixels).all(|(size, px)| {
+            i128::from(size) * i128::from(d) == i128::from(px) * 914_400
+        }))
+    .then_some(d / 96)
+}
+
+#[cfg(windows)]
+fn paint_page_hatch(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    [x0, y0, x1, y1]: [i64; 4],
+    fill: &Element,
+    patt: super::pattern_fill::PatternFill,
+    scale: Option<u32>,
+) -> bool {
+    let Some(scale) = scale else { return false };
+    if !["fgClr", "bgClr"].into_iter().all(|slot| {
+        fill.child_by_local(slot).and_then(only_child).is_some_and(|clr| {
+            clr.local_name() == "srgbClr" && clr.element_children().next().is_none()
+        })
+    }) {
+        return false;
+    }
+    let Some(tile) = patt.prst.hatch_style().and_then(|style| {
+        crate::xlsx::device_hatch_tile(style, patt.fg, patt.bg)
+    }) else {
+        return false;
+    };
+    let range = |a: i64, b: i64, limit: u32| {
+        a.clamp(0, i64::from(limit)) as usize..b.clamp(0, i64::from(limit)) as usize
+    };
+    let xs = range(x0, x1, width);
+    let scale = scale as usize;
+    for y in range(y0, y1, height) {
+        let row = &tile[y / scale % 8 * 8..][..8];
+        for x in xs.clone() {
+            let i = (y * width as usize + x) * 3;
+            rgb[i..i + 3].copy_from_slice(&row[x / scale % 8]);
+        }
+    }
+    true
+}
+
+#[cfg(not(windows))]
+fn paint_page_hatch(
+    _: &mut [u8],
+    _: u32,
+    _: u32,
+    _: [i64; 4],
+    _: &Element,
+    _: super::pattern_fill::PatternFill,
+    _: Option<u32>,
+) -> bool {
+    false
 }
 
 fn parse_patt_fill(

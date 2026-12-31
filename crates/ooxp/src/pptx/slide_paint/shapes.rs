@@ -9,6 +9,7 @@ fn paint_rect(
     width: u32,
     height: u32,
     dpi: RenderDpi,
+    hatch_scale: Option<u32>,
 ) -> Result<(), Error> {
     if let Some(three) = super::shape3d::Shape3D::parse(sp_pr, dpi) {
         if three.projects_mesh() || three.has_visible_extrusion() {
@@ -204,6 +205,41 @@ fn paint_rect(
         }
         return Ok(());
     }
+    if hatch_scale.is_some()
+        && chain.is_empty()
+        && xfrm.attrs.is_empty()
+        && effects.is_empty()
+        && sp_pr.child_by_local("scene3d").is_none()
+        && sp_pr.child_by_local("sp3d").is_none()
+        && !uses_bg_fill(sp)
+        && sp.child_by_local("txBody").is_none_or(|body| {
+            body.text_content().is_empty()
+                && body.children_by_local("p").iter().all(|para| {
+                    para.child_by_local("pPr").is_none()
+                        && para.child_by_local("fld").is_none()
+                })
+        })
+        && line_is_clear(sp_pr)
+        && sp.child_by_local("style").is_none_or(|style| {
+            let no_ref = |name| {
+                style
+                    .child_by_local(name)
+                    .is_none_or(|r| r.attr("idx") == Some("0"))
+            };
+            (sp_pr.child_by_local("ln").is_some() || no_ref("lnRef")) && no_ref("effectRef")
+        })
+    {
+        if let Some(fill) = sp_pr.child_by_local("pattFill") {
+            let (x, y, cx, cy) = xfrm_box(xfrm);
+            if let Some(bounds) = hatch_rect_bounds(x, y, cx, cy, dpi) {
+                if let Ok(patt) = parse_patt_fill(pkg, part, fill) {
+                    if paint_page_hatch(rgb, width, height, bounds, fill, patt, hatch_scale) {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
     let (x, y, cx, cy) = map_box(xfrm, chain);
     let (x, y, w, h) = (
         emu_px(x, dpi),
@@ -289,6 +325,15 @@ fn paint_rect(
         );
     }
     Ok(())
+}
+
+fn hatch_rect_bounds(x: i64, y: i64, cx: i64, cy: i64, dpi: RenderDpi) -> Option<[i64; 4]> {
+    if x < 0 || y < 0 || cx <= 0 || cy <= 0 {
+        return None;
+    }
+    Some([x, y, x.checked_add(cx)?, y.checked_add(cy)?].map(|v| {
+        ((i128::from(v) * i128::from(dpi.get() as u32) + 457_200) / 914_400) as i64
+    }))
 }
 
 enum ShapeLineFill {

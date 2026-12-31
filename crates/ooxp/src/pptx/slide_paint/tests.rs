@@ -2562,6 +2562,29 @@
         RenderDpi::from_request(body.as_object().unwrap()).unwrap()
     }
 
+    #[test]
+    fn page_hatch_requires_two_exact_canvas_axes() {
+        let emu = [914_400, 1_828_800];
+        assert_eq!(
+            page_hatch_scale(emu, [96, 192], dpi_at(96)),
+            cfg!(windows).then_some(1)
+        );
+        assert_eq!(
+            page_hatch_scale(emu, [192, 384], dpi_at(192)),
+            cfg!(windows).then_some(2)
+        );
+        assert_eq!(
+            page_hatch_scale([emu[0] + 1, emu[1]], [96, 192], dpi_at(96)),
+            None
+        );
+        assert_eq!(
+            page_hatch_scale([emu[0], emu[1] + 1], [192, 384], dpi_at(192)),
+            None
+        );
+        assert_eq!(page_hatch_scale(emu, [144, 288], dpi_at(144)), None);
+        assert_eq!(page_hatch_scale(emu, [288, 576], dpi_at(288)), None);
+    }
+
     fn rect_stroke_pr(width: &str, fill: &str, x: i64, extra: &str) -> crate::xml::Document {
         let xml = format!(
             r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><a:xfrm><a:off x="{x}" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{fill}<a:ln w="{width}"{extra}><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></p:spPr>"#
@@ -2769,6 +2792,7 @@
                 400,
                 300,
                 dpi96,
+                None,
             )
             .unwrap();
             rgb

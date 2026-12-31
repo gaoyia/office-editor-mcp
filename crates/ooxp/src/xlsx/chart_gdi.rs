@@ -1838,6 +1838,12 @@ mod win {
             font: *mut *mut c_void,
         ) -> i32;
         fn GdipCreateSolidFill(color: u32, brush: *mut *mut c_void) -> i32;
+        fn GdipCreateHatchBrush(
+            style: i32,
+            foreground: u32,
+            background: u32,
+            brush: *mut *mut c_void,
+        ) -> i32;
         fn GdipStringFormatGetGenericTypographic(format: *mut *mut c_void) -> i32;
         fn GdipCloneStringFormat(src: *mut c_void, clone: *mut *mut c_void) -> i32;
         fn GdipSetStringFormatFlags(format: *mut c_void, flags: i32) -> i32;
@@ -2036,6 +2042,63 @@ mod win {
     struct PointF {
         x: f32,
         y: f32,
+    }
+
+    /// 在设备原点生成不透明的 8×8 GDI＋图案纹理。
+    pub(crate) fn device_hatch_tile(
+        style: i32,
+        foreground: [u8; 3],
+        background: [u8; 3],
+    ) -> Option<[[u8; 3]; 64]> {
+        gdiplus_token()?;
+        let argb = |[r, g, b]: [u8; 3]| u32::from_be_bytes([255, r, g, b]);
+        let mut pixels = [0u32; 64];
+        // 位图只在本作用域借用像素。三种原生对象按与创建相反的顺序释放。
+        let painted = unsafe {
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                8,
+                8,
+                32,
+                PIXEL_FORMAT_32BPP_ARGB,
+                pixels.as_mut_ptr().cast(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return None;
+            }
+            let mut graphics = std::ptr::null_mut();
+            let painted = if GdipGetImageGraphicsContext(bitmap, &mut graphics) == 0
+                && !graphics.is_null()
+            {
+                let mut brush = std::ptr::null_mut();
+                let painted =
+                    if GdipCreateHatchBrush(style, argb(foreground), argb(background), &mut brush)
+                        == 0
+                        && !brush.is_null()
+                    {
+                        let ok = GdipSetPageUnit(graphics, UNIT_PIXEL) == 0
+                            && GdipFillRectangle(graphics, brush, 0.0, 0.0, 8.0, 8.0) == 0;
+                        GdipDeleteBrush(brush);
+                        ok
+                    } else {
+                        false
+                    };
+                GdipDeleteGraphics(graphics);
+                painted
+            } else {
+                false
+            };
+            GdipDisposeImage(bitmap);
+            painted
+        };
+        (painted && pixels.iter().all(|pixel| pixel >> 24 == 255)).then(|| {
+            pixels.map(|pixel| {
+                let [_, r, g, b] = pixel.to_be_bytes();
+                [r, g, b]
+            })
+        })
     }
 
     /// 用 GDI+ 抗锯齿和半像素偏移，填充设备像素矩形里的椭圆。
@@ -3854,6 +3917,8 @@ mod win {
     }
 }
 
+#[cfg(windows)]
+pub(crate) use win::device_hatch_tile;
 #[cfg(windows)]
 pub use win::{
     decode_device_raster, ensure_ms_mincho_cloud_font, fill_device_beziers, fill_device_ellipse,

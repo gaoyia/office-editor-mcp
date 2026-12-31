@@ -11868,6 +11868,55 @@ fn sm_check_and_lt_vert_pattern_fills_are_drawn() {
     assert_eq!(pixel(&rgb, w, 196, 96), [0x00, 0xAA, 0x00]);
 }
 
+#[cfg(windows)]
+#[test]
+fn pattern_rect_uses_page_phase_and_rounds_both_edges() {
+    let mid = pattern_rect_deck("patt-phase-mid", "ltVert", "00AA00", "FFFFFF", 16, 16);
+    let deck = tmp("patt-phase");
+    rewrite_slide(&mid, &deck, |xml| {
+        let xml = swap(xml, r#"x="1828800""#, r#"x="1860233""#);
+        swap(xml, r#"cx="152400""#, r#"cx="155258""#)
+    });
+    let render = |deck: &Path, dpi| {
+        let out = tmp("patt-phase-out").with_extension("png");
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "exportSlideImage",
+            "path": deck,
+            "id": "slide:1",
+            "output": out,
+            "dpi": dpi
+        }));
+        decode_rgb(&std::fs::read(out).unwrap())
+    };
+    let (w, _, rgb) = render(&deck, 192);
+    let page = rgb_at(0xAABBCC);
+    let green = rgb_at(0x00AA00);
+    let white = rgb_at(0xFFFFFF);
+    // 左边从第 391 列起，纹理仍然从页面第 0 列开始。
+    assert_eq!(pixel(&rgb, w, 390, 192), page);
+    assert_eq!(pixel(&rgb, w, 391, 192), white);
+    assert_eq!(pixel(&rgb, w, 392, 192), green);
+    assert_eq!(pixel(&rgb, w, 393, 192), green);
+    // 远边单独取整；用左边加上取整后的宽度会额外画出第 423 列。
+    assert_eq!(pixel(&rgb, w, 422, 192), white);
+    assert_eq!(pixel(&rgb, w, 423, 192), page);
+
+    // 颜色子元素将填充限制在既有路径；在 144 DPI 两条输入必须仍走同一路径。
+    let transformed = tmp("patt-phase-transform");
+    rewrite_slide(&deck, &transformed, |xml| {
+        swap(
+            xml,
+            r#"<a:srgbClr val="00AA00"/>"#,
+            r#"<a:srgbClr val="00AA00"><a:alpha val="100000"/></a:srgbClr>"#,
+        )
+    });
+    assert_eq!(render(&deck, 144), render(&transformed, 144));
+    let (w, _, rgb) = render(&transformed, 192);
+    assert_eq!(pixel(&rgb, w, 391, 192), green);
+    assert_ne!(pixel(&rgb, w, 423, 192), page);
+}
+
 #[test]
 fn unknown_pattern_preset_still_fails_the_slide() {
     let mid = pattern_rect_deck("patt-bad-mid", "ltHorz", "FF0000", "FFFFFF", 16, 16);

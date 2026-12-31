@@ -23,8 +23,11 @@ pub fn export_slide_image_at(
     let (cx, cy) = picture::canvas_size(&pres.root);
     let width = emu_span(cx, dpi)?;
     let height = emu_span(cy, dpi)?;
+    let hatch_scale = page_hatch_scale([cx, cy], [width, height], dpi);
     let mut rgb = vec![0u8; (width as usize) * (height as usize) * 3];
-    paint_page_background(&pkg, &slide.part, &doc.root, &mut rgb, width, height, dpi)?;
+    paint_page_background(
+        &pkg, &slide.part, &doc.root, &mut rgb, width, height, dpi, hatch_scale,
+    )?;
     let bg = rgb.clone();
     paint_inherited(
         &pkg,
@@ -45,6 +48,7 @@ pub fn export_slide_image_at(
         width,
         height,
         dpi,
+        hatch_scale,
     )?;
     let png = encode_png(width, height, &rgb, dpi)?;
     Ok(ExportedMedia {
