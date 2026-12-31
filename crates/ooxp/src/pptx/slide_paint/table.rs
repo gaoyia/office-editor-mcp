@@ -98,6 +98,7 @@ fn paint_chart(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_table(
     pkg: &Package,
     part: &str,
@@ -108,6 +109,8 @@ fn paint_table(
     x: i32,
     y: i32,
     dpi: RenderDpi,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
 ) -> Result<(), Error> {
     let col_emus: Vec<i64> = tbl
         .child_by_local("tblGrid")
@@ -366,18 +369,35 @@ fn paint_table(
                 horizontal_runs[edge_index] = Vec::new();
             }
         }
-        paint_default_table_grid(
-            rgb,
-            width,
-            height,
-            &xs,
-            &ys,
-            dpi,
-            &vertical_runs,
-            &horizontal_runs,
-            color,
-            inner_verticals,
-        );
+        // Windows 上未组合、未旋转或翻转的 Medium Style 4 先走原生 1 磅网格；失败再回退。
+        let native_ms4 = accent_s4.is_some()
+            && try_paint_medium_style4_native_grid(
+                pkg,
+                rgb,
+                width,
+                height,
+                dpi,
+                xfrm,
+                chain,
+                &col_emus,
+                &row_emus,
+                &grid,
+                color,
+            );
+        if !native_ms4 {
+            paint_default_table_grid(
+                rgb,
+                width,
+                height,
+                &xs,
+                &ys,
+                dpi,
+                &vertical_runs,
+                &horizontal_runs,
+                color,
+                inner_verticals,
+            );
+        }
         if ms1_last_row_top {
             if let Some(accent) = accent_s1 {
                 paint_medium_style1_last_row_top_bar(
@@ -1291,8 +1311,9 @@ fn should_paint_default_table_grid(tbl: &Element) -> bool {
     !table_has_explicit_cell_line(tbl)
 }
 
-/// Medium Style 1 / 2 / 4 官方网格与 Table Grid 同一套 2px、50% source-over 路径。
-/// Style 1 只画外框和横向内线；Style 2 用 lt1/白且画完整横竖网格；Style 4 用主题槽且画完整网格。
+/// Medium Style 1 / 2 与 Table Grid 走同一套 2px、50% source-over 路径。
+/// Style 1 只画外框和横向内线；Style 2 用 lt1/白且画完整横竖网格。
+/// Style 4 优先走原生网格，失败时回退到主题槽完整横竖网格。
 fn medium_style_grid_stroke(
     pkg: &Package,
     tbl: &Element,
@@ -1361,11 +1382,11 @@ fn paint_default_table_grid(
     }
 }
 
-fn default_grid_vertical_runs(
+fn default_grid_vertical_runs<T: Copy + PartialEq>(
     grid: &TableGrid<'_>,
-    ys: &[i32],
+    ys: &[T],
     edges: usize,
-) -> Vec<Vec<(i32, i32)>> {
+) -> Vec<Vec<(T, T)>> {
     if edges == 0 || ys.len() < 2 {
         return Vec::new();
     }
@@ -1378,11 +1399,11 @@ fn default_grid_vertical_runs(
         .collect()
 }
 
-fn default_grid_horizontal_runs(
+fn default_grid_horizontal_runs<T: Copy + PartialEq>(
     grid: &TableGrid<'_>,
-    xs: &[i32],
+    xs: &[T],
     edges: usize,
-) -> Vec<Vec<(i32, i32)>> {
+) -> Vec<Vec<(T, T)>> {
     if edges == 0 || xs.len() < 2 {
         return Vec::new();
     }
@@ -1396,15 +1417,18 @@ fn default_grid_horizontal_runs(
         .collect()
 }
 
-fn runs_for_blocked_steps(
-    edges: &[i32],
+fn runs_for_blocked_steps<T: Copy + PartialEq>(
+    edges: &[T],
     steps: usize,
     blocked: impl Fn(usize) -> bool,
-) -> Vec<(i32, i32)> {
+) -> Vec<(T, T)> {
+    let Some(&first) = edges.first() else {
+        return Vec::new();
+    };
     let mut runs = Vec::new();
-    let mut start: Option<i32> = None;
+    let mut start = None;
     for i in 0..steps {
-        let p0 = *edges.get(i).unwrap_or(&edges[0]);
+        let p0 = edges.get(i).copied().unwrap_or(first);
         if blocked(i) {
             if let Some(s) = start.take() {
                 if s != p0 {
@@ -1433,6 +1457,188 @@ fn table_grid_edges(origin: i32, spans: &[i64], dpi: RenderDpi) -> Vec<i32> {
         edges.push(origin.saturating_add(emu_px(acc, dpi)));
     }
     edges
+}
+
+/// 行列尺寸先在 EMU 里累计，供 Medium Style 4 原生网格按实际画布分轴换算。
+#[cfg(windows)]
+fn table_grid_edges_emu(spans: &[i64]) -> Option<Vec<i64>> {
+    let mut edges = Vec::with_capacity(spans.len() + 1);
+    edges.push(0);
+    let mut acc = 0i64;
+    for &span in spans {
+        if span < 0 {
+            return None;
+        }
+        acc = acc.checked_add(span)?;
+        edges.push(acc);
+    }
+    Some(edges)
+}
+
+/// 0.5 磅对应的 EMU。默认网格每条可见线段两端都沿线伸出这么长。
+#[cfg(windows)]
+const MEDIUM_STYLE4_GRID_EXT_EMU: i64 = 6350;
+/// 1 磅对应的 EMU。
+#[cfg(windows)]
+const MEDIUM_STYLE4_GRID_PEN_EMU: f64 = 12700.0;
+
+/// 仅 Windows、未组合、未旋转且未翻转的 Medium Style 4 走原生网格。
+#[allow(clippy::too_many_arguments)]
+fn try_paint_medium_style4_native_grid(
+    pkg: &Package,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    col_emus: &[i64],
+    row_emus: &[i64],
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            pkg, rgb, width, height, dpi, xfrm, chain, col_emus, row_emus, grid, color,
+        );
+        false
+    }
+    #[cfg(windows)]
+    {
+        paint_medium_style4_native_grid_windows(
+            pkg, rgb, width, height, dpi, xfrm, chain, col_emus, row_emus, grid, color,
+        )
+    }
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn paint_medium_style4_native_grid_windows(
+    pkg: &Package,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    col_emus: &[i64],
+    row_emus: &[i64],
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+) -> bool {
+    if !chain.is_empty()
+        || crate::xml::attr_is_true(xfrm, "flipH")
+        || crate::xml::attr_is_true(xfrm, "flipV")
+        || rot_radians(xfrm.attr("rot")).ok() != Some(0.0)
+    {
+        return false;
+    }
+    let Some((page_cx, page_cy)) = slide_page_emu(pkg) else {
+        return false;
+    };
+    if page_cx <= 0 || page_cy <= 0 || width == 0 || height == 0 {
+        return false;
+    }
+    let Some(xs) = table_grid_edges_emu(col_emus) else {
+        return false;
+    };
+    let Some(ys) = table_grid_edges_emu(row_emus) else {
+        return false;
+    };
+    if xs.len() < 2 || ys.len() < 2 || xs.len() != grid.cells.first().map(|r| r.len() + 1).unwrap_or(0)
+    {
+        return false;
+    }
+    let (origin_x, origin_y, _, _) = map_box(xfrm, chain);
+    let scale_x = f64::from(width) / page_cx as f64;
+    let scale_y = f64::from(height) / page_cy as f64;
+    if !scale_x.is_finite() || !scale_y.is_finite() || scale_x <= 0.0 || scale_y <= 0.0 {
+        return false;
+    }
+    let vertical_runs = default_grid_vertical_runs(grid, &ys, xs.len());
+    let horizontal_runs = default_grid_horizontal_runs(grid, &xs, ys.len());
+    let mut inner = Vec::new();
+    let mut outer = Vec::new();
+    // 先收集内线，再收集外框；每组都是先竖后横。
+    if collect_medium_style4_grid_segs(
+        &mut inner,
+        &mut outer,
+        origin_x,
+        origin_y,
+        &xs,
+        &ys,
+        &vertical_runs,
+        &horizontal_runs,
+        scale_x,
+        scale_y,
+    )
+    .is_none()
+    {
+        return false;
+    }
+    inner.extend(outer);
+    if inner.is_empty() {
+        return false;
+    }
+    stroke_ms4_default_grid(rgb, width, height, dpi.get() as f32, color, &inner)
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn collect_medium_style4_grid_segs(
+    inner: &mut Vec<(f32, f32, f32, f32, f32)>,
+    outer: &mut Vec<(f32, f32, f32, f32, f32)>,
+    origin_x: i64,
+    origin_y: i64,
+    xs: &[i64],
+    ys: &[i64],
+    vertical_runs: &[Vec<(i64, i64)>],
+    horizontal_runs: &[Vec<(i64, i64)>],
+    scale_x: f64,
+    scale_y: f64,
+) -> Option<()> {
+    let v_width = (MEDIUM_STYLE4_GRID_PEN_EMU * scale_x) as f32;
+    let h_width = (MEDIUM_STYLE4_GRID_PEN_EMU * scale_y) as f32;
+    for (i, &x) in xs.iter().enumerate() {
+        let dest = if i == 0 || i + 1 == xs.len() {
+            &mut *outer
+        } else {
+            &mut *inner
+        };
+        let Some(runs) = vertical_runs.get(i) else {
+            continue;
+        };
+        for &(a, b) in runs {
+            if a == b {
+                continue;
+            }
+            let x = (origin_x.checked_add(x)? as f64 * scale_x) as f32;
+            let y0 = origin_y.checked_add(a.checked_sub(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            let y1 = origin_y.checked_add(b.checked_add(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            dest.push((x, (y0 as f64 * scale_y) as f32, x, (y1 as f64 * scale_y) as f32, v_width));
+        }
+    }
+    for (i, &y) in ys.iter().enumerate() {
+        let dest = if i == 0 || i + 1 == ys.len() {
+            &mut *outer
+        } else {
+            &mut *inner
+        };
+        let Some(runs) = horizontal_runs.get(i) else {
+            continue;
+        };
+        for &(a, b) in runs {
+            if a == b {
+                continue;
+            }
+            let y = (origin_y.checked_add(y)? as f64 * scale_y) as f32;
+            let x0 = origin_x.checked_add(a.checked_sub(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            let x1 = origin_x.checked_add(b.checked_add(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            dest.push(((x0 as f64 * scale_x) as f32, y, (x1 as f64 * scale_x) as f32, y, h_width));
+        }
+    }
+    Some(())
 }
 
 fn paint_default_table_grid_gdi(
@@ -1622,7 +1828,7 @@ fn medium_style1_scheme(id: &str) -> Option<&'static str> {
 /// MS-OE376 Medium Style 4：底样式用 dk1，Accent 1–6 把 dk1 换成对应 accent。
 /// 官方锁定（firstRow+bandRow）：表头是 80% tint，正文带是 60% / 80%；无白条。
 /// firstCol / lastRow / lastCol 不改填色。未导出的 firstRow=0 或 bandRow=0 不发明。
-/// 无单元格显式边线时，网格同样复用已有 2px、50% source-over 路径，颜色为主题槽。
+/// 无单元格显式边线时，Windows 未组合且未旋转翻转走原生 1 磅网格；否则回退 2px、50% 路径。
 const MEDIUM_STYLE_4_SCHEMES: &[(&str, &str)] = &[
     ("{69CF1AB2-1976-4502-BF36-3FF5EA218861}", "accent1"),
     ("{8A107856-5554-42FB-B03E-39F5DBC370BA}", "accent2"),

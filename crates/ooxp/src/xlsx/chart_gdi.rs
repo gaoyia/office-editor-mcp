@@ -2954,6 +2954,125 @@ mod win {
         true
     }
 
+    /// Medium Style 4 默认网格：整页画布、像素单位、AntiAlias8x4、半像素偏移、不透明平头笔。
+    /// 每段是 `(x1, y1, x2, y2, 线宽)`，按调用方顺序逐段描，失败时不改传入的 RGB。
+    pub fn stroke_ms4_default_grid(
+        rgb: &mut [u8],
+        page_w: u32,
+        page_h: u32,
+        dpi: f32,
+        color: [u8; 3],
+        segs: &[(f32, f32, f32, f32, f32)],
+    ) -> bool {
+        let (Ok(w), Ok(h)) = (i32::try_from(page_w), i32::try_from(page_h)) else {
+            return false;
+        };
+        let Some(stride) = w.checked_mul(4) else {
+            return false;
+        };
+        let Some(count) = (page_w as usize).checked_mul(page_h as usize) else {
+            return false;
+        };
+        if w == 0
+            || h == 0
+            || !dpi.is_finite()
+            || dpi <= 0.0
+            || count.checked_mul(3) != Some(rgb.len())
+            || segs.is_empty()
+            || gdiplus_token().is_none()
+        {
+            return false;
+        }
+        if segs.iter().any(|&(x1, y1, x2, y2, w)| {
+            !x1.is_finite()
+                || !y1.is_finite()
+                || !x2.is_finite()
+                || !y2.is_finite()
+                || !w.is_finite()
+                || w <= 0.0
+        }) {
+            return false;
+        }
+        // 保留整页原点和裁剪边界；局部位图会改变分数位置的覆盖率。
+        let mut pixels = Vec::new();
+        if pixels.try_reserve_exact(count).is_err() {
+            return false;
+        }
+        pixels.extend(rgb.as_chunks::<3>().0.iter().copied().map(argb_opaque));
+        let drawn = unsafe {
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                w,
+                h,
+                stride,
+                PIXEL_FORMAT_32BPP_ARGB,
+                pixels.as_mut_ptr().cast(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return false;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipBitmapSetResolution(bitmap, dpi, dpi) != 0
+                || GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0
+                || graphics.is_null()
+            {
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            if GdipSetPageUnit(graphics, UNIT_PIXEL) != 0
+                || GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) != 0
+                || GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) != 0
+            {
+                GdipDeleteGraphics(graphics);
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            let mut ok = true;
+            let mut pens: Vec<(u32, *mut c_void)> = Vec::new();
+            for &(x1, y1, x2, y2, width) in segs {
+                let key = width.to_bits();
+                let pen = if let Some((_, pen)) = pens.iter().find(|(bits, _)| *bits == key) {
+                    *pen
+                } else {
+                    let mut pen = std::ptr::null_mut();
+                    if GdipCreatePen1(argb_opaque(color), width, UNIT_PIXEL, &mut pen) != 0
+                        || pen.is_null()
+                        || GdipSetPenStartCap(pen, LINE_CAP_FLAT) != 0
+                        || GdipSetPenEndCap(pen, LINE_CAP_FLAT) != 0
+                    {
+                        if !pen.is_null() {
+                            GdipDeletePen(pen);
+                        }
+                        ok = false;
+                        break;
+                    }
+                    pens.push((key, pen));
+                    pen
+                };
+                if GdipDrawLine(graphics, pen, x1, y1, x2, y2) != 0 {
+                    ok = false;
+                    break;
+                }
+            }
+            for (_, pen) in pens {
+                GdipDeletePen(pen);
+            }
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(bitmap);
+            ok
+        };
+        if !drawn {
+            return false;
+        }
+        for (dest, px) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
+            let [_, r, g, b] = px.to_be_bytes();
+            *dest = [r, g, b];
+        }
+        true
+    }
+
     /// 用 GDI+ 抗锯齿和半像素偏移，把多条闭合轮廓一次按交替规则填进页面 RGB。
     pub fn fill_device_alternate_figures(
         rgb: &mut [u8],
@@ -4358,8 +4477,8 @@ pub use win::{
     fill_device_polyline, fill_device_rotated_rect, fill_device_round_rect,
     fill_device_stroked_rect, render_metafile_rgba, scale_device_pargb, scale_device_pargb_window,
     scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window,
-    scale_device_rgba_window_f, stroke_device_connector, stroke_logical_ink, DeviceConnectorGrad,
-    DeviceFillSeg,
+    scale_device_rgba_window_f, stroke_device_connector, stroke_logical_ink,
+    stroke_ms4_default_grid, DeviceConnectorGrad, DeviceFillSeg,
 };
 
 #[cfg(not(windows))]

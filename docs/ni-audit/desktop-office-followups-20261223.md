@@ -421,6 +421,10 @@
   - 拟保持原有填色、文字、主题取色和显式边框分流。仅有对角线仍保留默认网格。不改其它表样式、现有组合变换或非 Windows 的路径。原生绘制失败时不保留部分笔画，再走既有回退。
   - 整页对照见 `%TEMP%/office-ms4-grid-geometry-inputs-mfizue5z`、`%TEMP%/office-ms4-grid-geometry-probe-3llga4t_` 和 `%TEMP%/office-ms4-grid-geometry-probe-axudz374`。
   - 留出画布和分轴复验见 `%TEMP%/office-ms4-grid-style-holdout-2xnlqsbu`、`%TEMP%/office-ms4-grid-geometry-probe-rrhjvzh0` 和 `%TEMP%/office-ms4-grid-geometry-probe-qx8r36o3`。该规则只在探针验收，尚未纳入库。实施后须使用正式入口重跑原件全部页面，再判断整包能否归档。
+  - 正式实现已接入 Windows。PowerPoint 16.0 只读重导三份条带原件，96、144、192 DPI 共 9 张与正式 CLI 整页逐像素相同。
+  - 原有 27 张派生图和 24 张主题及宽屏留出均逐像素一致。新重导 9 张贴边、左侧和上侧裁剪留出，也全部一致。
+  - 混合包 8 份原件四档共 32 张。Medium Style 4 的 4 张整页一致，32 张的页底末行也全部一致；Medium Style 1、Table Grid 及文字仍有偏差。只归档三份条带原件所在的正式包，混合包留原位。
+  - 独立重导证据见 `%TEMP%/office-ms4-independent-m21pckrd` 与 `%TEMP%/office-ms4-clip-jp004scv`。重导前后两个包的全部文件 SHA-256 不变。
 - **59.8：单独复验不透明纯色页底的末行残差。** 从 `ms4-accent1.pptx` 的副本删除全部对象，只保留 `p:bgPr` 的 `AABBCC` 纯色页底。109 DPI 的历史宽屏页仍在 1453×818 的最后一行得到 `C0CCD9`，上一行仍为 `AABBCC`。库的 `paint_page_background` 对同一纯色直接铺满整张画布。
   - 官方只读导出 216 张 PNG，覆盖宽屏、竖屏、4∶3 与方形四种尺寸、三种纯色和 14 档 DPI，另含不同比例的显式输出尺寸。33 张只在末行有差，其余画满。末行实测等于 `round(3×底色/4) + 64`，按通道计算。黑底末行是 `404040`，其余像素仍是黑色，未见独立的右列差异。
   - 现行 CLI 在其中 168 个按 DPI 给定尺寸的对照中，159 张与官方逐像素相同；另 9 张对应宽屏 97、109 DPI 和竖屏 112 DPI 的三种底色，差异只在末行。不能只对宽屏或 109 DPI 特判。

@@ -6174,16 +6174,88 @@ fn table_medium_style4_accent1_paints_half_accent_grid() {
         "style-ms4-accent1-grid",
         "{69CF1AB2-1976-4502-BF36-3FF5EA218861}",
     );
-    // 与 Table Grid 同一套 2px、50% source-over：外侧叠在缺省白页，内侧叠在已有填色上。
-    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [156, 183, 217]);
-    assert_eq!(pixel(&rgb, w, 191, 96 + 20), [167, 192, 222]);
-    assert_eq!(pixel(&rgb, w, 192, 96 + 20), [156, 183, 217]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [156, 183, 217]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [144, 173, 211]);
-    // Medium Style 4 仍画竖向内线。
-    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [144, 173, 211]);
-    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [144, 173, 211]);
+    // 非 Windows 仍走 2px、50% 回退。Windows 原生 1 磅线在 96 DPI 中段可以碰巧接近这组值。
+    #[cfg(not(windows))]
+    {
+        assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 96), [156, 183, 217]);
+        assert_eq!(pixel(&rgb, w, 191, 96 + 20), [167, 192, 222]);
+        assert_eq!(pixel(&rgb, w, 192, 96 + 20), [156, 183, 217]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 159), [156, 183, 217]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 160), [144, 173, 211]);
+        assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [144, 173, 211]);
+        assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [144, 173, 211]);
+    }
+    #[cfg(windows)]
+    {
+        // 原生网格仍画竖向内线，且中段不再是两次 50% 叠色才能达到的上限。
+        let inner = pixel(&rgb, w, 288, 96 + 64 + 20);
+        assert_ne!(inner, [208, 216, 232], "inner vertical {inner:?}");
+        assert_ne!(pixel(&rgb, w, 192 + 40, 96), [233, 237, 244]);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn table_medium_style4_native_grid_matches_opaque_accent_at_144dpi() {
+    let deck = tmp("style-ms4-accent1-grid-144");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 3,
+                    "cols": 3,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 2743200,
+                    "cy": 1828800,
+                    "cells": empty_table_cells(3, 3)
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("style-ms4-accent1-grid-144-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}")
+    });
+    let (w, _, rgb) = export_slide_png_dpi(&painted, "style-ms4-accent1-grid-144-out", 144);
+    // 144 DPI 下 1 磅约 2 像素，内横线中段应出现完整主题色，而不是 50% 叠色。
+    let y = 144 + 96;
+    let mid = (288 + 40, y);
+    let found = (0..3).any(|dy| pixel(&rgb, w, mid.0, y - 1 + dy) == [79, 129, 189]);
+    assert!(found, "144dpi inner horizontal should reach opaque accent1");
+}
+
+#[test]
+fn table_medium_style4_diagonal_keeps_default_grid() {
+    let (w, rgb) = export_style_table_slide("style-ms4-diag-grid", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        xml.replacen(
+            "<a:tcPr/>",
+            "<a:tcPr><a:lnTlToBr w=\"12700\"><a:solidFill><a:srgbClr val=\"C00000\"/></a:solidFill></a:lnTlToBr></a:tcPr>",
+            1,
+        )
+    });
+    // 仅有对角线时仍保留默认网格。
+    assert_ne!(pixel(&rgb, w, 192 + 40, 96), [233, 237, 244]);
+    assert_ne!(pixel(&rgb, w, 288, 96 + 64 + 20), [208, 216, 232]);
+}
+
+#[test]
+fn table_medium_style4_explicit_ortho_skips_default_grid() {
+    let (w, rgb) = export_style_table_slide("style-ms4-explicit-grid", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        xml.replacen(
+            "<a:tcPr/>",
+            "<a:tcPr><a:lnL w=\"12700\"><a:solidFill><a:srgbClr val=\"C00000\"/></a:solidFill></a:lnL></a:tcPr>",
+            1,
+        )
+    });
+    // 显式正交边框仍走现有分流，不画默认网格内线。
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [208, 216, 232]);
 }
 
 #[test]

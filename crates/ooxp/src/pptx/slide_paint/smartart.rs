@@ -38,7 +38,9 @@ fn paint_frame(
         return paint_chart(pkg, slide_part, chart, rgb, width, height, x, y, w, h, dpi);
     }
     if let Some(tbl) = data.child_by_local("tbl") {
-        paint_table(pkg, slide_part, tbl, rgb, width, height, x, y, dpi)?;
+        paint_table(
+            pkg, slide_part, tbl, rgb, width, height, x, y, dpi, xfrm, chain,
+        )?;
         return Ok(());
     }
     let uri = data.attr("uri").or_else(|| data.attr_local("uri"));
