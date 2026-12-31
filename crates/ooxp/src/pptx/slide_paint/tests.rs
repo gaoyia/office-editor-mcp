@@ -3218,4 +3218,39 @@
         assert_eq!(&rgb[..6], &[0, 0, 0, 255, 255, 255]);
     }
 
+    #[cfg(windows)]
+    fn dpi_of(value: i64) -> RenderDpi {
+        let mut obj = serde_json::Map::new();
+        obj.insert("dpi".into(), serde_json::json!(value));
+        RenderDpi::from_request(&obj).unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_connector_half_width_keeps_scale_order() {
+        // 19050 EMU 在 120 DPI 是精确 2.5 像素。名义宽度进成 3，纯色笔宽因单精度比例落成 2。
+        let dpi120 = dpi_of(120);
+        assert!(native_connector_width_is_half(19_050, dpi120));
+        assert_eq!(native_connector_half_nominal(19_050, dpi120), Some(3));
+        assert_eq!(native_connector_half_solid_pen(19_050, dpi120), Some(2));
+        assert_eq!(native_connector_raw_px(19_050, dpi120), 2.5);
+        // 同一线宽在 168 DPI 是精确 3.5 像素。名义宽度仍是 3，纯色笔宽进成 4。
+        let dpi168 = dpi_of(168);
+        assert!(native_connector_width_is_half(19_050, dpi168));
+        assert_eq!(native_connector_half_nominal(19_050, dpi168), Some(3));
+        assert_eq!(native_connector_half_solid_pen(19_050, dpi168), Some(4));
+        // 144 DPI 的 15875 EMU 也是精确 2.5，名义宽度和纯色笔宽都是 3。
+        let dpi144 = dpi_of(144);
+        assert!(native_connector_width_is_half(15_875, dpi144));
+        assert_eq!(native_connector_half_nominal(15_875, dpi144), Some(3));
+        assert_eq!(native_connector_half_solid_pen(15_875, dpi144), Some(3));
+        // 非半整数不得误判。未取整线宽必须先算 `dpi / 914400`，再乘源 EMU。
+        assert!(!native_connector_width_is_half(19_050, dpi_of(96)));
+        assert!(!native_connector_width_is_half(19_050, dpi144));
+        assert_eq!(
+            native_connector_raw_px(19_050, dpi120),
+            19_050.0 * (120.0 / 914_400.0)
+        );
+    }
+
 

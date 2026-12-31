@@ -14132,7 +14132,7 @@ fn native_connector_scope_keeps_fallback_and_clipping() {
         "范围内纯色直线应留下墨迹"
     );
 
-    // 15875 EMU 在 144 DPI 下正好是 2.5 像素，应继续走原来的路径。
+    // 15875 EMU 在 144 DPI 下正好是 2.5 像素。纯色半整数现走原生路径，但仍须画出。
     let half = rewrite_connector_width(&solid, "cxn-native-half", 15_875);
     let (hw, _, half_rgb) = export_slide_png_dpi(&half, "cxn-native-half-out", 144);
     assert_ne!(
@@ -14279,6 +14279,159 @@ fn native_connector_odd_width_solid_and_gradient_export() {
         up_bot[1] < up_top[1],
         "反向竖直折线下端应更接近起始色 {up_top:?} {up_bot:?}"
     );
+}
+
+#[cfg(windows)]
+fn half_solid_deck(tag: &str, bent: bool) -> PathBuf {
+    if bent {
+        let mid = connector_deck(
+            tag,
+            "bentConnector2",
+            1_828_800,
+            914_400,
+            80 * 9525,
+            80 * 9525,
+        );
+        let thick = rewrite_connector_width(&mid, &format!("{tag}-w"), 19_050);
+        map_cxn_rewrite(&thick, &format!("{tag}-solid"), |block| {
+            replace_cxn_ln_fill(
+                block,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+            )
+        })
+    } else {
+        let mid = connector_deck(
+            tag,
+            "straightConnector1",
+            1_828_800,
+            914_400,
+            80 * 9525,
+            762_000,
+        );
+        let two = flatten_connector(&mid, &format!("{tag}-2px"));
+        map_cxn_rewrite(&two, &format!("{tag}-solid"), |block| {
+            replace_cxn_ln_fill(
+                block,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+            )
+        })
+    }
+}
+
+#[cfg(windows)]
+fn half_grad_deck(tag: &str, bent: bool) -> PathBuf {
+    let solid = half_solid_deck(tag, bent);
+    map_cxn_rewrite(&solid, &format!("{tag}-grad"), |block| {
+        replace_cxn_ln_fill(block, CXN_LINE_GRAD)
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn native_connector_half_width_matches_official_profiles() {
+    let cases = [
+        (
+            "straight-solidfill",
+            half_solid_deck("cxn-half-straight-solid", false),
+            false,
+            false,
+        ),
+        (
+            "bent-solidfill",
+            half_solid_deck("cxn-half-bent-solid", true),
+            true,
+            false,
+        ),
+        (
+            "straight-lngrad",
+            half_grad_deck("cxn-half-straight-grad", false),
+            false,
+            true,
+        ),
+        (
+            "bent-lngrad",
+            half_grad_deck("cxn-half-bent-grad", true),
+            true,
+            true,
+        ),
+    ];
+    // PowerPoint 16.0 原件整页的截面。世界相位相同，纯色笔宽与渐变笔宽却会分开换档。
+    let bg = 0xAABBCC;
+    let half = 0x555D66;
+    let center = 0xFFB800;
+    let yellow = 0xFFFF00;
+    for (stem, deck, bent, gradient) in cases {
+        for dpi in [120_i64, 144, 168] {
+            let (w, h, rgb) = export_slide_png_dpi(&deck, &format!("{stem}-{dpi}-half"), dpi);
+            let px = |coord| (coord * dpi / 96) as u32;
+            assert_eq!((w, h), (px(1280), px(720)));
+            let (across, down) = match (dpi, gradient) {
+                (120, false) => ([bg, half, 0, half, bg], [bg, half, 0, half, bg]),
+                (144, false) => ([bg, 0, 0, 0, bg], [bg, 0, 0, 0, bg]),
+                (168, false) => ([half, 0, 0, 0, half], [half, 0, 0, 0, half]),
+                (120, true) => (
+                    [bg, 0xEAB933, center, 0xEAB933, bg],
+                    [bg, 0xEAEE33, yellow, 0xEAEE33, bg],
+                ),
+                (144, true) => (
+                    [bg, center, center, center, bg],
+                    [bg, 0xFFFE00, yellow, yellow, bg],
+                ),
+                (168, true) => (
+                    [0xBFBA99, center, center, center, 0xBFBA99],
+                    [0xBFCC99, 0xFFFE00, yellow, yellow, 0xBFCC99],
+                ),
+                _ => unreachable!(),
+            };
+            for (i, color) in across.into_iter().enumerate() {
+                assert_eq!(
+                    pixel(&rgb, w, px(232), px(96) - 2 + i as u32),
+                    rgb_at(color),
+                    "{stem} {dpi} DPI 横段截面 {i}"
+                );
+            }
+            if bent {
+                for (i, color) in down.into_iter().enumerate() {
+                    assert_eq!(
+                        pixel(&rgb, w, px(272) - 2 + i as u32, px(136)),
+                        rgb_at(color),
+                        "{stem} {dpi} DPI 竖段截面 {i}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 竖直直线的精确半整数渐变仍走旧路径，只要求画出，不按官方图验收。
+    let mid = connector_deck(
+        "cxn-half-vert-grad",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        80 * 9525,
+    );
+    let vert = map_cxn_rewrite(&mid, "cxn-half-vert-ext", |block| {
+        block.replace(r#"cx="762000""#, r#"cx="0""#)
+    });
+    let vert = rewrite_connector_width(&vert, "cxn-half-vert-w", 19_050);
+    let vert = map_cxn_rewrite(&vert, "cxn-half-vert-fill", |block| {
+        replace_cxn_ln_fill(
+            block,
+            &CXN_LINE_GRAD.replace(r#"ang="0""#, r#"ang="5400000""#),
+        )
+    });
+    let (vw, _, vrgb) = export_slide_png_dpi(&vert, "cxn-half-vert-out", 120);
+    let page = rgb_at(0xAABBCC);
+    let mut ink = 0u32;
+    for y in 118..220 {
+        for x in 236..246 {
+            if pixel(&vrgb, vw, x, y) != page {
+                ink += 1;
+            }
+        }
+    }
+    assert!(ink >= 20, "竖直半整数渐变仍应画出 ink={ink}");
 }
 
 fn glow_xml(rad: &str, color_xml: &str) -> String {

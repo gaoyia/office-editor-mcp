@@ -130,17 +130,32 @@ fn paint_native_connector_windows(
         return false;
     }
     if fill.local_name() == "gradFill" {
-        let Some((pen_px, start, end, ang)) =
-            native_connector_gradient(fill, pen_emu, dpi, bent, cx)
-        else {
+        let Some((start, end, ang)) = native_connector_gradient_stops(fill, bent, cx) else {
             return false;
         };
-        let phase = if pen_px % 2 == 1 { 0.5 } else { 0.0 };
+        // 整像素线宽仍走原来的取整笔宽；精确半整数只接管水平直线和单折。
+        let (pen, phase) = if let Some(pen_px) = native_connector_exact_width(pen_emu, dpi) {
+            let phase = if pen_px % 2 == 1 { 0.5 } else { 0.0 };
+            (f64::from(pen_px), phase)
+        } else if native_connector_width_is_half(pen_emu, dpi) && (bent || cx != 0) {
+            let raw = native_connector_raw_px(pen_emu, dpi);
+            // 此处已用整数识别出半整数。以 2 为下界，不会因双精度换算略小于 2.5 而漏画。
+            if !(2.0..=100_000.0).contains(&raw) {
+                return false;
+            }
+            let Some(nominal) = native_connector_half_nominal(pen_emu, dpi) else {
+                return false;
+            };
+            let phase = if nominal % 2 == 1 { 0.5 } else { 0.0 };
+            (raw, phase)
+        } else {
+            return false;
+        };
         let left = f64::from(origin_x) + phase;
         let top = f64::from(origin_y) + phase;
-        let Some(brush) = native_connector_grad_brush(
-            start, end, ang, left, top, span_x, span_y, f64::from(pen_px), bent,
-        ) else {
+        let Some(brush) =
+            native_connector_grad_brush(start, end, ang, left, top, span_x, span_y, pen, bent)
+        else {
             return false;
         };
         let points = native_connector_points(left, top, span_x, span_y, bent);
@@ -149,7 +164,7 @@ fn paint_native_connector_windows(
             width,
             height,
             &points,
-            pen_px as f32,
+            pen as f32,
             DeviceConnectorBrush::Gradient(&brush),
         );
     }
@@ -159,13 +174,22 @@ fn paint_native_connector_windows(
     let Some(color) = only_child(fill).and_then(native_connector_srgb) else {
         return false;
     };
-    if native_connector_width_is_half(pen_emu, dpi) {
-        return false;
-    }
-    let Some(pen_px) = native_connector_round_width(pen_emu, dpi) else {
-        return false;
+    // 非半整数仍按整数乘积就近取整；精确半整数的相位看双精度名义宽度，笔宽另按单精度比例。
+    let (pen_px, phase_src) = if native_connector_width_is_half(pen_emu, dpi) {
+        let Some(nominal) = native_connector_half_nominal(pen_emu, dpi) else {
+            return false;
+        };
+        let Some(pen_px) = native_connector_half_solid_pen(pen_emu, dpi) else {
+            return false;
+        };
+        (pen_px, nominal)
+    } else {
+        let Some(pen_px) = native_connector_round_width(pen_emu, dpi) else {
+            return false;
+        };
+        (pen_px, pen_px)
     };
-    let phase = if pen_px % 2 == 1 { 0.5 } else { 0.0 };
+    let phase = if phase_src % 2 == 1 { 0.5 } else { 0.0 };
     let left = f64::from(origin_x) + phase;
     let top = f64::from(origin_y) + phase;
     let points = native_connector_points(left, top, span_x, span_y, bent);
@@ -292,6 +316,49 @@ fn native_connector_exact_width(emu: i64, dpi: RenderDpi) -> Option<i32> {
         .filter(|&px| (2..=100_000).contains(&px))
 }
 
+/// 每 EMU 的像素比例。先除后乘，不走 `RenderDpi::emu_to_px_f`。
+#[cfg(windows)]
+fn native_connector_px_scale(dpi: RenderDpi) -> f64 {
+    dpi.get() / 914_400.0
+}
+
+/// 未取整的设备线宽：`emu * (dpi / 914400)`。
+#[cfg(windows)]
+fn native_connector_raw_px(emu: i64, dpi: RenderDpi) -> f64 {
+    (emu as f64) * native_connector_px_scale(dpi)
+}
+
+/// 精确半整数的名义宽度，只用于相位：双精度比例乘源线宽后就近取整，至少 1。
+#[cfg(windows)]
+fn native_connector_half_nominal(emu: i64, dpi: RenderDpi) -> Option<i32> {
+    if emu <= 0 {
+        return None;
+    }
+    let px = (native_connector_raw_px(emu, dpi) + 0.5).floor();
+    if !px.is_finite() {
+        return None;
+    }
+    i32::try_from(px.max(1.0) as i64)
+        .ok()
+        .filter(|&px| px <= 100_000)
+}
+
+/// 精确半整数的纯色笔宽：先把比例收成单精度，再乘源线宽并就近取整，至少 1。
+#[cfg(windows)]
+fn native_connector_half_solid_pen(emu: i64, dpi: RenderDpi) -> Option<i32> {
+    if emu <= 0 {
+        return None;
+    }
+    let scale = native_connector_px_scale(dpi) as f32;
+    let px = ((emu as f64) * f64::from(scale) + 0.5).floor();
+    if !px.is_finite() {
+        return None;
+    }
+    i32::try_from(px.max(1.0) as i64)
+        .ok()
+        .filter(|&px| px <= 100_000)
+}
+
 #[cfg(windows)]
 fn native_connector_srgb(clr: &Element) -> Option<[u8; 3]> {
     if clr.local_name() != "srgbClr" || clr.element_children().next().is_some() {
@@ -300,14 +367,13 @@ fn native_connector_srgb(clr: &Element) -> Option<[u8; 3]> {
     parse_rgb(clr.attr("val")?)
 }
 
+/// 解析原生渐变的两端色和轴向。线宽是否可画由调用方按整像素或精确半整数分别判断。
 #[cfg(windows)]
-fn native_connector_gradient(
+fn native_connector_gradient_stops(
     grad: &Element,
-    pen_emu: i64,
-    dpi: RenderDpi,
     bent: bool,
     cx: i64,
-) -> Option<(i32, [u8; 3], [u8; 3], i64)> {
+) -> Option<([u8; 3], [u8; 3], i64)> {
     if grad.child_by_local("path").is_some() || grad.child_by_local("tileRect").is_some() {
         return None;
     }
@@ -345,8 +411,7 @@ fn native_connector_gradient(
     if parsed[0].0 != 0 || parsed[1].0 != 100_000 {
         return None;
     }
-    let pen_px = native_connector_exact_width(pen_emu, dpi)?;
-    Some((pen_px, parsed[0].1, parsed[1].1, deg))
+    Some((parsed[0].1, parsed[1].1, deg))
 }
 
 #[cfg(windows)]
