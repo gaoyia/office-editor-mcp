@@ -651,6 +651,8 @@
   - 18 磅 Calibri 在 118／120／121 DPI 的两色覆盖相同，119／122 DPI 却各有 1639 个像素的反算覆盖不同，最大差 123，遮罩仍相同。细扫复现探索批次的重叠样本，不把模式归纳成单一字号或设备字号阈值。
   - 使用原有 EMF 矢量输入，在每页测试 1200 组 DirectWrite 灰度配置。按通道绝对误差选出的八个最佳结果仍各差 1992 至 3909 个像素。另对四张高 DPI 图回放 Calibri 无提示轮廓，每张测试 162 组；最佳结果仍各差 2580 至 3354 个覆盖像素。两路逐格也都未达到零差异。
   - 证据和复跑脚本见桌面 `PowerPoint Medium Style 1 字形覆盖与混色复验.zip`。正式代码未变，原包 34 个文件哈希不变，需继续查绘字原点、逐字位置和覆盖模式。
+  - 矢量探针直接读历史 EMF 记录和源 PPTX。格左边界加左边距后除以 1524，可复现两份原件的 18 个横向原点；字号换成每英寸 600 单位后按 Calibri 字体的 `hmtx` 换算并取整，54 个前进宽全部一致。这两个结果尚未证明 PNG 使用同样的横向位置。
+  - 纵向基线在 72 条旧字号记录上仍未复现。字体表、GDI、GDI＋与 DirectWrite 的 109 个候选最多命中 7 条，误差为 −9 至 ＋41 个逻辑单位；给任一候选加单一固定偏移也不能通过。探针复跑的报告逐字节一致。32 份证据见桌面 `PowerPoint Medium Style 1 矢量基线复验.zip`，不改正式代码或移动原件。
 - 随后三批逐页复查共 44 包、198 份源件和 243 页。其中 PowerPoint 成功导出 242 页，库导出 243 页；70 页逐像素相同，无整包通过。`pr-ni-pptx-ink-probe` 的 `ink-msink.pptx` 再次无法由 PowerPoint 正常导出，不作金样。证据见 `%TEMP%/office-pptx-all-pages-qumirg34`、`%TEMP%/office-pptx-all-pages-mhnihbo0`、`%TEMP%/office-pptx-all-pages-u62x2nmr`。
 - **PowerPoint 墨迹：区分笔迹坐标精度、笔刷和栅格覆盖。** 按既有索引比对 719 份 PPTX 源件，只在 `pr-ni-pptx-ink-probe` 与 `pr-ni-pptx-ink-待审` 找到同哈希的 `ink-himetric.pptx`。两个包不是完整替代；`pr-ni-pptx-oleinksa-probe` 的 3 份原件也未找到同哈希替代件。
   - PowerPoint 与当前 CLI 各完成 30 张 96 DPI 页图，其中有 8 份历史原件，另外一份是重复导出的基线。`ink-himetric` 当前重导逐像素复现旧官方图和旧库图：外框相同，整页仍差 1896 个像素，最大通道差 55。
