@@ -75,6 +75,20 @@ fn paint_preset_geom(
         return Ok(());
     }
     let geom = sp_pr.child_by_local("prstGeom");
+    if try_paint_native_funnel(
+        pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi, &effects, geom, x, y, cx, cy,
+    ) {
+        let (tx, ty, tw, th) = (
+            emu_px(x, dpi),
+            emu_px(y, dpi),
+            emu_px(cx, dpi),
+            emu_px(cy, dpi),
+        );
+        if tw > 0 && th > 0 {
+            paint_tx(pkg, part, sp, tx, ty, tw, th, rgb, width, height, dpi);
+        }
+        return Ok(());
+    }
     let layers = if prst.is_empty() {
         super::geom_path::cust_geom_layers(sp_pr, wf, hf)?.ok_or_else(unsupported)?
     } else if let Some(shape) = preset_shape(prst, wf, hf, geom) {
@@ -130,6 +144,153 @@ fn paint_preset_geom(
         paint_tx(pkg, part, sp, tx, ty, tw, th, rgb, width, height, dpi);
     }
     Ok(())
+}
+
+/// Windows 上，本页未编组、未变换的不透明纯色漏斗走原生曲线填充。
+/// 条件不满足或 GDI+ 失败时返回 false，调用方继续走原来的折线路径。
+#[allow(clippy::too_many_arguments)]
+fn try_paint_native_funnel(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+    prst: &str,
+    chain: &[super::layout_check::GroupXfrm],
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+    geom: Option<&Element>,
+    x: i64,
+    y: i64,
+    cx: i64,
+    cy: i64,
+) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi, effects, geom, x, y, cx, cy,
+        );
+        false
+    }
+    #[cfg(windows)]
+    {
+        if prst != "funnel"
+            || !slide_part_is_slide(part)
+            || !chain.is_empty()
+            || shape_ph(sp).is_some()
+            || uses_bg_fill(sp)
+            || sp_pr.child_by_local("custGeom").is_some()
+            || !effects.is_empty()
+            || sp_pr.child_by_local("scene3d").is_some()
+            || sp_pr.child_by_local("sp3d").is_some()
+        {
+            return false;
+        }
+        let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
+            return false;
+        };
+        if crate::xml::attr_is_true(xfrm, "flipH") || crate::xml::attr_is_true(xfrm, "flipV") {
+            return false;
+        }
+        if rot_radians(xfrm.attr("rot")).ok() != Some(0.0) {
+            return false;
+        }
+        if x < 0 || y < 0 || cx <= 0 || cy <= 0 {
+            return false;
+        }
+        let style = sp.child_by_local("style");
+        let no_ref = |name| {
+            style.and_then(|s| s.child_by_local(name)).is_none_or(|r| r.attr("idx") == Some("0"))
+        };
+        if !line_is_clear(sp_pr)
+            || (sp_pr.child_by_local("ln").is_none() && !no_ref("lnRef"))
+            || !no_ref("effectRef")
+        {
+            return false;
+        }
+        let Some(fill) = sp_pr.child_by_local("solidFill") else {
+            return false;
+        };
+        if sp_pr.element_children().any(|el| {
+            matches!(
+                el.local_name(),
+                "noFill" | "gradFill" | "blipFill" | "pattFill" | "grpFill"
+            )
+        }) {
+            return false;
+        }
+        let Some(color) = opaque_rgb(fill) else {
+            return false;
+        };
+        let Some((page_cx, page_cy)) = slide_page_emu(pkg) else {
+            return false;
+        };
+        if !emu_axis_exact_px(page_cx, dpi, width) || !emu_axis_exact_px(page_cy, dpi, height) {
+            return false;
+        }
+        let Some(left) = emu_edge_floor_half(x, dpi) else {
+            return false;
+        };
+        let Some(top) = emu_edge_floor_half(y, dpi) else {
+            return false;
+        };
+        let Some(right) = x.checked_add(cx).and_then(|v| emu_edge_floor_half(v, dpi)) else {
+            return false;
+        };
+        let Some(bottom) = y.checked_add(cy).and_then(|v| emu_edge_floor_half(v, dpi)) else {
+            return false;
+        };
+        let box_w = right - left;
+        let box_h = bottom - top;
+        if box_w <= 0 || box_h <= 0 {
+            return false;
+        }
+        let Some(figures) =
+            super::geom_path::funnel_curve_figures(f64::from(box_w), f64::from(box_h), geom)
+        else {
+            return false;
+        };
+        let ox = f64::from(left);
+        let oy = f64::from(top);
+        let device: Vec<Vec<DeviceFillSeg>> = figures
+            .into_iter()
+            .map(|figure| {
+                figure
+                    .into_iter()
+                    .map(|seg| match seg {
+                        super::geom_path::FunnelSeg::Line { from, to } => DeviceFillSeg::Line {
+                            x1: (from.0 + ox) as f32,
+                            y1: (from.1 + oy) as f32,
+                            x2: (to.0 + ox) as f32,
+                            y2: (to.1 + oy) as f32,
+                        },
+                        super::geom_path::FunnelSeg::Cubic { p0, p1, p2, p3 } => {
+                            DeviceFillSeg::Cubic {
+                                x1: (p0.0 + ox) as f32,
+                                y1: (p0.1 + oy) as f32,
+                                x2: (p1.0 + ox) as f32,
+                                y2: (p1.1 + oy) as f32,
+                                x3: (p2.0 + ox) as f32,
+                                y3: (p2.1 + oy) as f32,
+                                x4: (p3.0 + ox) as f32,
+                                y4: (p3.1 + oy) as f32,
+                            }
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        fill_device_alternate_figures(rgb, width, height, &device, color)
+    }
+}
+
+#[cfg(windows)]
+fn slide_page_emu(pkg: &Package) -> Option<(i64, i64)> {
+    let pres_part = opc::office_document_part(pkg).ok()?;
+    let pres = super::list_pin::parse_part(pkg, &pres_part).ok()?;
+    Some(super::picture::canvas_size(&pres.root))
 }
 
 fn preset_fill_color(

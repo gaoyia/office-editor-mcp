@@ -16764,6 +16764,157 @@ fn funnel_and_chart_marks_are_painted_from_official_path_defs() {
     }
 }
 
+fn export_slide_png_dpi(deck: &Path, tag: &str, dpi: i64) -> (u32, u32, Vec<u8>) {
+    let out = tmp(tag).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "dpi": dpi,
+        "output": out.to_string_lossy()
+    }));
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+#[cfg(windows)]
+#[test]
+fn funnel_rounds_both_device_edges_before_building_curves() {
+    let deck = preset_deck_as("funnel-edges", "rect", "funnel");
+    let partial = tmp("funnel-partial-edges");
+    rewrite_slide(&deck, &partial, |xml| {
+        let xml = swap(xml, r#"x="1828800""#, r#"x="1832800""#);
+        swap(xml, r#"cx="914400""#, r#"cx="918400""#)
+    });
+    let whole = tmp("funnel-whole-edges");
+    rewrite_slide(&deck, &whole, |xml| {
+        swap(xml, r#"cx="914400""#, r#"cx="923925""#)
+    });
+    // 左边仍是第 192 列，右边进到第 289 列，不能分别取整原点和宽度。
+    let expected = export_slide_png(&whole, "funnel-whole-edges-png");
+    assert!(export_slide_png(&partial, "funnel-partial-edges-png") == expected);
+    assert!(export_slide_png(&deck, "funnel-original-edges-png") != expected);
+}
+
+#[test]
+fn funnel_out_of_scope_styles_still_export() {
+    let deck = preset_deck_as("funnel-scope", "rect", "funnel");
+    let (w, rgb) = export_slide_png(&deck, "funnel-scope-base");
+    let filled = (96..192u32)
+        .flat_map(|y| (192..288u32).map(move |x| (x, y)))
+        .filter(|&(x, y)| pixel(&rgb, w, x, y) == [0x00, 0xAA, 0x00])
+        .count();
+    assert!(filled > 200, "无描边漏斗应留下填充，实际 {filled}");
+
+    let stroked = tmp("funnel-scope-stroke");
+    rewrite_slide(&deck, &stroked, |xml| {
+        xml.replace(
+            "<a:ln><a:noFill/></a:ln>",
+            r#"<a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>"#,
+        )
+    });
+    let (_, stroke_rgb) = export_slide_png(&stroked, "funnel-scope-stroke-out");
+    assert_ne!(stroke_rgb, rgb, "带描边的漏斗应离开无描边路径");
+
+    let faded = tmp("funnel-scope-alpha");
+    rewrite_slide(&deck, &faded, |xml| {
+        xml.replace(
+            r#"<a:srgbClr val="00AA00"/>"#,
+            r#"<a:srgbClr val="00AA00"><a:alpha val="50000"/></a:srgbClr>"#,
+        )
+    });
+    let (_, alpha_rgb) = export_slide_png(&faded, "funnel-scope-alpha-out");
+    assert_ne!(alpha_rgb, rgb, "半透明漏斗应离开不透明路径");
+
+    let turned = tmp("funnel-scope-rot");
+    rewrite_slide(&deck, &turned, |xml| {
+        xml.replace("<a:xfrm>", r#"<a:xfrm rot="5400000">"#)
+    });
+    let (_, rot_rgb) = export_slide_png(&turned, "funnel-scope-rot-out");
+    assert_ne!(rot_rgb, rgb, "旋转漏斗应离开未变换路径");
+
+    let background = tmp("funnel-scope-bg");
+    rewrite_slide(&deck, &background, |xml| {
+        let xml = swap(xml, "<p:sp>", r#"<p:sp useBgFill="1">"#);
+        swap(
+            xml,
+            r#"<a:solidFill><a:srgbClr val="00AA00"/></a:solidFill>"#,
+            "",
+        )
+    });
+    let (_, bg_rgb) = export_slide_png(&background, "funnel-scope-bg-out");
+    assert!(bg_rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .all(|px| *px == [0xAA, 0xBB, 0xCC]));
+
+    let canvas = tmp("funnel-scope-canvas");
+    rewrite_named(&deck, &canvas, |name, xml| {
+        if name == "ppt/presentation.xml" {
+            xml.replace(r#"cx="12192000""#, r#"cx="12195200""#)
+        } else {
+            xml
+        }
+    });
+    let (cw, _, canvas_rgb) = export_slide_png_dpi(&canvas, "funnel-scope-canvas-out", 96);
+    assert_eq!(cw, 1280, "非整数页宽仍按现有四舍五入画布出图");
+    assert!(
+        canvas_rgb.as_chunks::<3>().0.contains(&[0x00, 0xAA, 0x00]),
+        "非整数画布上的漏斗仍应画出"
+    );
+    #[cfg(windows)]
+    assert!(canvas_rgb != rgb, "非整数画布应沿用折线路径");
+
+    let custom = tmp("funnel-scope-cust");
+    rewrite_slide(&deck, &custom, |xml| {
+        replace_prst_geom(
+            xml,
+            concat!(
+                r#"<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/>"#,
+                r#"<a:rect l="l" t="t" r="r" b="b"/>"#,
+                r#"<a:pathLst><a:path w="21600" h="21600">"#,
+                r#"<a:moveTo><a:pt x="0" y="0"/></a:moveTo>"#,
+                r#"<a:lnTo><a:pt x="21600" y="0"/></a:lnTo>"#,
+                r#"<a:lnTo><a:pt x="21600" y="21600"/></a:lnTo>"#,
+                r#"<a:lnTo><a:pt x="0" y="21600"/></a:lnTo>"#,
+                r#"<a:close/></a:path></a:pathLst></a:custGeom>"#
+            ),
+        )
+    });
+    let (_, cust_rgb) = export_slide_png(&custom, "funnel-scope-cust-out");
+    assert_eq!(pixel(&cust_rgb, w, 200, 110), [0x00, 0xAA, 0x00]);
+}
+
+#[test]
+#[cfg(windows)]
+fn funnel_native_fill_still_paints_shape_text() {
+    let src = preset_deck_fill("funnel-text-src", "rect", "00AA00", "Hi");
+    let deck = tmp("funnel-text");
+    rewrite_slide(&src, &deck, |xml| {
+        swap(xml, r#"prst="rect""#, r#"prst="funnel""#)
+    });
+    let blank = tmp("funnel-text-blank");
+    rewrite_slide(&deck, &blank, |xml| swap(xml, ">Hi</a:t>", "></a:t>"));
+    let (_, rgb) = export_slide_png(&deck, "funnel-text-out");
+    let (_, no_text) = export_slide_png(&blank, "funnel-text-blank-out");
+    assert!(rgb != no_text, "漏斗形状文字仍应画出");
+}
+
+#[test]
+fn chart_marks_keep_the_old_preset_path() {
+    let page = rgb_at(0xAABBCC);
+    for (prst, tag) in [
+        ("chartPlus", "prst-chart-plus-old"),
+        ("chartStar", "prst-chart-star-old"),
+        ("chartX", "prst-chart-x-old"),
+    ] {
+        let (w, rgb, n) = official_preset_fill_count(prst, tag);
+        assert!(n > 20, "{prst} 仍应按官方折线路径画出");
+        assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} 框外应保持页底");
+    }
+}
+
 fn replace_prst_geom(xml: String, replacement: &str) -> String {
     let start = xml.find("<a:prstGeom").expect("prstGeom");
     let rest = &xml[start..];

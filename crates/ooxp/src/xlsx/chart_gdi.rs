@@ -1884,6 +1884,19 @@ mod win {
             height: f32,
         ) -> i32;
         fn GdipCreatePath(mode: i32, path: *mut *mut c_void) -> i32;
+        fn GdipStartPathFigure(path: *mut c_void) -> i32;
+        fn GdipAddPathLine(path: *mut c_void, x1: f32, y1: f32, x2: f32, y2: f32) -> i32;
+        fn GdipAddPathBezier(
+            path: *mut c_void,
+            x1: f32,
+            y1: f32,
+            x2: f32,
+            y2: f32,
+            x3: f32,
+            y3: f32,
+            x4: f32,
+            y4: f32,
+        ) -> i32;
         fn GdipAddPathArc(
             path: *mut c_void,
             x: f32,
@@ -2641,6 +2654,150 @@ mod win {
                 }
                 blend(min_x + px, min_y + py, cov);
             }
+        }
+        true
+    }
+
+    /// 设备路径上的一段直线或三次贝塞尔。坐标是页面像素。
+    #[derive(Clone, Copy)]
+    pub enum DeviceFillSeg {
+        Line {
+            x1: f32,
+            y1: f32,
+            x2: f32,
+            y2: f32,
+        },
+        Cubic {
+            x1: f32,
+            y1: f32,
+            x2: f32,
+            y2: f32,
+            x3: f32,
+            y3: f32,
+            x4: f32,
+            y4: f32,
+        },
+    }
+
+    /// 用 GDI+ 抗锯齿和半像素偏移，把多条闭合轮廓一次按交替规则填进页面 RGB。
+    pub fn fill_device_alternate_figures(
+        rgb: &mut [u8],
+        page_w: u32,
+        page_h: u32,
+        figures: &[Vec<DeviceFillSeg>],
+        color: [u8; 3],
+    ) -> bool {
+        if page_w == 0
+            || page_h == 0
+            || figures.is_empty()
+            || rgb.len() < (page_w as usize) * (page_h as usize) * 3
+            || gdiplus_token().is_none()
+        {
+            return false;
+        }
+        let n = (page_w as usize) * (page_h as usize);
+        let mut pixels = vec![0u32; n];
+        for (i, px) in pixels.iter_mut().enumerate() {
+            let o = i * 3;
+            *px = 0xFF00_0000
+                | (u32::from(rgb[o]) << 16)
+                | (u32::from(rgb[o + 1]) << 8)
+                | u32::from(rgb[o + 2]);
+        }
+        let argb = 0xFF00_0000
+            | (u32::from(color[0]) << 16)
+            | (u32::from(color[1]) << 8)
+            | u32::from(color[2]);
+        let drawn = unsafe {
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                page_w as i32,
+                page_h as i32,
+                (page_w as i32) * 4,
+                PIXEL_FORMAT_32BPP_ARGB,
+                pixels.as_mut_ptr().cast(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return false;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipBitmapSetResolution(bitmap, 96.0, 96.0) != 0
+                || GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0
+                || graphics.is_null()
+            {
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            let mut brush = std::ptr::null_mut();
+            if GdipSetPageUnit(graphics, UNIT_PIXEL) != 0
+                || GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) != 0
+                || GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) != 0
+                || GdipCreateSolidFill(argb, &mut brush) != 0
+                || brush.is_null()
+            {
+                GdipDeleteGraphics(graphics);
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            let mut path = std::ptr::null_mut();
+            // FillModeAlternate = 0，内外轮廓一次交替填充，不把两次覆盖相减。
+            let mut ok = GdipCreatePath(0, &mut path) == 0 && !path.is_null();
+            if ok {
+                for figure in figures {
+                    if figure.is_empty() {
+                        ok = false;
+                        break;
+                    }
+                    if GdipStartPathFigure(path) != 0 {
+                        ok = false;
+                        break;
+                    }
+                    for seg in figure {
+                        let status = match *seg {
+                            DeviceFillSeg::Line { x1, y1, x2, y2 } => {
+                                GdipAddPathLine(path, x1, y1, x2, y2)
+                            }
+                            DeviceFillSeg::Cubic {
+                                x1,
+                                y1,
+                                x2,
+                                y2,
+                                x3,
+                                y3,
+                                x4,
+                                y4,
+                            } => GdipAddPathBezier(path, x1, y1, x2, y2, x3, y3, x4, y4),
+                        };
+                        if status != 0 {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if !ok || GdipClosePathFigure(path) != 0 {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            let filled = ok && GdipFillPath(graphics, brush, path) == 0;
+            if !path.is_null() {
+                GdipDeletePath(path);
+            }
+            GdipDeleteBrush(brush);
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(bitmap);
+            filled
+        };
+        if !drawn {
+            return false;
+        }
+        for (i, px) in pixels.iter().enumerate() {
+            let o = i * 3;
+            rgb[o] = ((px >> 16) & 0xff) as u8;
+            rgb[o + 1] = ((px >> 8) & 0xff) as u8;
+            rgb[o + 2] = (px & 0xff) as u8;
         }
         true
     }
@@ -3921,12 +4078,12 @@ mod win {
 pub(crate) use win::device_hatch_tile;
 #[cfg(windows)]
 pub use win::{
-    decode_device_raster, ensure_ms_mincho_cloud_font, fill_device_beziers, fill_device_ellipse,
-    fill_device_line, fill_device_opaque_round_rect, fill_device_polyline,
-    fill_device_rotated_rect, fill_device_round_rect, fill_device_stroked_rect,
-    render_metafile_rgba, scale_device_pargb, scale_device_pargb_window,
+    decode_device_raster, ensure_ms_mincho_cloud_font, fill_device_alternate_figures,
+    fill_device_beziers, fill_device_ellipse, fill_device_line, fill_device_opaque_round_rect,
+    fill_device_polyline, fill_device_rotated_rect, fill_device_round_rect,
+    fill_device_stroked_rect, render_metafile_rgba, scale_device_pargb, scale_device_pargb_window,
     scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window,
-    scale_device_rgba_window_f,
+    scale_device_rgba_window_f, DeviceFillSeg,
 };
 
 #[cfg(not(windows))]

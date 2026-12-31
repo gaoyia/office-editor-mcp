@@ -517,6 +517,25 @@ fn emu_px(emu: i64, dpi: RenderDpi) -> i32 {
     px.round().clamp(-100_000.0, 100_000.0) as i32
 }
 
+/// 非负 EMU 边界按 `floor(v + 0.5)` 量化到设备像素。只给已验证的漏斗路径用。
+#[cfg(windows)]
+fn emu_edge_floor_half(emu: i64, dpi: RenderDpi) -> Option<i32> {
+    if emu < 0 {
+        return None;
+    }
+    let px = (i128::from(emu) * i128::from(dpi.get() as u32) + 457_200) / 914_400;
+    i32::try_from(px).ok().filter(|&px| px <= 100_000)
+}
+
+/// 页面某一轴的 EMU 在请求 DPI 下是否正好落在整数设备像素上。
+#[cfg(windows)]
+fn emu_axis_exact_px(emu: i64, dpi: RenderDpi, px: u32) -> bool {
+    if emu <= 0 {
+        return false;
+    }
+    i128::from(emu) * i128::from(dpi.get() as u32) == i128::from(px) * 914_400
+}
+
 /// Device box from EMU origin+extent with independent edge rounding.
 /// Official Slide.Export master full-bleed pic (ff45 @96): off=3175 ext=12185015
 /// → round(x)=0, round(x+cx)=1280, span=1280; round(cx) alone was 1279 and left x=1279.
