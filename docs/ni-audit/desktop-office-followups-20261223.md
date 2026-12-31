@@ -174,6 +174,16 @@
     行首坐标不等同于 PNG 的可见墨迹。现有 `float_tight_half_clamps_to_picture_edge` 检查的是不透明图片外的可见文字，不能证明 Word 在该处才开始排字。
   - 24 项现有浮图页图回归通过。本轮没有新的官方 PNG，未修改绘制。两包保留原位，
     证据在 `%TEMP%/office-word-float-wrap-audit-efd07aa2cc3e42e7956dd31c74e43aad`；拟议行为见 [Word 分册](../json-contract-docx.md#浮图绕排多边形的水平边界拟议)。
+  - 后续以满框、半框、三角形和无绕排作对照，只改 PNG 的透明度及锚点的 `behindDoc`，共 36 份。
+    Word 16.0 的 `ExportAsFixedFormat` 试导超时，改从 `Page.EnhMetaFileBits` 取得 36 张页面 EMF，并分开检查文字记录、图像记录和原生回放。
+    这批 EMF 是叠放取证，不是整页 WinRT 金样。
+  - 半框 `tight` 与 `through` 的首条文字记录都排入 `Calibri`，满框没有。回放后，全透明半框都在原图框内留下 25 个字形像素；
+    三角形有 12 个。图片全不透明时，这些像素都被盖住；半透明时，图片在前的混色与回放值最大相差不到 1 个通道值。
+    当前库的透明半框和三角形均未在原图框内排出可见文字，故旧不透明对照不能单独验证行首是否正确。
+  - 对五类带绕排的对照，改 `behindDoc` 后同透明度的 15 对回放图均无差异。
+    `wrapNone` 正对照在半透明和不透明两档各差 626 个像素，表明确实能区分叠放次序。
+    后续实现先限 `behindDoc` 关闭的合法轮廓；带绕排时开启该值的正式 PNG 行为另验。
+    证据见上述临时目录的 `layer`。
 - `pr-ni-docx-table-theme-fill-cell-corners-待审` 的五份源件另重导一次，两批官方图与库图全部逐像素一致，且未多出页面。旧参考图相差 1067 至 5912 像素，当前不能复现旧结论。包内 22 个文件归档前后哈希相同，重复验证见 `%TEMP%/office-word-all-pages-jmlojile`。
 - 再复查 10 包、61 份源件和 61 页，Word 与库均能导出，全部仍有像素差。涉及段落制表位、公式、节栏和表格边框。证据见 `%TEMP%/office-word-all-pages-4yn1bxao`。
 - 再复查 9 包、63 份源件和 63 页，Word 与库均能导出，全部仍有像素差。涉及双向段落、文档网格、框架、节修订、段落边框、页码子元素及文字样式。证据见 `%TEMP%/office-word-all-pages-ctspwa0b`。
