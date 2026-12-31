@@ -1,9 +1,10 @@
-/// Windows 上未变换的轴对齐直线 / 单折连接符，按设备相位走原生 GDI＋描边。
-/// 渐变与纯色分别检查启用条件；不满足或原生失败时返回 false，调用方继续走原来的路径。
+/// Windows 上符合范围的连接符，按设备相位走原生 GDI＋描边。
+/// 渐变、纯色与 `ltHorz` 图案分别检查启用条件；不满足或原生失败时返回 false，调用方继续走原来的路径。
 #[allow(clippy::too_many_arguments)]
 fn try_paint_native_connector(
     pkg: &Package,
     part: &str,
+    sp: &Element,
     sp_pr: &Element,
     prst: &str,
     chain: &[super::layout_check::GroupXfrm],
@@ -16,14 +17,14 @@ fn try_paint_native_connector(
     #[cfg(not(windows))]
     {
         let _ = (
-            pkg, part, sp_pr, prst, chain, rgb, width, height, dpi, effects,
+            pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi, effects,
         );
         false
     }
     #[cfg(windows)]
     {
         paint_native_connector_windows(
-            pkg, part, sp_pr, prst, chain, rgb, width, height, dpi, effects,
+            pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi, effects,
         )
     }
 }
@@ -32,6 +33,7 @@ fn try_paint_native_connector(
 fn paint_native_connector_windows(
     pkg: &Package,
     part: &str,
+    sp: &Element,
     sp_pr: &Element,
     prst: &str,
     chain: &[super::layout_check::GroupXfrm],
@@ -54,9 +56,10 @@ fn paint_native_connector_windows(
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return false;
     };
-    if crate::xml::attr_is_true(xfrm, "flipH") || crate::xml::attr_is_true(xfrm, "flipV") {
+    if crate::xml::attr_is_true(xfrm, "flipH") {
         return false;
     }
+    let flip_v = crate::xml::attr_is_true(xfrm, "flipV");
     if rot_radians(xfrm.attr("rot")).ok() != Some(0.0) {
         return false;
     }
@@ -65,13 +68,6 @@ fn paint_native_connector_windows(
         return false;
     }
     let bent = prst == "bentConnector2";
-    if bent {
-        if cx == 0 || cy == 0 {
-            return false;
-        }
-    } else if (cx == 0) == (cy == 0) {
-        return false;
-    }
     let Some(ln) = sp_pr.child_by_local("ln") else {
         return false;
     };
@@ -113,6 +109,26 @@ fn paint_native_connector_windows(
     if fills.next().is_some() {
         return false;
     }
+    if fill.local_name() == "pattFill" {
+        if sp.local_name() != "cxnSp" || ln.child_by_local("grpFill").is_some() {
+            return false;
+        }
+        return paint_native_connector_pattern(
+            rgb, width, height, dpi, prst, flip_v, cx, cy, pen_emu, origin_x, origin_y, span_x,
+            span_y, fill,
+        );
+    }
+    // 渐变与纯色仍不处理垂直翻转，也不处理等宽高对角线。
+    if flip_v {
+        return false;
+    }
+    if bent {
+        if cx == 0 || cy == 0 {
+            return false;
+        }
+    } else if (cx == 0) == (cy == 0) {
+        return false;
+    }
     if fill.local_name() == "gradFill" {
         let Some((pen_px, start, end, ang)) =
             native_connector_gradient(fill, pen_emu, dpi, bent, cx)
@@ -134,8 +150,7 @@ fn paint_native_connector_windows(
             height,
             &points,
             pen_px as f32,
-            None,
-            Some(&brush),
+            DeviceConnectorBrush::Gradient(&brush),
         );
     }
     if fill.local_name() != "solidFill" {
@@ -160,8 +175,60 @@ fn paint_native_connector_windows(
         height,
         &points,
         pen_px as f32,
-        Some(color),
-        None,
+        DeviceConnectorBrush::Solid(color),
+    )
+}
+
+/// 本页直连接符的原生 `ltHorz` 描边。范围外返回 false，由旧路径继续画。
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn paint_native_connector_pattern(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    prst: &str,
+    flip_v: bool,
+    cx: i64,
+    cy: i64,
+    pen_emu: i64,
+    origin_x: i32,
+    origin_y: i32,
+    span_x: f64,
+    span_y: f64,
+    fill: &Element,
+) -> bool {
+    if prst != "straightConnector1" {
+        return false;
+    }
+    let axis = (cx == 0) != (cy == 0);
+    let diagonal = cx > 0 && cx == cy;
+    if !axis && !diagonal {
+        return false;
+    }
+    let Some(dpi_i) = native_connector_pattern_dpi(dpi) else {
+        return false;
+    };
+    let Some((fg, bg)) = native_connector_lthorz(fill) else {
+        return false;
+    };
+    let Some(pen_px) = native_connector_exact_width(pen_emu, dpi) else {
+        return false;
+    };
+    let Some(rows) = native_connector_lthorz_rows(dpi_i, fg, bg) else {
+        return false;
+    };
+    let phase = if pen_px % 2 == 1 { 0.5 } else { 0.0 };
+    let left = f64::from(origin_x) + phase;
+    let top = f64::from(origin_y) + phase;
+    let points = native_connector_pattern_points(left, top, span_x, span_y, flip_v);
+    stroke_device_connector(
+        rgb,
+        width,
+        height,
+        &points,
+        pen_px as f32,
+        DeviceConnectorBrush::TextureRows(&rows),
     )
 }
 
@@ -359,4 +426,101 @@ fn native_connector_points(
     }
     points.push(((left + span_x) as f32, (top + span_y) as f32));
     points
+}
+
+#[cfg(windows)]
+fn native_connector_pattern_dpi(dpi: RenderDpi) -> Option<u32> {
+    let value = dpi.get();
+    if value == 96.0 {
+        Some(96)
+    } else if value == 144.0 {
+        Some(144)
+    } else if value == 192.0 {
+        Some(192)
+    } else {
+        None
+    }
+}
+
+/// 只接受单独的 `ltHorz`，以及无变换的不透明 sRGB 前景和背景。
+#[cfg(windows)]
+fn native_connector_lthorz(fill: &Element) -> Option<([u8; 3], [u8; 3])> {
+    if fill.attr("prst") != Some("ltHorz") {
+        return None;
+    }
+    let mut fg = None;
+    let mut bg = None;
+    for child in fill.element_children() {
+        match child.local_name() {
+            "fgClr" if fg.is_none() => fg = only_child(child).and_then(native_connector_srgb),
+            "bgClr" if bg.is_none() => bg = only_child(child).and_then(native_connector_srgb),
+            _ => return None,
+        }
+        if (child.local_name() == "fgClr" && fg.is_none())
+            || (child.local_name() == "bgClr" && bg.is_none())
+        {
+            return None;
+        }
+    }
+    Some((fg?, bg?))
+}
+
+/// 以 96 DPI 页原点为相位，把 `ltHorz` 条带按输出行面积平均成设备纹理。
+#[cfg(windows)]
+fn native_connector_lthorz_rows(dpi: u32, fg: [u8; 3], bg: [u8; 3]) -> Option<Vec<[u8; 3]>> {
+    if dpi == 0 || !(4 * dpi).is_multiple_of(96) {
+        return None;
+    }
+    let period = 4 * dpi / 96;
+    let mut rows = Vec::with_capacity(period as usize);
+    for y in 0..period {
+        rows.push(native_connector_lthorz_row(y, dpi, fg, bg)?);
+    }
+    Some(rows)
+}
+
+#[cfg(windows)]
+fn native_connector_lthorz_row(y: u32, dpi: u32, fg: [u8; 3], bg: [u8; 3]) -> Option<[u8; 3]> {
+    let dpi = i128::from(dpi);
+    let y0 = i128::from(y) * 96;
+    let y1 = i128::from(y + 1) * 96;
+    let mut acc = [0_i128; 3];
+    let mut t = y0;
+    while t < y1 {
+        let row = t / dpi;
+        let next = y1.min((row + 1) * dpi);
+        let weight = next - t;
+        let color = if row % 4 == 0 { fg } else { bg };
+        for (slot, channel) in acc.iter_mut().zip(color) {
+            *slot += i128::from(channel) * weight;
+        }
+        t = next;
+    }
+    let span = y1 - y0;
+    if span <= 0 {
+        return None;
+    }
+    let mut out = [0_u8; 3];
+    for (slot, sum) in out.iter_mut().zip(acc) {
+        // 恰逢一半时进一，与 144 DPI 的 128 行一致。
+        let rounded = (2 * sum + span) / (2 * span);
+        *slot = u8::try_from(rounded).ok()?;
+    }
+    Some(out)
+}
+
+#[cfg(windows)]
+fn native_connector_pattern_points(
+    left: f64,
+    top: f64,
+    span_x: f64,
+    span_y: f64,
+    flip_v: bool,
+) -> Vec<(f32, f32)> {
+    let (y0, y1) = if flip_v {
+        (top + span_y, top)
+    } else {
+        (top, top + span_y)
+    };
+    vec![(left as f32, y0 as f32), ((left + span_x) as f32, y1 as f32)]
 }

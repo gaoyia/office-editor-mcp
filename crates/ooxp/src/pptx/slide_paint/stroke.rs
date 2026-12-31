@@ -542,7 +542,7 @@ fn paint_line(
         .and_then(|geom| geom.attr("prst"))
         .unwrap_or("");
     if try_paint_native_connector(
-        pkg, part, sp_pr, prst, chain, rgb, width, height, dpi, &effects,
+        pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi, &effects,
     ) {
         return Ok(());
     }
@@ -2598,7 +2598,7 @@ fn paint_elbow(
     }
     let style = parse_line_style(sp_pr, stroke_f)?;
     if try_paint_native_connector(
-        pkg, part, sp_pr, prst, chain, rgb, width, height, dpi, &effects,
+        pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi, &effects,
     ) {
         return Ok(());
     }

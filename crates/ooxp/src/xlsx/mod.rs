@@ -93,8 +93,8 @@ pub(crate) use chart_gdi::{
     convert_wmf_to_emfplus, device_hatch_tile, fill_device_alternate_figures,
     paint_emfplus_on_slide_rgb, scale_device_pargb, scale_device_pargb_window,
     scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window_f,
-    stroke_device_connector, stroke_logical_ink, stroke_ms4_default_grid, DeviceConnectorGrad,
-    DeviceFillSeg,
+    stroke_device_connector, stroke_logical_ink, stroke_ms4_default_grid, DeviceConnectorBrush,
+    DeviceConnectorGrad, DeviceFillSeg,
 };
 
 #[allow(dead_code)]

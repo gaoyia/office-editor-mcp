@@ -14377,6 +14377,108 @@ fn connector_pattern_stroke_is_painted_and_unique_blip_is_skipped() {
     );
 }
 
+/// 构造与历史图案连接符同几何的 `ltHorz` 页，线宽 2 像素。
+fn lthorz_connector_deck(tag: &str, cx: i64, cy: i64) -> std::path::PathBuf {
+    // create 拒绝零跨度，先写成非零框，再在 XML 里改成目标轴向。
+    let mid = connector_deck(
+        tag,
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        cx.max(80 * 9525),
+        cy.max(80 * 9525),
+    );
+    let sized = map_cxn_rewrite(&mid, &format!("{tag}-ext"), |block| {
+        block
+            .replace(
+                &format!(r#"cx="{}""#, cx.max(80 * 9525)),
+                &format!(r#"cx="{cx}""#),
+            )
+            .replace(
+                &format!(r#"cy="{}""#, cy.max(80 * 9525)),
+                &format!(r#"cy="{cy}""#),
+            )
+    });
+    let thick = rewrite_connector_width(&sized, &format!("{tag}-w"), 19_050);
+    map_cxn_rewrite(&thick, &format!("{tag}-deck"), |block| {
+        replace_cxn_ln_fill(
+            block,
+            r#"<a:pattFill prst="ltHorz"><a:fgClr><a:srgbClr val="FF0000"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill>"#,
+        )
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn native_connector_lthorz_half_row_phase_and_directions() {
+    let diag = lthorz_connector_deck("cxn-lthorz-diag", 80 * 9525, 80 * 9525);
+    let (w96, rgb96) = export_slide_png(&diag, "cxn-lthorz-diag-96");
+    assert_eq!(w96, 1280);
+    // 偶数 2 像素线宽不移相。完全覆盖处，页原点第 100 行是红条，第 97 行是白条。
+    assert_eq!(pixel(&rgb96, w96, 196, 100), [255, 0, 0]);
+    assert_eq!(pixel(&rgb96, w96, 193, 97), [255, 255, 255]);
+
+    let (w144, _, rgb144) = export_slide_png_dpi(&diag, "cxn-lthorz-diag-144", 144);
+    assert_eq!(w144, 1920);
+    // 奇数 3 像素线宽两轴移半像素。144 DPI 第 145 行是 96 DPI 红白各半的面积平均。
+    assert_eq!(pixel(&rgb144, w144, 289, 144), [255, 0, 0]);
+    assert_eq!(pixel(&rgb144, w144, 289, 145), [255, 128, 128]);
+    assert_eq!(pixel(&rgb144, w144, 289, 146), [255, 255, 255]);
+
+    let (w192, _, rgb192) = export_slide_png_dpi(&diag, "cxn-lthorz-diag-192", 192);
+    assert_eq!(w192, 2560);
+    assert_eq!(pixel(&rgb192, w192, 385, 192), [255, 0, 0]);
+    assert_eq!(pixel(&rgb192, w192, 385, 193), [255, 0, 0]);
+    assert_eq!(pixel(&rgb192, w192, 384, 194), [255, 255, 255]);
+
+    let horiz = lthorz_connector_deck("cxn-lthorz-horiz", 80 * 9525, 0);
+    let (hw, hrgb) = export_slide_png(&horiz, "cxn-lthorz-horiz-96");
+    assert_eq!(pixel(&hrgb, hw, 200, 96), [255, 0, 0]);
+
+    let vert = lthorz_connector_deck("cxn-lthorz-vert", 0, 80 * 9525);
+    let (vw, vrgb) = export_slide_png(&vert, "cxn-lthorz-vert-96");
+    assert_eq!(pixel(&vrgb, vw, 192, 100), [255, 0, 0]);
+    assert_eq!(pixel(&vrgb, vw, 192, 97), [255, 255, 255]);
+
+    let flipped = map_cxn_rewrite(&diag, "cxn-lthorz-flipv", |block| {
+        block.replace("<a:xfrm>", r#"<a:xfrm flipV="1">"#)
+    });
+    let (_, frgb) = export_slide_png(&flipped, "cxn-lthorz-flipv-96");
+    // 垂直翻转后对角线改走左下到右上，取样点也换到这条线上。
+    assert_eq!(pixel(&frgb, w96, 195, 172), [255, 0, 0]);
+    assert_eq!(pixel(&frgb, w96, 196, 171), [255, 255, 255]);
+}
+
+#[test]
+fn native_connector_lthorz_falls_back_outside_scope() {
+    let page = rgb_at(0xAABBCC);
+    let diag = lthorz_connector_deck("cxn-lthorz-scope", 80 * 9525, 80 * 9525);
+
+    let horz = map_cxn_rewrite(&diag, "cxn-lthorz-horz-prst", |block| {
+        block.replace(r#"prst="ltHorz""#, r#"prst="horz""#)
+    });
+    let (w, rgb) = export_slide_png(&horz, "cxn-lthorz-horz-prst-out");
+    assert_ne!(
+        pixel(&rgb, w, 232, 136),
+        page,
+        "非 ltHorz 图案仍应走旧路径画出"
+    );
+
+    let flipped_h = map_cxn_rewrite(&diag, "cxn-lthorz-fliph", |block| {
+        block.replace("<a:xfrm>", r#"<a:xfrm flipH="1">"#)
+    });
+    let (_, hrgb) = export_slide_png(&flipped_h, "cxn-lthorz-fliph-out");
+    assert_ne!(
+        pixel(&hrgb, w, 232, 136),
+        page,
+        "水平翻转不进原生图案路径，但仍应画出"
+    );
+
+    let thin = rewrite_connector_width(&diag, "cxn-lthorz-thin", 9_525);
+    let (_, trgb) = export_slide_png(&thin, "cxn-lthorz-thin-out");
+    assert_ne!(pixel(&trgb, w, 232, 136), page, "1 像素图案线宽仍走旧路径");
+}
+
 #[test]
 fn connector_unique_ln_blip_skips_arrows_theme_and_keeps_out_of_scope_paints() {
     let page = rgb_at(0xAABBCC);

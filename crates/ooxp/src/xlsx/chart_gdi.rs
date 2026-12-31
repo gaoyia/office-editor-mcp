@@ -1847,6 +1847,8 @@ mod win {
             background: u32,
             brush: *mut *mut c_void,
         ) -> i32;
+        fn GdipCreateTexture(image: *mut c_void, wrap_mode: i32, texture: *mut *mut c_void) -> i32;
+        fn GdipSetTextureWrapMode(texture: *mut c_void, wrap_mode: i32) -> i32;
         fn GdipCreateLineBrushFromRect(
             rect: *const RectF,
             color1: u32,
@@ -2081,6 +2083,7 @@ mod win {
     const INTERPOLATION_HIGH_QUALITY_BICUBIC: i32 = 7;
     const COMPOSITING_MODE_SOURCE_COPY: i32 = 1;
     const COMPOSITING_QUALITY_HIGH_QUALITY: i32 = 2;
+    const WRAP_MODE_TILE: i32 = 0;
     const WRAP_MODE_TILE_FLIP_XY: i32 = 3;
     const LINEAR_GRADIENT_HORIZONTAL: i32 = 0;
     const SMOOTHING_NONE: i32 = 3;
@@ -2728,6 +2731,12 @@ mod win {
         pub dy: f32,
     }
 
+    pub enum DeviceConnectorBrush<'a> {
+        Solid([u8; 3]),
+        Gradient(&'a DeviceConnectorGrad),
+        TextureRows(&'a [[u8; 3]]),
+    }
+
     fn argb_opaque([r, g, b]: [u8; 3]) -> u32 {
         0xFF00_0000 | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
     }
@@ -2740,8 +2749,7 @@ mod win {
         page_h: u32,
         points: &[(f32, f32)],
         width_px: f32,
-        solid: Option<[u8; 3]>,
-        grad: Option<&DeviceConnectorGrad>,
+        source: DeviceConnectorBrush<'_>,
     ) -> bool {
         if page_w == 0
             || page_h == 0
@@ -2750,7 +2758,6 @@ mod win {
             || width_px <= 0.0
             || rgb.len() < (page_w as usize) * (page_h as usize) * 3
             || gdiplus_token().is_none()
-            || (solid.is_none() && grad.is_none())
         {
             return false;
         }
@@ -2767,6 +2774,17 @@ mod win {
             .copied()
             .map(argb_opaque)
             .collect();
+        // 纹理宽 1、高为周期。借用的像素保留至纹理笔、画刷和位图全部释放。
+        let mut tex_pixels: Vec<u32> = match &source {
+            DeviceConnectorBrush::TextureRows(rows) if !rows.is_empty() => {
+                rows.iter().copied().map(argb_opaque).collect()
+            }
+            DeviceConnectorBrush::TextureRows(_) => return false,
+            _ => Vec::new(),
+        };
+        let Ok(tex_height) = i32::try_from(tex_pixels.len()) else {
+            return false;
+        };
         let gdi_pts: Vec<PointF> = points.iter().map(|&(x, y)| PointF { x, y }).collect();
         let drawn = unsafe {
             let mut bitmap = std::ptr::null_mut();
@@ -2800,44 +2818,63 @@ mod win {
             }
             let mut brush = std::ptr::null_mut();
             let mut matrix = std::ptr::null_mut();
+            let mut tex_bitmap = std::ptr::null_mut();
             let mut pen = std::ptr::null_mut();
-            let ready = if let Some(grad) = grad {
-                let rect = RectF {
-                    x: 0.0,
-                    y: -512.0,
-                    w: 1024.0,
-                    h: 1024.0,
-                };
-                GdipCreateLineBrushFromRect(
-                    &rect,
-                    argb_opaque(grad.start),
-                    argb_opaque(grad.end),
-                    LINEAR_GRADIENT_HORIZONTAL,
-                    WRAP_MODE_TILE_FLIP_XY,
-                    &mut brush,
-                ) == 0
-                    && !brush.is_null()
-                    && GdipSetLineWrapMode(brush, WRAP_MODE_TILE_FLIP_XY) == 0
-                    && GdipSetLineGammaCorrection(brush, 1) == 0
-                    && GdipSetLineSigmaBlend(brush, 1.0, 1.0) == 0
-                    && GdipCreateMatrix2(
-                        grad.m11,
-                        grad.m12,
-                        grad.m21,
-                        grad.m22,
-                        grad.dx,
-                        grad.dy,
-                        &mut matrix,
+            let ready = match source {
+                DeviceConnectorBrush::Gradient(grad) => {
+                    let rect = RectF {
+                        x: 0.0,
+                        y: -512.0,
+                        w: 1024.0,
+                        h: 1024.0,
+                    };
+                    GdipCreateLineBrushFromRect(
+                        &rect,
+                        argb_opaque(grad.start),
+                        argb_opaque(grad.end),
+                        LINEAR_GRADIENT_HORIZONTAL,
+                        WRAP_MODE_TILE_FLIP_XY,
+                        &mut brush,
                     ) == 0
-                    && !matrix.is_null()
-                    && GdipSetLineTransform(brush, matrix) == 0
-                    && GdipCreatePen2(brush, width_px, UNIT_PIXEL, &mut pen) == 0
-                    && !pen.is_null()
-            } else if let Some(color) = solid {
-                GdipCreatePen1(argb_opaque(color), width_px, UNIT_PIXEL, &mut pen) == 0
-                    && !pen.is_null()
-            } else {
-                false
+                        && !brush.is_null()
+                        && GdipSetLineWrapMode(brush, WRAP_MODE_TILE_FLIP_XY) == 0
+                        && GdipSetLineGammaCorrection(brush, 1) == 0
+                        && GdipSetLineSigmaBlend(brush, 1.0, 1.0) == 0
+                        && GdipCreateMatrix2(
+                            grad.m11,
+                            grad.m12,
+                            grad.m21,
+                            grad.m22,
+                            grad.dx,
+                            grad.dy,
+                            &mut matrix,
+                        ) == 0
+                        && !matrix.is_null()
+                        && GdipSetLineTransform(brush, matrix) == 0
+                        && GdipCreatePen2(brush, width_px, UNIT_PIXEL, &mut pen) == 0
+                        && !pen.is_null()
+                }
+                DeviceConnectorBrush::Solid(color) => {
+                    GdipCreatePen1(argb_opaque(color), width_px, UNIT_PIXEL, &mut pen) == 0
+                        && !pen.is_null()
+                }
+                DeviceConnectorBrush::TextureRows(_) => {
+                    GdipCreateBitmapFromScan0(
+                        1,
+                        tex_height,
+                        4,
+                        PIXEL_FORMAT_32BPP_ARGB,
+                        tex_pixels.as_mut_ptr().cast(),
+                        &mut tex_bitmap,
+                    ) == 0
+                        && !tex_bitmap.is_null()
+                        && GdipBitmapSetResolution(tex_bitmap, 96.0, 96.0) == 0
+                        && GdipCreateTexture(tex_bitmap, WRAP_MODE_TILE, &mut brush) == 0
+                        && !brush.is_null()
+                        && GdipSetTextureWrapMode(brush, WRAP_MODE_TILE) == 0
+                        && GdipCreatePen2(brush, width_px, UNIT_PIXEL, &mut pen) == 0
+                        && !pen.is_null()
+                }
             };
             let stroked = ready
                 && GdipSetPenLineJoin(pen, LINE_JOIN_ROUND) == 0
@@ -2852,6 +2889,9 @@ mod win {
             }
             if !matrix.is_null() {
                 GdipDeleteMatrix(matrix);
+            }
+            if !tex_bitmap.is_null() {
+                GdipDisposeImage(tex_bitmap);
             }
             GdipDeleteGraphics(graphics);
             GdipDisposeImage(bitmap);
@@ -4789,7 +4829,7 @@ pub use win::{
     render_metafile_rgba, scale_device_pargb, scale_device_pargb_window,
     scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window,
     scale_device_rgba_window_f, stroke_device_connector, stroke_logical_ink,
-    stroke_ms4_default_grid, DeviceConnectorGrad, DeviceFillSeg,
+    stroke_ms4_default_grid, DeviceConnectorBrush, DeviceConnectorGrad, DeviceFillSeg,
 };
 
 #[cfg(not(windows))]
