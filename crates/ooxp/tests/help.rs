@@ -552,6 +552,51 @@ fn hints_cover_z_order_anim_id_and_slide_preview_limits() {
 }
 
 #[test]
+fn power_point_help_agrees_on_fills_and_skips() {
+    for name in ["helpRequest", "exportSlideImageRequest"] {
+        let zh = help(serde_json::json!({"name": name})).unwrap();
+        let limits = zh["limits"].as_str().unwrap();
+        assert!(limits.contains("渐变或图片填充可带简单实线描边"), "{name}");
+        assert!(limits.contains("旋转或翻转后仍可绘制"), "{name}");
+        assert!(
+            limits.contains("未知的 spTree 子节点和无法解码的图片会跳过"),
+            "{name}"
+        );
+        assert!(limits.contains("使整页失败"), "{name}");
+        assert!(limits.contains("出图成功不代表画出了每个对象"), "{name}");
+        assert!(limits.contains("不算逐像素验收通过"), "{name}");
+        assert!(!limits.contains("矩形上的渐变仍不能带描边"), "{name}");
+
+        let en = help(serde_json::json!({"name": name, "locale": "en"})).unwrap();
+        let limits = en["limits"].as_str().unwrap();
+        assert!(
+            limits.contains("gradient or picture fill can have a simple solid outline"),
+            "{name}"
+        );
+        assert!(
+            limits.contains("including when rotated or flipped"),
+            "{name}"
+        );
+        assert!(
+            limits.contains("Unknown spTree children and undecodable pictures are skipped"),
+            "{name}"
+        );
+        assert!(limits.contains("fail the slide"), "{name}");
+        let success_limit = if name == "helpRequest" {
+            "does not mean every object was drawn"
+        } else {
+            "does not guarantee that all objects are drawn"
+        };
+        assert!(limits.contains(success_limit), "{name}");
+        assert!(limits.contains("do not count as pixel-exact"), "{name}");
+        assert!(
+            !limits.contains("An object that cannot be drawn fails the slide"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn export_sheet_image_help_lists_nullable_tile_px() {
     let value = help(serde_json::json!({"name": "exportSheetImageRequest"})).unwrap();
     let tile = &value["fields"]["properties"]["tilePx"];

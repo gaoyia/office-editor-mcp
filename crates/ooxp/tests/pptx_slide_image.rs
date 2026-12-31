@@ -2317,6 +2317,33 @@ fn shape_blip_fill_is_painted() {
     assert_eq!(pixel(&rgb, w, 288, 96), [0xAA, 0xBB, 0xCC]);
 }
 
+#[test]
+fn unrotated_rect_picture_fill_keeps_a_simple_stroke() {
+    let path = tmp("picture-fill-stroke");
+    let image = path.with_extension("png");
+    let fill = [0x22, 0x88, 0x44];
+    std::fs::write(&image, solid_png(8, 8, fill)).unwrap();
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": path.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{
+            "prst": "rect",
+            "text": "",
+            "fill": { "type": "blip", "file": image.to_string_lossy() },
+            "line": { "color": "000000", "width": 19050 },
+            "x": 1828800,
+            "y": 914400,
+            "cx": 914400,
+            "cy": 457200
+        }] }] }
+    }));
+    let (w, rgb) = export_slide_png(&path, "picture-fill-stroke-out");
+    assert_eq!(pixel(&rgb, w, 240, 120), fill);
+    assert_eq!(pixel(&rgb, w, 240, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 240, 93), [255, 255, 255]);
+}
+
 fn pattern_2x2_png() -> Vec<u8> {
     rgba_png(
         2,
