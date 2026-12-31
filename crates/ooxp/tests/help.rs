@@ -552,6 +552,29 @@ fn hints_cover_z_order_anim_id_and_slide_preview_limits() {
 }
 
 #[test]
+fn export_sheet_image_help_lists_nullable_tile_px() {
+    let value = help(serde_json::json!({"name": "exportSheetImageRequest"})).unwrap();
+    let tile = &value["fields"]["properties"]["tilePx"];
+    assert!(
+        tile.is_object(),
+        "help 打开 exportSheetImageRequest 应列出 tilePx"
+    );
+    let types = tile["type"].as_array().expect("tilePx type 应为数组");
+    assert!(types.iter().any(|item| item == "integer"));
+    assert!(types.iter().any(|item| item == "null"));
+    assert_eq!(tile["minimum"], 1);
+    assert_eq!(tile["maximum"], 4096);
+    let desc = tile["description"].as_str().unwrap();
+    assert!(desc.contains("null"));
+    assert!(desc.contains("paths"));
+    let en = tile["descriptionEn"].as_str().unwrap();
+    assert!(en.to_lowercase().contains("null"));
+    assert!(en.contains("paths"));
+    let chart = help(serde_json::json!({"name": "exportChartImageRequest"})).unwrap();
+    assert!(chart["fields"]["properties"].get("tilePx").is_none());
+}
+
+#[test]
 fn shape_line_width_help_states_emu() {
     let created = help(serde_json::json!({"name": "pptxShapeCreate"})).unwrap();
     let width = created["fields"]["properties"]["line"]["properties"]["width"]["description"]

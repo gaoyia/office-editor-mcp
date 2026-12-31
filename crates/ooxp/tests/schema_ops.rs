@@ -133,6 +133,76 @@ fn python_program() -> &'static str {
     panic!("找不到 python3 或 python，无法核对 schema");
 }
 
+fn type_allows_null(schema: &Value) -> bool {
+    match &schema["type"] {
+        Value::String(name) => name == "null",
+        Value::Array(names) => names.iter().any(|name| name.as_str() == Some("null")),
+        _ => false,
+    }
+}
+
+fn type_allows_integer(schema: &Value) -> bool {
+    match &schema["type"] {
+        Value::String(name) => name == "integer",
+        Value::Array(names) => names.iter().any(|name| name.as_str() == Some("integer")),
+        _ => false,
+    }
+}
+
+#[test]
+fn export_sheet_image_tile_px_is_nullable_and_only_on_that_request() {
+    let request = read_json("request.schema.json");
+    let crate_schema: Value = serde_json::from_str(
+        &fs::read_to_string(repo_root().join("crates/ooxp/schema/request.schema.json"))
+            .expect("读 crate schema 失败"),
+    )
+    .expect("crate schema 不是 JSON");
+    assert_eq!(
+        request, crate_schema,
+        "docs 与 crate 两份 request.schema.json 必须相同"
+    );
+
+    let sheet = &request["$defs"]["exportSheetImageRequest"];
+    assert_eq!(sheet["additionalProperties"], false);
+    let tile = &sheet["properties"]["tilePx"];
+    assert!(
+        tile.is_object(),
+        "exportSheetImageRequest 必须声明 tilePx，否则 additionalProperties:false 会拒掉合法请求"
+    );
+    assert!(type_allows_integer(tile), "tilePx 必须接受整数");
+    assert!(type_allows_null(tile), "tilePx 必须接受 null");
+    assert_eq!(tile["minimum"], 1);
+    assert_eq!(tile["maximum"], 4096);
+    assert!(
+        !sheet["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|name| name.as_str() == Some("tilePx")),
+        "tilePx 必须可省略"
+    );
+    let zh = tile["description"].as_str().unwrap();
+    let en = tile["descriptionEn"].as_str().unwrap();
+    assert!(zh.contains("null"));
+    assert!(zh.contains("paths"));
+    assert!(en.to_lowercase().contains("null"));
+    assert!(en.contains("paths"));
+
+    for name in [
+        "exportChartImageRequest",
+        "exportSparklineImageRequest",
+        "exportSlideImageRequest",
+        "exportPageImageRequest",
+        "exportMediaRequest",
+        "exportChartDataRequest",
+    ] {
+        let props = request["$defs"][name]["properties"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{name} 缺少 properties"));
+        assert!(!props.contains_key("tilePx"), "{name} 不得声明 tilePx");
+    }
+}
+
 #[test]
 fn schema_parts_match_built_file() {
     let output = std::process::Command::new(python_program())

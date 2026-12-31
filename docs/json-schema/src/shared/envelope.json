@@ -872,6 +872,13 @@
           "type": "integer",
           "minimum": 24,
           "maximum": 600
+        },
+        "tilePx": {
+          "description": "可选。切块边长，整数 1 到 4096。省略或 null 时不切块，写出一张 PNG。未超限时仍一张 PNG。超限时写出多张，响应 paths 列出全部路径。",
+          "descriptionEn": "Optional. Tile edge length, an integer from 1 to 4096. Omitted or null does not tile and writes one PNG. When the picture stays within the limit, one PNG is still written. When it exceeds the limit, multiple files are written and paths lists every path.",
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 4096
         }
       }
     },

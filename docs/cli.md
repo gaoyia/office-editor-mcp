@@ -35,7 +35,7 @@ ooxp mcp [--lang <标签>]
 出图请求上的 `dpi`、`tilePx`、`includeSupported` 也只写在领域 JSON 里。命令行没有单独的 `--dpi` 参数。`ooxp --input` 和 `ooxp mcp` 把请求里的这些字段原样交给库，不按格式删掉。
 
 - 五种出图动作都可以写可选整数 `dpi`，合法范围是 24 到 600。省略时库按 96 处理。
-- `exportSheetImage` 还可以写可选整数 `tilePx`，合法范围是 1 到 4096。
+- `exportSheetImage` 的 `tilePx` 接受 1 到 4096 的整数。省略该字段或填写 `null` 时不切块。
 - `exportPageImage` 还可以写可选布尔 `includeSupported`。为 `true` 时，不支持该页出图的错误消息会附上支持清单。其它错误消息不受影响。
 - 浏览器演示页由界面决定是否传这些字段，详见 [演示页说明](wasm-demo.md)。
 
