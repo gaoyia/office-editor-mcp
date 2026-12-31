@@ -159,6 +159,21 @@
 - 第五批复查 12 包、49 份源件和 53 页。Word 与库均能导出，11 页逐像素相同，其中 `pr-ni-docx-table-theme-fill-corners-priority-待审` 与 `pr-ni-docx-table-theme-fill-flags-待审` 两包各 4 页全部通过。
 - 再次独立用 Word 16.0 重导这 8 份原件，源件哈希保持不变，两个批次经仓库 WinRT 生成的官方 96 DPI 图逐页相同，且与库图逐像素一致。两批均没有额外页面。对旧参考图的差异仍能复现，不能归因于当前库。两包按旧报告的完整范围归档，证据见 `%TEMP%/office-word-all-pages-e30_7mou` 与 `%TEMP%/office-word-all-pages-bcssgdhn`。
 - 再复查 23 包、120 份源件。119 份取得 Word PDF，共 129 页；库也能导出这 129 页，11 页逐像素相同。`tight-as-square.docx` 再次无法正常打开。证据见 `%TEMP%/office-word-all-pages-fsp2o7or` 与 `%TEMP%/office-word-all-pages-a27v8pdn`。
+- **Word 80.9：分离绕排旧夹具的打开错误与合法多边形的文字边界。**
+  - `pr-ni-docx-float-wrap-待审` 的五份源件哈希与旧 HTML 相同。当前库的五张首页也与旧库图逐像素一致，均无第 2 页。旧图不是官方参考图。
+  - Word 16.0 可只读打开其中四份。`tight-as-square.docx` 的 `wp:wrapTight` 缺少必需的 `wp:wrapPolygon`，Word 报 `0x800A1401`。
+    在同源副本中改成同样缺少多边形的 `wrapThrough` 仍报错；补齐矩形或改成 `wrapSquare` 均可打开。
+    ECMA-376 第 A.4.4 节对 `CT_WrapTight` 和 `CT_WrapThrough` 都要求恰好一个 `wrapPolygon`。库对缺失值走既有方框回退，不代表 Word 同样容错。
+  - 对五份合法同源副本，通过 Word `Range.Information` 核对词组所在行。右锚满框矩形和 `wrapSquare` 的首行都结束于 `at`；
+    将水平轮廓收至图片右半时，`tight` 和 `through` 的首行都能排入 `Calibri`。当前库对此批六份派生副本的首页均与旧 `tight` 夹具相同。
+  - 另用 16 份同源副本隔离左右锚、边距及矩形、半框、三角形。左锚满框和半框在无边距时，Word 的行首分别为 120、96 磅；
+    边距为 9 磅时，分别为 129、105 磅。带边距的半框在库图中的文字仍从 160 像素开始，满框从 172 像素开始。
+    前者对应 `polygon_blocked` 把水平轮廓扩到图片框边的规则，不是 Word 的排版位置。
+  - 相邻多边形包的 12 份原件均能由 Word 只读打开。由左锚样本的源轮廓、实测行带和右绕排边距独立计算，
+    75 个行首均与 Word 相差不超过 0.05 磅。这批覆盖满框、半框、三角形、L 形及方框；不包括跨页的超大多边形。
+    行首坐标不等同于 PNG 的可见墨迹。现有 `float_tight_half_clamps_to_picture_edge` 检查的是不透明图片外的可见文字，不能证明 Word 在该处才开始排字。
+  - 24 项现有浮图页图回归通过。本轮没有新的官方 PNG，未修改绘制。两包保留原位，
+    证据在 `%TEMP%/office-word-float-wrap-audit-efd07aa2cc3e42e7956dd31c74e43aad`；拟议行为见 [Word 分册](../json-contract-docx.md#浮图绕排多边形的水平边界拟议)。
 - `pr-ni-docx-table-theme-fill-cell-corners-待审` 的五份源件另重导一次，两批官方图与库图全部逐像素一致，且未多出页面。旧参考图相差 1067 至 5912 像素，当前不能复现旧结论。包内 22 个文件归档前后哈希相同，重复验证见 `%TEMP%/office-word-all-pages-jmlojile`。
 - 再复查 10 包、61 份源件和 61 页，Word 与库均能导出，全部仍有像素差。涉及段落制表位、公式、节栏和表格边框。证据见 `%TEMP%/office-word-all-pages-4yn1bxao`。
 - 再复查 9 包、63 份源件和 63 页，Word 与库均能导出，全部仍有像素差。涉及双向段落、文档网格、框架、节修订、段落边框、页码子元素及文字样式。证据见 `%TEMP%/office-word-all-pages-ctspwa0b`。
