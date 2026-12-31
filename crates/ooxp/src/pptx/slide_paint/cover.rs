@@ -513,16 +513,25 @@ fn try_paint_cover_page(
         return Ok(None);
     };
     let mut rects = Vec::new();
-    let simple = inherited_trees_are_empty(pkg, slide_part, slide)?
-        && tree_is_cover_simple(pkg, slide_part, slide, &mut rects);
+    let inherited_empty = inherited_trees_are_empty(pkg, slide_part, slide)?;
+    let simple = inherited_empty && tree_is_cover_simple(pkg, slide_part, slide, &mut rects);
     if simple && !rects.is_empty() {
         let mid = paint_cover_scene(geom, bg, &rects);
         return Ok(Some(resample_cover(mid, geom.iw, geom.ih, width, height)));
     }
-    let mut rgb = cover_background_on_canvas(geom, bg, width, height);
     if simple {
-        return Ok(Some(rgb));
+        return Ok(Some(cover_background_on_canvas(geom, bg, width, height)));
     }
+    if (geom.iw != width || geom.ih != height) && inherited_empty {
+        if let Some(frame) = ms1_textless_single_table_frame(slide) {
+            if let Some(mid) =
+                try_paint_ms1_intermediate_table(pkg, slide_part, frame, geom, bg, dpi)
+            {
+                return Ok(Some(resample_cover(mid, geom.iw, geom.ih, width, height)));
+            }
+        }
+    }
+    let mut rgb = cover_background_on_canvas(geom, bg, width, height);
     let snapshot = rgb.clone();
     paint_inherited(
         pkg, slide_part, slide, &mut rgb, &snapshot, width, height, dpi,
@@ -539,4 +548,35 @@ fn try_paint_cover_page(
         hatch_scale,
     )?;
     Ok(Some(rgb))
+}
+
+/// 在 59.8 中间画布上绘制纯色底和无字 Medium Style 1 表。失败时返回 `None`，由调用方走原路径。
+fn try_paint_ms1_intermediate_table(
+    pkg: &Package,
+    slide_part: &str,
+    frame: &Element,
+    geom: CoverGeom,
+    bg: [u8; 3],
+    dpi: RenderDpi,
+) -> Option<Vec<u8>> {
+    let tbl = frame
+        .child_by_local("graphic")
+        .and_then(|g| g.child_by_local("graphicData"))
+        .and_then(|d| d.child_by_local("tbl"))?;
+    let xfrm = frame.child_by_local("xfrm")?;
+    let mut mid = paint_cover_background(geom, bg);
+    paint_table(
+        pkg,
+        slide_part,
+        tbl,
+        &mut mid,
+        geom.iw,
+        geom.ih,
+        TableCanvas::Ms1Intermediate(geom),
+        dpi,
+        xfrm,
+        &[],
+    )
+    .ok()?;
+    Some(mid)
 }

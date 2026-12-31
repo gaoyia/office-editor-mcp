@@ -6054,16 +6054,27 @@ fn table_medium_style1_last_row_paints_accent_double_top_bar() {
     assert_eq!(w, w2);
     // 末行填色仍是白，不改成主题色。
     assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
-    // 官方双线：格线 y=224 处上下各 1px 主题槽本色，中间 2px 露出上行 80% 带与末行白底。
-    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 2), [79, 129, 189]);
-    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 1), [79, 129, 189]);
-    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 1), [233, 237, 244]);
-    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128), [255, 255, 255]);
-    // 未开 lastRow 时仍是普通 2px 50% 内横线。
-    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 2), [233, 237, 244]);
-    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 1), [156, 183, 217]);
-    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128), [167, 192, 222]);
-    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 + 1), [255, 255, 255]);
+    #[cfg(not(windows))]
+    {
+        // 非 Windows 回退：格线 y=224 处上下各 1px 主题槽本色，中间 2px 露出填色。
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 2), [79, 129, 189]);
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 1), [79, 129, 189]);
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 1), [233, 237, 244]);
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128), [255, 255, 255]);
+        assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 2), [233, 237, 244]);
+        assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 1), [156, 183, 217]);
+        assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128), [167, 192, 222]);
+        assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 + 1), [255, 255, 255]);
+    }
+    #[cfg(windows)]
+    {
+        // 原生 lastRow：两条 4／3 磅实条夹着格线空隙，中段能到不透明主题色。
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 2), [79, 129, 189]);
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 1), [79, 129, 189]);
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128), [255, 255, 255]);
+        assert_ne!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 2), [79, 129, 189]);
+        assert_eq!(pixel(&ctrl, w, 288, 96 + 64 + 20), [233, 237, 244]);
+    }
 }
 
 #[test]
@@ -6264,15 +6275,129 @@ fn table_medium_style1_accent1_paints_half_accent_grid() {
         "style-ms1-accent1-grid",
         "{B301B821-A1FF-4177-AEE7-76D212191A09}",
     );
-    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [79, 129, 189]);
-    assert_eq!(pixel(&rgb, w, 191, 96 + 20), [167, 192, 222]);
-    assert_eq!(pixel(&rgb, w, 192, 96 + 20), [79, 129, 189]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [79, 129, 189]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [156, 183, 217]);
     // Medium Style 1 官方不画竖向内线，格子仍是 80% 带。
     assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [233, 237, 244]);
     assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [233, 237, 244]);
+    #[cfg(not(windows))]
+    {
+        assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 96), [79, 129, 189]);
+        assert_eq!(pixel(&rgb, w, 191, 96 + 20), [167, 192, 222]);
+        assert_eq!(pixel(&rgb, w, 192, 96 + 20), [79, 129, 189]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 159), [79, 129, 189]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 160), [156, 183, 217]);
+    }
+    #[cfg(windows)]
+    {
+        // 96 DPI 顶边抗锯齿可以碰巧接近旧 50% 取样，中段仍须落到主题色，且不画内竖线。
+        assert_eq!(pixel(&rgb, w, 192 + 40, 96), [79, 129, 189]);
+        assert_eq!(pixel(&rgb, w, 192, 96 + 20), [79, 129, 189]);
+        assert_ne!(pixel(&rgb, w, 192 + 40, 96), [233, 237, 244]);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn table_medium_style1_native_grid_matches_opaque_accent_at_144dpi() {
+    let deck = tmp("style-ms1-accent1-grid-144");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 3,
+                    "cols": 3,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 2743200,
+                    "cy": 1828800,
+                    "cells": empty_table_cells(3, 3)
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("style-ms1-accent1-grid-144-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}")
+    });
+    let (w, _, rgb) = export_slide_png_dpi(&painted, "style-ms1-accent1-grid-144-out", 144);
+    // 144 DPI 下 1 磅约 2 像素。表头本身是主题色，改看正文第二条内横线中段。
+    let y = 144 + 192;
+    let found = (0..3).any(|dy| pixel(&rgb, w, 288 + 40, y - 1 + dy) == [79, 129, 189]);
+    assert!(found, "144dpi inner horizontal should reach opaque accent1");
+    assert_eq!(pixel(&rgb, w, 288 + 144, 144 + 96 + 20), [233, 237, 244]);
+}
+
+#[test]
+fn table_medium_style1_diagonal_keeps_default_grid() {
+    let (w, rgb) = export_style_table_slide("style-ms1-diag-grid", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        xml.replacen(
+            "<a:tcPr/>",
+            "<a:tcPr><a:lnTlToBr w=\"12700\"><a:solidFill><a:srgbClr val=\"C00000\"/></a:solidFill></a:lnTlToBr></a:tcPr>",
+            1,
+        )
+    });
+    // 仅有对角线时仍保留默认网格，且不画竖向内线。
+    assert_ne!(pixel(&rgb, w, 192 + 40, 96), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [233, 237, 244]);
+}
+
+#[test]
+fn table_medium_style1_explicit_ortho_skips_default_grid() {
+    let (w, rgb) = export_style_table_slide("style-ms1-explicit-grid", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        xml.replacen(
+            "<a:tcPr/>",
+            "<a:tcPr><a:lnL w=\"12700\"><a:solidFill><a:srgbClr val=\"C00000\"/></a:solidFill></a:lnL></a:tcPr>",
+            1,
+        )
+    });
+    // 显式正交边框仍走现有分流，不画默认网格内线。
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [233, 237, 244]);
+}
+
+#[cfg(windows)]
+#[test]
+fn table_medium_style1_merge_keeps_fallback_grid() {
+    let deck = tmp("style-ms1-merge-grid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 3,
+                    "cols": 3,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 2743200,
+                    "cy": 1828800,
+                    "cells": empty_table_cells(3, 3)
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("style-ms1-merge-grid-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        xml.replacen("<a:tc>", "<a:tc gridSpan=\"2\">", 1).replacen(
+            "<a:tc>",
+            "<a:tc hMerge=\"1\">",
+            1,
+        )
+    });
+    let (w, _, rgb) = export_slide_png_dpi(&painted, "style-ms1-merge-grid-out", 144);
+    // 合并未验证，回退 2 像素 50% 网格；144 DPI 正文内横线中段到不了不透明主题色。
+    let y = 144 + 192;
+    let opaque = (0..4).any(|dy| pixel(&rgb, w, 288 + 40, y - 1 + dy) == [79, 129, 189]);
+    assert!(
+        !opaque,
+        "merged Medium Style 1 should keep 50% fallback grid"
+    );
 }
 
 #[test]
@@ -6281,9 +6406,19 @@ fn table_medium_style1_base_paints_half_dk1_grid() {
         "style-ms1-base-grid",
         "{793D81CF-94F2-401A-BA57-92F5A7B2D0C5}",
     );
-    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [127, 127, 127]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [115, 115, 115]);
+    #[cfg(not(windows))]
+    {
+        assert_eq!(pixel(&rgb, w, 192 + 40, 95), [127, 127, 127]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 160), [115, 115, 115]);
+    }
+    #[cfg(windows)]
+    {
+        assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
+        // 底样式 firstRow+bandRow 时，首行之后的第一正文行是 dk1 的 80% tint，内竖线位置仍是填色。
+        assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [231, 231, 231]);
+        assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [231, 231, 231]);
+    }
 }
 
 const LIGHT_STYLE_1_BASE: &str = "{9D7B26C5-4107-4FEC-AEDC-1716B250A1EF}";

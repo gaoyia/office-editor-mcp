@@ -39,7 +39,8 @@ fn paint_frame(
     }
     if let Some(tbl) = data.child_by_local("tbl") {
         paint_table(
-            pkg, slide_part, tbl, rgb, width, height, x, y, dpi, xfrm, chain,
+            pkg, slide_part, tbl, rgb, width, height, TableCanvas::Output { x, y }, dpi,
+            xfrm, chain,
         )?;
         return Ok(());
     }
