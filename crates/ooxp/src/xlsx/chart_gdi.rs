@@ -126,6 +126,8 @@ mod win {
             mat: *const Mat2,
         ) -> u32;
         fn GetKerningPairsW(hdc: *mut c_void, n_pairs: u32, pairs: *mut KerningPair) -> u32;
+        fn GetEnhMetaFileBits(emf: *mut c_void, bytes: u32, buf: *mut u8) -> u32;
+        fn DeleteEnhMetaFile(emf: *mut c_void) -> i32;
     }
 
     fn load_kern_pairs(dc: *mut c_void) -> HashMap<(u16, u16), i32> {
@@ -2038,6 +2040,15 @@ mod win {
         fn GdipLoadImageFromStream(stream: *mut c_void, image: *mut *mut c_void) -> i32;
         fn GdipGetImageWidth(image: *mut c_void, width: *mut u32) -> i32;
         fn GdipGetImageHeight(image: *mut c_void, height: *mut u32) -> i32;
+        fn GdipConvertToEmfPlus(
+            graphics: *mut c_void,
+            metafile: *mut c_void,
+            conversion_success: *mut i32,
+            emf_type: i32,
+            description: *const u16,
+            out_metafile: *mut *mut c_void,
+        ) -> i32;
+        fn GdipGetHemfFromMetafile(metafile: *mut c_void, emf: *mut *mut c_void) -> i32;
     }
 
     #[link(name = "ole32")]
@@ -4052,6 +4063,303 @@ mod win {
         Some(out)
     }
 
+    const GMEM_MOVEABLE: u32 = 0x0002;
+    const EMF_TYPE_EMF_PLUS_ONLY: i32 = 4;
+    const MAX_METAFILE_BYTES: u32 = 16 * 1024 * 1024;
+
+    /// 把调用方字节拷进可移动全局块，再做成只读流。失败时调用方不得继续使用返回值。
+    unsafe fn stream_from_bytes(bytes: &[u8]) -> Option<*mut c_void> {
+        if bytes.is_empty() {
+            return None;
+        }
+        let handle = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+        if handle.is_null() {
+            return None;
+        }
+        let locked = GlobalLock(handle);
+        if locked.is_null() {
+            GlobalFree(handle);
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), locked.cast(), bytes.len());
+        GlobalUnlock(handle);
+        let mut stream = std::ptr::null_mut();
+        if CreateStreamOnHGlobal(handle, 1, &mut stream) != 0 || stream.is_null() {
+            GlobalFree(handle);
+            return None;
+        }
+        Some(stream)
+    }
+
+    struct StreamImage {
+        image: *mut c_void,
+        stream: *mut c_void,
+    }
+
+    impl Drop for StreamImage {
+        fn drop(&mut self) {
+            // GDI+ 可以延迟读取。必须先释放图像，再释放它的输入流。
+            unsafe {
+                GdipDisposeImage(self.image);
+                release_com(self.stream);
+            }
+        }
+    }
+
+    unsafe fn load_image_from_bytes(bytes: &[u8]) -> Option<StreamImage> {
+        let stream = stream_from_bytes(bytes)?;
+        let mut image = std::ptr::null_mut();
+        let loaded = GdipLoadImageFromStream(stream, &mut image);
+        if loaded != 0 || image.is_null() {
+            if !image.is_null() {
+                GdipDisposeImage(image);
+            }
+            release_com(stream);
+            None
+        } else {
+            Some(StreamImage { image, stream })
+        }
+    }
+
+    /// 从原始 WMF 在内存中生成 EMF+。不写中间文件，也不走 `SetWinMetaFileBits`。
+    /// 完整性标志不作为成败依据。失败返回 `None`，由调用方回原路径。
+    pub fn convert_wmf_to_emfplus(bytes: &[u8]) -> Option<Vec<u8>> {
+        if bytes.is_empty() {
+            return None;
+        }
+        gdiplus_token()?;
+        unsafe {
+            let image = load_image_from_bytes(bytes)?;
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                64,
+                64,
+                0,
+                PIXEL_FORMAT_32BPP_ARGB,
+                std::ptr::null_mut(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return None;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0 || graphics.is_null() {
+                GdipDisposeImage(bitmap);
+                return None;
+            }
+            if GdipSetPageUnit(graphics, UNIT_PIXEL) != 0
+                || GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) != 0
+                || GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) != 0
+            {
+                GdipDeleteGraphics(graphics);
+                GdipDisposeImage(bitmap);
+                return None;
+            }
+            let mut conversion_complete = 0;
+            let mut result = std::ptr::null_mut();
+            let status = GdipConvertToEmfPlus(
+                graphics,
+                image.image,
+                &mut conversion_complete,
+                EMF_TYPE_EMF_PLUS_ONLY,
+                std::ptr::null(),
+                &mut result,
+            );
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(bitmap);
+            if status != 0 || result.is_null() {
+                if !result.is_null() {
+                    GdipDisposeImage(result);
+                }
+                return None;
+            }
+            let mut hemf = std::ptr::null_mut();
+            if GdipGetHemfFromMetafile(result, &mut hemf) != 0 || hemf.is_null() {
+                GdipDisposeImage(result);
+                return None;
+            }
+            let size = GetEnhMetaFileBits(hemf, 0, std::ptr::null_mut());
+            if size < 88 || size > MAX_METAFILE_BYTES {
+                DeleteEnhMetaFile(hemf);
+                GdipDisposeImage(result);
+                return None;
+            }
+            let mut out = Vec::new();
+            if out.try_reserve_exact(size as usize).is_err() {
+                DeleteEnhMetaFile(hemf);
+                GdipDisposeImage(result);
+                return None;
+            }
+            out.resize(size as usize, 0);
+            let written = GetEnhMetaFileBits(hemf, size, out.as_mut_ptr());
+            DeleteEnhMetaFile(hemf);
+            GdipDisposeImage(result);
+            if written != size {
+                return None;
+            }
+            Some(out)
+        }
+    }
+
+    /// 在已填好的 32 位目标上按 EMF+ 回放设置绘制。失败时调用方丢弃该缓冲。
+    unsafe fn draw_emfplus_on_argb(
+        bytes: &[u8],
+        dest_pixels: &mut [u32],
+        dest_w: u32,
+        dest_h: u32,
+    ) -> bool {
+        let Some(image) = load_image_from_bytes(bytes) else {
+            return false;
+        };
+        let mut dest_bmp = std::ptr::null_mut();
+        if GdipCreateBitmapFromScan0(
+            dest_w as i32,
+            dest_h as i32,
+            (dest_w as i32) * 4,
+            PIXEL_FORMAT_32BPP_ARGB,
+            dest_pixels.as_mut_ptr().cast(),
+            &mut dest_bmp,
+        ) != 0
+            || dest_bmp.is_null()
+        {
+            return false;
+        }
+        let mut graphics = std::ptr::null_mut();
+        if GdipGetImageGraphicsContext(dest_bmp, &mut graphics) != 0 || graphics.is_null() {
+            GdipDisposeImage(dest_bmp);
+            return false;
+        }
+        let ok = GdipSetPageUnit(graphics, UNIT_PIXEL) == 0
+            && GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) == 0
+            && GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) == 0
+            && GdipSetInterpolationMode(graphics, INTERPOLATION_NEAREST_NEIGHBOR) == 0
+            && GdipSetCompositingMode(graphics, 0) == 0
+            && GdipDrawImageRectI(graphics, image.image, 0, 0, dest_w as i32, dest_h as i32) == 0;
+        GdipDeleteGraphics(graphics);
+        GdipDisposeImage(dest_bmp);
+        ok
+    }
+
+    /// 把 EMF+ 画进透明目标框，返回直通 RGBA。正式出图改走页底叠放，本函数留给夹具核对。
+    #[cfg(test)]
+    pub fn render_emfplus_rgba(bytes: &[u8], dest_w: u32, dest_h: u32) -> Option<Vec<u8>> {
+        if bytes.is_empty() || dest_w == 0 || dest_h == 0 || dest_w > 4096 || dest_h > 4096 {
+            return None;
+        }
+        gdiplus_token()?;
+        let count = (dest_w as usize).checked_mul(dest_h as usize)?;
+        let mut dest_pixels = Vec::new();
+        if dest_pixels.try_reserve_exact(count).is_err() {
+            return None;
+        }
+        dest_pixels.resize(count, 0);
+        let ok = unsafe { draw_emfplus_on_argb(bytes, &mut dest_pixels, dest_w, dest_h) };
+        if !ok {
+            return None;
+        }
+        let mut out = Vec::new();
+        if out
+            .try_reserve_exact(dest_pixels.len().checked_mul(4)?)
+            .is_err()
+        {
+            return None;
+        }
+        for px in dest_pixels {
+            out.push(((px >> 16) & 0xff) as u8);
+            out.push(((px >> 8) & 0xff) as u8);
+            out.push((px & 0xff) as u8);
+            out.push(((px >> 24) & 0xff) as u8);
+        }
+        Some(out)
+    }
+
+    /// 把 EMF+ 画到幻灯片目标窗的当前像素上。先把窗内 RGB 铺成不透明底，再按回放设置绘制。
+    /// 这样抗锯齿边与已铺页底的回放一致，透明区域仍露出下方内容。失败时不改传入的 RGB。
+    pub fn paint_emfplus_on_slide_rgb(
+        bytes: &[u8],
+        rgb: &mut [u8],
+        page_w: u32,
+        page_h: u32,
+        dest_x: i32,
+        dest_y: i32,
+        dest_w: u32,
+        dest_h: u32,
+    ) -> bool {
+        if bytes.is_empty()
+            || dest_w == 0
+            || dest_h == 0
+            || dest_w > 4096
+            || dest_h > 4096
+            || page_w == 0
+            || page_h == 0
+        {
+            return false;
+        }
+        let Some(page_count) = (page_w as usize).checked_mul(page_h as usize) else {
+            return false;
+        };
+        if page_count.checked_mul(3) != Some(rgb.len()) {
+            return false;
+        }
+        let Some(count) = (dest_w as usize).checked_mul(dest_h as usize) else {
+            return false;
+        };
+        if gdiplus_token().is_none() {
+            return false;
+        }
+        let mut dest_pixels = Vec::new();
+        if dest_pixels.try_reserve_exact(count).is_err() {
+            return false;
+        }
+        for row in 0..dest_h {
+            let Some(y) = dest_y.checked_add(row as i32) else {
+                return false;
+            };
+            for col in 0..dest_w {
+                let Some(x) = dest_x.checked_add(col as i32) else {
+                    return false;
+                };
+                let px = if x >= 0 && y >= 0 && (x as u32) < page_w && (y as u32) < page_h {
+                    let i = ((y as usize) * (page_w as usize) + x as usize) * 3;
+                    0xFF00_0000
+                        | (u32::from(rgb[i]) << 16)
+                        | (u32::from(rgb[i + 1]) << 8)
+                        | u32::from(rgb[i + 2])
+                } else {
+                    0
+                };
+                dest_pixels.push(px);
+            }
+        }
+        let ok = unsafe { draw_emfplus_on_argb(bytes, &mut dest_pixels, dest_w, dest_h) };
+        if !ok {
+            return false;
+        }
+        for row in 0..dest_h {
+            let Some(y) = dest_y.checked_add(row as i32) else {
+                return false;
+            };
+            if y < 0 || (y as u32) >= page_h {
+                continue;
+            }
+            for col in 0..dest_w {
+                let Some(x) = dest_x.checked_add(col as i32) else {
+                    return false;
+                };
+                if x < 0 || (x as u32) >= page_w {
+                    continue;
+                }
+                let px = dest_pixels[(row as usize) * (dest_w as usize) + col as usize];
+                let i = ((y as usize) * (page_w as usize) + x as usize) * 3;
+                rgb[i] = ((px >> 16) & 0xff) as u8;
+                rgb[i + 1] = ((px >> 8) & 0xff) as u8;
+                rgb[i + 2] = (px & 0xff) as u8;
+            }
+        }
+        true
+    }
+
     #[repr(C)]
     struct IUnknownVtbl {
         query_interface: usize,
@@ -4470,12 +4778,15 @@ mod win {
 
 #[cfg(windows)]
 pub(crate) use win::device_hatch_tile;
+#[cfg(all(windows, test))]
+pub use win::render_emfplus_rgba;
 #[cfg(windows)]
 pub use win::{
-    decode_device_raster, ensure_ms_mincho_cloud_font, fill_device_alternate_figures,
-    fill_device_beziers, fill_device_ellipse, fill_device_line, fill_device_opaque_round_rect,
-    fill_device_polyline, fill_device_rotated_rect, fill_device_round_rect,
-    fill_device_stroked_rect, render_metafile_rgba, scale_device_pargb, scale_device_pargb_window,
+    convert_wmf_to_emfplus, decode_device_raster, ensure_ms_mincho_cloud_font,
+    fill_device_alternate_figures, fill_device_beziers, fill_device_ellipse, fill_device_line,
+    fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
+    fill_device_round_rect, fill_device_stroked_rect, paint_emfplus_on_slide_rgb,
+    render_metafile_rgba, scale_device_pargb, scale_device_pargb_window,
     scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window,
     scale_device_rgba_window_f, stroke_device_connector, stroke_logical_ink,
     stroke_ms4_default_grid, DeviceConnectorGrad, DeviceFillSeg,

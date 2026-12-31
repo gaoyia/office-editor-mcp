@@ -19,17 +19,17 @@ use crate::xml::Element;
 use super::picture;
 use super::shape;
 use super::ExportedMedia;
+#[cfg(windows)]
+use crate::xlsx::{
+    convert_wmf_to_emfplus, fill_device_alternate_figures, paint_emfplus_on_slide_rgb,
+    scale_device_pargb, scale_device_pargb_window, scale_device_pargb_window_f, scale_device_rgba,
+    scale_device_rgba_window, scale_device_rgba_window_f, stroke_device_connector,
+    stroke_logical_ink, stroke_ms4_default_grid, DeviceConnectorGrad, DeviceFillSeg,
+};
 use crate::xlsx::{
     decode_device_raster, fill_device_beziers, fill_device_ellipse, fill_device_line,
     fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
     fill_device_round_rect, fill_device_stroked_rect, Face,
-};
-#[cfg(windows)]
-use crate::xlsx::{
-    fill_device_alternate_figures, scale_device_pargb, scale_device_pargb_window,
-    scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window,
-    scale_device_rgba_window_f, stroke_device_connector, stroke_logical_ink,
-    stroke_ms4_default_grid, DeviceConnectorGrad, DeviceFillSeg,
 };
 
 include!("export.rs");
@@ -42,6 +42,7 @@ include!("preset.rs");
 include!("stroke.rs");
 include!("connector_native.rs");
 include!("ink_native.rs");
+include!("wmf_native.rs");
 include!("shapes.rs");
 include!("color.rs");
 include!("smartart.rs");

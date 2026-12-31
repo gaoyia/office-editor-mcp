@@ -125,6 +125,20 @@ fn blit_pic(
     let Some(fill) = pic.child_by_local("blipFill") else {
         return Err(unsupported());
     };
+    // 普通可放置 WMF 先走内存 EMF+ 路径；失败则继续原来的解码缩放，不丢图。
+    if try_paint_native_wmf(
+        pkg,
+        slide_part,
+        pic,
+        fill,
+        chain,
+        rgb,
+        width,
+        height,
+        ordinary_picture,
+    ) {
+        return Ok(());
+    }
     let Some(loaded) = load_blip_media(pkg, slide_part, fill, dpi)? else {
         return Ok(());
     };

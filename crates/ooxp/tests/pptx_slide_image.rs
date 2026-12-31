@@ -11379,6 +11379,132 @@ fn webp_emf_and_wmf_pictures_are_drawn() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn placeable_wmf_native_path_keeps_green_and_falls_back_without_dropping() {
+    let (w, _, rgb) = export_picture_bytes(
+        "pic-wmf-native",
+        &raster_fixture("solid-green-32x32.wmf"),
+        "wmf",
+        32 * 9525,
+        32 * 9525,
+    );
+    assert_green_at(&rgb, w, 192 + 16, 96 + 16, "wmf-native");
+    assert_eq!(pixel(&rgb, w, 191, 96), rgb_at(0xAABBCC));
+
+    // 小 placeable 框会得到整块参考设备边界，必须回原路径，不能丢图。
+    let mut small = raster_fixture("solid-green-32x32.wmf");
+    small[10..12].copy_from_slice(&20i16.to_le_bytes());
+    small[12..14].copy_from_slice(&20i16.to_le_bytes());
+    let (w, _, rgb) = export_picture_bytes("pic-wmf-fallback", &small, "wmf", 32 * 9525, 32 * 9525);
+    assert_ne!(
+        pixel(&rgb, w, 192 + 16, 96 + 16),
+        rgb_at(0xAABBCC),
+        "回退后图框中心不能只剩页底"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn placeable_wmf_native_path_keeps_stacking_order() {
+    let wmf = raster_fixture("solid-green-32x32.wmf");
+    let under = picture_from_bytes("pic-wmf-under", &wmf, "wmf", 32 * 9525, 32 * 9525);
+    let stacked = tmp("pic-wmf-under-rect");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": under.to_string_lossy(),
+        "output": stacked.to_string_lossy(),
+        "ops": [{
+            "op": "insertShape",
+            "id": "slide:1",
+            "prst": "rect",
+            "text": "",
+            "x": 1828800 + 8 * 9525,
+            "y": 914400 + 8 * 9525,
+            "cx": 16 * 9525,
+            "cy": 16 * 9525,
+            "fill": "FF0000",
+            "line": { "color": null }
+        }]
+    }));
+    let out = tmp("pic-wmf-under-rect-png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": stacked.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_rgb(&std::fs::read(&out).unwrap());
+    assert_eq!(pixel(&rgb, w, 192 + 16, 96 + 16), rgb_at(0xFF0000));
+    assert_green_at(&rgb, w, 192 + 2, 96 + 2, "wmf-under-corner");
+
+    let src = tmp("pic-wmf-over-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let media = src.with_extension("wmf");
+    std::fs::write(&media, &wmf).unwrap();
+    let over = tmp("pic-wmf-over");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": over.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "x": 1828800,
+                "y": 914400,
+                "cx": 32 * 9525,
+                "cy": 32 * 9525,
+                "fill": "FF0000",
+                "line": { "color": null }
+            },
+            {
+                "op": "insertPicture",
+                "id": "slide:1",
+                "file": media.to_string_lossy(),
+                "x": 1828800,
+                "y": 914400,
+                "cx": 32 * 9525,
+                "cy": 32 * 9525
+            }
+        ]
+    }));
+    let out = tmp("pic-wmf-over-png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": over.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_rgb(&std::fs::read(&out).unwrap());
+    assert_green_at(&rgb, w, 192 + 16, 96 + 16, "wmf-over-red");
+}
+
 #[test]
 fn unsupported_raster_bytes_are_skipped_and_the_slide_still_exports() {
     let src = tmp("pic-bad-src");

@@ -86,12 +86,15 @@ pub(crate) use chart_gdi::{
     scale_device_rgba_window, Face,
 };
 // 这两个只被幻灯片的 Windows 缩放路径引用。非 Windows 上再导出就会变成未使用导入。
+#[cfg(all(windows, test))]
+pub(crate) use chart_gdi::render_emfplus_rgba;
 #[cfg(windows)]
 pub(crate) use chart_gdi::{
-    device_hatch_tile, fill_device_alternate_figures, scale_device_pargb,
-    scale_device_pargb_window, scale_device_pargb_window_f, scale_device_rgba,
-    scale_device_rgba_window_f, stroke_device_connector, stroke_logical_ink,
-    stroke_ms4_default_grid, DeviceConnectorGrad, DeviceFillSeg,
+    convert_wmf_to_emfplus, device_hatch_tile, fill_device_alternate_figures,
+    paint_emfplus_on_slide_rgb, scale_device_pargb, scale_device_pargb_window,
+    scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window_f,
+    stroke_device_connector, stroke_logical_ink, stroke_ms4_default_grid, DeviceConnectorGrad,
+    DeviceFillSeg,
 };
 
 #[allow(dead_code)]
