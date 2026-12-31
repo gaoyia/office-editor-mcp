@@ -34,6 +34,8 @@ use crate::xlsx::{
 
 include!("export.rs");
 include!("background.rs");
+#[cfg(windows)]
+include!("cover.rs");
 include!("tree.rs");
 include!("placeholder.rs");
 include!("preset.rs");

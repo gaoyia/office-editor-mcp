@@ -3154,4 +3154,68 @@
         assert!((s192 - 192.0 / 2540.0).abs() < 1e-12);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn cover_geom_uses_576_unit_page_and_max_axis_dpi() {
+        // 宽屏 109 DPI 的请求画布是 1453×818，中间画布与它同大。
+        let geom = cover_geom(12_192_000, 6_858_000, 1453, 818).unwrap();
+        assert_eq!((geom.mw, geom.mh, geom.dpi, geom.iw, geom.ih), (7680, 4320, 109, 1453, 818));
+        let same = cover_geom(12_192_000, 6_858_000, 1280, 720).unwrap();
+        assert_eq!((same.dpi, same.iw, same.ih), (96, 1280, 720));
+        // 页高 6857206 与 6857207 跨过 576 单位半格，末行覆盖随之换档。
+        let before = cover_geom(12_192_000, 6_857_206, 1453, 818).unwrap();
+        let after = cover_geom(12_192_000, 6_857_207, 1453, 818).unwrap();
+        assert_ne!(page_bottom_q(before), page_bottom_q(after));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cover_background_last_row_matches_three_quarter_white_mix() {
+        let geom = cover_geom(12_192_000, 6_858_000, 1453, 818).unwrap();
+        let rgb = paint_cover_background(geom, [0xAA, 0xBB, 0xCC]);
+        let last = ((geom.ih as usize - 1) * geom.iw as usize) * 3;
+        assert_eq!(&rgb[last..last + 3], &[0xC0, 0xCC, 0xD9]);
+        let prev = ((geom.ih as usize - 2) * geom.iw as usize) * 3;
+        assert_eq!(&rgb[prev..prev + 3], &[0xAA, 0xBB, 0xCC]);
+        let full = cover_geom(12_192_000, 6_858_000, 1280, 720).unwrap();
+        let filled = paint_cover_background(full, [0xAA, 0xBB, 0xCC]);
+        assert!(filled.chunks(3).all(|px| px == [0xAA, 0xBB, 0xCC]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cover_resample_keeps_identity_and_rounds_after_both_axes() {
+        let src = vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120];
+        assert_eq!(resample_cover(src.clone(), 2, 2, 2, 2), src);
+        let up = resample_cover(src, 2, 2, 3, 3);
+        assert_eq!(up.len(), 27);
+        assert_eq!(&up[0..3], &[10, 20, 30]);
+        assert_eq!(&up[12..15], &[85, 95, 105]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cover_rect_clips_before_converting_to_pixel_indices() {
+        let geom = cover_geom(12_192_000, 6_858_000, 1280, 720).unwrap();
+        let bg = [255; 3];
+        let off_page = CoverRect {
+            x: -40_000,
+            y: 0,
+            cx: 9_525,
+            cy: 9_525,
+            color: [0; 3],
+        };
+        let far_right = CoverRect {
+            x: i64::MAX - 1,
+            cx: i64::MAX,
+            ..off_page
+        };
+        let rgb = paint_cover_scene(geom, bg, &[off_page, far_right]);
+        assert!(rgb.iter().all(|&channel| channel == 255));
+
+        let clipped = CoverRect { x: -9_525, cx: 19_050, ..off_page };
+        let rgb = paint_cover_scene(geom, bg, &[clipped]);
+        assert_eq!(&rgb[..6], &[0, 0, 0, 255, 255, 255]);
+    }
+
 

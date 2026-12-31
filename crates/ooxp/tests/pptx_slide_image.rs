@@ -27331,3 +27331,151 @@ fn official_valax_fancy_dash_typo() {
     assert_ne!(sys, dash, "valAx sysDash typo should differ from dash");
     assert_ne!(dot, dash, "valAx dot typo should differ from dash");
 }
+
+fn blank_solid_deck(tag: &str, color: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let shape_id = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": color },
+            { "op": "deleteShape", "id": shape_id }
+        ]
+    }));
+    deck
+}
+
+fn export_deck(deck: &Path, dpi: Option<u32>) -> (u32, u32, Vec<u8>) {
+    let out = tmp("cover-png").with_extension("png");
+    let mut req = json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    });
+    if let Some(dpi) = dpi {
+        req["dpi"] = json!(dpi);
+    }
+    run_ok(req);
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+#[test]
+fn opaque_solid_background_keeps_request_size_and_109_last_row() {
+    let deck = blank_solid_deck("cover-bg", "AABBCC");
+    let (w96, h96, rgb96) = export_deck(&deck, None);
+    assert_eq!((w96, h96), (1280, 720));
+    assert_eq!(pixel(&rgb96, w96, 0, 719), [0xAA, 0xBB, 0xCC]);
+    let (w, h, rgb) = export_deck(&deck, Some(109));
+    assert_eq!((w, h), (1453, 818));
+    assert_eq!(pixel(&rgb, w, 0, 816), [0xAA, 0xBB, 0xCC]);
+    #[cfg(windows)]
+    assert_eq!(pixel(&rgb, w, 0, 817), [0xC0, 0xCC, 0xD9]);
+    #[cfg(not(windows))]
+    assert_eq!(pixel(&rgb, w, 0, 817), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn mixed_page_paints_cover_background_before_foreground() {
+    let src = tmp("cover-mix");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let deck = tmp("cover-mix-deck");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "fill": "000000",
+                "x": 0,
+                "y": 6400800,
+                "cx": 12192000,
+                "cy": 457200
+            }
+        ]
+    }));
+    let (w, h, rgb) = export_deck(&deck, Some(109));
+    assert_eq!((w, h), (1453, 818));
+    // 贴页底的前景盖住末行，页底不得再改成品末行。
+    assert_eq!(pixel(&rgb, w, 726, 817), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 0, 0), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn simple_unstroked_rect_uses_cover_path_on_windows() {
+    let src = tmp("cover-rect");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let shape_id = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp("cover-rect-deck");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "FFFFFF" },
+            { "op": "deleteShape", "id": shape_id },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "fill": "000000",
+                "x": 0,
+                "y": 0,
+                "cx": 12192000,
+                "cy": 6858000
+            }
+        ]
+    }));
+    let (w, h, rgb) = export_deck(&deck, Some(109));
+    assert_eq!((w, h), (1453, 818));
+    assert_eq!(pixel(&rgb, w, 10, 10), [0, 0, 0]);
+    #[cfg(windows)]
+    assert_eq!(pixel(&rgb, w, 0, 817), [0x40, 0x40, 0x40]);
+}

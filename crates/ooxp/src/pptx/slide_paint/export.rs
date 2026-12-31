@@ -24,6 +24,17 @@ pub fn export_slide_image_at(
     let width = emu_span(cx, dpi)?;
     let height = emu_span(cy, dpi)?;
     let hatch_scale = page_hatch_scale([cx, cy], [width, height], dpi);
+    // Windows 上不透明纯色页底走中间画布覆盖。范围外仍用原来的铺色和前景路径。
+    #[cfg(windows)]
+    if let Some(rgb) = try_paint_cover_page(
+        &pkg, &slide.part, &doc.root, cx, cy, width, height, dpi, hatch_scale,
+    )? {
+        let png = encode_png(width, height, &rgb, dpi)?;
+        return Ok(ExportedMedia {
+            bytes: png,
+            content_type: Some("image/png".to_string()),
+        });
+    }
     let mut rgb = vec![0u8; (width as usize) * (height as usize) * 3];
     paint_page_background(
         &pkg, &slide.part, &doc.root, &mut rgb, width, height, dpi, hatch_scale,
