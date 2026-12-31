@@ -369,6 +369,17 @@
   - 487 张图的清单与像素剖面保留在 `%TEMP%/office-pptx-bg-edge-axes-4b8zmp1h`、`%TEMP%/office-pptx-bg-edge-profile-qacksub3`、
     `%TEMP%/office-pptx-bg-edge-profile-7y6y27x5`、`%TEMP%/office-pptx-bg-edge-profile-jfi0ncyw` 和 `%TEMP%/office-pptx-bg-edge-profile-cprqh0xv`。
     659 项出图回归、格式检查和严格 Clippy 通过。未改实现，也未移动原件。
+  - 随后只读导出 80 张黑白矩形对照。以高 818、825、833、1028 像素的近等比官方图作源，按像素中心计算纵向采样坐标。
+    设坐标的小数部分为 `t`，给后一个源像素权重 `1 - (1 - t)²`。15 组近尺寸对照共核对 3600 个边缘采样位置，只有 43 处差 1；直接双线性最高差 64。
+    例如高 818 的源图到高 819 的目标图，页中实测灰度 95、223 可由该模型复现。这个实验把官方图当作候选输入，没有证明库能自行产生同样的中间栅格。
+  - 72 张反色和双色留出图也符合这个近尺寸模型。21 组共 7560 个边缘通道中，101 个差 1，其余相同。
+    颜色反转未改变权重方向；这里仅验证不透明矩形的纵向取样，不推广到半透明对象、横向边缘或纹理。
+  - 比例明显改变时，该权重还不够。把高 1028 的对照缩至 818 像素，近尺寸模型的灰度最大差 12。
+    另用 52 张不同输出高度的图验证高 825 的候选输入：缩至 800、720、550、288 像素时，最大差分别为 2、9、27、78。
+    比例和取整仍需单独验证，不能直接把二次权重写入正式路径。
+  - 本轮 204 张图和复算数据见 `%TEMP%/office-pptx-bg-edge-profile-mgldlqxu`、`%TEMP%/office-pptx-bg-edge-profile-410pofcz`、
+    `%TEMP%/office-pptx-bg-edge-profile-__7h0z8w`、`%TEMP%/office-pptx-bg-edge-profile-oan4_kc2` 及 `%TEMP%/office-pptx-bg-edge-profile-utl_kv0n`。
+    未修改渲染代码，历史材料仍在原位。
 - 随后三批逐页复查共 44 包、198 份源件和 243 页。其中 PowerPoint 成功导出 242 页，库导出 243 页；70 页逐像素相同，无整包通过。`pr-ni-pptx-ink-probe` 的 `ink-msink.pptx` 再次无法由 PowerPoint 正常导出，不作金样。证据见 `%TEMP%/office-pptx-all-pages-qumirg34`、`%TEMP%/office-pptx-all-pages-mhnihbo0`、`%TEMP%/office-pptx-all-pages-u62x2nmr`。
 - 另复查 11 包、81 份源件，共 81 页。PowerPoint 和库均能导出，5 页逐像素相同，无整包通过。`pr-ni-pptx-webp-待审` 名下实际含 WebP、EMF 和 WMF 三类。两张 WebP 与两张 EMF 均逐像素相同；同组 WMF 原尺寸差 183 个像素，放大后差 12357 个像素。将剩余偏差归入 59.4 的图元渲染，不当作 WebP 格式缺失。证据见 `%TEMP%/office-pptx-all-pages-dksk6ok9`。
   - 该包六份原件在三档 DPI 下重新导出，源件哈希保持不变。两份 WebP 虽以 `.png` 部件存放，文件头仍为 `RIFF…WEBP`；它们与两份 EMF 在三档均逐像素一致。两份 WMF 共用同一段 124 字节的媒体，32 像素框和 256 像素框在三档分别差 183／12357、284／27710、732／50443 像素。
