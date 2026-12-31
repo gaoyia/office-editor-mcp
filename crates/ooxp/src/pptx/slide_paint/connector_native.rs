@@ -1,0 +1,362 @@
+/// Windows 上未变换的轴对齐直线 / 单折连接符，按设备相位走原生 GDI＋描边。
+/// 渐变与纯色分别检查启用条件；不满足或原生失败时返回 false，调用方继续走原来的路径。
+#[allow(clippy::too_many_arguments)]
+fn try_paint_native_connector(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    prst: &str,
+    chain: &[super::layout_check::GroupXfrm],
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            pkg, part, sp_pr, prst, chain, rgb, width, height, dpi, effects,
+        );
+        false
+    }
+    #[cfg(windows)]
+    {
+        paint_native_connector_windows(
+            pkg, part, sp_pr, prst, chain, rgb, width, height, dpi, effects,
+        )
+    }
+}
+
+#[cfg(windows)]
+fn paint_native_connector_windows(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    prst: &str,
+    chain: &[super::layout_check::GroupXfrm],
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+) -> bool {
+    if (prst != "straightConnector1" && prst != "bentConnector2")
+        || !slide_part_is_slide(part)
+        || !chain.is_empty()
+        || !effects.is_empty()
+        || sp_pr.child_by_local("scene3d").is_some()
+        || sp_pr.child_by_local("sp3d").is_some()
+        || sp_pr.child_by_local("custGeom").is_some()
+    {
+        return false;
+    }
+    let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
+        return false;
+    };
+    if crate::xml::attr_is_true(xfrm, "flipH") || crate::xml::attr_is_true(xfrm, "flipV") {
+        return false;
+    }
+    if rot_radians(xfrm.attr("rot")).ok() != Some(0.0) {
+        return false;
+    }
+    let (x, y, cx, cy) = xfrm_box(xfrm);
+    if x < 0 || y < 0 || cx < 0 || cy < 0 {
+        return false;
+    }
+    let bent = prst == "bentConnector2";
+    if bent {
+        if cx == 0 || cy == 0 {
+            return false;
+        }
+    } else if (cx == 0) == (cy == 0) {
+        return false;
+    }
+    let Some(ln) = sp_pr.child_by_local("ln") else {
+        return false;
+    };
+    if !native_connector_line_is_plain(ln) {
+        return false;
+    }
+    let Some(pen_emu) = ln.attr("w").and_then(|raw| raw.parse::<i64>().ok()) else {
+        return false;
+    };
+    if pen_emu <= 0 {
+        return false;
+    }
+    let Some((page_cx, page_cy)) = slide_page_emu(pkg) else {
+        return false;
+    };
+    if !emu_axis_exact_px(page_cx, dpi, width) || !emu_axis_exact_px(page_cy, dpi, height) {
+        return false;
+    }
+    let Some(origin_x) = emu_edge_floor_half(x, dpi) else {
+        return false;
+    };
+    let Some(origin_y) = emu_edge_floor_half(y, dpi) else {
+        return false;
+    };
+    let span_x = emu_f(cx, dpi);
+    let span_y = emu_f(cy, dpi);
+    if !span_x.is_finite() || !span_y.is_finite() {
+        return false;
+    }
+    let mut fills = ln.element_children().filter(|el| {
+        matches!(
+            el.local_name(),
+            "solidFill" | "gradFill" | "noFill" | "pattFill" | "blipFill"
+        )
+    });
+    let Some(fill) = fills.next() else {
+        return false;
+    };
+    if fills.next().is_some() {
+        return false;
+    }
+    if fill.local_name() == "gradFill" {
+        let Some((pen_px, start, end, ang)) =
+            native_connector_gradient(fill, pen_emu, dpi, bent, cx)
+        else {
+            return false;
+        };
+        let phase = if pen_px % 2 == 1 { 0.5 } else { 0.0 };
+        let left = f64::from(origin_x) + phase;
+        let top = f64::from(origin_y) + phase;
+        let Some(brush) = native_connector_grad_brush(
+            start, end, ang, left, top, span_x, span_y, f64::from(pen_px), bent,
+        ) else {
+            return false;
+        };
+        let points = native_connector_points(left, top, span_x, span_y, bent);
+        return stroke_device_connector(
+            rgb,
+            width,
+            height,
+            &points,
+            pen_px as f32,
+            None,
+            Some(&brush),
+        );
+    }
+    if fill.local_name() != "solidFill" {
+        return false;
+    }
+    let Some(color) = only_child(fill).and_then(native_connector_srgb) else {
+        return false;
+    };
+    if native_connector_width_is_half(pen_emu, dpi) {
+        return false;
+    }
+    let Some(pen_px) = native_connector_round_width(pen_emu, dpi) else {
+        return false;
+    };
+    let phase = if pen_px % 2 == 1 { 0.5 } else { 0.0 };
+    let left = f64::from(origin_x) + phase;
+    let top = f64::from(origin_y) + phase;
+    let points = native_connector_points(left, top, span_x, span_y, bent);
+    stroke_device_connector(
+        rgb,
+        width,
+        height,
+        &points,
+        pen_px as f32,
+        Some(color),
+        None,
+    )
+}
+
+#[cfg(windows)]
+fn native_connector_line_is_plain(ln: &Element) -> bool {
+    if ln.attr("cap").is_some_and(|cap| cap != "flat") {
+        return false;
+    }
+    if ln.attr("cmpd").is_some_and(|cmpd| cmpd != "sng") {
+        return false;
+    }
+    if ln.attr("algn").is_some_and(|algn| algn != "ctr") {
+        return false;
+    }
+    if let Some(join) = ["round", "bevel", "miter"]
+        .into_iter()
+        .find(|name| ln.child_by_local(name).is_some())
+    {
+        if join != "round" {
+            return false;
+        }
+    }
+    if ln.child_by_local("prstDash")
+        .is_some_and(|dash| dash.attr("val").is_some_and(|val| val != "solid"))
+    {
+        return false;
+    }
+    ln.child_by_local("custDash").is_none()
+        && ln.child_by_local("headEnd").is_none()
+        && ln.child_by_local("tailEnd").is_none()
+}
+
+#[cfg(windows)]
+fn native_connector_width_is_half(emu: i64, dpi: RenderDpi) -> bool {
+    if emu <= 0 {
+        return false;
+    }
+    (i128::from(emu) * i128::from(dpi.get() as u32)) % 914_400 == 457_200
+}
+
+#[cfg(windows)]
+fn native_connector_round_width(emu: i64, dpi: RenderDpi) -> Option<i32> {
+    if emu <= 0 {
+        return None;
+    }
+    let px = (i128::from(emu) * i128::from(dpi.get() as u32) + 457_200) / 914_400;
+    i32::try_from(px.max(1)).ok().filter(|&px| px <= 100_000)
+}
+
+#[cfg(windows)]
+fn native_connector_exact_width(emu: i64, dpi: RenderDpi) -> Option<i32> {
+    if emu <= 0 {
+        return None;
+    }
+    let prod = i128::from(emu) * i128::from(dpi.get() as u32);
+    if prod % 914_400 != 0 {
+        return None;
+    }
+    i32::try_from(prod / 914_400)
+        .ok()
+        .filter(|&px| (2..=100_000).contains(&px))
+}
+
+#[cfg(windows)]
+fn native_connector_srgb(clr: &Element) -> Option<[u8; 3]> {
+    if clr.local_name() != "srgbClr" || clr.element_children().next().is_some() {
+        return None;
+    }
+    parse_rgb(clr.attr("val")?)
+}
+
+#[cfg(windows)]
+fn native_connector_gradient(
+    grad: &Element,
+    pen_emu: i64,
+    dpi: RenderDpi,
+    bent: bool,
+    cx: i64,
+) -> Option<(i32, [u8; 3], [u8; 3], i64)> {
+    if grad.child_by_local("path").is_some() || grad.child_by_local("tileRect").is_some() {
+        return None;
+    }
+    let lin = grad.child_by_local("lin")?;
+    if !matches!(lin.attr("scaled"), Some("0" | "false")) {
+        return None;
+    }
+    let ang: i64 = lin.attr("ang").unwrap_or("0").parse().ok()?;
+    let deg = ang.rem_euclid(21_600_000);
+    if !matches!(deg, 0 | 5_400_000 | 10_800_000 | 16_200_000) {
+        return None;
+    }
+    let horizontal = deg == 0 || deg == 10_800_000;
+    if !bent && ((cx == 0 && horizontal) || (cx != 0 && !horizontal)) {
+        return None;
+    }
+    let stops: Vec<&Element> = grad
+        .child_by_local("gsLst")?
+        .element_children()
+        .filter(|el| el.local_name() == "gs")
+        .collect();
+    if stops.len() != 2 {
+        return None;
+    }
+    let mut parsed = [(0_i64, [0_u8; 3]); 2];
+    for (i, stop) in stops.iter().enumerate() {
+        let pos = stop.attr("pos").unwrap_or("0").parse::<i64>().ok()?;
+        let clr = stop.element_children().next()?;
+        if stop.element_children().nth(1).is_some() {
+            return None;
+        }
+        parsed[i] = (pos, native_connector_srgb(clr)?);
+    }
+    parsed.sort_by_key(|item| item.0);
+    if parsed[0].0 != 0 || parsed[1].0 != 100_000 {
+        return None;
+    }
+    let pen_px = native_connector_exact_width(pen_emu, dpi)?;
+    Some((pen_px, parsed[0].1, parsed[1].1, deg))
+}
+
+#[cfg(windows)]
+fn native_connector_grad_brush(
+    start: [u8; 3],
+    end: [u8; 3],
+    ang: i64,
+    mut left: f64,
+    mut top: f64,
+    span_x: f64,
+    span_y: f64,
+    pen: f64,
+    bent: bool,
+) -> Option<DeviceConnectorGrad> {
+    let mut m11 = 0.0_f64;
+    let mut m12 = 0.0_f64;
+    let mut m21 = 0.0_f64;
+    let mut m22 = 0.0_f64;
+    match ang {
+        0 => {
+            m11 = (span_x + pen / 2.0) / 1024.0;
+            m22 = m11;
+        }
+        5_400_000 => {
+            m12 = (span_y + pen / 2.0) / 1024.0;
+            m21 = -m12;
+            if bent {
+                top -= pen / 2.0;
+            }
+        }
+        10_800_000 => {
+            m11 = -(span_x + pen / 2.0) / 1024.0;
+            m22 = m11;
+            left += span_x + pen / 2.0;
+        }
+        16_200_000 => {
+            m12 = -(span_y + pen / 2.0) / 1024.0;
+            m21 = -m12;
+            // 反向从同一渐变域的另一端出发。竖直直线域延伸到末端加半线宽；
+            // 竖直折线域从原点上方半线宽延伸到末端，因此反向起点落在末端。
+            top += span_y;
+            if !bent {
+                top += pen / 2.0;
+            }
+        }
+        _ => return None,
+    }
+    if ![m11, m12, m21, m22, left, top]
+        .into_iter()
+        .all(f64::is_finite)
+    {
+        return None;
+    }
+    Some(DeviceConnectorGrad {
+        start,
+        end,
+        m11: m11 as f32,
+        m12: m12 as f32,
+        m21: m21 as f32,
+        m22: m22 as f32,
+        dx: left as f32,
+        dy: top as f32,
+    })
+}
+
+#[cfg(windows)]
+fn native_connector_points(
+    left: f64,
+    top: f64,
+    span_x: f64,
+    span_y: f64,
+    bent: bool,
+) -> Vec<(f32, f32)> {
+    let mut points = vec![(left as f32, top as f32)];
+    if bent {
+        points.push(((left + span_x) as f32, top as f32));
+    }
+    points.push(((left + span_x) as f32, (top + span_y) as f32));
+    points
+}

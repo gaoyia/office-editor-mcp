@@ -465,7 +465,7 @@ fn paint_cxn(
 }
 
 /// 水平、垂直或角到角的直线 / 直连接线。直角折线见 `paint_elbow`。弯曲连接符见 `paint_curve`。
-/// 1 / 2 像素不透明平头实线仍走原来的对齐路径；虚线、箭头、圆头或方头、复合线和其它宽度走近似路径。
+/// 原生设备描边不适用时，保留原来的实线对齐和带样式描边路径。
 fn paint_line(
     pkg: &Package,
     part: &str,
@@ -506,6 +506,15 @@ fn paint_line(
         return Err(unsupported());
     }
     let style = parse_line_style(sp_pr, stroke_f)?;
+    let prst = sp_pr
+        .child_by_local("prstGeom")
+        .and_then(|geom| geom.attr("prst"))
+        .unwrap_or("");
+    if try_paint_native_connector(
+        pkg, part, sp_pr, prst, chain, rgb, width, height, dpi, &effects,
+    ) {
+        return Ok(());
+    }
     let sw = stroke_f.round().max(0.0) as i32;
     let ang = if mapped.is_some() { 0.0 } else { ang };
     if style.exact_solid() && (sw == 1 || sw == 2) && mapped.is_some() {
@@ -2554,6 +2563,11 @@ fn paint_elbow(
         return Err(unsupported());
     }
     let style = parse_line_style(sp_pr, stroke_f)?;
+    if try_paint_native_connector(
+        pkg, part, sp_pr, prst, chain, rgb, width, height, dpi, &effects,
+    ) {
+        return Ok(());
+    }
     let sw = stroke_f.round().max(0.0) as i32;
     let pts = elbow_points(
         prst,

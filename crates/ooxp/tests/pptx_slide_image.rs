@@ -13757,6 +13757,197 @@ fn bent_connector_linear_gradient_stroke_shows_red_and_yellow() {
     );
 }
 
+/// 改写连接符线宽，供原生描边回归使用。不依赖外部金样文件名。
+fn rewrite_connector_width(deck: &std::path::Path, tag: &str, w_emu: i64) -> std::path::PathBuf {
+    map_cxn_rewrite(deck, tag, |block| {
+        let ln = block
+            .find("<a:ln")
+            .unwrap_or_else(|| panic!("connector is missing a:ln"));
+        let rel = block[ln..]
+            .find("w=\"")
+            .unwrap_or_else(|| panic!("connector line is missing w"));
+        let start = ln + rel + 3;
+        let end = start
+            + block[start..]
+                .find('"')
+                .unwrap_or_else(|| panic!("connector line width is unterminated"));
+        format!("{}{w_emu}{}", &block[..start], &block[end..])
+    })
+}
+
+#[test]
+fn native_connector_scope_keeps_fallback_and_clipping() {
+    let mid = connector_deck(
+        "cxn-native",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "cxn-native-2px");
+    let solid = map_cxn_rewrite(&two, "cxn-native-solid", |block| {
+        replace_cxn_ln_fill(
+            block,
+            r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&solid, "cxn-native-solid-out");
+    assert_eq!(
+        pixel(&rgb, w, 200, 96),
+        [0, 0, 0],
+        "范围内纯色直线应留下墨迹"
+    );
+
+    // 15875 EMU 在 144 DPI 下正好是 2.5 像素，应继续走原来的路径。
+    let half = rewrite_connector_width(&solid, "cxn-native-half", 15_875);
+    let (hw, _, half_rgb) = export_slide_png_dpi(&half, "cxn-native-half-out", 144);
+    assert_ne!(
+        pixel(&half_rgb, hw, 300, 144),
+        rgb_at(0xAABBCC),
+        "精确半整数线宽仍应画出"
+    );
+
+    let rotated = map_cxn_rewrite(&solid, "cxn-native-rot", |block| {
+        block.replace("<a:xfrm>", r#"<a:xfrm rot="5400000">"#)
+    });
+    let (_, rot_rgb) = export_slide_png(&rotated, "cxn-native-rot-out");
+    assert_ne!(rot_rgb, rgb, "旋转连接符应离开未变换原生路径");
+
+    let thin = rewrite_connector_width(&two, "cxn-native-thin-grad", 9_525);
+    let thin = map_cxn_rewrite(&thin, "cxn-native-thin-grad-fill", |block| {
+        replace_cxn_ln_fill(block, CXN_LINE_GRAD)
+    });
+    let (_, thin_rgb) = export_slide_png(&thin, "cxn-native-thin-grad-out");
+    assert_ne!(
+        pixel(&thin_rgb, w, 200, 96),
+        rgb_at(0xAABBCC),
+        "1 像素渐变仍走原路径"
+    );
+
+    let clipped = map_cxn_rewrite(&solid, "cxn-native-clip", |block| {
+        block.replace(
+            r#"<a:off x="1828800" y="914400"/><a:ext cx="762000" cy="0"/>"#,
+            r#"<a:off x="11887200" y="914400"/><a:ext cx="762000" cy="0"/>"#,
+        )
+    });
+    let (cw, clip_rgb) = export_slide_png(&clipped, "cxn-native-clip-out");
+    assert_eq!(cw, 1280);
+    assert_eq!(
+        pixel(&clip_rgb, cw, 10, 10),
+        rgb_at(0xAABBCC),
+        "裁切后页内远处仍是页底"
+    );
+
+    let stacked = tmp("cxn-native-stack");
+    rewrite_slide(&solid, &stacked, |xml| {
+        let rect = concat!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="R9"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#,
+            r#"<p:spPr><a:xfrm><a:off x="1905000" y="857250"/><a:ext cx="190500" cy="190500"/></a:xfrm>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="FF00AA"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#,
+        );
+        xml.replace("</p:cxnSp>", &format!("</p:cxnSp>{rect}"))
+    });
+    let (_, stack_rgb) = export_slide_png(&stacked, "cxn-native-stack-out");
+    assert_eq!(
+        pixel(&stack_rgb, w, 205, 96),
+        [0xFF, 0x00, 0xAA],
+        "后画矩形应盖住连接符"
+    );
+
+    let canvas = tmp("cxn-native-canvas");
+    rewrite_named(&solid, &canvas, |name, xml| {
+        if name == "ppt/presentation.xml" {
+            xml.replace(r#"cx="12192000""#, r#"cx="12195200""#)
+        } else {
+            xml
+        }
+    });
+    let (nw, canvas_rgb) = export_slide_png(&canvas, "cxn-native-canvas-out");
+    assert_eq!(nw, 1280, "非整数页宽仍按现有画布出图");
+    assert_eq!(
+        pixel(&canvas_rgb, nw, 200, 96),
+        [0, 0, 0],
+        "非整数画布上的连接符仍应画出"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn native_connector_odd_width_solid_and_gradient_export() {
+    let mid = connector_deck(
+        "cxn-native-odd",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "cxn-native-odd-2px");
+    let odd = rewrite_connector_width(&two, "cxn-native-odd-w", 28_575);
+    let odd = map_cxn_rewrite(&odd, "cxn-native-odd-solid", |block| {
+        replace_cxn_ln_fill(
+            block,
+            r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&odd, "cxn-native-odd-out");
+    assert_eq!(
+        pixel(&rgb, w, 200, 96),
+        [0, 0, 0],
+        "奇数整像素纯色应完全覆盖中心"
+    );
+
+    let grad = rewrite_connector_width(&two, "cxn-native-odd-grad-w", 28_575);
+    let grad = map_cxn_rewrite(&grad, "cxn-native-odd-grad", |block| {
+        replace_cxn_ln_fill(block, CXN_LINE_GRAD)
+    });
+    let (_, grad_rgb) = export_slide_png(&grad, "cxn-native-odd-grad-out");
+    let left = pixel(&grad_rgb, w, 193, 96);
+    let right = pixel(&grad_rgb, w, 270, 96);
+    assert!(left[0] > left[1], "左端应偏红 {left:?}");
+    assert!(right[1] > left[1], "右端应更黄 {right:?}");
+
+    // 竖直折线正向从原点上方半线宽起算，反向从同一域的末端出发。
+    let bent = connector_deck(
+        "cxn-native-bent-grad",
+        "bentConnector2",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        80 * 9525,
+    );
+    let bent = rewrite_connector_width(&bent, "cxn-native-bent-grad-w", 19_050);
+    let down = map_cxn_rewrite(&bent, "cxn-native-bent-grad-90", |block| {
+        replace_cxn_ln_fill(
+            block,
+            &CXN_LINE_GRAD.replace(r#"ang="0""#, r#"ang="5400000""#),
+        )
+    });
+    let (_, down_rgb) = export_slide_png(&down, "cxn-native-bent-grad-90-out");
+    let down_top = pixel(&down_rgb, w, 272, 100);
+    let down_bot = pixel(&down_rgb, w, 272, 170);
+    assert!(
+        down_top[1] < down_bot[1],
+        "正向竖直折线上端应更接近起始色 {down_top:?} {down_bot:?}"
+    );
+
+    let up = map_cxn_rewrite(&bent, "cxn-native-bent-grad-270", |block| {
+        replace_cxn_ln_fill(
+            block,
+            &CXN_LINE_GRAD.replace(r#"ang="0""#, r#"ang="16200000""#),
+        )
+    });
+    let (_, up_rgb) = export_slide_png(&up, "cxn-native-bent-grad-270-out");
+    let up_top = pixel(&up_rgb, w, 272, 100);
+    let up_bot = pixel(&up_rgb, w, 272, 170);
+    assert!(
+        up_bot[1] < up_top[1],
+        "反向竖直折线下端应更接近起始色 {up_top:?} {up_bot:?}"
+    );
+}
+
 fn glow_xml(rad: &str, color_xml: &str) -> String {
     format!(r#"<a:glow rad="{rad}">{color_xml}</a:glow>"#)
 }

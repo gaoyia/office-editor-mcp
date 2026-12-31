@@ -1844,6 +1844,29 @@ mod win {
             background: u32,
             brush: *mut *mut c_void,
         ) -> i32;
+        fn GdipCreateLineBrushFromRect(
+            rect: *const RectF,
+            color1: u32,
+            color2: u32,
+            mode: i32,
+            wrap: i32,
+            brush: *mut *mut c_void,
+        ) -> i32;
+        fn GdipSetLineGammaCorrection(brush: *mut c_void, use_gamma: i32) -> i32;
+        fn GdipSetLineSigmaBlend(brush: *mut c_void, focus: f32, scale: f32) -> i32;
+        fn GdipSetLineWrapMode(brush: *mut c_void, wrap: i32) -> i32;
+        fn GdipSetLineTransform(brush: *mut c_void, matrix: *mut c_void) -> i32;
+        fn GdipCreatePen2(brush: *mut c_void, width: f32, unit: i32, pen: *mut *mut c_void) -> i32;
+        fn GdipCreateMatrix2(
+            m11: f32,
+            m12: f32,
+            m21: f32,
+            m22: f32,
+            dx: f32,
+            dy: f32,
+            matrix: *mut *mut c_void,
+        ) -> i32;
+        fn GdipDeleteMatrix(matrix: *mut c_void) -> i32;
         fn GdipStringFormatGetGenericTypographic(format: *mut *mut c_void) -> i32;
         fn GdipCloneStringFormat(src: *mut c_void, clone: *mut *mut c_void) -> i32;
         fn GdipSetStringFormatFlags(format: *mut c_void, flags: i32) -> i32;
@@ -2046,6 +2069,7 @@ mod win {
     const COMPOSITING_MODE_SOURCE_COPY: i32 = 1;
     const COMPOSITING_QUALITY_HIGH_QUALITY: i32 = 2;
     const WRAP_MODE_TILE_FLIP_XY: i32 = 3;
+    const LINEAR_GRADIENT_HORIZONTAL: i32 = 0;
     const SMOOTHING_NONE: i32 = 3;
     const MATRIX_ORDER_PREPEND: i32 = 0;
     const MATRIX_ORDER_APPEND: i32 = 1;
@@ -2677,6 +2701,157 @@ mod win {
             x4: f32,
             y4: f32,
         },
+    }
+
+    /// 连接符原生渐变画刷：两停点、伽马、TileFlipXY 和 SigmaBell(1,1)。
+    pub struct DeviceConnectorGrad {
+        pub start: [u8; 3],
+        pub end: [u8; 3],
+        pub m11: f32,
+        pub m12: f32,
+        pub m21: f32,
+        pub m22: f32,
+        pub dx: f32,
+        pub dy: f32,
+    }
+
+    fn argb_opaque([r, g, b]: [u8; 3]) -> u32 {
+        0xFF00_0000 | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+    }
+
+    /// 用整页原点承载平头、圆连接、抗锯齿及半像素偏移的折线。
+    /// 局部位图即使补回整数平移，也会改变某些渐变和边缘覆盖；只在成功后写回 RGB。
+    pub fn stroke_device_connector(
+        rgb: &mut [u8],
+        page_w: u32,
+        page_h: u32,
+        points: &[(f32, f32)],
+        width_px: f32,
+        solid: Option<[u8; 3]>,
+        grad: Option<&DeviceConnectorGrad>,
+    ) -> bool {
+        if page_w == 0
+            || page_h == 0
+            || points.len() < 2
+            || !width_px.is_finite()
+            || width_px <= 0.0
+            || rgb.len() < (page_w as usize) * (page_h as usize) * 3
+            || gdiplus_token().is_none()
+            || (solid.is_none() && grad.is_none())
+        {
+            return false;
+        }
+        if points
+            .iter()
+            .any(|&(x, y)| !x.is_finite() || !y.is_finite())
+        {
+            return false;
+        }
+        let mut pixels: Vec<u32> = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .copied()
+            .map(argb_opaque)
+            .collect();
+        let gdi_pts: Vec<PointF> = points.iter().map(|&(x, y)| PointF { x, y }).collect();
+        let drawn = unsafe {
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                page_w as i32,
+                page_h as i32,
+                (page_w as i32) * 4,
+                PIXEL_FORMAT_32BPP_ARGB,
+                pixels.as_mut_ptr().cast(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return false;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipBitmapSetResolution(bitmap, 96.0, 96.0) != 0
+                || GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0
+                || graphics.is_null()
+            {
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            if GdipSetPageUnit(graphics, UNIT_PIXEL) != 0
+                || GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) != 0
+                || GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) != 0
+            {
+                GdipDeleteGraphics(graphics);
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            let mut brush = std::ptr::null_mut();
+            let mut matrix = std::ptr::null_mut();
+            let mut pen = std::ptr::null_mut();
+            let ready = if let Some(grad) = grad {
+                let rect = RectF {
+                    x: 0.0,
+                    y: -512.0,
+                    w: 1024.0,
+                    h: 1024.0,
+                };
+                GdipCreateLineBrushFromRect(
+                    &rect,
+                    argb_opaque(grad.start),
+                    argb_opaque(grad.end),
+                    LINEAR_GRADIENT_HORIZONTAL,
+                    WRAP_MODE_TILE_FLIP_XY,
+                    &mut brush,
+                ) == 0
+                    && !brush.is_null()
+                    && GdipSetLineWrapMode(brush, WRAP_MODE_TILE_FLIP_XY) == 0
+                    && GdipSetLineGammaCorrection(brush, 1) == 0
+                    && GdipSetLineSigmaBlend(brush, 1.0, 1.0) == 0
+                    && GdipCreateMatrix2(
+                        grad.m11,
+                        grad.m12,
+                        grad.m21,
+                        grad.m22,
+                        grad.dx,
+                        grad.dy,
+                        &mut matrix,
+                    ) == 0
+                    && !matrix.is_null()
+                    && GdipSetLineTransform(brush, matrix) == 0
+                    && GdipCreatePen2(brush, width_px, UNIT_PIXEL, &mut pen) == 0
+                    && !pen.is_null()
+            } else if let Some(color) = solid {
+                GdipCreatePen1(argb_opaque(color), width_px, UNIT_PIXEL, &mut pen) == 0
+                    && !pen.is_null()
+            } else {
+                false
+            };
+            let stroked = ready
+                && GdipSetPenLineJoin(pen, LINE_JOIN_ROUND) == 0
+                && GdipSetPenStartCap(pen, LINE_CAP_FLAT) == 0
+                && GdipSetPenEndCap(pen, LINE_CAP_FLAT) == 0
+                && GdipDrawLines(graphics, pen, gdi_pts.as_ptr(), gdi_pts.len() as i32) == 0;
+            if !pen.is_null() {
+                GdipDeletePen(pen);
+            }
+            if !brush.is_null() {
+                GdipDeleteBrush(brush);
+            }
+            if !matrix.is_null() {
+                GdipDeleteMatrix(matrix);
+            }
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(bitmap);
+            stroked
+        };
+        if !drawn {
+            return false;
+        }
+        for (dest, px) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
+            let [_, r, g, b] = px.to_be_bytes();
+            *dest = [r, g, b];
+        }
+        true
     }
 
     /// 用 GDI+ 抗锯齿和半像素偏移，把多条闭合轮廓一次按交替规则填进页面 RGB。
@@ -4083,7 +4258,7 @@ pub use win::{
     fill_device_polyline, fill_device_rotated_rect, fill_device_round_rect,
     fill_device_stroked_rect, render_metafile_rgba, scale_device_pargb, scale_device_pargb_window,
     scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window,
-    scale_device_rgba_window_f, DeviceFillSeg,
+    scale_device_rgba_window_f, stroke_device_connector, DeviceConnectorGrad, DeviceFillSeg,
 };
 
 #[cfg(not(windows))]

@@ -90,7 +90,7 @@ pub(crate) use chart_gdi::{
 pub(crate) use chart_gdi::{
     device_hatch_tile, fill_device_alternate_figures, scale_device_pargb,
     scale_device_pargb_window, scale_device_pargb_window_f, scale_device_rgba,
-    scale_device_rgba_window_f, DeviceFillSeg,
+    scale_device_rgba_window_f, stroke_device_connector, DeviceConnectorGrad, DeviceFillSeg,
 };
 
 #[allow(dead_code)]
