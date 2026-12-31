@@ -342,6 +342,12 @@
   - 拟保持原有填色、文字、主题取色和显式边框分流。仅有对角线仍保留默认网格。不改其它表样式、现有组合变换或非 Windows 的路径。原生绘制失败时不保留部分笔画，再走既有回退。
   - 整页对照见 `%TEMP%/office-ms4-grid-geometry-inputs-mfizue5z`、`%TEMP%/office-ms4-grid-geometry-probe-3llga4t_` 和 `%TEMP%/office-ms4-grid-geometry-probe-axudz374`。
   - 留出画布和分轴复验见 `%TEMP%/office-ms4-grid-style-holdout-2xnlqsbu`、`%TEMP%/office-ms4-grid-geometry-probe-rrhjvzh0` 和 `%TEMP%/office-ms4-grid-geometry-probe-qx8r36o3`。该规则只在探针验收，尚未纳入库。实施后须使用正式入口重跑原件全部页面，再判断整包能否归档。
+- **59.8：单独复验不透明纯色页底的末行残差。** 从 `ms4-accent1.pptx` 的副本删除全部对象，只保留 `p:bgPr` 的 `AABBCC` 纯色页底。109 DPI 的历史宽屏页仍在 1453×818 的最后一行得到 `C0CCD9`，上一行仍为 `AABBCC`。库的 `paint_page_background` 对同一纯色直接铺满整张画布。
+  - 官方只读导出 216 张 PNG，覆盖宽屏、竖屏、4∶3 与方形四种尺寸、三种纯色和 14 档 DPI，另含不同比例的显式输出尺寸。33 张只在末行有差，其余画满。末行实测等于 `round(3×底色/4) + 64`，按通道计算。黑底末行是 `404040`，其余像素仍是黑色，未见独立的右列差异。
+  - 现行 CLI 在其中 168 个按 DPI 给定尺寸的对照中，159 张与官方逐像素相同；另 9 张对应宽屏 97、109 DPI 和竖屏 112 DPI 的三种底色，差异只在末行。不能只对宽屏或 109 DPI 特判。
+  - 保持黑底和像素尺寸不变，分别将幻灯片宽、高从原值向两侧改变至 2048 EMU，共 52 组。25 组末行有相同覆盖差，27 组仍铺满。在 1453×818 改宽 +2048 EMU 时，原有白色混入消失；在 1827×1028 改宽 −2048 EMU 时，原本铺满的对照出现差异。仅凭目标像素数、标称 DPI 或宽高比的符号不能决定末行覆盖。
+  - 20 份官方 EMF 补证中，同一宽屏源件在 96、97、109、137 DPI 对应尺寸的 EMF 字节完全相同。PNG 末行是否混白却不同，不能从矢量导出直接推定 PNG 的分流。后续须从原生栅格的实际页底边界求覆盖，再验收其它页底类型和稳定的整像素画布。
+  - 证据见 `%TEMP%/office-pptx-bg-edge-5p8__0n_`、`%TEMP%/office-pptx-bg-edge-height-n06bfruk` 和 `%TEMP%/office-pptx-bg-edge-library-ns86dxpg`。本轮没有修改背景或网格实现，历史原包留在原位。
 - 随后三批逐页复查共 44 包、198 份源件和 243 页。其中 PowerPoint 成功导出 242 页，库导出 243 页；70 页逐像素相同，无整包通过。`pr-ni-pptx-ink-probe` 的 `ink-msink.pptx` 再次无法由 PowerPoint 正常导出，不作金样。证据见 `%TEMP%/office-pptx-all-pages-qumirg34`、`%TEMP%/office-pptx-all-pages-mhnihbo0`、`%TEMP%/office-pptx-all-pages-u62x2nmr`。
 - 另复查 11 包、81 份源件，共 81 页。PowerPoint 和库均能导出，5 页逐像素相同，无整包通过。`pr-ni-pptx-webp-待审` 名下实际含 WebP、EMF 和 WMF 三类。两张 WebP 与两张 EMF 均逐像素相同；同组 WMF 原尺寸差 183 个像素，放大后差 12357 个像素。将剩余偏差归入 59.4 的图元渲染，不当作 WebP 格式缺失。证据见 `%TEMP%/office-pptx-all-pages-dksk6ok9`。
   - 该包六份原件在三档 DPI 下重新导出，源件哈希保持不变。两份 WebP 虽以 `.png` 部件存放，文件头仍为 `RIFF…WEBP`；它们与两份 EMF 在三档均逐像素一致。两份 WMF 共用同一段 124 字节的媒体，32 像素框和 256 像素框在三档分别差 183／12357、284／27710、732／50443 像素。
