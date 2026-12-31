@@ -380,6 +380,14 @@
   - 本轮 204 张图和复算数据见 `%TEMP%/office-pptx-bg-edge-profile-mgldlqxu`、`%TEMP%/office-pptx-bg-edge-profile-410pofcz`、
     `%TEMP%/office-pptx-bg-edge-profile-__7h0z8w`、`%TEMP%/office-pptx-bg-edge-profile-oan4_kc2` 及 `%TEMP%/office-pptx-bg-edge-profile-utl_kv0n`。
     未修改渲染代码，历史材料仍在原位。
+  - 改用分段权重后，固定另一轴的 188 组中有 186 组整页零差异。另有 20 组两轴尺寸不同，只核对对应矩形的中心列，全部一致。
+    825 至 288 像素的旧反例也逐像素一致。两处差异均来自新的双色转置夹具从 825 放大到 827 像素，每页只有一个像素的红色通道差 1。
+  - 计算使用目标轴长除以源轴长的比例 `r`。源像素边界 `k` 落在目标像素 `y` 内时，记 `c = r×k - y`。
+    给边界前颜色的权重为 `c²/r`（`c < r`），否则为 `c`。以目标范围左端对应的源像素为底值，将每个跨过边界的颜色差乘以剩余权重并相加。
+    保留了一个取整反例：分段公式得到的红色值为 207.499983，PowerPoint 写成 208。现有样本不足以确定精度和舍入顺序。
+  - 新增 54 张双色或转置留出图，见 `%TEMP%/office-pptx-bg-edge-profile-e7shfao7` 与 `%TEMP%/office-pptx-bg-edge-profile-9gqvmicx`。
+    两目录和上一轮各目录中的 `segmented-review.json` 保存对照结果。输入仍来自官方图；下一步须独立重建中间画布，再验收历史原件及两轴同时缩放。
+    本轮没有修改运行时，也没有归档历史材料。
 - 随后三批逐页复查共 44 包、198 份源件和 243 页。其中 PowerPoint 成功导出 242 页，库导出 243 页；70 页逐像素相同，无整包通过。`pr-ni-pptx-ink-probe` 的 `ink-msink.pptx` 再次无法由 PowerPoint 正常导出，不作金样。证据见 `%TEMP%/office-pptx-all-pages-qumirg34`、`%TEMP%/office-pptx-all-pages-mhnihbo0`、`%TEMP%/office-pptx-all-pages-u62x2nmr`。
 - 另复查 11 包、81 份源件，共 81 页。PowerPoint 和库均能导出，5 页逐像素相同，无整包通过。`pr-ni-pptx-webp-待审` 名下实际含 WebP、EMF 和 WMF 三类。两张 WebP 与两张 EMF 均逐像素相同；同组 WMF 原尺寸差 183 个像素，放大后差 12357 个像素。将剩余偏差归入 59.4 的图元渲染，不当作 WebP 格式缺失。证据见 `%TEMP%/office-pptx-all-pages-dksk6ok9`。
   - 该包六份原件在三档 DPI 下重新导出，源件哈希保持不变。两份 WebP 虽以 `.png` 部件存放，文件头仍为 `RIFF…WEBP`；它们与两份 EMF 在三档均逐像素一致。两份 WMF 共用同一段 124 字节的媒体，32 像素框和 256 像素框在三档分别差 183／12357、284／27710、732／50443 像素。
