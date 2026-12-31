@@ -14363,6 +14363,168 @@ fn connector_pattern_and_blip_strokes_are_painted() {
     );
 }
 
+fn connector_ln_no_fill(block: &str) -> String {
+    replace_cxn_ln_fill(block, "<a:noFill/>")
+}
+
+fn page_ink_in(rgb: &[u8], w: u32, x0: u32, y0: u32, x1: u32, y1: u32, page: [u8; 3]) -> u32 {
+    let mut ink = 0u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if pixel(rgb, w, x, y) != page {
+                ink += 1;
+            }
+        }
+    }
+    ink
+}
+
+#[test]
+fn connector_explicit_no_fill_skips_straight_elbow_and_curve() {
+    let page = rgb_at(0xAABBCC);
+    for prst in ["straightConnector1", "bentConnector2", "curvedConnector2"] {
+        let tag = format!("cxn-nofill-{prst}");
+        let source = connector_deck(&tag, prst, 1_828_800, 914_400, 762_000, 762_000);
+        let bare = map_cxn_rewrite(&source, &format!("{tag}-bare"), connector_ln_no_fill);
+        let deck = inject_connector_effect(
+            &bare,
+            &format!("{tag}-effects"),
+            &format!(
+                "{}{}",
+                concat!(
+                    r#"<a:effectLst><a:outerShdw dist="91440" dir="2700000">"#,
+                    r#"<a:srgbClr val="FF0000"/></a:outerShdw></a:effectLst>"#,
+                ),
+                shape3d_iso_extrusion_xml(),
+            ),
+        );
+        let (w, rgb) = export_slide_png(&deck, &format!("{tag}-out"));
+        assert_eq!(w, 1280);
+        assert!(
+            rgb.chunks_exact(3).all(|p| p == page),
+            "{prst} with noFill must leave the page unchanged"
+        );
+    }
+}
+
+#[test]
+fn connector_explicit_no_fill_keeps_sibling_and_skips_theme_and_arrows() {
+    let page = rgb_at(0xAABBCC);
+    let src = tmp("cxn-nofill-sib-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "prst": "rect",
+                    "fill": "FF0000",
+                    "line": { "color": null },
+                    "x": 457200,
+                    "y": 457200,
+                    "cx": 457200,
+                    "cy": 457200
+                }],
+                "connectors": [{
+                    "prst": "straightConnector1",
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 80 * 9525,
+                    "cy": 762000
+                }]
+            }]
+        }
+    }));
+    let mid = tmp("cxn-nofill-sib-bg");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [{ "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" }]
+    }));
+    let deck = map_cxn_rewrite(&mid, "cxn-nofill-sib-deck", |block| {
+        connector_ln_no_fill(
+            &block
+                .replace(r#"cy="762000""#, r#"cy="0""#)
+                .replace(r#"w="12700""#, r#"w="19050""#),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "cxn-nofill-sib-out");
+    assert_eq!(
+        pixel(&rgb, w, 60, 60),
+        [0xFF, 0x00, 0x00],
+        "sibling rect stays visible"
+    );
+    assert_eq!(
+        page_ink_in(&rgb, w, 180, 80, 290, 120, page),
+        0,
+        "noFill connector beside a visible rect must not paint"
+    );
+
+    // 显式 noFill 不得回退到 p:style/lnRef。
+    let themed = map_cxn_rewrite(&deck, "cxn-nofill-theme", |block| {
+        if block.contains("<p:style>") {
+            panic!("connector already has style");
+        }
+        block.replace(
+            "</p:spPr>",
+            concat!(
+                "</p:spPr>",
+                r#"<p:style><a:lnRef idx="2"><a:schemeClr val="accent1"/></a:lnRef>"#,
+                r#"<a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef>"#,
+                r#"<a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>"#,
+                r#"<a:fontRef idx="minor"><a:schemeClr val="dk1"/></a:fontRef></p:style>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&themed, "cxn-nofill-theme-out");
+    assert_eq!(
+        page_ink_in(&rgb, w, 180, 80, 290, 120, page),
+        0,
+        "explicit noFill must not fall back to theme lnRef"
+    );
+    assert_eq!(pixel(&rgb, w, 60, 60), [0xFF, 0x00, 0x00]);
+
+    // 缺少 a:ln 时仍按主题 lnRef 描边。
+    let missing_ln = map_cxn_rewrite(&themed, "cxn-nofill-missing-ln", |block| {
+        let start = block
+            .find("<a:ln")
+            .unwrap_or_else(|| panic!("missing a:ln"));
+        let rel_end = block[start..]
+            .find("</a:ln>")
+            .unwrap_or_else(|| panic!("missing a:ln end"));
+        let end = start + rel_end + "</a:ln>".len();
+        format!("{}{}", &block[..start], &block[end..])
+    });
+    let (w, rgb) = export_slide_png(&missing_ln, "cxn-nofill-missing-ln-out");
+    assert!(
+        page_ink_in(&rgb, w, 180, 80, 290, 120, page) >= 20,
+        "missing a:ln should still resolve theme stroke"
+    );
+
+    // 显式 noFill 即使带箭头也不画。
+    let arrows = map_cxn_rewrite(&deck, "cxn-nofill-arrows", |block| {
+        block.replace(
+            "<a:noFill/></a:ln>",
+            concat!(
+                "<a:noFill/>",
+                r#"<a:headEnd type="triangle" w="lg" len="lg"/>"#,
+                r#"<a:tailEnd type="triangle" w="lg" len="lg"/>"#,
+                "</a:ln>",
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&arrows, "cxn-nofill-arrows-out");
+    assert_eq!(
+        page_ink_in(&rgb, w, 170, 70, 300, 130, page),
+        0,
+        "explicit noFill must not draw arrow ends"
+    );
+    assert_eq!(pixel(&rgb, w, 60, 60), [0xFF, 0x00, 0x00]);
+}
+
 #[test]
 fn glow_halo_is_drawn_outside_a_rect() {
     let mid = solid_shape_deck("glow-rect", "rect", 1_828_800, 914_400, 80, 40);

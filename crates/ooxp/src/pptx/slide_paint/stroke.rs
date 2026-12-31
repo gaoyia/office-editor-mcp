@@ -433,6 +433,12 @@ fn apply_patt_stroke_mask(
     }
 }
 
+/// 只跳过连接符的显式无描边，不画箭头和派生效果。
+/// 缺少 `a:ln` 仍查主题；同时出现其他填充时保留原来的容错。
+fn connector_ln_explicit_no_fill(sp: &Element, sp_pr: &Element) -> bool {
+    sp.local_name() == "cxnSp" && sp_pr.child_by_local("ln").is_some() && line_is_clear(sp_pr)
+}
+
 fn paint_cxn(
     pkg: &Package,
     part: &str,
@@ -477,6 +483,9 @@ fn paint_line(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if connector_ln_explicit_no_fill(sp, sp_pr) {
+        return Ok(());
+    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
@@ -2541,6 +2550,9 @@ fn paint_elbow(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if connector_ln_explicit_no_fill(sp, sp_pr) {
+        return Ok(());
+    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
@@ -2716,6 +2728,9 @@ fn paint_curve(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if connector_ln_explicit_no_fill(sp, sp_pr) {
+        return Ok(());
+    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
