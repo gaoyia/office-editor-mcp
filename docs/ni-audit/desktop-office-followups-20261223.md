@@ -437,6 +437,24 @@
     96、109、192 DPI 的最优纵向平移分别为 −1、+1、−1 像素；144 DPI 不需纵移。逐格平移后仍各差 27 至 203 个遮罩像素。
     不能用固定纵移替代文字渲染。
     隔离图、矢量线段和遮罩数据见 `%TEMP%/office-pptx-ms1-history-h0_2uda0`。
+- **Medium Style 1：单独核对文字继承与绘字。**
+  - 两份带字原件的 PowerPoint PDF 均使用 Calibri 18 磅。表头用白色粗体，正文用黑色常规体；启用 `lastRow` 后，末行用黑色粗体。
+    只显式指定字体、只指定粗细、只指定字号及同时指定三项，共 32 对 PNG。
+    每张官方图和库图都与各自的继承版本逐像素一致。这三项继承未造成样本中的文字差异。
+  - 每份原件的四档显式对照各导出一张 EMF，同一原件的四个 EMF 哈希相同。
+    画布为 8000×4500，坐标以每英寸 600 单位计。每个 EMF 有 9 条 `EMR_EXTTEXTOUTW`，未见 EMF＋ `DrawDriverString` 文本记录。
+    18 磅 Calibri 的逻辑高度为 150。三行基线为 770、1370、1970，均比文字框顶低 140 个单位；相应的 PDF 基线约为 92.42、164.45、236.45 磅。
+    例如粗体 `ABC` 的基线原点为 `(660, 770)`，三个前进宽为 91、84、79。两份样本的 EMF 前进宽均可由字体的 `hmtx` 按逻辑字号缩放后取整得到。
+  - 另用 Calibri、Arial、Times New Roman 和 Segoe UI，各取常规、粗体及 9 至 36 磅的 9 档字号，核对 72 条 EMF 文字记录。
+    同一字体、同一字号的两种粗细在该夹具中有相同的基线，四种字体的基线并不全相同。
+    例如在 18 磅，Calibri、Times New Roman 和 Arial／Segoe UI 的基线分别比文字框顶低 140、141 和 142 个单位。
+    不能将 `140` 当成通用偏移；Calibri 在这档的 `hhea`、`OS/2` 排版上升量及 Windows 上升量也都不能直接得出 `140`。
+  - 库在 `paint_cell_text` 中分别把格框与边距换算到设备像素，随后用 `draw_slide` 的 `tmAscent` 定基线、用整数前进宽和 `GGO_GRAY8_BITMAP` 绘字。
+    独立探针用 EMF 的逐字位置，在官方无字底图上测试 GDI＋ `DrawDriverString` 的 120 种组合。
+    每张图取最好的组合后，8 张图在文字区域仍各差 2087 至 3863 个像素，其中 404 至 1873 个像素的文字遮罩不同。
+    这只排除了所测的矢量位置映射和 GDI＋组合，未确定 PowerPoint PNG 的绘字输入、字形覆盖或栅格器。
+  - 59.9 仍只处理网格。带字原件须单独验证从 PPTX 产生文字原点和逐字位置的规则，以及 PNG 的覆盖与混色；目前不改正式绘字，整包留原位。
+    四档图、EMF 与栅格对照见 `%TEMP%/office-pptx-ms1-text-fonts-_t1zf9mj`；字体和字号对照见 `%TEMP%/office-pptx-ms1-text-size-sweep-lgccbj3s`。
 - 随后三批逐页复查共 44 包、198 份源件和 243 页。其中 PowerPoint 成功导出 242 页，库导出 243 页；70 页逐像素相同，无整包通过。`pr-ni-pptx-ink-probe` 的 `ink-msink.pptx` 再次无法由 PowerPoint 正常导出，不作金样。证据见 `%TEMP%/office-pptx-all-pages-qumirg34`、`%TEMP%/office-pptx-all-pages-mhnihbo0`、`%TEMP%/office-pptx-all-pages-u62x2nmr`。
 - 另复查 11 包、81 份源件，共 81 页。PowerPoint 和库均能导出，5 页逐像素相同，无整包通过。`pr-ni-pptx-webp-待审` 名下实际含 WebP、EMF 和 WMF 三类。两张 WebP 与两张 EMF 均逐像素相同；同组 WMF 原尺寸差 183 个像素，放大后差 12357 个像素。将剩余偏差归入 59.4 的图元渲染，不当作 WebP 格式缺失。证据见 `%TEMP%/office-pptx-all-pages-dksk6ok9`。
   - 该包六份原件在三档 DPI 下重新导出，源件哈希保持不变。两份 WebP 虽以 `.png` 部件存放，文件头仍为 `RIFF…WEBP`；它们与两份 EMF 在三档均逐像素一致。两份 WMF 共用同一段 124 字节的媒体，32 像素框和 256 像素框在三档分别差 183／12357、284／27710、732／50443 像素。
