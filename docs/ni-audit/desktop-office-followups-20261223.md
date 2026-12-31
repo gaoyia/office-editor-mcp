@@ -144,6 +144,18 @@
 - 第三批复查 14 包、46 份源件，共 46 页。Word 与库均能导出，96 DPI 下 1 页逐像素相同，未发现库额外生成的页面；无整包通过。逐页证据见 `%TEMP%/office-word-all-pages-tfey3yc7`。
 - `ppr-bdo-noop` 的 `ltr`、`rtl` 和无设置对照在 Word 内部逐像素相同，在库内部也相同；两边比较各差同一组 155 个像素。三份源件把 `w:bdo` 放进 `w:pPr` 或省略。ECMA-376 第 17.3.2.3 节与附录 A.1 将它定义为正文内容，不是段落属性。该包的「没有效果」不是功能缺失，也不适用于合法的正文 `w:bdo`。它仍有共同的文字栅格偏差，且历史报告未通过，材料保留原位。
 - 第四批复查 22 包、57 份源件，其中 56 份取得 Word PDF，共 71 页。在 96 DPI 逐页对照外补测 192 和 300 DPI，共复核 87 张图，3 张逐像素相同；库未生成额外页面。`pr-ni-docx-comments-待审/cmt-ink.docx` 再次无法由 Word 正常打开，无整包通过。证据见 `%TEMP%/office-word-all-pages-iy1g0r5h`。
+- **Word 批注：区分空墨迹标记、旧参考图与当前库图。**
+  - `cmt-ink.docx` 仅在批注段落下直接写了一个空 `inkml:ink`，没有笔画数据、关联部件或兼容回退。
+    当前 CLI 对原件返回 `NotImplemented`，不写 PNG；只从派生副本移除该标记后，CLI 可导出一页。
+    `comment_paint::comment_para_text` 会拒绝该段落子节点。Word 16.0 只读打开原件时报 `0x800A16A0`，可正常打开去标记副本并读取 1 条批注。
+    此对照验证了旧夹具的打开阻塞和库的拒绝路径，不能作为实际墨迹批注的渲染金样。
+  - 当前 CLI 对 `cmt-body.docx` 和 `cmt-tbl.docx` 各导出一页。与该包保留的旧库图相比，两页分别差 88、610 个像素。
+    `pr-ni-docx-comments-official-待审` 中的 `library/lib-cmt-body-p1.png` 与前一包的 `cmt-body.png` 字节相同。
+    同一报告里的旧官方整页图与当前 `cmt-body` 库图差 3077 个像素，其中 2992 个位于右边距区域，正文一侧另差 85 个。
+  - 旧官方报告记录的是不显示批注的 PDF，不能用它确定启用标记后的布局。旧库图的同哈希关系也不能证明旧官方图的 DOCX 源件哈希。
+    Word 16.0 可只读打开正文和表格批注原件。另测去标记副本的 `ExportAsFixedFormat` 超过 60 秒未落盘，本轮没有新增官方页图。
+    正式修订批注排版前，需分别取得带标记和不带标记的同源官方输出，核对页面宽度、气泡及锚点；不能据旧图直接删除气泡或加宽画布。
+    3 项批注页图回归通过。本轮未改实现，两包均保留原位。源件摘要和逐图统计见 `%TEMP%/office-word-comments-audit-2f5bdc6bffdc45ef98e1dd21d0e19ea9`。
 - 第五批复查 12 包、49 份源件和 53 页。Word 与库均能导出，11 页逐像素相同，其中 `pr-ni-docx-table-theme-fill-corners-priority-待审` 与 `pr-ni-docx-table-theme-fill-flags-待审` 两包各 4 页全部通过。
 - 再次独立用 Word 16.0 重导这 8 份原件，源件哈希保持不变，两个批次经仓库 WinRT 生成的官方 96 DPI 图逐页相同，且与库图逐像素一致。两批均没有额外页面。对旧参考图的差异仍能复现，不能归因于当前库。两包按旧报告的完整范围归档，证据见 `%TEMP%/office-word-all-pages-e30_7mou` 与 `%TEMP%/office-word-all-pages-bcssgdhn`。
 - 再复查 23 包、120 份源件。119 份取得 Word PDF，共 129 页；库也能导出这 129 页，11 页逐像素相同。`tight-as-square.docx` 再次无法正常打开。证据见 `%TEMP%/office-word-all-pages-fsp2o7or` 与 `%TEMP%/office-word-all-pages-a27v8pdn`。
