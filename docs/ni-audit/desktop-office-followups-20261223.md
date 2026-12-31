@@ -506,6 +506,13 @@
   - `paint_inkml` 目前通过 `ink_trace_nums` 将文本解析为浮点数，再用 `ink_fit_space` 与 `ink_map` 按样本范围贴合定位框，因此这些等比变化被消去。后续先用水平、竖直和折角矢量对照独立求出坐标变化，再用同一组路径核对像素覆盖；不能只替换 `stroke_open_polyline_union` 或统一跳过小数。
   - 混合包的 OLE 预览与官方逐像素一致，但 SmartArt 差 9584 个像素；其 `ink-stroke.pptx` 在官方图中无笔迹，库画了 7170 个像素。试验包的 `ink-emu.pptx` 两边均未出笔迹，不把空页一致算成支持验证。本轮未重试已知阻塞的 `ink-msink.pptx`。
   - 两组证据见 `%TEMP%/ooxp-ink-history-20261231` 和 `%TEMP%/ooxp-ink-units-20261231`。全部重导源件哈希保持不变，5 项筛选回归通过。本轮未改运行时代码，三个包保留原位。
+  - 后续导出 14 组 PDF、EMF，以及同一会话中导出的三档 DPI 共 42 张 PNG。PDF 和 EMF 均含墨迹矢量记录；基线 PDF 使用 5.6693 磅的不透明圆头、圆接缝折线。仅把 trace 数值减半时，笔宽不变，PDF 顶点已移动；因此偏差并非始于 PNG 覆盖计算。
+  - 对含正负小数、退化单轴、改变定位框宽高及改变点序的 16 份留出夹具，先将坐标向零取整，再按 `框宽 × (x − minX) / (maxX − minX + 1)` 预测横坐标；纵轴同理。相对 PDF 顶点的最大误差为 0.02332 磅。预测在导出前固定，未据留出样本拟合。
+  - 混合包 `ink-stroke` 的小数坐标在 PDF 中全部落到同一点，直接 PNG 无可见笔迹。`short-fractions` 的 PDF 只剩一条短横线，EMF 中的端点间距却约为其两倍。
+  - 用 20 次独立只读打开对 4 份原件或派生件各测 5 种导出顺序。`short-fractions` 先导 PDF 再导 PNG，会比直接导 PNG 多延长 200 像素，整页差 1612 个像素；只先导 EMF 不改变后续 PNG。三份对照顺序不影响 PNG。正式 PNG 对照必须直接导出，不能用导过 PDF 的同一打开会话替代。
+  - 用 PDF 顶点、原笔宽和颜色在 GDI＋重绘 4 份夹具的三档 PNG，每份测试 4 种覆盖模式。`AntiAlias8x4` 加 `PixelOffsetHalf` 的结果最好。短横线与重新打开后直接导出的 96 DPI PNG 逐像素一致。直角对照在 96、192 DPI 无差异，144 DPI 差 4 个像素；原折线三档仍分别差 182、221、654 个像素。
+  - 后续按未经矢量导出的官方 PNG 验证分数顶点，区分定位框的绝对设备原点和覆盖率。不能用目前的相对坐标模型或单个短横线对齐结果替代整页验收。未改正式实现，三个包仍保留原位。
+  - 证据见 `%TEMP%/ooxp-ink-vector-20261231`、`%TEMP%/ooxp-ink-vector-holdout-20261231`、`%TEMP%/ooxp-ink-vector-holdout-office-v2-20261231` 和 `%TEMP%/ooxp-ink-export-order-20261231`。
 - 另复查 11 包、81 份源件，共 81 页。PowerPoint 和库均能导出，5 页逐像素相同，无整包通过。`pr-ni-pptx-webp-待审` 名下实际含 WebP、EMF 和 WMF 三类。两张 WebP 与两张 EMF 均逐像素相同；同组 WMF 原尺寸差 183 个像素，放大后差 12357 个像素。将剩余偏差归入 59.4 的图元渲染，不当作 WebP 格式缺失。证据见 `%TEMP%/office-pptx-all-pages-dksk6ok9`。
   - 该包六份原件在三档 DPI 下重新导出，源件哈希保持不变。两份 WebP 虽以 `.png` 部件存放，文件头仍为 `RIFF…WEBP`；它们与两份 EMF 在三档均逐像素一致。两份 WMF 共用同一段 124 字节的媒体，32 像素框和 256 像素框在三档分别差 183／12357、284／27710、732／50443 像素。
   - 历史 WMF 的 `META_CREATEPENINDIRECT` 只占 14 字节；[MS-WMF 的画笔记录](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-wmf/bdb95c1f-c3e7-41cf-8b56-879c6f3441c3)要求 6 字节记录头加 10 字节画笔对象。缺少的是 `ColorRef` 的后两个字节。PowerPoint 的 PDF 将这份样本导出为黑边和绿色填充；仅改短记录的笔样式没有效果。补足记录及更新头部长度后，`PS_NULL` 的矢量导出无描边，合法红色实线画笔则有红边。旧包能出图说明 Office 做了容错，不代表它是合法的无描边金样。
