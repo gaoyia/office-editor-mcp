@@ -409,6 +409,14 @@
     只归一化页面尺寸、保留矩形的原始 EMU 时，90 张逐像素一致。再将矩形两角归一化只通过 44 张；分别归一化起点与边长只通过 52 张。
     同一候选复验了前轮 34 张矩形图，全部逐像素一致。两批结果各自保存在 `rect-master-review.json`，新增证据目录为 `%TEMP%/office-pptx-bg-edge-rect-master-_g_6exnm`。
     拟议契约待确认；正式代码与桌面原件均未改动。
+  - 对 `pr-ni-pptx-table-medium-style1-style4-grid-待审` 的 8 份原件各取全部 1 页，按 96、109、144、192 DPI 建立正式出图的修改前基线。
+    PowerPoint 16.0 与 `6db541f3` 的 CLI 均导出 32 张同尺寸的图，没有额外页；原件 SHA-256 不变。
+  - 只有 109 DPI 的 8 张有页底差异。每张均差 1453 个末行像素，官方为 `C0CCD9`、库为 `AABBCC`。
+    独立探针只读原件的页宽高和 RGB 底色，即可复现 32 张官方图的末四行，未使用官方图作为输入。
+  - 排除末行后，32 张仍在各自表格边框范围内有差异；表格区域以源件的 `p:xfrm` 框并外扩 3 像素检查。
+    `ms4-accent1.pptx` 和 `tblgrid.pptx` 在四档各剩 44、6528、15480、34349 个差异像素。
+    59.8 单独通过也不能据此归档整包；59.5 默认网格及 Medium Style 1 的表格差异须分别验收。
+    逐页数据、末行预测和原件哈希见 `%TEMP%/office-pptx-598-history-c9qd0eme`。
 - 随后三批逐页复查共 44 包、198 份源件和 243 页。其中 PowerPoint 成功导出 242 页，库导出 243 页；70 页逐像素相同，无整包通过。`pr-ni-pptx-ink-probe` 的 `ink-msink.pptx` 再次无法由 PowerPoint 正常导出，不作金样。证据见 `%TEMP%/office-pptx-all-pages-qumirg34`、`%TEMP%/office-pptx-all-pages-mhnihbo0`、`%TEMP%/office-pptx-all-pages-u62x2nmr`。
 - 另复查 11 包、81 份源件，共 81 页。PowerPoint 和库均能导出，5 页逐像素相同，无整包通过。`pr-ni-pptx-webp-待审` 名下实际含 WebP、EMF 和 WMF 三类。两张 WebP 与两张 EMF 均逐像素相同；同组 WMF 原尺寸差 183 个像素，放大后差 12357 个像素。将剩余偏差归入 59.4 的图元渲染，不当作 WebP 格式缺失。证据见 `%TEMP%/office-pptx-all-pages-dksk6ok9`。
   - 该包六份原件在三档 DPI 下重新导出，源件哈希保持不变。两份 WebP 虽以 `.png` 部件存放，文件头仍为 `RIFF…WEBP`；它们与两份 EMF 在三档均逐像素一致。两份 WMF 共用同一段 124 字节的媒体，32 像素框和 256 像素框在三档分别差 183／12357、284／27710、732／50443 像素。
