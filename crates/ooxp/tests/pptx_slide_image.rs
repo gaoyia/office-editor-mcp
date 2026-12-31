@@ -12752,6 +12752,45 @@ fn lined_shape_deck(
     mid
 }
 
+#[cfg(windows)]
+#[test]
+fn hollow_snip_outline_matches_official_diagonals() {
+    let thin = [255, 255, 239, 64, 207, 255, 255];
+    let down = [255, 239, 48, 0, 32, 223, 255];
+    let up = [247, 72, 0, 16, 207, 255, 255];
+    for (prst, left_y) in [("snip2DiagRect", 316), ("snip2SameRect", 116)] {
+        let src = lined_shape_deck(prst, prst, 914_400, 914_400, 384, 240, 9525);
+        let deck = tmp(&format!("{prst}-hollow"));
+        rewrite_slide(&src, &deck, |xml| {
+            xml.replace(r#"val="AABBCC""#, r#"val="FFFFFF""#).replace(
+                r#"<a:solidFill><a:srgbClr val="112233"/></a:solidFill>"#,
+                "<a:noFill/>",
+            )
+        });
+        for dpi in [96_i64, 144, 192] {
+            let (w, h, rgb) = export_slide_png_dpi(&deck, &format!("{prst}-hollow-{dpi}"), dpi);
+            let px = |coord: i64| (coord * dpi / 96) as u32;
+            assert_eq!((w, h), (px(1280), px(720)));
+            // PowerPoint 16.0 源件的两条斜边中段。144 与 192 DPI 覆盖相同。
+            let right = if dpi == 96 { thin } else { down };
+            let left = if dpi > 96 && prst == "snip2SameRect" {
+                up
+            } else {
+                right
+            };
+            for (x, y, profile) in [(460, 116, right), (116, left_y, left)] {
+                for (i, gray) in profile.into_iter().enumerate() {
+                    assert_eq!(
+                        pixel(&rgb, w, px(x), px(y) - 3 + i as u32),
+                        [gray; 3],
+                        "{prst} {dpi} DPI，斜边 x={x}，取样行 {i}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn replace_ln_solid_fill(xml: &str, fill_xml: &str) -> String {
     let ln = xml
         .find("<a:ln")

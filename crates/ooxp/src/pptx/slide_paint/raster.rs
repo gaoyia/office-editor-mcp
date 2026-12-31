@@ -517,7 +517,7 @@ fn emu_px(emu: i64, dpi: RenderDpi) -> i32 {
     px.round().clamp(-100_000.0, 100_000.0) as i32
 }
 
-/// 非负 EMU 边界按 `floor(v + 0.5)` 量化到设备像素。只给已验证的漏斗路径用。
+/// 非负 EMU 边界按 `floor(v + 0.5)` 量化到设备像素，不让浮点误差改变半值结果。
 #[cfg(windows)]
 fn emu_edge_floor_half(emu: i64, dpi: RenderDpi) -> Option<i32> {
     if emu < 0 {

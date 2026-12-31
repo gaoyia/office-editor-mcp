@@ -1913,6 +1913,13 @@ mod win {
             height: f32,
         ) -> i32;
         fn GdipCreatePath(mode: i32, path: *mut *mut c_void) -> i32;
+        fn GdipCreatePath2(
+            points: *const PointF,
+            types: *const u8,
+            count: i32,
+            mode: i32,
+            path: *mut *mut c_void,
+        ) -> i32;
         fn GdipStartPathFigure(path: *mut c_void) -> i32;
         fn GdipAddPathLine(path: *mut c_void, x1: f32, y1: f32, x2: f32, y2: f32) -> i32;
         fn GdipAddPathBezier(
@@ -2892,6 +2899,118 @@ mod win {
             }
             if !tex_bitmap.is_null() {
                 GdipDisposeImage(tex_bitmap);
+            }
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(bitmap);
+            stroked
+        };
+        if !drawn {
+            return false;
+        }
+        for (dest, px) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
+            let [_, r, g, b] = px.to_be_bytes();
+            *dest = [r, g, b];
+        }
+        true
+    }
+
+    /// 在已铺好的页面 RGB 上画圆角连接的闭合多边形。
+    /// 调用方提供已经计入相位的设备顶点；原生失败不改 RGB。
+    pub fn stroke_device_closed_polygon(
+        rgb: &mut [u8],
+        page_w: u32,
+        page_h: u32,
+        points: &[(f32, f32)],
+        width_px: i32,
+        color: [u8; 3],
+    ) -> bool {
+        let Some(stride) = i32::try_from(page_w).ok().and_then(|w| w.checked_mul(4)) else {
+            return false;
+        };
+        let Ok(device_h) = i32::try_from(page_h) else {
+            return false;
+        };
+        let Some(expected_len) = (page_w as usize)
+            .checked_mul(page_h as usize)
+            .and_then(|n| n.checked_mul(3))
+        else {
+            return false;
+        };
+        let Ok(point_count) = i32::try_from(points.len()) else {
+            return false;
+        };
+        if stride == 0
+            || device_h == 0
+            || points.len() < 3
+            || (width_px != 1 && width_px != 2)
+            || rgb.len() != expected_len
+            || gdiplus_token().is_none()
+        {
+            return false;
+        }
+        if points
+            .iter()
+            .any(|&(x, y)| !x.is_finite() || !y.is_finite())
+        {
+            return false;
+        }
+        let mut pixels: Vec<u32> = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .copied()
+            .map(argb_opaque)
+            .collect();
+        let gdi_pts: Vec<PointF> = points.iter().map(|&(x, y)| PointF { x, y }).collect();
+        // 保留预设路径的重合拐点。同一闭合路径不能拆成各边分别抗锯齿。
+        let mut types = vec![1; points.len()];
+        types[0] = 0;
+        types[points.len() - 1] = 0x81;
+        let drawn = unsafe {
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                page_w as i32,
+                device_h,
+                stride,
+                PIXEL_FORMAT_32BPP_ARGB,
+                pixels.as_mut_ptr().cast(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return false;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipBitmapSetResolution(bitmap, 96.0, 96.0) != 0
+                || GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0
+                || graphics.is_null()
+            {
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            if GdipSetPageUnit(graphics, UNIT_PIXEL) != 0
+                || GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) != 0
+                || GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) != 0
+            {
+                GdipDeleteGraphics(graphics);
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            let mut pen = std::ptr::null_mut();
+            let mut path = std::ptr::null_mut();
+            let stroked = GdipCreatePen1(argb_opaque(color), width_px as f32, UNIT_PIXEL, &mut pen)
+                == 0
+                && !pen.is_null()
+                && GdipSetPenLineJoin(pen, LINE_JOIN_ROUND) == 0
+                && GdipCreatePath2(gdi_pts.as_ptr(), types.as_ptr(), point_count, 0, &mut path)
+                    == 0
+                && !path.is_null()
+                && GdipDrawPath(graphics, pen, path) == 0;
+            if !path.is_null() {
+                GdipDeletePath(path);
+            }
+            if !pen.is_null() {
+                GdipDeletePen(pen);
             }
             GdipDeleteGraphics(graphics);
             GdipDisposeImage(bitmap);
@@ -4828,8 +4947,9 @@ pub use win::{
     fill_device_round_rect, fill_device_stroked_rect, paint_emfplus_on_slide_rgb,
     render_metafile_rgba, scale_device_pargb, scale_device_pargb_window,
     scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window,
-    scale_device_rgba_window_f, stroke_device_connector, stroke_logical_ink,
-    stroke_ms4_default_grid, DeviceConnectorBrush, DeviceConnectorGrad, DeviceFillSeg,
+    scale_device_rgba_window_f, stroke_device_closed_polygon, stroke_device_connector,
+    stroke_logical_ink, stroke_ms4_default_grid, DeviceConnectorBrush, DeviceConnectorGrad,
+    DeviceFillSeg,
 };
 
 #[cfg(not(windows))]

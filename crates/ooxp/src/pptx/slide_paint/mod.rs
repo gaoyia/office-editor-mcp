@@ -23,9 +23,9 @@ use super::ExportedMedia;
 use crate::xlsx::{
     convert_wmf_to_emfplus, fill_device_alternate_figures, paint_emfplus_on_slide_rgb,
     scale_device_pargb, scale_device_pargb_window, scale_device_pargb_window_f, scale_device_rgba,
-    scale_device_rgba_window, scale_device_rgba_window_f, stroke_device_connector,
-    stroke_logical_ink, stroke_ms4_default_grid, DeviceConnectorBrush, DeviceConnectorGrad,
-    DeviceFillSeg,
+    scale_device_rgba_window, scale_device_rgba_window_f, stroke_device_closed_polygon,
+    stroke_device_connector, stroke_logical_ink, stroke_ms4_default_grid, DeviceConnectorBrush,
+    DeviceConnectorGrad, DeviceFillSeg,
 };
 use crate::xlsx::{
     decode_device_raster, fill_device_beziers, fill_device_ellipse, fill_device_line,
@@ -40,6 +40,7 @@ include!("cover.rs");
 include!("tree.rs");
 include!("placeholder.rs");
 include!("preset.rs");
+include!("snip_native.rs");
 include!("stroke.rs");
 include!("connector_native.rs");
 include!("ink_native.rs");

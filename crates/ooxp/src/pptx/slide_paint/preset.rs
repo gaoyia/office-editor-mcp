@@ -77,6 +77,8 @@ fn paint_preset_geom(
     let geom = sp_pr.child_by_local("prstGeom");
     if try_paint_native_funnel(
         pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi, &effects, geom, x, y, cx, cy,
+    ) || try_paint_native_snip_stroke(
+        pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi, &effects, geom, x, y, cx, cy,
     ) {
         let (tx, ty, tw, th) = (
             emu_px(x, dpi),
