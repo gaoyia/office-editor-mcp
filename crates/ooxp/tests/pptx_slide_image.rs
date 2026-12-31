@@ -14289,8 +14289,26 @@ fn tight_reflection_xml() -> &'static str {
     r#"<a:reflection blurRad="6350" stA="50000" endA="300" endPos="35000" dist="0" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/>"#
 }
 
+const CXN_LN_BLIP: &str = concat!(
+    r#"<a:blipFill><a:blip r:embed="rId2"/>"#,
+    r#"<a:stretch><a:fillRect/></a:stretch></a:blipFill>"#,
+);
+
+fn count_blue_ink(rgb: &[u8], w: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> u32 {
+    let mut blue = 0u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = pixel(rgb, w, x, y);
+            if p[2] >= 180 && p[0] < 80 {
+                blue += 1;
+            }
+        }
+    }
+    blue
+}
+
 #[test]
-fn connector_pattern_and_blip_strokes_are_painted() {
+fn connector_pattern_stroke_is_painted_and_unique_blip_is_skipped() {
     let mid = connector_deck(
         "cxn-patt",
         "straightConnector1",
@@ -14344,22 +14362,163 @@ fn connector_pattern_and_blip_strokes_are_painted() {
         &solid_png(8, 8, [0x00, 0x80, 0xFF]),
     );
     let blip = map_cxn_rewrite(&with_png, "cxn-blip-deck", |block| {
-        replace_cxn_ln_fill(
-            block,
-            r#"<a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#,
-        )
+        replace_cxn_ln_fill(block, CXN_LN_BLIP)
     });
     let (w, rgb) = export_slide_png(&blip, "cxn-blip-out");
-    let mut blue = 0u32;
-    for x in 193..270 {
-        let p = pixel(&rgb, w, x, 96);
-        if p[2] >= 180 && p[0] < 80 {
-            blue += 1;
-        }
+    assert_eq!(
+        page_ink_in(&rgb, w, 180, 80, 290, 120, page),
+        0,
+        "unique connector blipFill must leave no ink"
+    );
+    assert_eq!(
+        count_blue_ink(&rgb, w, 193, 90, 270, 102),
+        0,
+        "unique connector blipFill must not paint the blue poster"
+    );
+}
+
+#[test]
+fn connector_unique_ln_blip_skips_arrows_theme_and_keeps_out_of_scope_paints() {
+    let page = rgb_at(0xAABBCC);
+    for prst in ["straightConnector1", "bentConnector2", "curvedConnector2"] {
+        let tag = format!("cxn-blip-skip-{prst}");
+        let source = connector_deck(&tag, prst, 1_828_800, 914_400, 762_000, 762_000);
+        let with_png = add_slide_png(
+            &source,
+            &tmp(&format!("{tag}-media")),
+            "image1.png",
+            "rId2",
+            &solid_png(8, 8, [0x00, 0x80, 0xFF]),
+        );
+        let deck = map_cxn_rewrite(&with_png, &format!("{tag}-deck"), |block| {
+            replace_cxn_ln_fill(
+                &block.replace(
+                    "</a:ln>",
+                    concat!(
+                        r#"<a:headEnd type="triangle" w="lg" len="lg"/>"#,
+                        r#"<a:tailEnd type="triangle" w="lg" len="lg"/>"#,
+                        "</a:ln>",
+                    ),
+                ),
+                CXN_LN_BLIP,
+            )
+        });
+        let deck = inject_connector_effect(
+            &deck,
+            &format!("{tag}-fx"),
+            concat!(
+                r#"<a:effectLst><a:outerShdw dist="91440" dir="2700000">"#,
+                r#"<a:srgbClr val="FF0000"/></a:outerShdw></a:effectLst>"#,
+            ),
+        );
+        let (w, rgb) = export_slide_png(&deck, &format!("{tag}-out"));
+        assert_eq!(w, 1280);
+        assert!(
+            rgb.chunks_exact(3).all(|p| p == page),
+            "{prst} unique blipFill must leave the page unchanged"
+        );
     }
+
+    // 唯一 blipFill 不得回退到 p:style/lnRef。
+    let mid = connector_deck(
+        "cxn-blip-theme",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "cxn-blip-theme-2px");
+    let with_png = add_slide_png(
+        &two,
+        &tmp("cxn-blip-theme-media"),
+        "image1.png",
+        "rId2",
+        &solid_png(8, 8, [0x00, 0x80, 0xFF]),
+    );
+    let themed = map_cxn_rewrite(&with_png, "cxn-blip-theme-deck", |block| {
+        replace_cxn_ln_fill(block, CXN_LN_BLIP).replace(
+            "</p:spPr>",
+            concat!(
+                "</p:spPr>",
+                r#"<p:style><a:lnRef idx="2"><a:schemeClr val="accent1"/></a:lnRef>"#,
+                r#"<a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef>"#,
+                r#"<a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>"#,
+                r#"<a:fontRef idx="minor"><a:schemeClr val="dk1"/></a:fontRef></p:style>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&themed, "cxn-blip-theme-out");
+    assert_eq!(
+        page_ink_in(&rgb, w, 180, 80, 290, 120, page),
+        0,
+        "unique connector blipFill must not fall back to theme lnRef"
+    );
+
+    // 缺少 a:ln 时仍按主题 lnRef 描边。
+    let missing_ln = map_cxn_rewrite(&themed, "cxn-blip-missing-ln", |block| {
+        let start = block
+            .find("<a:ln")
+            .unwrap_or_else(|| panic!("missing a:ln"));
+        let rel_end = block[start..]
+            .find("</a:ln>")
+            .unwrap_or_else(|| panic!("missing a:ln end"));
+        let end = start + rel_end + "</a:ln>".len();
+        format!("{}{}", &block[..start], &block[end..])
+    });
+    let (w, rgb) = export_slide_png(&missing_ln, "cxn-blip-missing-ln-out");
     assert!(
-        blue >= 20,
-        "blip stroke should show the blue poster blue={blue}"
+        page_ink_in(&rgb, w, 180, 80, 290, 120, page) >= 20,
+        "missing a:ln should still resolve theme stroke"
+    );
+
+    // 同一线条同时写入 solidFill 与 blipFill 时，保留原来的容错绘制。
+    let mixed = map_cxn_rewrite(&with_png, "cxn-blip-mixed", |block| {
+        block.replace("</a:solidFill>", &format!("</a:solidFill>{CXN_LN_BLIP}"))
+    });
+    let (w, rgb) = export_slide_png(&mixed, "cxn-blip-mixed-out");
+    assert!(
+        count_blue_ink(&rgb, w, 193, 90, 270, 102) >= 20,
+        "connector line with both solidFill and blipFill must keep original paint"
+    );
+    let duplicate = map_cxn_rewrite(&with_png, "cxn-blip-duplicate", |block| {
+        replace_cxn_ln_fill(block, &format!("{CXN_LN_BLIP}{CXN_LN_BLIP}"))
+    });
+    let (w, rgb) = export_slide_png(&duplicate, "cxn-blip-duplicate-out");
+    assert!(
+        count_blue_ink(&rgb, w, 193, 90, 270, 102) >= 20,
+        "connector line with duplicate blipFill nodes must keep original paint"
+    );
+
+    // 普通 p:sp 直线上的非标准 blipFill 仍走现有容错。
+    let as_shape = tmp("cxn-blip-as-sp");
+    rewrite_slide(&with_png, &as_shape, |xml| {
+        map_cxn_sp(xml, |block| {
+            replace_cxn_ln_fill(block, CXN_LN_BLIP)
+                .replace(
+                    r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="3" name="连接线 3"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>"#,
+                    r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="形状 3"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#,
+                )
+                .replace("</p:cxnSp>", "</p:sp>")
+        })
+    });
+    let (w, rgb) = export_slide_png(&as_shape, "cxn-blip-as-sp-out");
+    assert!(
+        count_blue_ink(&rgb, w, 193, 90, 270, 102) >= 20,
+        "ordinary p:sp blip stroke must keep existing tolerance"
+    );
+
+    // 合法形状图片填充仍画。
+    let body = blip_shape_deck(
+        "cxn-blip-body",
+        &solid_png(8, 8, [0x00, 0x80, 0xFF]),
+        1_828_800,
+        914_400,
+    );
+    let (w, rgb) = export_slide_png(&body, "cxn-blip-body-out");
+    assert!(
+        count_blue_ink(&rgb, w, 192, 96, 272, 176) >= 20,
+        "legal shape blipFill must still paint"
     );
 }
 

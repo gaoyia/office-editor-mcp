@@ -433,10 +433,32 @@ fn apply_patt_stroke_mask(
     }
 }
 
-/// 只跳过连接符的显式无描边，不画箭头和派生效果。
-/// 缺少 `a:ln` 仍查主题；同时出现其他填充时保留原来的容错。
-fn connector_ln_explicit_no_fill(sp: &Element, sp_pr: &Element) -> bool {
-    sp.local_name() == "cxnSp" && sp_pr.child_by_local("ln").is_some() && line_is_clear(sp_pr)
+/// 只跳过 `p:cxnSp` 的显式无描边，以及线条上唯一的非法 `a:blipFill`。
+/// 不画箭头和派生效果，也不回退主题。缺少 `a:ln` 仍查主题；
+/// 同一线条同时写入其它填充时保留原来的容错。普通 `p:sp` 不走这条路径。
+fn connector_ln_skips_stroke(sp: &Element, sp_pr: &Element) -> bool {
+    if sp.local_name() != "cxnSp" {
+        return false;
+    }
+    let Some(ln) = sp_pr.child_by_local("ln") else {
+        return false;
+    };
+    line_is_clear(sp_pr) || connector_ln_unique_blip_fill(ln)
+}
+
+/// 线条下只有一个 `a:blipFill` 填充节点。
+fn connector_ln_unique_blip_fill(ln: &Element) -> bool {
+    let mut saw_blip = false;
+    for child in ln.element_children() {
+        match child.local_name() {
+            "blipFill" if !saw_blip => saw_blip = true,
+            "blipFill" | "noFill" | "solidFill" | "gradFill" | "pattFill" | "grpFill" => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    saw_blip
 }
 
 fn paint_cxn(
@@ -483,7 +505,7 @@ fn paint_line(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if connector_ln_explicit_no_fill(sp, sp_pr) {
+    if connector_ln_skips_stroke(sp, sp_pr) {
         return Ok(());
     }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
@@ -2550,7 +2572,7 @@ fn paint_elbow(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if connector_ln_explicit_no_fill(sp, sp_pr) {
+    if connector_ln_skips_stroke(sp, sp_pr) {
         return Ok(());
     }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
@@ -2728,7 +2750,7 @@ fn paint_curve(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if connector_ln_explicit_no_fill(sp, sp_pr) {
+    if connector_ln_skips_stroke(sp, sp_pr) {
         return Ok(());
     }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
