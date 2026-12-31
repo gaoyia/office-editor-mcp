@@ -528,13 +528,22 @@ fn hints_cover_z_order_anim_id_and_slide_preview_limits() {
     assert!(limits.contains("不透明"));
     assert!(limits.contains("blipFill"));
     assert!(limits.contains("a:br"));
-    assert!(limits.contains("不再静默跳过"));
+    assert!(limits.contains("未知的 spTree 子节点和无法解码的图片会跳过"));
+    assert!(limits.contains("其它绘制错误仍会使整页失败"));
+    assert!(limits.contains("也可按受支持的 a:tile 平铺"));
     assert!(limits.contains("圆角矩形和椭圆"));
     assert!(limits.contains("圆环图"));
     assert!(limits.contains("带标记雷达图"));
     assert!(limits.contains("堆积柱形或条形图"));
     assert!(limits.contains("纵向合并"));
     assert!(limits.contains("合并框"));
+
+    let export =
+        help(serde_json::json!({"name": "exportSlideImageRequest", "locale": "en"})).unwrap();
+    let limits = export["limits"].as_str().unwrap();
+    assert!(limits.contains("Unknown spTree children and undecodable pictures are skipped"));
+    assert!(limits.contains("still fail the slide"));
+    assert!(limits.contains("use supported a:tile settings"));
 
     let set_props = help(serde_json::json!({"op": "setProps"})).unwrap();
     let desc = set_props["description"].as_str().unwrap();

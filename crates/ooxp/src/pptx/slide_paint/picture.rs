@@ -98,7 +98,7 @@ fn load_blip_media(
     #[cfg(windows)]
     let plain_png = bytes.starts_with(b"\x89PNG\r\n\x1a\n")
         && blip.element_children().all(|child| child.local_name() == "extLst");
-    // 无法解码的媒体跳过该图，不因此整页失败。未知 blip 色变换仍由 apply_blip_effects 整页失败。
+    // 无法解码时跳过整张图；能解码时，未知 blip 色变换只跳过该步骤。
     let mut image = match decode_raster(bytes) {
         Ok(image) => image,
         Err(_) => return Ok(None),

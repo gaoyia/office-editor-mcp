@@ -508,6 +508,40 @@ fn opaque_page_background_scale_up_matches_full_page_picture() {
 }
 
 #[test]
+fn opaque_page_background_can_scale_down() {
+    let (w, h, rgb) = export_page_bg_slide(unique_pattern_png(192, 192), 96, 96, None);
+    assert_eq!((w, h), (96, 96));
+    assert_ne!(pixel(&rgb, w, 0, 0), [255, 255, 255]);
+    assert_ne!(pixel(&rgb, w, 0, 0), pixel(&rgb, w, 12, 19));
+}
+
+#[test]
+fn opaque_page_background_tiles_with_flip_but_invalid_tile_stays_white() {
+    let deck = page_bg_deck(
+        rgba_png(2, 1, &[[255, 0, 0, 255], [0, 0, 255, 255]]),
+        96,
+        96,
+        None,
+    );
+    let tiled = tmp("page-bg-tile-flip");
+    let invalid = tmp("page-bg-tile-invalid");
+    for (dst, tile) in [
+        (&tiled, r#"<a:tile flip="x"/>"#),
+        (&invalid, r#"<a:tile flip="bad"/>"#),
+    ] {
+        rewrite_slide(&deck, dst, |xml| {
+            swap(xml, "<a:stretch><a:fillRect/></a:stretch>", tile)
+        });
+    }
+    let (w, rgb) = export_slide_png(&tiled, "page-bg-tile-flip");
+    assert_eq!(w, 96);
+    assert_eq!(&rgb[..12], &[255, 0, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0]);
+    let (w, rgb) = export_slide_png(&invalid, "page-bg-tile-invalid");
+    assert_eq!(w, 96);
+    assert_eq!(rgb, vec![255; 96 * 96 * 3]);
+}
+
+#[test]
 fn solid_rect_covers_opaque_page_background() {
     let png = unique_pattern_png(96, 96);
     let (_, _, base) = export_page_bg_slide(png.clone(), 96, 96, None);
@@ -680,6 +714,24 @@ fn export_page_bg_slide(
     page_h: u32,
     rect: Option<([u8; 3], i64, i64, i64, i64)>,
 ) -> (u32, u32, Vec<u8>) {
+    let deck = page_bg_deck(png, page_w, page_h, rect);
+    let out = tmp("page-bg-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+fn page_bg_deck(
+    png: Vec<u8>,
+    page_w: u32,
+    page_h: u32,
+    rect: Option<([u8; 3], i64, i64, i64, i64)>,
+) -> PathBuf {
     let src = tmp("page-bg-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -738,15 +790,7 @@ fn export_page_bg_slide(
         "output": deck.to_string_lossy(),
         "ops": ops
     }));
-    let out = tmp("page-bg-out").with_extension("png");
-    run_ok(json!({
-        "schemaVersion": 1,
-        "action": "exportSlideImage",
-        "path": deck.to_string_lossy(),
-        "id": "slide:1",
-        "output": out.to_string_lossy()
-    }));
-    decode_png(&std::fs::read(&out).unwrap())
+    deck
 }
 
 fn export_full_page_picture_slide(png: Vec<u8>, page_w: u32, page_h: u32) -> (u32, u32, Vec<u8>) {
