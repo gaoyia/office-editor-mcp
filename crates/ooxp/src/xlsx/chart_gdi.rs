@@ -1776,6 +1776,7 @@ mod win {
 
     const TEXT_ANTIALIAS_GRIDFIT: i32 = 3;
     const TEXT_ANTIALIAS: i32 = 4;
+    const UNIT_WORLD: i32 = 0;
     const UNIT_PIXEL: i32 = 2;
     const UNIT_POINT: i32 = 3;
     const FONT_STYLE_BOLD: i32 = 1;
@@ -1867,6 +1868,7 @@ mod win {
             matrix: *mut *mut c_void,
         ) -> i32;
         fn GdipDeleteMatrix(matrix: *mut c_void) -> i32;
+        fn GdipSetWorldTransform(graphics: *mut c_void, matrix: *mut c_void) -> i32;
         fn GdipStringFormatGetGenericTypographic(format: *mut *mut c_void) -> i32;
         fn GdipCloneStringFormat(src: *mut c_void, clone: *mut *mut c_void) -> i32;
         fn GdipSetStringFormatFlags(format: *mut c_void, flags: i32) -> i32;
@@ -2843,6 +2845,104 @@ mod win {
             GdipDeleteGraphics(graphics);
             GdipDisposeImage(bitmap);
             stroked
+        };
+        if !drawn {
+            return false;
+        }
+        for (dest, px) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
+            let [_, r, g, b] = px.to_be_bytes();
+            *dest = [r, g, b];
+        }
+        true
+    }
+
+    /// 在已铺好的页面 RGB 上，用逻辑坐标、世界单位笔宽和等比矩阵画不透明圆头折线。
+    /// 顶点须保留逻辑最小值；矩阵负责比例和平移。覆盖模式为 AntiAlias8x4（值 4）和半像素偏移。
+    pub fn stroke_logical_ink(
+        rgb: &mut [u8],
+        page_w: u32,
+        page_h: u32,
+        points: &[(f32, f32)],
+        width_logical: f32,
+        color: [u8; 3],
+        scale: f32,
+        tx: f32,
+        ty: f32,
+    ) -> bool {
+        if page_w == 0
+            || page_h == 0
+            || points.len() < 2
+            || !width_logical.is_finite()
+            || width_logical <= 0.0
+            || !scale.is_finite()
+            || scale <= 0.0
+            || !tx.is_finite()
+            || !ty.is_finite()
+            || rgb.len() < (page_w as usize) * (page_h as usize) * 3
+            || gdiplus_token().is_none()
+        {
+            return false;
+        }
+        if points
+            .iter()
+            .any(|&(x, y)| !x.is_finite() || !y.is_finite())
+        {
+            return false;
+        }
+        let mut pixels: Vec<u32> = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .copied()
+            .map(argb_opaque)
+            .collect();
+        let gdi_pts: Vec<PointF> = points.iter().map(|&(x, y)| PointF { x, y }).collect();
+        let drawn = unsafe {
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                page_w as i32,
+                page_h as i32,
+                (page_w as i32) * 4,
+                PIXEL_FORMAT_32BPP_ARGB,
+                pixels.as_mut_ptr().cast(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return false;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipBitmapSetResolution(bitmap, 96.0, 96.0) != 0
+                || GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0
+                || graphics.is_null()
+            {
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            let mut matrix = std::ptr::null_mut();
+            let mut pen = std::ptr::null_mut();
+            let ready = GdipSetPageUnit(graphics, UNIT_PIXEL) == 0
+                && GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) == 0
+                && GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) == 0
+                && GdipCreateMatrix2(scale, 0.0, 0.0, scale, tx * scale, ty * scale, &mut matrix)
+                    == 0
+                && !matrix.is_null()
+                && GdipSetWorldTransform(graphics, matrix) == 0
+                && GdipCreatePen1(argb_opaque(color), width_logical, UNIT_WORLD, &mut pen) == 0
+                && !pen.is_null()
+                && GdipSetPenLineJoin(pen, LINE_JOIN_ROUND) == 0
+                && GdipSetPenStartCap(pen, LINE_CAP_ROUND) == 0
+                && GdipSetPenEndCap(pen, LINE_CAP_ROUND) == 0
+                && GdipDrawLines(graphics, pen, gdi_pts.as_ptr(), gdi_pts.len() as i32) == 0;
+            if !pen.is_null() {
+                GdipDeletePen(pen);
+            }
+            if !matrix.is_null() {
+                GdipDeleteMatrix(matrix);
+            }
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(bitmap);
+            ready
         };
         if !drawn {
             return false;
@@ -4258,7 +4358,8 @@ pub use win::{
     fill_device_polyline, fill_device_rotated_rect, fill_device_round_rect,
     fill_device_stroked_rect, render_metafile_rgba, scale_device_pargb, scale_device_pargb_window,
     scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window,
-    scale_device_rgba_window_f, stroke_device_connector, DeviceConnectorGrad, DeviceFillSeg,
+    scale_device_rgba_window_f, stroke_device_connector, stroke_logical_ink, DeviceConnectorGrad,
+    DeviceFillSeg,
 };
 
 #[cfg(not(windows))]

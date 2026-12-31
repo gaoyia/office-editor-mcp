@@ -28,7 +28,8 @@ use crate::xlsx::{
 use crate::xlsx::{
     fill_device_alternate_figures, scale_device_pargb, scale_device_pargb_window,
     scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window,
-    scale_device_rgba_window_f, stroke_device_connector, DeviceConnectorGrad, DeviceFillSeg,
+    scale_device_rgba_window_f, stroke_device_connector, stroke_logical_ink, DeviceConnectorGrad,
+    DeviceFillSeg,
 };
 
 include!("export.rs");
@@ -38,6 +39,7 @@ include!("placeholder.rs");
 include!("preset.rs");
 include!("stroke.rs");
 include!("connector_native.rs");
+include!("ink_native.rs");
 include!("shapes.rs");
 include!("color.rs");
 include!("smartart.rs");

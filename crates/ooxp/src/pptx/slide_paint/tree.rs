@@ -180,7 +180,9 @@ fn paint_content_part(
     if cx <= 0 || cy <= 0 {
         return Ok(());
     }
-    paint_inkml(&doc.root, rgb, width, height, dpi, x, y, cx, cy);
+    paint_inkml(
+        pkg, &doc.root, xfrm, chain, rgb, width, height, dpi, x, y, cx, cy,
+    );
     Ok(())
 }
 
@@ -191,7 +193,10 @@ struct InkBrush {
 }
 
 fn paint_inkml(
+    pkg: &Package,
     root: &Element,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
     width: u32,
     height: u32,
@@ -201,6 +206,11 @@ fn paint_inkml(
     box_cx: i64,
     box_cy: i64,
 ) {
+    if try_paint_native_ink(
+        pkg, root, xfrm, chain, rgb, width, height, box_x, box_y, box_cx, box_cy,
+    ) {
+        return;
+    }
     let (chan_max_x, chan_max_y, unit) = ink_context_space(root, box_cx, box_cy);
     let (min_x, max_x, min_y, max_y) = ink_fit_space(root, chan_max_x, chan_max_y);
     let default_brush = ink_brush(root, None, unit, chan_max_x, box_cx, dpi);

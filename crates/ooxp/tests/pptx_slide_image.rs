@@ -22740,8 +22740,8 @@ fn ink_himetric_stroke_is_painted() {
     let deck = ink_stroke_deck("ink-himetric");
     let (w, rgb) = export_slide_png(&deck, "ink-himetric-out");
     assert_eq!(pixel(&rgb, w, 0, 0), [0xAA, 0xBB, 0xCC]);
-    // 框 192,96 起 400×200。官方把轨迹包围盒贴合到内容部件框：
-    // (1000,1000)→(192,96)，第一段中点约 (236,196)。笔宽 200 himetric ≈ 7.6px。
+    // 框原点 1828800,914400 EMU。Windows 原生路径按 ceil(EMU/360) 定位，
+    // 纵轴再加 0.5 himetric；起点附近与第一段中点仍应留下蓝笔。
     let start = pixel(&rgb, w, 192, 96);
     assert!(
         start[2] > start[0] + 40 && start[2] > start[1] + 20,
@@ -22752,6 +22752,40 @@ fn ink_himetric_stroke_is_painted() {
         mid[2] > mid[0] + 40 && mid[2] > mid[1] + 20,
         "expected blue ink at first-segment mid, got {mid:?}"
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn ink_native_collapsed_trace_does_not_fall_back_to_visible_stroke() {
+    let src = ink_stroke_deck("ink-collapse-src");
+    let dst = tmp("ink-collapse");
+    rewrite_named(&src, &dst, |_, xml| {
+        xml.replace(
+            "1000 1000, 3000 4000, 5000 1500, 8000 4000, 10000 1000",
+            "0.1 0.1, 0.2 0.5, 0.4 0.3, 0.6 0.4, 0.8 0.1",
+        )
+    });
+    let (_, rgb) = export_slide_png(&dst, "ink-collapse-native-out");
+    assert!(rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .all(|px| *px == [0xAA, 0xBB, 0xCC]));
+
+    // 未识别的显式单位不进入该路径，仍按以前的方式绘制原折线。
+    let fallback = tmp("ink-collapse-fallback");
+    rewrite_named(&dst, &fallback, |_, xml| {
+        xml.replace(
+            r#"value="200" units="himetric""#,
+            r#"value="200" units="unknown""#,
+        )
+    });
+    let (_, rgb) = export_slide_png(&fallback, "ink-collapse-fallback-out");
+    assert!(rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .any(|px| *px != [0xAA, 0xBB, 0xCC]));
 }
 
 #[test]

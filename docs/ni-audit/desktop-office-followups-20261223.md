@@ -562,8 +562,11 @@
   - 将绝对顶点和笔宽先换算成设备坐标，132 张中 103 张一致，最多差 185 个像素。相同设备坐标改用路径对象或透明层绘制，在共同测试的 88 张图上没有改变差异。黑、白衬底上的红笔对照也出现同一像素覆盖档位偏差。
   - 将笔迹保留在以零为原点的逻辑坐标中，由 GDI＋对路径和笔宽一起应用矩阵，原有 90 张全数一致。新增对照通过 130 张；两张只将末端横值从 10000 改为 10001 的 96 DPI 页仍分别差 61、50 个像素，144 和 192 DPI 均无差异。
   - EMF＋记录使用 trace 的最小值作为逻辑原点，并在矩阵中抵消。在每轴保留此最小值，先将逻辑顶点转成单精度，再通过原生矩阵做比例和平移，原有 90 张及新增 132 张全部逐像素一致。重绘的顶点和笔宽均从 PPTX 读取，不依赖矢量导出作为绘制输入。
-  - 拟议契约仅涉及 Windows 上已验证的单 trace、不透明圆头折线、正定位框和等比原生画布。实施计划见 [59.10](../../.plan/2026年-12月-31日-⚠️-pptx-墨迹笔迹逻辑坐标与覆盖.md)，待确认后再改正式代码。仍须用已接入的 `exportSlideImage` 核对位图叠放、实际画布换算和历史原件；不以独立探针通过替代整包验收。
-  - 新证据见 `%TEMP%/ooxp-ink-endpoint-work-20261231`、`%TEMP%/ooxp-ink-endpoint-office-20261231`、`%TEMP%/ooxp-ink-endpoint-vector-20261231`，以及 `%TEMP%/ooxp-ink-endpoint-min-{main,holdout,new}-20261231` 下的整页统计。正式代码未变，三个包仍保留原位。
+  - 探针证据见 `%TEMP%/ooxp-ink-endpoint-office-20261231` 和 `%TEMP%/ooxp-ink-endpoint-min-{main,holdout,new}-20261231`。
+  - [59.10](../../.plan/2026年-12月-31日-⚠️-pptx-墨迹笔迹逻辑坐标与覆盖.md) 已接入正式 `exportSlideImage`。首批限定 Windows 的单条绝对坐标笔迹和显式 himetric 或英寸笔宽。正式 CLI 与 222 张官方直出图中的 219 张逐像素一致，裁切、底色和叠放的 18 张另行对照全部一致。
+  - `pr-ni-pptx-ink-待审` 的唯一原件经 PowerPoint 16.0 以 96、144、192 DPI 只读重导，三档整页均一致。原件哈希保持不变，96 DPI 新旧官方图也一致。
+  - `pr-ni-pptx-ink-probe` 的 `ink-dev.pptx` 在三档分别仍差 2538、4297、6469 个像素；旧同名探针图不能替代新官方参考。`ink-msink.pptx` 仍缺可用官方图。
+  - `pr-ni-pptx-oleinksa-probe` 的 `ink-stroke.pptx` 与 `ole-xlsx.pptx` 已对齐，`smartart-list.pptx` 仍差 9584 个像素。两个试验包继续保留原位。
 - 另复查 11 包、81 份源件，共 81 页。PowerPoint 和库均能导出，5 页逐像素相同，无整包通过。`pr-ni-pptx-webp-待审` 名下实际含 WebP、EMF 和 WMF 三类。两张 WebP 与两张 EMF 均逐像素相同；同组 WMF 原尺寸差 183 个像素，放大后差 12357 个像素。将剩余偏差归入 59.4 的图元渲染，不当作 WebP 格式缺失。证据见 `%TEMP%/office-pptx-all-pages-dksk6ok9`。
   - 该包六份原件在三档 DPI 下重新导出，源件哈希保持不变。两份 WebP 虽以 `.png` 部件存放，文件头仍为 `RIFF…WEBP`；它们与两份 EMF 在三档均逐像素一致。两份 WMF 共用同一段 124 字节的媒体，32 像素框和 256 像素框在三档分别差 183／12357、284／27710、732／50443 像素。
   - 历史 WMF 的 `META_CREATEPENINDIRECT` 只占 14 字节；[MS-WMF 的画笔记录](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-wmf/bdb95c1f-c3e7-41cf-8b56-879c6f3441c3)要求 6 字节记录头加 10 字节画笔对象。缺少的是 `ColorRef` 的后两个字节。PowerPoint 的 PDF 将这份样本导出为黑边和绿色填充；仅改短记录的笔样式没有效果。补足记录及更新头部长度后，`PS_NULL` 的矢量导出无描边，合法红色实线画笔则有红边。旧包能出图说明 Office 做了容错，不代表它是合法的无描边金样。

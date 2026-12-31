@@ -3082,4 +3082,76 @@
         assert!(best <= 12, "shaft thickness at x=300 want ~8 got {}", best);
     }
 
+    #[test]
+    fn ink_native_ceil_himetric_rounds_up() {
+        assert_eq!(ink_ceil_himetric(0), Some(0.0));
+        assert_eq!(ink_ceil_himetric(1), Some(1.0));
+        assert_eq!(ink_ceil_himetric(360), Some(1.0));
+        assert_eq!(ink_ceil_himetric(361), Some(2.0));
+        assert_eq!(ink_ceil_himetric(1_828_800), Some(5080.0));
+        assert_eq!(ink_ceil_himetric(1_828_800 + 4763), Some(5094.0));
+        assert_eq!(ink_ceil_himetric(-1), None);
+        assert_eq!(
+            ink_ceil_himetric(i64::MAX),
+            Some((i64::MAX / 360 + 1) as f64)
+        );
+    }
+
+    #[test]
+    fn ink_native_logical_axis_uses_span_plus_one() {
+        // 向零取整后 lo=1000、hi=10000，框长 ceil(3810000/360)=10584 himetric。
+        let len = ink_ceil_himetric(3_810_000).unwrap();
+        assert_eq!(len, 10584.0);
+        assert!((ink_logical_axis(1000, 1000, 10000, len) - 1000.0).abs() < 1e-12);
+        let end = ink_logical_axis(10000, 1000, 10000, len);
+        assert!((end - (1000.0 + 9000.0 * 10584.0 / 9001.0)).abs() < 1e-9);
+        // 退化单轴：hi−lo+1 = 1，全部落到最小值。
+        assert_eq!(ink_logical_axis(1500, 1500, 1500, 5292.0), 1500.0);
+        assert!(ink_logical_axis(0, i64::MIN, i64::MAX, len).is_finite());
+    }
+
+    #[test]
+    fn ink_native_trace_truncates_toward_zero() {
+        let xml = r#"<trace xmlns="http://www.w3.org/2003/InkML">1.9 -1.9, 0.15 0.20, -0.8 2.1</trace>"#;
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let pts = ink_trace_trunc(&doc.root).unwrap();
+        assert_eq!(pts, vec![(1, -1), (0, 0), (0, 2)]);
+    }
+
+    #[test]
+    fn ink_native_trace_requires_absolute_xy_pairs() {
+        for trace in ["1 2 3, 4 5 6", "0 0, '5 5", "0 0, 9223372036854775808 1"] {
+            let xml = format!("<trace>{trace}</trace>");
+            let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+            assert!(ink_trace_trunc(&doc.root).is_none());
+        }
+    }
+
+    #[test]
+    fn ink_native_coincident_and_axis_aligned() {
+        assert!(ink_points_coincide(&[(0, 0), (0, 0), (0, 0)]));
+        assert!(!ink_points_coincide(&[(0, 0), (10, 0)]));
+        assert!(!ink_points_coincide(&[(3, 1), (3, 8)]));
+    }
+
+    #[test]
+    fn ink_native_width_units_are_explicit() {
+        assert_eq!(ink_width_himetric(200.0, "himetric"), Some(200.0));
+        assert_eq!(ink_width_himetric(0.08, "in"), Some(0.08 * 2540.0));
+        assert_eq!(ink_width_himetric(400.0, "dev"), None);
+        assert_eq!(ink_width_himetric(1.0, "cm"), None);
+        assert_eq!(ink_width_himetric(1.0, "unknown"), None);
+        assert_eq!(ink_width_himetric(0.0, "himetric"), None);
+    }
+
+    #[test]
+    fn ink_native_canvas_scale_matches_standard_slide() {
+        let s96 = ink_canvas_scale(12_192_000, 1280).unwrap();
+        assert!((s96 - 96.0 / 2540.0).abs() < 1e-12);
+        let s144 = ink_canvas_scale(12_192_000, 1920).unwrap();
+        assert!((s144 - 144.0 / 2540.0).abs() < 1e-12);
+        let s192 = ink_canvas_scale(12_192_000, 2560).unwrap();
+        assert!((s192 - 192.0 / 2540.0).abs() < 1e-12);
+    }
+
 
