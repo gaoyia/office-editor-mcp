@@ -498,6 +498,14 @@
   - 59.9 仍只处理网格。带字原件须单独验证从 PPTX 产生文字原点和逐字位置的规则，以及 PNG 的覆盖与混色；目前不改正式绘字，整包留原位。
     四档图、EMF 与栅格对照见 `%TEMP%/office-pptx-ms1-text-fonts-_t1zf9mj`；字体和字号对照见 `%TEMP%/office-pptx-ms1-text-size-sweep-lgccbj3s`。
 - 随后三批逐页复查共 44 包、198 份源件和 243 页。其中 PowerPoint 成功导出 242 页，库导出 243 页；70 页逐像素相同，无整包通过。`pr-ni-pptx-ink-probe` 的 `ink-msink.pptx` 再次无法由 PowerPoint 正常导出，不作金样。证据见 `%TEMP%/office-pptx-all-pages-qumirg34`、`%TEMP%/office-pptx-all-pages-mhnihbo0`、`%TEMP%/office-pptx-all-pages-u62x2nmr`。
+- **PowerPoint 墨迹：区分笔迹坐标精度、笔刷和栅格覆盖。** 按既有索引比对 719 份 PPTX 源件，只在 `pr-ni-pptx-ink-probe` 与 `pr-ni-pptx-ink-待审` 找到同哈希的 `ink-himetric.pptx`。两个包不是完整替代；`pr-ni-pptx-oleinksa-probe` 的 3 份原件也未找到同哈希替代件。
+  - PowerPoint 与当前 CLI 各完成 30 张 96 DPI 页图，其中有 8 份历史原件，另外一份是重复导出的基线。`ink-himetric` 当前重导逐像素复现旧官方图和旧库图：外框相同，整页仍差 1896 个像素，最大通道差 55。
+  - 在同源副本把 `mc:Fallback` 的图片改为纯品红，官方和库的出图均不变；仅改笔刷颜色、宽度则改变笔迹。笔宽设为 100、200、400 himetric 时，两者每档的墨迹外框都相同，不能仅按外框推出像素已经一致。
+  - 在幻灯片定位框不变时，把全部 trace 数值乘以 1／4、1／2 或 2，三张库图都不变。PowerPoint 分别改变 1360、839、653 个像素，墨迹外框保持相同。只平移 trace、将声明的通道上限加倍，或把整数写为同值小数，官方图均不变。
+  - 将 trace 数值缩到 0.1 至 1.0，PowerPoint 画出一条短横线，库仍画原折线。单独删除 `context`、改变 `channel/@type` 声明，或把画笔宽度改用等效英寸值，都不能复现该行为。这些对照将问题收窄到对 trace 数值大小的处理，尚不能区分在定位框换算前量化还是之后量化。
+  - `paint_inkml` 目前通过 `ink_trace_nums` 将文本解析为浮点数，再用 `ink_fit_space` 与 `ink_map` 按样本范围贴合定位框，因此这些等比变化被消去。后续先用水平、竖直和折角矢量对照独立求出坐标变化，再用同一组路径核对像素覆盖；不能只替换 `stroke_open_polyline_union` 或统一跳过小数。
+  - 混合包的 OLE 预览与官方逐像素一致，但 SmartArt 差 9584 个像素；其 `ink-stroke.pptx` 在官方图中无笔迹，库画了 7170 个像素。试验包的 `ink-emu.pptx` 两边均未出笔迹，不把空页一致算成支持验证。本轮未重试已知阻塞的 `ink-msink.pptx`。
+  - 两组证据见 `%TEMP%/ooxp-ink-history-20261231` 和 `%TEMP%/ooxp-ink-units-20261231`。全部重导源件哈希保持不变，5 项筛选回归通过。本轮未改运行时代码，三个包保留原位。
 - 另复查 11 包、81 份源件，共 81 页。PowerPoint 和库均能导出，5 页逐像素相同，无整包通过。`pr-ni-pptx-webp-待审` 名下实际含 WebP、EMF 和 WMF 三类。两张 WebP 与两张 EMF 均逐像素相同；同组 WMF 原尺寸差 183 个像素，放大后差 12357 个像素。将剩余偏差归入 59.4 的图元渲染，不当作 WebP 格式缺失。证据见 `%TEMP%/office-pptx-all-pages-dksk6ok9`。
   - 该包六份原件在三档 DPI 下重新导出，源件哈希保持不变。两份 WebP 虽以 `.png` 部件存放，文件头仍为 `RIFF…WEBP`；它们与两份 EMF 在三档均逐像素一致。两份 WMF 共用同一段 124 字节的媒体，32 像素框和 256 像素框在三档分别差 183／12357、284／27710、732／50443 像素。
   - 历史 WMF 的 `META_CREATEPENINDIRECT` 只占 14 字节；[MS-WMF 的画笔记录](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-wmf/bdb95c1f-c3e7-41cf-8b56-879c6f3441c3)要求 6 字节记录头加 10 字节画笔对象。缺少的是 `ColorRef` 的后两个字节。PowerPoint 的 PDF 将这份样本导出为黑边和绿色填充；仅改短记录的笔样式没有效果。补足记录及更新头部长度后，`PS_NULL` 的矢量导出无描边，合法红色实线画笔则有红边。旧包能出图说明 Office 做了容错，不代表它是合法的无描边金样。
