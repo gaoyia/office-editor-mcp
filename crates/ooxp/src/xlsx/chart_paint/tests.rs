@@ -10541,7 +10541,7 @@ fn centroid_y(
             }
         }
     }
-    (n > 0).then(|| sum as f64 / n as f64)
+    (n > 0).then_some(sum as f64 / n as f64)
 }
 
 #[test]
