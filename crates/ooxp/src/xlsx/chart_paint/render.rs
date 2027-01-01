@@ -115,6 +115,41 @@ pub(crate) fn render_chart_with_media(
     blips: Option<&BTreeMap<String, Vec<u8>>>,
     excel_workbook: bool,
 ) -> Result<Vec<u8>, Error> {
+    render_chart_with_media_grid(
+        root,
+        width,
+        height,
+        accents,
+        font_bytes,
+        host,
+        cells,
+        sheet,
+        dpi,
+        theme_xml,
+        sys,
+        blips,
+        excel_workbook,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_chart_with_media_grid(
+    root: &Element,
+    width: u32,
+    height: u32,
+    accents: [[u8; 3]; 6],
+    font_bytes: Option<&[u8]>,
+    host: ChartHost,
+    cells: Option<&super::super::sparkline::CellCache>,
+    sheet: &str,
+    dpi: RenderDpi,
+    theme_xml: Option<&[u8]>,
+    sys: Option<&SystemColorPalette>,
+    blips: Option<&BTreeMap<String, Vec<u8>>>,
+    excel_workbook: bool,
+    grid_theme: Option<&SlideChartGridTheme>,
+) -> Result<Vec<u8>, Error> {
     if width == 0 || height == 0 || width > MAX_PX || height > MAX_PX {
         return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
     }
@@ -127,7 +162,16 @@ pub(crate) fn render_chart_with_media(
     } else {
         None
     };
-    let chart = read_chart_hosted(root, accents, cells, sheet, dpi, host, excel_workbook)?;
+    let chart = read_chart_hosted_with_grid(
+        root,
+        accents,
+        cells,
+        sheet,
+        dpi,
+        host,
+        excel_workbook,
+        grid_theme,
+    )?;
     let font = font_bytes.and_then(|bytes| Font::from_bytes(bytes, FontSettings::default()).ok());
     let mut canvas = Canvas::with_dpi(width, height, dpi);
     canvas.excel_layout = matches!(host, ChartHost::Excel);

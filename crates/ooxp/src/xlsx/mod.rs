@@ -135,7 +135,9 @@ pub(crate) fn render_clustered_chart_at(
     )
 }
 
-pub(crate) use chart_paint::ChartHost;
+pub(crate) use chart_paint::{
+    slide_chart_grid_theme, ChartHost, SlideChartColorMap, SlideChartGridTheme,
+};
 
 pub(crate) fn render_chart_with_blips_at(
     root: &crate::xml::Element,
@@ -146,9 +148,24 @@ pub(crate) fn render_chart_with_blips_at(
     blips: &std::collections::BTreeMap<String, Vec<u8>>,
     host: ChartHost,
 ) -> Result<Vec<u8>, crate::error::Error> {
+    render_slide_chart_with_grid_theme(root, width, height, theme_xml, dpi, blips, host, None)
+}
+
+/// 幻灯片图表出图。`grid_theme` 只给 59.7 主网格线取色，其它元素仍走原主题字节。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_slide_chart_with_grid_theme(
+    root: &crate::xml::Element,
+    width: u32,
+    height: u32,
+    theme_xml: Option<&[u8]>,
+    dpi: RenderDpi,
+    blips: &std::collections::BTreeMap<String, Vec<u8>>,
+    host: ChartHost,
+    grid_theme: Option<&SlideChartGridTheme>,
+) -> Result<Vec<u8>, crate::error::Error> {
     // 页面渲染保留各自的图表规则，不走 Excel 工作表的主轴多簇柱入口。
     let accents = chart_paint::theme_accents(theme_xml);
-    chart_paint::render_chart_with_media(
+    chart_paint::render_chart_with_media_grid(
         root,
         width,
         height,
@@ -162,6 +179,7 @@ pub(crate) fn render_chart_with_blips_at(
         None,
         Some(blips),
         false,
+        grid_theme,
     )
 }
 

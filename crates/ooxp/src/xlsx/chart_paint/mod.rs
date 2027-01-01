@@ -37,6 +37,8 @@ mod view3d;
 #[cfg(test)]
 mod bubble_axis_tests;
 #[cfg(test)]
+mod grid_theme_tests;
+#[cfg(test)]
 mod soft_style_tests;
 #[cfg(test)]
 mod tests;
@@ -63,11 +65,14 @@ use types::*;
 use typography::*;
 use view3d::*;
 
-pub(crate) use color::{theme_accents, SystemColorPalette};
+pub(crate) use color::{
+    slide_chart_grid_theme, theme_accents, SlideChartColorMap, SlideChartGridTheme,
+    SystemColorPalette,
+};
 pub(crate) use funnel::render_funnel_at;
 pub(crate) use layout::bitmap_px;
 #[allow(unused_imports)]
 pub(crate) use render::{
-    render_chart, render_chart_at, render_chart_with_media, render_chart_with_sys_palette,
-    render_chart_with_theme, ChartHost,
+    render_chart, render_chart_at, render_chart_with_media, render_chart_with_media_grid,
+    render_chart_with_sys_palette, render_chart_with_theme, ChartHost,
 };

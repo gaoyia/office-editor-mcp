@@ -22114,6 +22114,24 @@ fn val_grid_solid_ln_export() {
 }
 
 #[test]
+fn theme_grid_on_stacked_columns_preserves_fallback() {
+    let src = chart_deck_ex("cht-grid-theme-stacked", "col", series_ser_two(), None);
+    let stacked = tmp("cht-grid-stacked-mono");
+    let themed = tmp("cht-grid-stacked-theme");
+    rewrite_chart(&src, &stacked, stacked_bar_xml);
+    rewrite_chart(&src, &themed, |xml| {
+        val_grid_ln_xml(stacked_bar_xml(xml)).replace(
+            r#"<a:srgbClr val="FF0000"/>"#,
+            r#"<a:schemeClr val="accent1"/>"#,
+        )
+    });
+    let (w, h, base) = export_chart(&stacked, "cht-grid-stacked-mono");
+    let (_, _, candidate) = export_chart(&themed, "cht-grid-stacked-theme");
+    assert_chart_ink("cht-grid-stacked-mono", w, h, &base);
+    assert_eq!(base, candidate, "堆积柱使用原有主网格回退");
+}
+
+#[test]
 fn cat_ax_orient_maxmin_export() {
     // Official PowerPoint 16 Export of catAx orientation=maxMin reverses
     // category order and places the value axis at the far end. Close-enough;
