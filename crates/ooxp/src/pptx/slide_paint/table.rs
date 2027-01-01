@@ -80,8 +80,10 @@ fn paint_chart(
     let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
     let theme = pkg.get("/ppt/theme/theme1.xml").ok();
     let blips = load_slide_chart_blips(pkg, &part);
+    // 59.7 只把主网格线取色上下文交给图表读取器。其它图表元素仍读 theme1.xml。
+    let grid_theme = resolve_slide_chart_grid_theme(pkg, slide_part, &part, &doc.root);
     // 跳过仍不能画的图表，继续画其余页面。
-    let png = match crate::xlsx::render_chart_with_blips_at(
+    let png = match crate::xlsx::render_slide_chart_with_grid_theme(
         &doc.root,
         w as u32,
         h as u32,
@@ -89,6 +91,7 @@ fn paint_chart(
         dpi,
         &blips,
         crate::xlsx::ChartHost::Slide,
+        grid_theme.as_ref(),
     ) {
         Ok(png) => png,
         Err(_) => return Ok(()),

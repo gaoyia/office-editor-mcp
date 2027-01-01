@@ -48,6 +48,7 @@ include!("wmf_native.rs");
 include!("shapes.rs");
 include!("color.rs");
 include!("smartart.rs");
+include!("chart_grid_theme.rs");
 include!("table.rs");
 include!("text.rs");
 include!("geom_fill.rs");

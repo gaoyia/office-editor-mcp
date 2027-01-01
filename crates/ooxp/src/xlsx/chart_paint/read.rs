@@ -575,6 +575,20 @@ pub(super) fn read_chart_hosted(
     host: ChartHost,
     excel_workbook: bool,
 ) -> Result<ColumnChart, Error> {
+    read_chart_hosted_with_grid(root, accents, cells, sheet, dpi, host, excel_workbook, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn read_chart_hosted_with_grid(
+    root: &Element,
+    accents: [[u8; 3]; 6],
+    cells: Option<&super::super::sparkline::CellCache>,
+    sheet: &str,
+    dpi: RenderDpi,
+    host: ChartHost,
+    excel_workbook: bool,
+    grid_theme: Option<&SlideChartGridTheme>,
+) -> Result<ColumnChart, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let slide = matches!(host, ChartHost::Slide);
     let chart = root.child_by_local("chart").ok_or_else(unsupported)?;
@@ -2880,7 +2894,7 @@ pub(super) fn read_chart_hosted(
         cat_grid_line,
         cat_reversed,
         cat_ax_deleted,
-    ) = read_slide_axis_view(plot, slide, kind);
+    ) = read_slide_axis_view(plot, slide, kind, grid_theme);
     // Official evidence for valAx crosses=max is a column (vertical value
     // axis). A horizontal bar keeps that encoding NI for now.
     if matches!(kind, PlotKind::ClusteredBar) && matches!(val_ax_crosses, axis::CatCrosses::Max) {
@@ -3098,6 +3112,7 @@ fn read_slide_axis_view(
     plot: &Element,
     slide: bool,
     kind: PlotKind,
+    grid_theme: Option<&SlideChartGridTheme>,
 ) -> (
     bool,
     bool,
@@ -3154,9 +3169,16 @@ fn read_slide_axis_view(
         Some("max") => axis::CatCrosses::Max,
         _ => axis::CatCrosses::AutoZero,
     };
-    let val_grid_line = val
-        .and_then(|e| e.child_by_local("majorGridlines"))
-        .and_then(read_slide_explicit_frame_line);
+    let val_grid_el = val.and_then(|e| e.child_by_local("majorGridlines"));
+    // 59.7 只给普通簇状柱的数值轴主网格线单独取色。其它图仍走原实线读取。
+    let val_grid_line = if slide && matches!(kind, PlotKind::ClusteredColumn) {
+        val_grid_el.and_then(|grid| {
+            read_slide_clustered_column_val_grid_line(grid, grid_theme)
+                .or_else(|| read_slide_explicit_frame_line(grid))
+        })
+    } else {
+        val_grid_el.and_then(read_slide_explicit_frame_line)
+    };
     // Official PowerPoint 16 evidence for catAx orientation=maxMin and
     // catAx delete=1 covers clustered columns, standard lines, and
     // standard areas. Clustered bars already reverse via cats_from_bottom;
@@ -5832,6 +5854,98 @@ fn read_slide_axis_line(node: &Element) -> Option<FrameLine> {
         width_emu,
         dash_preset,
     })
+}
+
+/// 59.7：普通簇状柱数值轴主网格线的不透明实线。接受原样本的平头和圆接缝。
+/// 主题色按传入的有效色板和色表求值，再按 XML 顺序对每个通道应用 `lumMod`、`lumOff`。
+pub(super) fn read_slide_clustered_column_val_grid_line(
+    node: &Element,
+    theme: Option<&SlideChartGridTheme>,
+) -> Option<FrameLine> {
+    let theme = theme?;
+    let sp = node.child_by_local("spPr")?;
+    let ln = sp.child_by_local("ln")?;
+    if let Some(cap) = ln.attr_local("cap") {
+        if cap != "rnd" && cap != "flat" {
+            return None;
+        }
+    }
+    if let Some(cmpd) = ln.attr_local("cmpd") {
+        if cmpd != "sng" {
+            return None;
+        }
+    }
+    if let Some(algn) = ln.attr_local("algn") {
+        if algn != "ctr" {
+            return None;
+        }
+    }
+    let width_emu: f64 = ln
+        .attr_local("w")?
+        .parse()
+        .ok()
+        .filter(|v: &f64| v.is_finite() && *v > 0.0)?;
+    let mut color = None;
+    for child in ln.element_children() {
+        match child.local_name() {
+            "solidFill" if color.is_none() => {
+                if color_has_non_opaque_alpha(child) {
+                    return None;
+                }
+                color = Some(slide_grid_solid_rgb(child, theme)?);
+            }
+            "prstDash" => {
+                let val = child.attr_local("val").unwrap_or("solid");
+                if val != "solid" {
+                    return None;
+                }
+            }
+            "round" | "extLst" => {}
+            _ => return None,
+        }
+    }
+    Some(FrameLine {
+        color: color?,
+        alpha: 255,
+        width_emu,
+        dash_preset: None,
+    })
+}
+
+fn slide_grid_solid_rgb(fill: &Element, theme: &SlideChartGridTheme) -> Option<[u8; 3]> {
+    let node = pie_color_node(fill)?;
+    match node.local_name() {
+        "srgbClr" => {
+            if node.element_children().next().is_some() {
+                return None;
+            }
+            parse_hex(node.attr_local("val")?)
+        }
+        "schemeClr" => {
+            let rgb = resolve_slide_grid_scheme_rgb(theme, node.attr_local("val")?)?;
+            let mut ch = rgb.map(f64::from);
+            for child in node.element_children() {
+                let raw = child.attr_local("val")?;
+                let num = raw.parse::<f64>().ok()?;
+                let frac = num / 100_000.0;
+                match child.local_name() {
+                    "lumMod" => {
+                        for c in &mut ch {
+                            *c *= frac;
+                        }
+                    }
+                    "lumOff" => {
+                        for c in &mut ch {
+                            *c += 255.0 * frac;
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            Some(ch.map(|c| c.round().clamp(0.0, 255.0) as u8))
+        }
+        _ => None,
+    }
 }
 
 fn read_slide_official_like_bar_outline(sp: &Element, accents: [[u8; 3]; 6]) -> Option<FrameLine> {
