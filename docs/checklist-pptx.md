@@ -37,6 +37,13 @@ cargo build -p ooxp-cli
 2026-12-18 使用 PowerPoint 16.0 导出 1280 × 720 PNG 对照。前两页的卡片区域内，最大 RGB 通道差大于 40 的像素合计由 10502 降至 3998。
 后三页的误差总量均下降，但第 3 页在同一阈值下的差异像素数由 5329 增至 5539；本次不标记为逐像素通过。
 
+## SmartArt 无缓存出图的布局回归
+
+`cargo test -p ooxp --test pptx_slide_image smartart_` 检查合成样本。
+带文字的节点仍按各自的预期位置检查填色。在字形可能覆盖取样点的位置，
+检查该点附近是否有足够的强调色像素，避免把不同平台的字形覆盖误判为节点缺失。
+这类断言检查节点布局和填色，不替代文字回归或 Office 视觉对照。
+
 ## 本机结果（2026-09-28）
 
 Microsoft PowerPoint 16.0 已打开，C1、C3、C4、C5–C13、I1–I5、A1–A5、Pp1–Pp7、Pc1–Pc7、Psa1–Psa7、Pn1–Pn6、Pcm1–Pcm6、Pik1–Pik4、Pm1–Pm5、

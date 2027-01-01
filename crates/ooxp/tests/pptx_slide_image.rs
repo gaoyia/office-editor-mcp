@@ -24261,6 +24261,21 @@ fn accent_pixel(px: [u8; 3]) -> bool {
     i16::from(px[2]) > i16::from(px[0]) + 20 && px[1] > px[0]
 }
 
+fn assert_smartart_fill(rgb: &[u8], w: u32, x: u32, y: u32, label: &str) {
+    // 布局断言只检查填色。不同平台的字形可能盖住原来的单点。
+    let mut filled = 0;
+    for py in y - 8..=y + 8 {
+        for px in x - 8..=x + 8 {
+            filled += usize::from(accent_pixel(pixel(rgb, w, px, py)));
+        }
+    }
+    assert!(
+        filled >= 32,
+        "{label} 在 ({x}, {y}) 附近应有至少 32 个强调色像素，实际为 {filled} 个，中心为 {:?}",
+        pixel(rgb, w, x, y)
+    );
+}
+
 #[test]
 fn smartart_vlist5_stacks_centered_blocks() {
     let deck =
@@ -24308,11 +24323,7 @@ fn smartart_gallery_remainders_use_dedicated_fallbacks() {
             tail,
         );
         let (w, rgb) = export_slide_png(&deck, &format!("sa-{tail}-out"));
-        assert!(
-            accent_pixel(pixel(&rgb, w, x, y)),
-            "{tail} should paint a dedicated node at ({x},{y}), got {:?}",
-            pixel(&rgb, w, x, y)
-        );
+        assert_smartart_fill(&rgb, w, x, y, tail);
     }
 }
 
@@ -24817,9 +24828,9 @@ fn smartart_circle_relationship_places_satellite_circles() {
         "CircleRelationship",
     );
     let (w, rgb) = export_slide_png(&deck, "sa-circlerel-out");
-    assert!(accent_pixel(pixel(&rgb, w, 392, 246)), "center circle");
-    assert!(accent_pixel(pixel(&rgb, w, 230, 200)), "left satellite");
-    assert!(accent_pixel(pixel(&rgb, w, 540, 160)), "right satellite");
+    assert_smartart_fill(&rgb, w, 392, 246, "center circle");
+    assert_smartart_fill(&rgb, w, 230, 200, "left satellite");
+    assert_smartart_fill(&rgb, w, 540, 160, "right satellite");
 }
 
 #[test]
@@ -24906,7 +24917,7 @@ fn smartart_plus_and_minus_paints_signs() {
     let (w, rgb) = export_slide_png(&deck, "sa-plusminus-out");
     assert!(accent_pixel(pixel(&rgb, w, 220, 180)), "plus sign");
     assert!(accent_pixel(pixel(&rgb, w, 560, 175)), "minus sign");
-    assert!(accent_pixel(pixel(&rgb, w, 300, 280)), "plus minus panel");
+    assert_smartart_fill(&rgb, w, 300, 280, "plus minus panel");
 }
 
 #[test]
@@ -25038,9 +25049,9 @@ fn smartart_radial4_points_side_nodes_inward() {
         "radial4",
     );
     let (w, rgb) = export_slide_png(&deck, "sa-radial4-out");
-    assert!(accent_pixel(pixel(&rgb, w, 370, 300)), "radial4 hub");
-    assert!(accent_pixel(pixel(&rgb, w, 240, 180)), "radial4 left node");
-    assert!(accent_pixel(pixel(&rgb, w, 540, 180)), "radial4 right node");
+    assert_smartart_fill(&rgb, w, 370, 300, "radial4 hub");
+    assert_smartart_fill(&rgb, w, 240, 180, "radial4 left node");
+    assert_smartart_fill(&rgb, w, 540, 180, "radial4 right node");
 }
 
 #[test]
@@ -25175,12 +25186,9 @@ fn smartart_alternating_hexagons_stack_labels() {
         "AlternatingHexagons",
     );
     let (w, rgb) = export_slide_png(&deck, "sa-hexalt-out");
-    assert!(accent_pixel(pixel(&rgb, w, 400, 130)), "hexalt first label");
-    assert!(
-        accent_pixel(pixel(&rgb, w, 330, 250)),
-        "hexalt second label"
-    );
-    assert!(accent_pixel(pixel(&rgb, w, 400, 330)), "hexalt third label");
+    assert_smartart_fill(&rgb, w, 400, 130, "hexalt first hex");
+    assert_smartart_fill(&rgb, w, 330, 250, "hexalt second hex");
+    assert_smartart_fill(&rgb, w, 400, 330, "hexalt third hex");
 }
 
 #[test]
@@ -25191,18 +25199,9 @@ fn smartart_hexagon_cluster_places_filled_hexes() {
         "HexagonCluster",
     );
     let (w, rgb) = export_slide_png(&deck, "sa-hexcluster-out");
-    assert!(
-        accent_pixel(pixel(&rgb, w, 330, 310)),
-        "hexcluster first hex"
-    );
-    assert!(
-        accent_pixel(pixel(&rgb, w, 430, 250)),
-        "hexcluster second hex"
-    );
-    assert!(
-        accent_pixel(pixel(&rgb, w, 320, 190)),
-        "hexcluster third hex"
-    );
+    assert_smartart_fill(&rgb, w, 330, 310, "hexcluster first hex");
+    assert_smartart_fill(&rgb, w, 430, 250, "hexcluster second hex");
+    assert_smartart_fill(&rgb, w, 320, 190, "hexcluster third hex");
 }
 
 #[test]
@@ -25300,18 +25299,9 @@ fn smartart_nameandtitle_places_title_cards() {
         "NameandTitleOrganizationalChart",
     );
     let (w, rgb) = export_slide_png(&deck, "sa-nameandtitle-out");
-    assert!(
-        accent_pixel(pixel(&rgb, w, 250, 230)),
-        "nameandtitle first card"
-    );
-    assert!(
-        accent_pixel(pixel(&rgb, w, 392, 230)),
-        "nameandtitle second card"
-    );
-    assert!(
-        accent_pixel(pixel(&rgb, w, 534, 230)),
-        "nameandtitle third card"
-    );
+    assert_smartart_fill(&rgb, w, 250, 230, "nameandtitle first card");
+    assert_smartart_fill(&rgb, w, 392, 230, "nameandtitle second card");
+    assert_smartart_fill(&rgb, w, 534, 230, "nameandtitle third card");
 }
 
 #[test]
@@ -25322,15 +25312,9 @@ fn smartart_radial_cluster_places_sats_around_hub() {
         "RadialCluster",
     );
     let (w, rgb) = export_slide_png(&deck, "sa-radialcluster-out");
-    assert!(accent_pixel(pixel(&rgb, w, 360, 220)), "radialcluster hub");
-    assert!(
-        accent_pixel(pixel(&rgb, w, 392, 120)),
-        "radialcluster top sat"
-    );
-    assert!(
-        accent_pixel(pixel(&rgb, w, 370, 370)),
-        "radialcluster bottom sat"
-    );
+    assert_smartart_fill(&rgb, w, 360, 220, "radialcluster hub");
+    assert_smartart_fill(&rgb, w, 392, 120, "radialcluster top sat");
+    assert_smartart_fill(&rgb, w, 370, 370, "radialcluster bottom sat");
 }
 
 #[test]
@@ -25832,18 +25816,9 @@ fn smartart_title_picture_lineup_draws_title_bars() {
         "TitlePictureLineup",
     );
     let (w, rgb) = export_slide_png(&deck, "sa-titlelineup-out");
-    assert!(
-        accent_pixel(pixel(&rgb, w, 250, 130)),
-        "titlelineup first title"
-    );
-    assert!(
-        accent_pixel(pixel(&rgb, w, 383, 130)),
-        "titlelineup second title"
-    );
-    assert!(
-        accent_pixel(pixel(&rgb, w, 516, 130)),
-        "titlelineup third title"
-    );
+    assert_smartart_fill(&rgb, w, 250, 130, "titlelineup first title");
+    assert_smartart_fill(&rgb, w, 383, 130, "titlelineup second title");
+    assert_smartart_fill(&rgb, w, 516, 130, "titlelineup third title");
 }
 
 #[test]
@@ -25861,12 +25836,9 @@ fn smartart_vlist3_draws_home_plates() {
     let deck =
         rewrite_smartart_layout_tail(&smartart_list_deck("sa-vlist3-src"), "sa-vlist3", "vList3");
     let (w, rgb) = export_slide_png(&deck, "sa-vlist3-out");
-    assert!(accent_pixel(pixel(&rgb, w, 420, 140)), "vlist3 first plate");
-    assert!(
-        accent_pixel(pixel(&rgb, w, 420, 246)),
-        "vlist3 second plate"
-    );
-    assert!(accent_pixel(pixel(&rgb, w, 420, 350)), "vlist3 third plate");
+    assert_smartart_fill(&rgb, w, 420, 140, "vlist3 first plate");
+    assert_smartart_fill(&rgb, w, 420, 246, "vlist3 second plate");
+    assert_smartart_fill(&rgb, w, 420, 350, "vlist3 third plate");
 }
 
 #[test]
