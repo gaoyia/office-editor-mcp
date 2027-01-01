@@ -72,7 +72,8 @@ These stay NotImplemented until a later official-matrix lock (or until
 Office itself cannot Chart.Export them, in which case they are skipped):
 
 - overlay=1 on pie l/t/b/tr (absence of overlay equals overlay 1)
-- pie legend `manualLayout` (F40)
+- 饼图手动图例的未纳入组合仍见
+  [F40 饼图手动图例记录](f40-close-enough-pie-manual-legend-t246.md)
 - typography, deleted-entry, entry-override, and legend frame/border
   variants
 - doughnut / ofPie / pie3D non-right automatic legends

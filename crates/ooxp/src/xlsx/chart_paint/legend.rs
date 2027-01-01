@@ -51,6 +51,9 @@ struct Manual {
     /// `layoutTarget=inner` keeps chart-space manual coordinates but does
     /// not apply the automatic pos reservation to the plot. Not an outer no-op.
     inner: bool,
+    /// 饼图里只有省略 `layoutTarget` 才预留自动带；显式 inner/outer 都不预留。
+    /// 柱形图仍只看 `inner`，不读这个字段。
+    target_explicit: bool,
 }
 pub(super) struct Spec {
     pub(super) legacy: bool,
@@ -130,6 +133,33 @@ impl Spec {
                         | LegendPos::TopRight
                 )
             )
+    }
+
+    /// 工作簿普通饼图手动图例的已取证子集。图例框走图表分数坐标；
+    /// 预留规则与柱形图不同，不能复用 `inner` 判断。
+    pub(super) fn official_like_pie_manual_legend(&self) -> bool {
+        let Some(manual) = self.manual.as_ref() else {
+            return false;
+        };
+        !self.overlay
+            && self.style == TextStyle::default()
+            && self.deleted.is_empty()
+            && self.entries.is_empty()
+            && self.background == FrameFill::NoFill
+            && self.border.is_none()
+            && self.shadow.is_none()
+            && self.pos == Some(LegendPos::Right)
+            && manual.x.edge
+            && manual.y.edge
+            && manual.w.is_some()
+            && manual.h.is_some()
+    }
+
+    /// 省略 `layoutTarget` 的饼图手动框仍预留自动右侧带。
+    pub(super) fn pie_manual_reserves_auto_band(&self) -> bool {
+        self.manual
+            .as_ref()
+            .is_some_and(|manual| !manual.target_explicit)
     }
     // Entry-only paint changes do not change the inherited font metrics.
     // Controlled Excel exports confirm that the existing default-right geometry
@@ -221,6 +251,7 @@ impl Spec {
                 w_edge: mode_edge("wMode")?,
                 h_edge: mode_edge("hMode")?,
                 inner: target == Some("inner"),
+                target_explicit: target.is_some(),
             });
         }
         for entry in legend.children_by_local("legendEntry") {
@@ -1033,6 +1064,14 @@ impl<'a> Layout<'a> {
         }
         r
     }
+    pub(super) fn frame_rect(&self) -> Rect {
+        Rect {
+            x: self.frame.x,
+            y: self.frame.y,
+            w: self.frame.w,
+            h: self.frame.h,
+        }
+    }
     pub(super) fn draw(
         &self,
         canvas: &mut Canvas,
@@ -1304,6 +1343,19 @@ mod tests {
         .unwrap();
         let m = inner.manual.unwrap();
         assert!(m.inner && m.x.edge && m.y.edge && !m.w_edge && !m.h_edge);
+        assert!(m.target_explicit);
+        let omitted = spec(
+            "<legend><legendPos val='r'/><overlay val='0'/><layout><manualLayout><xMode val='edge'/><yMode val='edge'/><x val='.1'/><y val='.2'/><w val='.3'/><h val='.3'/></manualLayout></layout></legend>",
+        )
+        .unwrap();
+        assert!(omitted.official_like_pie_manual_legend());
+        assert!(omitted.pie_manual_reserves_auto_band());
+        let outer = spec(
+            "<legend><legendPos val='r'/><overlay val='0'/><layout><manualLayout><layoutTarget val='outer'/><xMode val='edge'/><yMode val='edge'/><x val='.1'/><y val='.2'/><w val='.3'/><h val='.3'/></manualLayout></layout></legend>",
+        )
+        .unwrap();
+        assert!(outer.official_like_pie_manual_legend());
+        assert!(!outer.pie_manual_reserves_auto_band());
         assert!(spec(
             "<legend><layout><manualLayout><layoutTarget val='other'/><w val='.4'/></manualLayout></layout></legend>"
         )

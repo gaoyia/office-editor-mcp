@@ -2615,7 +2615,9 @@ pub(super) fn read_chart_hosted(
         if legend_pos(chart).is_some() {
             let spec = legend::Spec::read(root, accents)?;
             let standard_pie = wrapper.local_name() == "pieChart" && chart3d.is_none();
-            if !(spec.default_right_ink() || (standard_pie && spec.official_like_pie_auto_legend()))
+            if !(spec.default_right_ink()
+                || (standard_pie && spec.official_like_pie_auto_legend())
+                || (standard_pie && excel_workbook && spec.official_like_pie_manual_legend()))
             {
                 return Err(unsupported());
             }

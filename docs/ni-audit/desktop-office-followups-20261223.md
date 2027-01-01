@@ -946,7 +946,11 @@
 ## Excel 图表图例：序号 82
 
 - **82.1／F39：补齐饼图自动图例组合。** 普通饼图五个自动位置在明确 `overlay=0` 时已经能出图。待补的是 `l/t/b/tr` 与 `overlay=1` 或省略 `overlay` 的组合，以及带字号、图例项覆盖或边框的变体；其他饼图家族的非右侧位置先探测。见 [F39 既有支持范围](f39-close-enough-pie-legend-pos-t242.md)。
-- **82.2／F40：补齐手动图例组合。** 默认字体的簇状柱形图已支持 `layoutTarget=inner` 与 `wMode/hMode=edge` 的现有子集。手动饼图族图例和手动框叠加字体、图例项或边框仍需验证与实现。优先建无叠加的手动饼图对照，再加组合；不接受未知枚举。见 [F40 既有支持范围](f40-close-enough-legend-manual-inner-edge-t243.md)。
+- **82.2／F40：补齐手动图例组合。** 默认字体的簇状柱形图已支持 `layoutTarget=inner` 与 `wMode/hMode=edge` 的现有子集。普通饼图在默认字体、显式 `overlay=0`、右侧位置、`xMode/yMode=edge` 且写出宽高时，现已按官方对照出图。
+  - 省略 `layoutTarget` 仍预留饼图右侧带；显式 `inner` 与显式 `outer` 的图例框与省略目标相同，但不预留该带。
+  - 不能把柱形图里“省略目标与 outer 都预留”的规则搬到饼图。
+  - 圆环图、非右侧位置、叠加、非默认样式和未知枚举仍不纳入。
+  - 整图画布与文字残差另验。见 [F40 柱形图既有范围](f40-close-enough-legend-manual-inner-edge-t243.md) 与 [F40 饼图手动图例](f40-close-enough-pie-manual-legend-t246.md)。
 - **82.3／F42：补齐合法的图例框样式。** 线性 sRGB 渐变和简单外阴影已经能出图，不再列为缺失。先按 Excel 16.0 验证主题色填充、复杂线型、其他可见效果及其组合，再为能稳定导出的合法子集开切片。无色标渐变不作为正向用例。见 [F42 既有支持范围](f42-close-enough-legend-frame-shadow-gradient-t244.md)。
 - 三份历史工作簿的只读副本已在 `%TEMP%` 找回，SHA-256 均与历史源件一致。F40 同一目录内还有 5 份派生工作簿，派生文件不能冒充原件。
   - F39：`t174-f39-pie-legend-20261121/office-export/f39-pie-legend-source-ro.xlsx`。

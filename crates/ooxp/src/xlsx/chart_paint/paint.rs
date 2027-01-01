@@ -1621,9 +1621,12 @@ pub(super) fn paint_pie(
     }
     let standard_pie =
         chart.hole_size.is_none() && chart.other.is_none() && chart.chart3d.is_none();
+    let pie_manual =
+        standard_pie && chart.excel_workbook && chart.legend_spec.official_like_pie_manual_legend();
     if chart.legend.is_some()
         && !(chart.legend_spec.default_right_ink()
-            || (standard_pie && chart.legend_spec.official_like_pie_auto_legend()))
+            || (standard_pie && chart.legend_spec.official_like_pie_auto_legend())
+            || pie_manual)
     {
         return Err(unsupported());
     }
@@ -1657,10 +1660,13 @@ pub(super) fn paint_pie(
         label_px,
         title_lines.len(),
     );
-    let side_legend = matches!(
-        chart.legend,
-        Some(LegendPos::Right | LegendPos::Left | LegendPos::TopRight)
-    );
+    // 显式 inner/outer 的饼图手动框不预留自动带；省略目标仍走右侧预留。
+    let reserve_auto_legend = !pie_manual || chart.legend_spec.pie_manual_reserves_auto_band();
+    let side_legend = reserve_auto_legend
+        && matches!(
+            chart.legend,
+            Some(LegendPos::Right | LegendPos::Left | LegendPos::TopRight)
+        );
     let legend_band = if side_legend {
         let line = gdi
             .as_ref()
@@ -1737,7 +1743,9 @@ pub(super) fn paint_pie(
         let face = title_face.as_ref().or(gdi.as_ref());
         draw_chart_title(canvas, font, face, &title_lines, title_px, title_top);
     }
-    if chart.legend == Some(LegendPos::Right) {
+    if pie_manual {
+        draw_pie_manual_legend(canvas, chart, font, gdi.as_ref(), label_px)?;
+    } else if chart.legend == Some(LegendPos::Right) {
         let legend_plot_r = canvas.w as i32 - inset_right;
         draw_pie_legend(canvas, chart, font, gdi.as_ref(), label_px, legend_plot_r);
     } else if let Some(pos) = chart.legend {
@@ -2068,6 +2076,86 @@ pub(super) fn draw_pie_legend_pos(
         }
         LegendPos::Right => {}
     }
+}
+
+/// 把饼图类目项排进已经算好的手动图例框。框坐标复用柱形图同一套
+/// 图表分数公式，但不走柱形图的系列图例绘制。
+fn draw_pie_manual_legend(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    px: f32,
+) -> Result<(), Error> {
+    let layout = legend::Layout::new(canvas, chart, font)?;
+    let frame = layout.frame_rect();
+    if frame.w <= 0.0 || frame.h <= 0.0 {
+        return Ok(());
+    }
+    let items = pie_legend_items(chart);
+    if items.is_empty() {
+        return Ok(());
+    }
+    let swatch = canvas.dpi.scale_px(LEGEND_SWATCH);
+    let pitch = canvas.dpi.scale_px(24);
+    let gap = canvas.filled_key_gap();
+    let widths: Vec<f64> = items
+        .iter()
+        .map(|(name, _)| {
+            let text = match gdi {
+                Some(face) => face.typo_width(name),
+                None => text_width(font, None, name, px),
+            };
+            f64::from(swatch + gap) + text
+        })
+        .collect();
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut row = Vec::new();
+    let mut used = 0.0;
+    let max_w = frame.w.max(1.0);
+    for (idx, width) in widths.iter().enumerate() {
+        let need = if row.is_empty() {
+            *width
+        } else {
+            used + f64::from(gap) + *width
+        };
+        if !row.is_empty() && need > max_w {
+            rows.push(std::mem::take(&mut row));
+            used = 0.0;
+        }
+        if !row.is_empty() {
+            used += f64::from(gap);
+        }
+        row.push(idx);
+        used += *width;
+    }
+    if !row.is_empty() {
+        rows.push(row);
+    }
+    let block_h = pitch as f64 * rows.len() as f64;
+    let mut y = frame.y + (frame.h - block_h) / 2.0;
+    for row in rows {
+        let row_w = row.iter().map(|idx| widths[*idx]).sum::<f64>()
+            + f64::from(gap) * row.len().saturating_sub(1) as f64;
+        let mut x = frame.x + (frame.w - row_w) / 2.0;
+        let key_y = y + (pitch as f64 - f64::from(swatch)) / 2.0;
+        for idx in row {
+            let (name, fill) = &items[idx];
+            paint_pie_legend_entry(
+                canvas,
+                font,
+                gdi,
+                px,
+                x.round() as i32,
+                key_y.round() as i32,
+                name,
+                fill,
+            );
+            x += widths[idx] + f64::from(gap);
+        }
+        y += pitch as f64;
+    }
+    Ok(())
 }
 
 pub(super) fn draw_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, plot: &Rect) {
