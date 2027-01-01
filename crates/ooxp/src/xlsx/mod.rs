@@ -60,13 +60,14 @@ mod theme;
 mod validation;
 mod view;
 
-pub(crate) use apply::apply_in;
+#[allow(unused_imports)]
 pub use apply::{apply, dry_run};
+pub(crate) use apply::{apply_in, dry_run_in};
 #[allow(unused_imports)]
 pub use chart::export_chart_image;
 pub(crate) use chart::export_chart_image_at;
 pub use create::create;
-pub(crate) use create::create_in;
+pub use create::create_in;
 #[allow(unused_imports)]
 pub use create::create_with_workbook_ct;
 pub use inspect::inspect;

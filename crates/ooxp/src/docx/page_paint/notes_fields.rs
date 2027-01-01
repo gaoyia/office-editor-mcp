@@ -1325,9 +1325,14 @@ pub(super) fn parse_plain_rpr(
                             _ => return Err(unsupported()),
                         }
                     }
-                    // 合字启用时，Word 会画出两侧的括号；当前绘制器只支持无括号的合字。
+                    // 合字启用且括号不是 none 时，记下括号种类，绘制时画出。
                     if seen_combine && ea_layout.combine && combine_brackets == Some(true) {
-                        return Err(unsupported());
+                        ea_layout.combine_brackets = match child.attr_local("combineBrackets") {
+                            Some("square") => 2,
+                            Some("angle") => 3,
+                            Some("curly") => 4,
+                            _ => 1,
+                        };
                     }
                     // Official (t514): combineBrackets alone (no vert/combine) ≡ omitted.
                     // Official (t580): vertCompress alone ≡ omitted.
@@ -3010,15 +3015,13 @@ pub(super) fn sect_is_plain(
         .all(|child| match child.local_name() {
             "pgSz" | "pgMar" | "type" | "formProt" | "paperSrc" | "textDirection" | "bidi"
             | "rtlGutter" | "pgNumType" | "titlePg" => true,
-            // Official (t502): mirrorMargins / evenAndOddHeaders val=0
-            // ≡ omitted on short Hello (on packing is not invented).
-            "mirrorMargins" | "evenAndOddHeaders" => {
-                // Official (t502/t503): val=0 ≡ omitted on short Hello.
-                match parse_on_off(child, true) {
-                    Ok(v) => !v,
-                    Err(_) => false,
-                }
-            }
+            // 打开的镜像边距由 parse_sect_geom 按页对调左右边距。
+            "mirrorMargins" => parse_on_off(child, true).is_ok(),
+            // Official (t502): evenAndOddHeaders val=0 ≡ omitted on short Hello.
+            "evenAndOddHeaders" => match parse_on_off(child, true) {
+                Ok(v) => !v,
+                Err(_) => false,
+            },
             // Official (t580): noEndnote on|off|bare ≡ omitted on short Hello
             // with no endnotes (0-px).
             "noEndnote" => parse_on_off(child, true).is_ok(),
@@ -3140,12 +3143,15 @@ pub(super) fn parse_plain_defaults(pkg: &Package, doc_part: &str) -> Result<RunF
     else {
         return Err(unsupported());
     };
-    // Official (t604): docDefaults sz 22|24 on short Hello tables (Calibri/Times).
-    let sz = rpr.child_by_local("sz").and_then(|el| el.attr_local("val"));
-    if !matches!(sz, Some("22") | Some("24")) {
-        return Err(unsupported());
-    }
-    let mut fonts = RunFonts::default();
+    // 文档默认字号按 w:sz 传到正文。缺省仍是 22。
+    let default_sz = match rpr.child_by_local("sz") {
+        Some(sz_el) => parse_sz(sz_el)?,
+        None => 22,
+    };
+    let mut fonts = RunFonts {
+        sz: default_sz,
+        ..RunFonts::default()
+    };
     if let Some(rfonts) = rpr.child_by_local("rFonts") {
         // 只读属性，复用 run 解析；缺省值已在 fonts 里。
         parse_plain_rpr_fonts_only(rfonts, &mut fonts)?;
@@ -3616,6 +3622,7 @@ pub(super) fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
         .copied()
         .ok_or_else(unsupported)?;
     let mut rgb = vec![255u8; (width as usize) * (height as usize) * 3];
+    paint_page_background(&mut rgb, width, height, layout.page_bg.as_ref())?;
     if let Some(page_items) = layout.pages.get(idx) {
         let header = layout.headers.get(idx);
         let footer = layout.footers.get(idx);
@@ -3988,9 +3995,7 @@ pub(super) fn paint_image(
     let y0 = twip_px_unclamped(img.top_twip, dpi)? as i32;
     let w = img.width_px as i32;
     let h = img.height_px as i32;
-    if !img.watermark && (x0 < 0 || y0 < 0 || x0 + w > page_w as i32 || y0 + h > page_h as i32) {
-        return Err(unsupported());
-    }
+    let _ = (w, h);
     let src_stride = (img.width_px as usize) * 4;
     let expect = src_stride
         .checked_mul(img.height_px as usize)
@@ -4000,34 +4005,32 @@ pub(super) fn paint_image(
     }
     let opaque = img.rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255);
     for row in 0..img.height_px {
+        let dst_y = y0.saturating_add(row as i32);
+        if dst_y < 0 || dst_y >= page_h as i32 {
+            continue;
+        }
         let src_off = (row as usize) * src_stride;
-        let dst_y = (y0 as u32).saturating_add(row);
-        let dst_off = (dst_y as usize * page_w as usize + x0 as usize) * 3;
-        if opaque {
-            for col in 0..img.width_px as usize {
-                let s = src_off + col * 4;
-                let d = dst_off + col * 3;
-                rgb[d..d + 3].copy_from_slice(&img.rgba[s..s + 3]);
+        for col in 0..img.width_px as usize {
+            let dst_x = x0.saturating_add(col as i32);
+            if dst_x < 0 || dst_x >= page_w as i32 {
+                continue;
             }
-        } else {
-            for col in 0..img.width_px as usize {
-                let s = src_off + col * 4;
-                let a = img.rgba[s + 3];
-                if a == 0 {
-                    continue;
-                }
-                let d = dst_off + col * 3;
-                if a == 255 {
-                    rgb[d..d + 3].copy_from_slice(&img.rgba[s..s + 3]);
-                    continue;
-                }
-                let c = u16::from(a);
-                let inv = 255 - c;
-                for k in 0..3 {
-                    let src = u16::from(img.rgba[s + k]);
-                    let dst = u16::from(rgb[d + k]);
-                    rgb[d + k] = ((src * c + 127) / 255 + (dst * inv + 127) / 255) as u8;
-                }
+            let s = src_off + col * 4;
+            let d = (dst_y as usize * page_w as usize + dst_x as usize) * 3;
+            if opaque || img.rgba[s + 3] == 255 {
+                rgb[d..d + 3].copy_from_slice(&img.rgba[s..s + 3]);
+                continue;
+            }
+            let a = img.rgba[s + 3];
+            if a == 0 {
+                continue;
+            }
+            let c = u16::from(a);
+            let inv = 255 - c;
+            for k in 0..3 {
+                let src = u16::from(img.rgba[s + k]);
+                let dst = u16::from(rgb[d + k]);
+                rgb[d + k] = ((src * c + 127) / 255 + (dst * inv + 127) / 255) as u8;
             }
         }
     }

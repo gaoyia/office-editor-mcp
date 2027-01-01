@@ -2731,19 +2731,16 @@ pub(super) fn em_plus_small_caps_exports() {
 
 #[cfg(windows)]
 #[test]
-pub(super) fn bdo_rtl_ellipsis_stays_ni() {
-    // Official t381 bdo=rtl ellipsis is not the plain reverse (1 px at 96 dpi).
+pub(super) fn bdo_rtl_ellipsis_exports() {
     let src = create_text("bdo-rtl-ellipsis-src", "Hi…");
     let run = "<w:r><w:t>Hi…</w:t></w:r>";
     let wrapped = r#"<w:bdo w:val="rtl"><w:r><w:t>Hi…</w:t></w:r></w:bdo>"#;
     let doc = rewrite_document_xml(&src, "bdo-rtl-ellipsis", |xml| {
         xml.replacen(run, wrapped, 1)
     });
-    assert_eq!(
-        export(&doc, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "bdo=rtl ellipsis should stay NI"
-    );
+    let (_, _, got) = decode_png(&export(&doc, "page:1").expect("bdo=rtl 省略号应能出图"));
+    let (_, _, plain) = decode_png(&export(&src, "page:1").unwrap());
+    assert_ne!(got, plain, "bdo=rtl 省略号应反序画出");
 }
 
 #[cfg(windows)]

@@ -296,6 +296,14 @@ fn set_text_add_delete_point_size_pos_layout() {
     let slide = part_text(&sized, "ppt/slides/slide1.xml");
     assert!(slide.contains(r#"cx="2000000""#));
     assert!(slide.contains(r#"x="100000""#));
+    let names = part_names(&sized);
+    let drawing = names
+        .iter()
+        .find(|n| n.contains("diagrams/drawing"))
+        .expect("改尺寸后应重写 drawing 缓存");
+    let cache = part_text(&sized, drawing);
+    assert!(cache.contains(r#"cx="2000000""#), "{cache}");
+    assert!(cache.contains(r#"cy="1000000""#), "{cache}");
 
     let same = tmp("lay-same").with_extension("pptx");
     apply(

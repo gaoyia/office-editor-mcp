@@ -423,9 +423,8 @@ fn apply_bytes(req: &Request, bytes: &[u8]) -> Result<(Vec<u8>, usize), Error> {
             let parsed = xlsx::parse_ops(ops)?;
             let base = req
                 .obj
-                .get("output")
+                .get("path")
                 .and_then(Value::as_str)
-                .or_else(|| req.obj.get("path").and_then(Value::as_str))
                 .and_then(|p| std::path::Path::new(p).parent());
             Ok((xlsx::apply_in(bytes, &parsed, base)?, parsed.len()))
         },
@@ -448,7 +447,12 @@ fn apply_dry_run(req: &Request, bytes: &[u8]) -> Result<(Vec<String>, usize), Er
         fmt,
         || {
             let parsed = xlsx::parse_ops(ops)?;
-            Ok((xlsx::dry_run(bytes, &parsed)?, parsed.len()))
+            let base = req
+                .obj
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|p| std::path::Path::new(p).parent());
+            Ok((xlsx::dry_run_in(bytes, &parsed, base)?, parsed.len()))
         },
         || {
             let parsed = docx::parse_ops(ops)?;

@@ -23,6 +23,7 @@ use super::numbering;
 use super::styles;
 
 mod borders_controls;
+mod draw_host;
 /// Calibri 单倍行距倍数：本机 calibri.ttf 的 hhea / OS/2 typo / win 行框之和均为 **2500**，
 /// unitsPerEm = **2048**（字体指标，非样本拟合）。
 /// 半磅字号 sz 下行高 twip = sz * 20/2 * 2500 / 2048 = sz * 25000 / 2048。
@@ -37,6 +38,8 @@ mod wrap_indent;
 
 #[allow(unused_imports)]
 use borders_controls::*;
+#[allow(unused_imports)]
+use draw_host::*;
 #[allow(unused_imports)]
 use export_layout::*;
 #[allow(unused_imports)]

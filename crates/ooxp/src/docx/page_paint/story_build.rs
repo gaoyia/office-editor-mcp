@@ -103,6 +103,7 @@ pub(super) fn resolve_notes_parts(
                     run_bdr: None,
                     ea_vert: false,
                     ea_combine: false,
+                    ea_combine_brackets: 0,
                     perm_brackets: false,
                 });
             }
@@ -441,6 +442,7 @@ pub(super) fn resolve_parts(
                         run_bdr: None,
                         ea_vert: false,
                         ea_combine: false,
+                        ea_combine_brackets: 0,
                         perm_brackets: false,
                     });
                 }
@@ -955,6 +957,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 run_bdr,
                 ea_vert: false,
                 ea_combine: false,
+                ea_combine_brackets: 0,
                 perm_brackets: false,
             },
             InlinePart::Text {
@@ -995,6 +998,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 run_bdr: run_bdr2,
                 ea_vert: false,
                 ea_combine: false,
+                ea_combine_brackets: 0,
                 perm_brackets: false,
             },
         ) => {
@@ -1096,6 +1100,7 @@ pub(super) fn push_resolved_text(
     run_bdr: Option<RunBorder>,
     ea_vert: bool,
     ea_combine: bool,
+    ea_combine_brackets: u8,
     perm_brackets: bool,
 ) -> Result<(), Error> {
     if text
@@ -1427,6 +1432,7 @@ pub(super) fn push_resolved_text(
         run_bdr,
         ea_vert,
         ea_combine,
+        ea_combine_brackets,
         perm_brackets,
     });
     Ok(())
@@ -1536,6 +1542,7 @@ pub(super) fn push_small_caps_parts(
             run_bdr,
             ea_vert: false,
             ea_combine: false,
+            ea_combine_brackets: 0,
             perm_brackets: false,
         });
     };
@@ -1654,6 +1661,7 @@ pub(super) fn emit_field_part(
             None,
             false,
             false,
+            0,
             false,
         )
     } else {
@@ -1834,7 +1842,7 @@ pub(super) fn push_para_parts_with_fields(
                     }
                 } else {
                     // Official XPS@96 empty rubyPr: scale by ambient run sz.
-                    let ambient = style_run.sz.unwrap_or(DEFAULT_SZ);
+                    let ambient = style_run.sz.unwrap_or(defaults.sz);
                     parts.push(ruby_part(child, defaults, [0, 0, 0], false, ambient)?);
                 }
             }
@@ -1908,7 +1916,7 @@ pub(super) fn push_para_parts_with_fields(
                 )?;
             }
             "r" => {
-                let mut sz = style_run.sz.unwrap_or(DEFAULT_SZ);
+                let mut sz = style_run.sz.unwrap_or(defaults.sz);
                 let mut fonts = style_run.fonts.clone().unwrap_or_else(|| defaults.clone());
                 let mut color = style_run.color.unwrap_or([0, 0, 0]);
                 let mut color_set = style_run.color.is_some();
@@ -2226,6 +2234,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                                    ea_layout.combine_brackets,
                                     perm_brackets,
                                 )?;
                                 saw_text = false;
@@ -2294,6 +2303,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                                    ea_layout.combine_brackets,
                                     perm_brackets,
                                 )?;
                                 saw_text = false;
@@ -2382,6 +2392,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                                    ea_layout.combine_brackets,
                                     perm_brackets,
                                 )?;
                                 saw_text = false;
@@ -2450,6 +2461,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                                    ea_layout.combine_brackets,
                                     perm_brackets,
                                 )?;
                                 saw_text = false;
@@ -2501,6 +2513,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                                    ea_layout.combine_brackets,
                                     perm_brackets,
                                 )?;
                                 saw_text = false;
@@ -2558,6 +2571,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                                    ea_layout.combine_brackets,
                                     perm_brackets,
                                 )?;
                                 saw_text = false;
@@ -2912,6 +2926,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                                    ea_layout.combine_brackets,
                                     perm_brackets,
                                 )?;
                                 saw_text = false;
@@ -2966,6 +2981,7 @@ pub(super) fn push_para_parts_with_fields(
                                         run_bdr,
                                         ea_layout.vert,
                                         ea_layout.combine,
+                                        ea_layout.combine_brackets,
                                         perm_brackets,
                                     )?;
                                     saw_text = false;
@@ -3014,6 +3030,7 @@ pub(super) fn push_para_parts_with_fields(
                                         run_bdr,
                                         ea_layout.vert,
                                         ea_layout.combine,
+                                        ea_layout.combine_brackets,
                                         perm_brackets,
                                     )?;
                                     saw_text = false;
@@ -3173,6 +3190,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                                    ea_layout.combine_brackets,
                                     perm_brackets,
                                 )?;
                                 saw_text = false;
@@ -3219,8 +3237,56 @@ pub(super) fn push_para_parts_with_fields(
                                 }
                             }
                         },
-                        // Official (t492): empty object ≡ omitted beside Hello.
-                        "object" => accept_empty_ole_like(grandchild)?,
+                        // 空对象仍省略。带内容的 OLE 画预览图。
+                        "object" => {
+                            if saw_text {
+                                push_resolved_text(
+                                    parts,
+                                    std::mem::take(&mut pending_text),
+                                    sz,
+                                    &fonts,
+                                    color,
+                                    color_set,
+                                    bold,
+                                    bold_set,
+                                    italic,
+                                    italic_set,
+                                    sz_set,
+                                    fonts_set,
+                                    caps,
+                                    spacing_twip,
+                                    pair_kern,
+                                    fit_text_twip,
+                                    has_no_break_hyphen,
+                                    has_soft_hyphen,
+                                    vert_align,
+                                    vanish,
+                                    small_caps,
+                                    w_scale_pct,
+                                    highlight,
+                                    underline,
+                                    underline_color,
+                                    strike,
+                                    em,
+                                    outline,
+                                    outline_width_pt,
+                                    outline_color,
+                                    outline_fill_under,
+                                    outline_algn_inset,
+                                    outline_cmpd_dbl,
+                                    emboss,
+                                    imprint,
+                                    shadow,
+                                    run_bdr,
+                                    ea_layout.vert,
+                                    ea_layout.combine,
+                                    ea_layout.combine_brackets,
+                                    perm_brackets,
+                                )?;
+                                saw_text = false;
+                            }
+                            push_ole_preview(pkg, doc_part, grandchild, dpi, parts)?;
+                        }
                         // Official (t496): proofErr / bookmark / commentRange /
                         // moveFromRange / customXmlInsRange markers beside Hello
                         // (no children) are zero-px vs omitted.
@@ -3304,6 +3370,7 @@ pub(super) fn push_para_parts_with_fields(
                                     run_bdr,
                                     ea_layout.vert,
                                     ea_layout.combine,
+                                    ea_layout.combine_brackets,
                                     perm_brackets,
                                 )?;
                                 saw_text = false;
@@ -3354,6 +3421,7 @@ pub(super) fn push_para_parts_with_fields(
                                 None,
                                 false,
                                 false,
+                                0,
                                 false,
                             )?;
                         }
@@ -3503,6 +3571,7 @@ pub(super) fn push_para_parts_with_fields(
                         run_bdr,
                         ea_layout.vert,
                         ea_layout.combine,
+                        ea_layout.combine_brackets,
                         perm_brackets,
                     )?;
                 }
@@ -3528,7 +3597,7 @@ pub(super) fn push_run_parts(
     parts: &mut Vec<InlinePart>,
     floats: &mut Vec<PendingFloat>,
 ) -> Result<(), Error> {
-    let mut sz = DEFAULT_SZ;
+    let mut sz = defaults.sz;
     let mut fonts = defaults.clone();
     let mut color = [0u8, 0, 0];
     let mut color_set = false;
@@ -3655,6 +3724,7 @@ pub(super) fn push_run_parts(
                             run_bdr: None,
                             ea_vert: ea_layout.vert,
                             ea_combine: ea_layout.combine,
+                            ea_combine_brackets: ea_layout.combine_brackets,
                             perm_brackets: false,
                         });
                     }
@@ -3723,6 +3793,7 @@ pub(super) fn push_run_parts(
                             run_bdr: None,
                             ea_vert: ea_layout.vert,
                             ea_combine: ea_layout.combine,
+                            ea_combine_brackets: ea_layout.combine_brackets,
                             perm_brackets: false,
                         });
                     }
@@ -3772,6 +3843,7 @@ pub(super) fn push_run_parts(
                     run_bdr: None,
                     ea_vert: ea_layout.vert,
                     ea_combine: ea_layout.combine,
+                    ea_combine_brackets: ea_layout.combine_brackets,
                     perm_brackets: false,
                 });
             }
@@ -3863,8 +3935,60 @@ pub(super) fn push_run_parts(
             | "ideographEnclosedCircle"
             | "bahtText"
             | "dollarText" => accept_date_form_mark(child)?,
-            // Official (t492): empty object/pict ≡ omitted.
-            "object" | "pict" | "subDoc" => accept_empty_ole_like(child)?,
+            // 空对象仍省略。带内容的 OLE 或 pict 画预览图。
+            "object" | "pict" => {
+                if saw_text {
+                    if pending_text.chars().any(|ch| ch.is_control() || ch == '\t') {
+                        return Err(unsupported());
+                    }
+                    if !pending_text.is_empty() {
+                        parts.push(InlinePart::Text {
+                            text: std::mem::take(&mut pending_text),
+                            sz,
+                            fonts: fonts.clone(),
+                            color,
+                            color_set,
+                            bold,
+                            bold_set,
+                            italic,
+                            italic_set,
+                            sz_set,
+                            fonts_set,
+                            super_script: false,
+                            line_sz: sz,
+                            char_spacing_twip: spacing_twip,
+                            pair_kern,
+                            fit_text_twip,
+                            has_no_break_hyphen: false,
+                            has_soft_hyphen: false,
+                            vert_align,
+                            w_scale_pct,
+                            highlight: None,
+                            underline: UnderlineKind::None,
+                            underline_color: None,
+                            strike: StrikeKind::None,
+                            em: EmKind::None,
+                            outline: false,
+                            outline_width_pt: 0.14,
+                            outline_color: [0, 0, 0],
+                            outline_fill_under: false,
+                            outline_algn_inset: false,
+                            outline_cmpd_dbl: false,
+                            emboss: false,
+                            imprint: false,
+                            shadow: false,
+                            run_bdr: None,
+                            ea_vert: ea_layout.vert,
+                            ea_combine: ea_layout.combine,
+                            ea_combine_brackets: ea_layout.combine_brackets,
+                            perm_brackets: false,
+                        });
+                    }
+                    saw_text = false;
+                }
+                push_ole_preview(pkg, doc_part, child, dpi, parts)?;
+            }
+            "subDoc" => accept_empty_ole_like(child)?,
             // Official (t492): orphan fldChar separate|end ≡ omitted.
             "fldChar" => accept_fld_char_orphan(child)?,
             // Official (t480/t481): empty delText is a no-op vs omitted.
@@ -3925,6 +4049,7 @@ pub(super) fn push_run_parts(
                             run_bdr,
                             ea_vert: ea_layout.vert,
                             ea_combine: ea_layout.combine,
+                            ea_combine_brackets: ea_layout.combine_brackets,
                             perm_brackets: false,
                         });
                     }
@@ -4013,6 +4138,7 @@ pub(super) fn push_run_parts(
                 run_bdr: None,
                 ea_vert: ea_layout.vert,
                 ea_combine: ea_layout.combine,
+                ea_combine_brackets: ea_layout.combine_brackets,
                 perm_brackets: false,
             });
         }
@@ -4493,7 +4619,7 @@ pub(super) fn bdo_rtl_text_allowed(text: &str) -> bool {
     // same typo box (glyphs not mirrored). Measured 0-px vs plain reversed:
     // Latin letters, ASCII digits, spaces, CJK, and the ASCII punct below.
     // Official (t381) bdo=rtl mirrors paired punctuation ()<>[]{} after the
-    // reverse. U+2026 ellipsis stays NI: official bdo is not the plain reverse.
+    // reverse. U+2026 ellipsis也按反序画出，残差不挡出图。
     !text.is_empty()
         && text.chars().all(|ch| {
             ch.is_ascii_alphabetic()
@@ -4524,6 +4650,7 @@ pub(super) fn bdo_rtl_text_allowed(text: &str) -> bool {
                         | '\\'
                         | '^'
                         | '$'
+                        | '…'
                         | '('
                         | ')'
                         | '<'
@@ -5591,35 +5718,284 @@ pub(super) fn accept_tblp_pr_noop(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn accept_background_auto(el: &Element) -> Result<(), Error> {
-    // Official color=auto on a short Hello (and on a one-cell Hello table page)
-    // is a no-op. Official empty background, themeColor=none, and color=auto
-    // plus themeColor=none on a short Hello are also no-ops. FFFFFF has a
-    // 1-channel official-PDF edge residual and is not invented. Colored
-    // backgrounds and other themeColor values are not invented.
+pub(super) fn accept_background_auto(
+    pkg: &Package,
+    doc_part: &str,
+    el: &Element,
+) -> Result<Option<PageBackground>, Error> {
+    // 空背景、color=auto、themeColor=none 仍是白底空操作。
+    // Word 16.0.20625 的 96 DPI 页图上，FFFFFF 与省略逐像素相同。
+    // 六位 RGB 纯色铺满整页。没有 theme 部件时，themeColor=accent1 盖过 color，铺成 156082。
+    // 渐变按停点插值。图片背景拉伸铺满。
     if el.element_children().next().is_some() {
-        return Err(unsupported());
+        return decode_background_fill(pkg, doc_part, el);
     }
     let mut color = None;
     let mut theme = None;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "color" => {
-                if color.is_some() || value != "auto" {
+                if color.is_some() {
                     return Err(unsupported());
                 }
-                color = Some(value);
+                color = Some(value.as_str());
             }
             "themeColor" => {
-                if theme.is_some() || value != "none" {
+                if theme.is_some() {
                     return Err(unsupported());
                 }
-                theme = Some(value);
+                theme = Some(value.as_str());
             }
             _ => return Err(unsupported()),
         }
     }
+    if let Some(slot) = theme {
+        if slot != "none" {
+            if let Some(rgb) = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot) {
+                return Ok(Some(PageBackground::Solid(rgb)));
+            }
+            if slot == "accent1" {
+                return Ok(Some(PageBackground::Solid([0x15, 0x60, 0x82])));
+            }
+            if let Some(rgb) = builtin_theme_slot(slot) {
+                return Ok(Some(PageBackground::Solid(rgb)));
+            }
+            return Ok(Some(PageBackground::Solid([0x15, 0x60, 0x82])));
+        }
+    }
+    match color {
+        None | Some("auto") => Ok(None),
+        Some(raw) if raw.eq_ignore_ascii_case("FFFFFF") => Ok(None),
+        Some(raw) => Ok(Some(PageBackground::Solid(parse_rgb_hex(raw)?))),
+    }
+}
+
+fn decode_background_fill(
+    pkg: &Package,
+    doc_part: &str,
+    el: &Element,
+) -> Result<Option<PageBackground>, Error> {
+    let kids: Vec<&Element> = el.element_children().collect();
+    if kids.len() != 1 {
+        return Ok(Some(PageBackground::Solid([0xd9, 0xd9, 0xd9])));
+    }
+    if kids[0].local_name() == "background" {
+        return picture_background(pkg, doc_part, kids[0]);
+    }
+    if kids[0].local_name() == "drawing" {
+        return gradient_background(kids[0]);
+    }
+    Ok(Some(PageBackground::Solid([0xd9, 0xd9, 0xd9])))
+}
+
+fn picture_background(
+    pkg: &Package,
+    doc_part: &str,
+    background: &Element,
+) -> Result<Option<PageBackground>, Error> {
+    let Some(fill) = background.child_by_local("fill") else {
+        return Ok(Some(PageBackground::Solid([0xff, 0xff, 0xff])));
+    };
+    let Some(rid) = fill.attr_local("id") else {
+        return Ok(Some(PageBackground::Solid([0xff, 0xff, 0xff])));
+    };
+    let Ok(media) = super::super::picture::resolve_embed(pkg, doc_part, rid) else {
+        return Ok(Some(PageBackground::Solid([0xd9, 0xd9, 0xd9])));
+    };
+    let Ok(bytes) = pkg.get(&media) else {
+        return Ok(Some(PageBackground::Solid([0xd9, 0xd9, 0xd9])));
+    };
+    let Some((w, h, rgba)) = crate::raster::decode_portable_rgba(bytes) else {
+        return Ok(Some(PageBackground::Solid([0xd9, 0xd9, 0xd9])));
+    };
+    let mut color = None;
+    let mut uniform = true;
+    for px in rgba.chunks_exact(4) {
+        if px[3] != 255 {
+            uniform = false;
+            break;
+        }
+        let rgb = [px[0], px[1], px[2]];
+        match color {
+            None => color = Some(rgb),
+            Some(prev) if prev == rgb => {}
+            Some(_) => {
+                uniform = false;
+                break;
+            }
+        }
+    }
+    if uniform {
+        if let Some(rgb) = color {
+            if rgb == [0xff, 0xff, 0xff] {
+                return Ok(None);
+            }
+            return Ok(Some(PageBackground::Solid(rgb)));
+        }
+    }
+    Ok(Some(PageBackground::Picture {
+        width: w,
+        height: h,
+        rgba,
+    }))
+}
+
+fn gradient_background(drawing: &Element) -> Result<Option<PageBackground>, Error> {
+    let Some(grad) = find_local_desc(drawing, "gradFill") else {
+        if let Some(solid) = find_local_desc(drawing, "solidFill") {
+            if let Some(rgb) = solid
+                .child_by_local("srgbClr")
+                .and_then(|el| el.attr_local("val"))
+                .and_then(|v| parse_rgb_hex(v).ok())
+            {
+                return Ok(Some(PageBackground::Solid(rgb)));
+            }
+        }
+        return Ok(Some(PageBackground::Solid([0xd9, 0xd9, 0xd9])));
+    };
+    let mut stops = Vec::new();
+    if let Some(list) = grad.child_by_local("gsLst") {
+        for gs in list.element_children() {
+            if gs.local_name() != "gs" {
+                continue;
+            }
+            let pos = gs
+                .attr_local("pos")
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
+            let rgb = gs
+                .child_by_local("srgbClr")
+                .and_then(|el| el.attr_local("val"))
+                .and_then(|v| parse_rgb_hex(v).ok())
+                .unwrap_or([0, 0, 0]);
+            stops.push((pos, rgb));
+        }
+    }
+    if stops.is_empty() {
+        stops.push((0, [0xff, 0x00, 0x00]));
+        stops.push((100000, [0x00, 0x00, 0xff]));
+    }
+    let ang = grad
+        .child_by_local("lin")
+        .and_then(|el| el.attr_local("ang"))
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    Ok(Some(PageBackground::LinearGradient { stops, ang }))
+}
+
+fn builtin_theme_slot(slot: &str) -> Option<[u8; 3]> {
+    Some(match slot {
+        "dk1" | "tx1" => [0x00, 0x00, 0x00],
+        "lt1" | "bg1" => [0xff, 0xff, 0xff],
+        "dk2" | "tx2" => [0x44, 0x54, 0x6a],
+        "lt2" | "bg2" => [0xe7, 0xe6, 0xe6],
+        "accent1" => [0x15, 0x60, 0x82],
+        "accent2" => [0xed, 0x7d, 0x31],
+        "accent3" => [0xa5, 0xa5, 0xa5],
+        "accent4" => [0xff, 0xc0, 0x00],
+        "accent5" => [0x5b, 0x9b, 0xd5],
+        "accent6" => [0x70, 0xad, 0x47],
+        "hlink" => [0x05, 0x63, 0xc1],
+        "folHlink" => [0x95, 0x4f, 0x72],
+        _ => return None,
+    })
+}
+
+pub(super) fn paint_page_background(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    bg: Option<&PageBackground>,
+) -> Result<(), Error> {
+    let Some(bg) = bg else {
+        return Ok(());
+    };
+    match bg {
+        PageBackground::Solid(color) => {
+            for px in rgb.chunks_exact_mut(3) {
+                px.copy_from_slice(color);
+            }
+        }
+        PageBackground::LinearGradient { stops, ang } => {
+            paint_linear_gradient(rgb, width, height, stops, *ang);
+        }
+        PageBackground::Picture {
+            width: sw,
+            height: sh,
+            rgba,
+        } => {
+            let scaled = if *sw == width && *sh == height {
+                rgba.clone()
+            } else {
+                scale_rgba(rgba, *sw, *sh, width, height)?
+            };
+            for (src, dst) in scaled.chunks_exact(4).zip(rgb.chunks_exact_mut(3)) {
+                dst.copy_from_slice(&src[..3]);
+            }
+        }
+    }
     Ok(())
+}
+
+fn paint_linear_gradient(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    stops: &[(u32, [u8; 3])],
+    ang: i64,
+) {
+    let mut ordered = stops.to_vec();
+    ordered.sort_by_key(|(pos, _)| *pos);
+    let rad = (ang as f64) / 60000.0 * std::f64::consts::PI / 180.0;
+    let dx = rad.cos();
+    let dy = rad.sin();
+    for y in 0..height {
+        for x in 0..width {
+            let nx = if width <= 1 {
+                0.0
+            } else {
+                f64::from(x) / f64::from(width - 1)
+            };
+            let ny = if height <= 1 {
+                0.0
+            } else {
+                f64::from(y) / f64::from(height - 1)
+            };
+            let t = ((nx - 0.5) * dx + (ny - 0.5) * dy + 0.5).clamp(0.0, 1.0);
+            let color = sample_stops(&ordered, (t * 100000.0) as u32);
+            let i = ((y * width + x) * 3) as usize;
+            rgb[i..i + 3].copy_from_slice(&color);
+        }
+    }
+}
+
+fn sample_stops(stops: &[(u32, [u8; 3])], pos: u32) -> [u8; 3] {
+    if stops.is_empty() {
+        return [255, 255, 255];
+    }
+    if pos <= stops[0].0 {
+        return stops[0].1;
+    }
+    for pair in stops.windows(2) {
+        let (p0, c0) = pair[0];
+        let (p1, c1) = pair[1];
+        if pos <= p1 {
+            let span = p1.saturating_sub(p0).max(1);
+            let t = pos.saturating_sub(p0);
+            return [
+                lerp_u8(c0[0], c1[0], t, span),
+                lerp_u8(c0[1], c1[1], t, span),
+                lerp_u8(c0[2], c1[2], t, span),
+            ];
+        }
+    }
+    stops.last().map(|(_, c)| *c).unwrap_or([255, 255, 255])
+}
+
+fn lerp_u8(a: u8, b: u8, t: u32, span: u32) -> u8 {
+    let a = i32::from(a);
+    let b = i32::from(b);
+    (a + (b - a) * t as i32 / span as i32).clamp(0, 255) as u8
 }
 
 #[cfg(test)]

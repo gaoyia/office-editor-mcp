@@ -378,6 +378,74 @@ fn external_workbook_caches_cell_and_sheet_data_set() {
 }
 
 #[test]
+fn relative_external_ref_uses_source_dir_on_save_as_and_dry_run() {
+    // 源簿、宿主簿放在同一目录；另存到另一目录。相对路径必须仍按源目录打开。
+    let dir = std::env::temp_dir().join("ooxp-xlsx-formula-eval-rel");
+    let src_dir = dir.join("src");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let src = src_dir.join("ext.xlsx");
+    let host = src_dir.join("host.xlsx");
+    let out = out_dir.join("saved.xlsx");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "workbook": { "sheets": [{ "name": "Sheet1", "cells": [
+            { "ref": "A1", "value": 9 }
+        ]}] }
+    })
+    .to_string())
+    .unwrap();
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": host.to_string_lossy(),
+        "workbook": { "sheets": [{ "name": "Sheet1", "cells": [
+            { "ref": "A1", "value": 1 }
+        ]}] }
+    })
+    .to_string())
+    .unwrap();
+    let ops = json!([
+        {
+            "op": "insertExternalLink",
+            "id": "xlsx:workbook",
+            "path": "ext.xlsx",
+            "sheets": ["Sheet1"]
+        },
+        { "op": "setCell", "id": "cell:Sheet1!B1", "formula": "=[1]Sheet1!A1" }
+    ]);
+    let dry = run(&json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": host.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "dryRun": true,
+        "ops": ops
+    })
+    .to_string())
+    .unwrap();
+    let RunOutput::DryRun { ops_applied, .. } = dry else {
+        panic!("dryRun 应返回 DryRun");
+    };
+    assert_eq!(ops_applied, 2);
+    assert!(!out.exists(), "dryRun 不能写出另存文件");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": host.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": ops
+    })
+    .to_string())
+    .unwrap();
+    let tree = inspect_range(&out, "B1");
+    assert!((num_at(&tree, "cell:Sheet1!B1") - 9.0).abs() < 1e-9);
+}
+
+#[test]
 fn chart_cache_follows_local_cells() {
     let src = book();
     run(&json!({

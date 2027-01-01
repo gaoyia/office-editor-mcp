@@ -28519,3 +28519,29 @@ fn simple_unstroked_rect_uses_cover_path_on_windows() {
     #[cfg(windows)]
     assert_eq!(pixel(&rgb, w, 0, 817), [0x40, 0x40, 0x40]);
 }
+
+#[test]
+fn pattern_background_with_shade_to_title_paints_white() {
+    let src = tmp("patt-shade-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "底" }] }] }
+    }));
+    let painted = tmp("patt-shade");
+    rewrite_slide(&src, &painted, |xml| {
+        swap(
+            xml,
+            "<p:cSld>",
+            concat!(
+                r#"<p:cSld><p:bg><p:bgPr shadeToTitle="1">"#,
+                r#"<a:pattFill prst="ltHorz"><a:fgClr><a:srgbClr val="FF0000"/></a:fgClr>"#,
+                r#"<a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill>"#,
+                r#"</p:bgPr></p:bg>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&painted, "patt-shade-out");
+    assert_eq!(pixel(&rgb, w, 10, 10), [255, 255, 255]);
+}

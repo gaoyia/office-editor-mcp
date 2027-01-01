@@ -427,6 +427,15 @@ fn set_colors_style_size() {
         .contains("intense"));
     assert_eq!(tree["smartArts"][0]["cx"], 2000000);
     assert_eq!(tree["smartArts"][0]["cy"], 1000000);
+    let names = zip_names(&out);
+    let drawing = names
+        .iter()
+        .find(|n| n.contains("diagrams/drawing"))
+        .expect("改尺寸后应重写 drawing 缓存");
+    let xml = part_text(&out, drawing);
+    assert!(xml.contains(r#"cx="2000000""#), "{xml}");
+    assert!(xml.contains(r#"cy="1000000""#), "{xml}");
+    assert!(xml.contains(r#"schemeClr val="accent3""#), "{xml}");
 }
 
 #[test]

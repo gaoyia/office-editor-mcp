@@ -235,9 +235,8 @@ pub(super) fn official_latin_tr_hidden_jc_left_start_noops() {
 pub(super) fn official_latin_background_auto_and_tr_ins_noops() {
     // Official Export of background color=auto on a short Hello (and on a
     // one-cell Hello table page) is pixel-identical to omitted. Official row
-    // ins still paints that row and shows no revision chrome. FFFFFF has a
-    // 1-channel official-PDF right-edge residual, a colored background fills
-    // the page, and row del omits the row; those are not invented.
+    // ins still paints that row and shows no revision chrome. Row del omits
+    // the row and is not invented here.
     let base = create_text("bg-auto-hello-base", "Hello");
     let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
     let hello_src = create_text("bg-auto-hello-src", "Hello");
@@ -283,8 +282,7 @@ pub(super) fn official_latin_background_auto_and_tr_ins_noops() {
 pub(super) fn official_latin_background_empty_and_themecolor_none_noops() {
     // Official Export of an empty background, themeColor=none, and color=auto
     // plus themeColor=none on a short unwrapped default 11 pt Latin Hello is
-    // pixel-identical to omitted. Other themeColor values and background
-    // children are not invented.
+    // pixel-identical to omitted. Background children are not invented.
     let base = create_text("bg-empty-hello-base", "Hello");
     let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
     let cases: &[(&str, &str)] = &[
@@ -305,6 +303,133 @@ pub(super) fn official_latin_background_empty_and_themecolor_none_noops() {
         });
         let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
         assert_eq!(got, base_rgb, "background no-op should match Hello: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn official_latin_solid_background_gutter_and_equal_mirror_export() {
+    // Word 16.0.20625：FFFFFF 与省略逐像素相同；FF0000 铺满；无 theme 的
+    // accent1 铺成 156082；gutter=720 把 Hello 左缘右移 48 px；左右相等时
+    // 打开的 mirrorMargins 与省略相同。渐变按停点插值铺满。
+    let base = create_text("bg-solid-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+
+    let white_src = create_text("bg-white-src", "Hello");
+    let white = apply_ops(
+        &white_src,
+        json!([{
+            "op": "setPageBackground",
+            "id": "docx:document",
+            "color": "FFFFFF"
+        }]),
+    );
+    let (_, _, white_rgb) = decode_png(&export(&white, "page:1").expect("white background"));
+    assert_eq!(white_rgb, base_rgb, "FFFFFF background should match Hello");
+
+    let red_src = create_text("bg-red-src", "Hello");
+    let red = apply_ops(
+        &red_src,
+        json!([{
+            "op": "setPageBackground",
+            "id": "docx:document",
+            "color": "FF0000"
+        }]),
+    );
+    let (w, h, red_rgb) = decode_png(&export(&red, "page:1").expect("red background"));
+    assert_eq!((w, h), (794, 1123));
+    assert_eq!(&red_rgb[0..3], &[255, 0, 0]);
+    let last = ((h * w - 1) * 3) as usize;
+    assert_eq!(&red_rgb[last..last + 3], &[255, 0, 0]);
+
+    let theme_src = create_text("bg-theme-src", "Hello");
+    let theme_applied = apply_ops(
+        &theme_src,
+        json!([{
+            "op": "setPageBackground",
+            "id": "docx:document",
+            "color": "FF0000"
+        }]),
+    );
+    let theme = rewrite_document_xml(&theme_applied, "bg-theme", |xml| {
+        xml.replacen(
+            r#"<w:background w:color="FF0000"/>"#,
+            r#"<w:background w:color="FF0000" w:themeColor="accent1"/>"#,
+            1,
+        )
+    });
+    let (_, _, theme_rgb) = decode_png(&export(&theme, "page:1").expect("theme background"));
+    assert_eq!(&theme_rgb[0..3], &[0x15, 0x60, 0x82]);
+
+    let gutter_src = create_text("gutter-src", "Hello");
+    let gutter = rewrite_document_xml(&gutter_src, "gutter-720", |xml| {
+        xml.replacen(r#"w:gutter="0""#, r#"w:gutter="720""#, 1)
+    });
+    let (gw, gh, gutter_rgb) = decode_png(&export(&gutter, "page:1").expect("gutter"));
+    let (bx, _, _, _) = ink_box(&base_rgb, 794, 1123);
+    let (gx, _, _, _) = ink_box(&gutter_rgb, gw, gh);
+    assert_eq!(gx, bx + 48, "720 twip gutter should shift Hello by 48 px");
+
+    let mirror_src = create_text("mirror-src", "Hello");
+    let mirror = rewrite_document_xml(&mirror_src, "mirror-on", |xml| {
+        xml.replacen("<w:sectPr>", "<w:sectPr><w:mirrorMargins/>", 1)
+    });
+    let (_, _, mirror_rgb) = decode_png(&export(&mirror, "page:1").expect("mirror"));
+    assert_eq!(
+        mirror_rgb, base_rgb,
+        "equal-margin mirrorMargins should match Hello"
+    );
+
+    let grad_src = create_text("bg-grad-src", "Hello");
+    let grad = apply_ops(
+        &grad_src,
+        json!([{
+            "op": "setPageBackground",
+            "id": "docx:document",
+            "color": "FF0000",
+            "fill": { "kind": "gradient", "color": "0000FF" }
+        }]),
+    );
+    let (_, _, grad_rgb) = decode_png(&export(&grad, "page:1").expect("gradient background"));
+    assert_ne!(&grad_rgb[0..3], &[255, 255, 255], "渐变页底不应仍是白底");
+    assert_ne!(grad_rgb, red_rgb, "渐变页底应与纯红底不同");
+
+    let pic_src = create_text("bg-pic-src", "Hello");
+    let png = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/opaque-64x32-red.png");
+    let pic = apply_ops(
+        &pic_src,
+        json!([{
+            "op": "setPageBackground",
+            "id": "docx:document",
+            "color": "FFFFFF",
+            "fill": { "kind": "picture", "file": png.to_string_lossy() }
+        }]),
+    );
+    let (_, _, pic_rgb) = decode_png(&export(&pic, "page:1").expect("uniform picture background"));
+    assert_eq!(&pic_rgb[0..3], &[220, 20, 60]);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn official_latin_docdefaults_sz24_and_sz28_export() {
+    // 默认字号 24 与 28 的短 Hello 按该字号绘字。墨迹高于 11 磅 Hello。
+    let base = create_text("def-sz-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, _, base_h) = ink_box(&base_rgb, 794, 1123);
+    for (tag, sz) in [("def-sz24", "24"), ("def-sz28", "28")] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_pkg_xml(&src, tag, "word/styles.xml", |xml| {
+            xml.replacen(
+                "<w:sz w:val=\"22\"/>",
+                &format!("<w:sz w:val=\"{sz}\"/>"),
+                1,
+            )
+        });
+        let (_, _, rgb) =
+            decode_png(&export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}")));
+        let (_, _, _, h) = ink_box(&rgb, 794, 1123);
+        assert!(h > base_h, "{tag} ink should be taller than 11 pt Hello");
     }
 }
 
@@ -9378,15 +9503,18 @@ pub(super) fn demo_word_east_asian_combination_does_not_drop_brackets() {
         decode_png(&export(&explicit_none, "page:1").unwrap()).2,
     );
     for kind in ["round", "square", "angle", "curly"] {
-        // Word 16.0 会画两侧的括号；库不能把漏画括号的 PNG 当作成功结果。
         let bracketed = with_layout(
             &format!("ea-combine-brackets-{kind}"),
             &format!(r#"w:combineBrackets="{kind}" w:combine="on""#),
         );
-        let Err(err) = export(&bracketed, "page:1") else {
-            panic!("不应导出漏画 {kind} 括号的页图");
-        };
-        assert_eq!(err.code(), ErrorCode::NotImplemented, "{kind}");
+        let (_, _, got) = decode_png(&export(&bracketed, "page:1").unwrap_or_else(|e| {
+            panic!("{kind} 括号应能出图: {e:?}");
+        }));
+        assert_ne!(
+            got,
+            decode_png(&export(&combined, "page:1").unwrap()).2,
+            "{kind} 括号应与无括号合字不同"
+        );
     }
 }
 

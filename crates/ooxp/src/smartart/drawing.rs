@@ -19,6 +19,22 @@ struct CacheNode {
     text: String,
 }
 
+/// 从宿主上的 colors 关系读出色板主题槽。解不出时用 accent1。
+pub fn colors_accent_of(pkg: &Package, host: &str, frame: &Element) -> String {
+    let Some(rid) = super::rel_ids(frame).cs else {
+        return "accent1".into();
+    };
+    let Some(uid) = super::unique_id_of(pkg, host, &rid) else {
+        return "accent1".into();
+    };
+    for n in (1..=6).rev() {
+        if uid.contains(&format!("accent{n}")) {
+            return format!("accent{n}");
+        }
+    }
+    "accent1".into()
+}
+
 /// 插入或改点、改布局之后，按当前数据和布局重写 drawing 缓存。
 pub fn rewrite_drawing_cache(
     pkg: &mut Package,
@@ -27,6 +43,7 @@ pub fn rewrite_drawing_cache(
     unique_id: &str,
     cx: i64,
     cy: i64,
+    accent: &str,
 ) -> Result<(), Error> {
     let Ok(bytes) = pkg.get(data_part) else {
         return Ok(());
@@ -41,7 +58,8 @@ pub fn rewrite_drawing_cache(
     }
     let cx = if cx > 0 { cx } else { DEFAULT_CX };
     let cy = if cy > 0 { cy } else { DEFAULT_CY };
-    let xml = build_drawing_xml(unique_id, &nodes, cx, cy);
+    let accent = if accent.is_empty() { "accent1" } else { accent };
+    let xml = build_drawing_xml(unique_id, &nodes, cx, cy, accent);
     let existing = collect_drawing_caches(pkg, host, data_part)?;
     let drawing_part = if let Some(part) = existing.first() {
         part.clone()
@@ -166,7 +184,7 @@ fn collect_text(el: &Element, out: &mut String) {
     }
 }
 
-fn build_drawing_xml(uid: &str, nodes: &[CacheNode], cx: i64, cy: i64) -> String {
+fn build_drawing_xml(uid: &str, nodes: &[CacheNode], cx: i64, cy: i64, accent: &str) -> String {
     let boxes = layout_boxes(uid, nodes, cx, cy);
     let ellipse = matches!(
         paint_family_of(uid),
@@ -178,9 +196,10 @@ fn build_drawing_xml(uid: &str, nodes: &[CacheNode], cx: i64, cy: i64) -> String
         let (x, y, w, h) = boxes.get(i).copied().unwrap_or((0, 0, cx / 4, cy / 4));
         let text = xml::escape_text(&node.text);
         shapes.push_str(&format!(
-            r#"<dsp:sp modelId="{id}"><dsp:nvSpPr><dsp:cNvPr id="{sp}" name=""/><dsp:cNvSpPr/><dsp:nvPr/></dsp:nvSpPr><dsp:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom><a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:ln w="12700"><a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:ln></dsp:spPr><dsp:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="zh-CN" sz="2800"><a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:rPr><a:t>{text}</a:t></a:r></a:p></dsp:txBody></dsp:sp>"#,
+            r#"<dsp:sp modelId="{id}"><dsp:nvSpPr><dsp:cNvPr id="{sp}" name=""/><dsp:cNvSpPr/><dsp:nvPr/></dsp:nvSpPr><dsp:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom><a:solidFill><a:schemeClr val="{accent}"/></a:solidFill><a:ln w="12700"><a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:ln></dsp:spPr><dsp:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="zh-CN" sz="2800"><a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:rPr><a:t>{text}</a:t></a:r></a:p></dsp:txBody></dsp:sp>"#,
             id = xml::escape_attr(&node.model_id),
             sp = sp_id,
+            accent = xml::escape_attr(accent),
         ));
     }
     format!(

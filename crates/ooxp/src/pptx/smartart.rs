@@ -602,6 +602,7 @@ pub fn insert_smartart(
                 op.layout.unique_id(),
                 cx,
                 cy,
+                "accent1",
             )?;
         }
     }
@@ -771,16 +772,14 @@ pub fn apply_text(
     smartart::set_point_text(pt, &op.text);
     super::list_pin::write_part(pkg, &data_part, &data)?;
     if !smartart::sync_drawing_text(pkg, slide_part, &data_part, &op.target.model_id, &op.text)? {
-        let uid = layout_unique_id(
+        rewrite_current(
             pkg,
             slide_root,
             slide_part,
             &op.target.diagram.key,
             &op.id,
             i,
-        )
-        .unwrap_or_default();
-        smartart::rewrite_drawing_cache(pkg, slide_part, &data_part, &uid, DEFAULT_CX, DEFAULT_CY)?;
+        )?;
     }
     Ok(())
 }
@@ -829,8 +828,8 @@ pub fn apply_add_point(
     smartart::append_visible_pt(&mut data.root, &pt_id, op.role, &op.text);
     smartart::append_par_of(&mut data.root, &cxn_id, &parent_id, &pt_id);
     super::list_pin::write_part(pkg, &data_part, &data)?;
-    let uid = layout_uid.unwrap_or_default();
-    smartart::rewrite_drawing_cache(pkg, slide_part, &data_part, &uid, DEFAULT_CX, DEFAULT_CY)?;
+    let _ = layout_uid;
+    rewrite_current(pkg, slide_root, slide_part, &diagram.key, &id, i)?;
     Ok(())
 }
 
@@ -866,20 +865,24 @@ pub fn apply_delete_point(
     }
     smartart::delete_points_and_cxns(&mut data.root, &doomed);
     super::list_pin::write_part(pkg, &data_part, &data)?;
-    let uid = layout_unique_id(
+    rewrite_current(
         pkg,
         slide_root,
         slide_part,
         &op.target.diagram.key,
         &op.id,
         i,
-    )
-    .unwrap_or_default();
-    smartart::rewrite_drawing_cache(pkg, slide_part, &data_part, &uid, DEFAULT_CX, DEFAULT_CY)?;
+    )?;
     Ok(())
 }
 
-pub fn apply_size(slide_doc: &mut Document, op: &SetSmartArtSizeOp, i: usize) -> Result<(), Error> {
+pub fn apply_size(
+    pkg: &mut Package,
+    slide_doc: &mut Document,
+    slide_part: &str,
+    op: &SetSmartArtSizeOp,
+    i: usize,
+) -> Result<(), Error> {
     let path = format!("ops[{i}].id");
     let frame = find_frame_mut(&mut slide_doc.root, &op.target.key)
         .ok_or_else(|| not_found(&op.id, path))?;
@@ -891,7 +894,7 @@ pub fn apply_size(slide_doc: &mut Document, op: &SetSmartArtSizeOp, i: usize) ->
     if let Some(cy) = op.cy {
         picture::set_attr_local(ext, "cy", &cy.to_string());
     }
-    Ok(())
+    rewrite_current(pkg, &slide_doc.root, slide_part, &op.target.key, &op.id, i)
 }
 
 pub fn apply_pos(slide_doc: &mut Document, op: &SetSmartArtPosOp, i: usize) -> Result<(), Error> {
@@ -943,7 +946,8 @@ pub fn apply_colors(
         "colors",
         &op.colors.unique_id(),
         &colors_xml(op.colors),
-    )
+    )?;
+    rewrite_current(pkg, &slide_doc.root, slide_part, &op.target.key, &op.id, i)
 }
 
 pub fn apply_style(
@@ -966,7 +970,8 @@ pub fn apply_style(
         "quickStyle",
         op.style.unique_id(),
         &style_xml(op.style),
-    )
+    )?;
+    rewrite_current(pkg, &slide_doc.root, slide_part, &op.target.key, &op.id, i)
 }
 
 pub fn apply_layout(
@@ -1007,14 +1012,7 @@ pub fn apply_layout(
             smartart::demote_asst(&mut data.root);
             super::list_pin::write_part(pkg, &data_part, &data)?;
         }
-        smartart::rewrite_drawing_cache(
-            pkg,
-            slide_part,
-            &data_part,
-            op.layout.unique_id(),
-            DEFAULT_CX,
-            DEFAULT_CY,
-        )?;
+        rewrite_current(pkg, &slide_doc.root, slide_part, &op.target.key, &op.id, i)?;
     }
     Ok(())
 }
@@ -1053,6 +1051,41 @@ fn retarget(
         smartart::drop_replaced_satellite(pkg, slide_part, &slide_doc.root, &old_rid, &old_part)?;
     }
     Ok(())
+}
+
+fn rewrite_current(
+    pkg: &mut Package,
+    slide_root: &Element,
+    slide_part: &str,
+    key: &SmartArtKey,
+    id: &str,
+    i: usize,
+) -> Result<(), Error> {
+    let uid = layout_unique_id(pkg, slide_root, slide_part, key, id, i)?;
+    let data_part = data_part_of(pkg, slide_root, slide_part, key, id, i)?;
+    let frame =
+        find_frame_immut(slide_root, key).ok_or_else(|| not_found(id, format!("ops[{i}].id")))?;
+    let (cx, cy) = frame_extent(frame);
+    let accent = smartart::colors_accent_of(pkg, slide_part, frame);
+    smartart::rewrite_drawing_cache(pkg, slide_part, &data_part, &uid, cx, cy, &accent)
+}
+
+fn frame_extent(frame: &Element) -> (i64, i64) {
+    let Some(ext) = frame
+        .child_by_local("xfrm")
+        .and_then(|x| x.child_by_local("ext"))
+    else {
+        return (DEFAULT_CX, DEFAULT_CY);
+    };
+    let cx = ext
+        .attr_local("cx")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_CX);
+    let cy = ext
+        .attr_local("cy")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_CY);
+    (cx.max(1), cy.max(1))
 }
 
 pub(crate) fn op_insert_smart_art(
@@ -1200,7 +1233,7 @@ pub(crate) fn op_set_smart_art_size(
         format!("ops[{i}].id"),
     )?;
     let mut doc = super::list_pin::parse_part(pkg, &part)?;
-    apply_size(&mut doc, op, i)?;
+    apply_size(pkg, &mut doc, &part, op, i)?;
     super::list_pin::write_part(pkg, &part, &doc)?;
     Ok(())
 }

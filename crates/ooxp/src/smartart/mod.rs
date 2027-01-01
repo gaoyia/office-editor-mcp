@@ -45,7 +45,7 @@ pub use data::{
     ensure_doc_pt, find_visible_pt, find_visible_pt_mut, next_model_ids, points_json,
     set_point_text, sync_drawing_text, unique_id_of, visible_model_ids, RelIds,
 };
-pub use drawing::rewrite_drawing_cache;
+pub use drawing::{colors_accent_of, rewrite_drawing_cache};
 pub use paint::{layout_tail, paint_family_of, PaintFamily};
 pub use parts::{
     collect_drawing_caches, drop_drawing_caches, drop_replaced_satellite, drop_unused, family_of,

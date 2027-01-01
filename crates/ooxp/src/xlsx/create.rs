@@ -32,7 +32,7 @@ pub fn create_with_workbook_ct(workbook: &Value, workbook_ct: &str) -> Result<Ve
     create_in(workbook, workbook_ct, None)
 }
 
-pub(crate) fn create_in(
+pub fn create_in(
     workbook: &Value,
     workbook_ct: &str,
     base_dir: Option<&std::path::Path>,

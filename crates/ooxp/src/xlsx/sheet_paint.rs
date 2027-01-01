@@ -53,8 +53,12 @@ pub(crate) fn export_sheet_image_at(
 ) -> Result<ExportedMedia, Error> {
     let name = parse_sheet_id(id)?;
     let pkg = Package::open_bytes(bytes.to_vec())?;
-    if sheet_kind_of(&pkg, &name)? == "chartsheet" {
+    let kind = sheet_kind_of(&pkg, &name)?;
+    if kind == "chartsheet" {
         return super::chart::export_chartsheet_image_at(bytes, &name, dpi);
+    }
+    if kind == "dialogsheet" || kind == "macrosheet" {
+        return Err(unsupported());
     }
     let sheet_part = picture::lookup_sheet_part(&pkg, &name, "id")?;
     let sheet_doc = super::list_pin::parse_part(&pkg, &sheet_part)?;
@@ -137,7 +141,8 @@ pub(crate) fn export_sheet_image_tiles_at(
     }
     let name = parse_sheet_id(id)?;
     let pkg = Package::open_bytes(bytes.to_vec())?;
-    if sheet_kind_of(&pkg, &name)? == "chartsheet" {
+    let kind = sheet_kind_of(&pkg, &name)?;
+    if kind == "chartsheet" {
         let media = super::chart::export_chartsheet_image_at(bytes, &name, dpi)?;
         let (w, h) = png_size(&media.bytes).ok_or_else(unsupported)?;
         if w > tile_px as u32 || h > tile_px as u32 {
@@ -148,6 +153,9 @@ pub(crate) fn export_sheet_image_tiles_at(
             col: 0,
             bytes: media.bytes,
         }]);
+    }
+    if kind == "dialogsheet" || kind == "macrosheet" {
+        return Err(unsupported());
     }
     let sheet_part = picture::lookup_sheet_part(&pkg, &name, "id")?;
     let sheet_doc = super::list_pin::parse_part(&pkg, &sheet_part)?;

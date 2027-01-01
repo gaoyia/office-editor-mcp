@@ -2345,6 +2345,7 @@ fn chart_cell_cache(pkg: &Package) -> Result<super::sparkline::CellCache, Error>
 }
 
 fn calibri_bytes() -> Option<Vec<u8>> {
+    // 系统字体不是用户文件，不走 host_files。wasm 上没有 WINDIR，返回空。
     let windir = std::env::var_os("WINDIR")?;
     let path = std::path::Path::new(&windir)
         .join("Fonts")

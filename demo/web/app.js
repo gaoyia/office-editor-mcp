@@ -841,6 +841,7 @@ async function runRequest(raw, statusEl) {
     throw new Error(t("badJson"));
   }
   const action = request.action || "";
+  if (!request.locale) request.locale = lang === "zh" ? "zh" : "en";
   let pkg = new Uint8Array(0);
   if (needsPackage(action)) {
     try {
@@ -858,8 +859,11 @@ async function runRequest(raw, statusEl) {
     throw new Error(message);
   }
   if (out.kind !== "bytes") {
-    statusEl.textContent = t("noBytes");
-    statusEl.className = "status";
+    const text = out.value ? JSON.stringify(out.value, null, 2) : t("noBytes");
+    statusEl.textContent = text;
+    statusEl.className = "status ok";
+    changeEl.hidden = false;
+    changeEl.textContent = text;
     return;
   }
   const path = out.path || request.output || request.path;

@@ -6262,6 +6262,7 @@ pub(super) fn typo_width_control(
             east_asia: name.into(),
             cs: String::new(),
             cs_on: false,
+            sz: DEFAULT_SZ,
         };
         if let Ok(w) = typo_width_twip(text, sz, &fallback, dpi, bold, italic) {
             return Ok((w, fallback));
@@ -6296,7 +6297,7 @@ pub(super) fn first_sdt_run_style(
     content: &Element,
     defaults: &RunFonts,
 ) -> Result<(u32, RunFonts, [u8; 3], bool), Error> {
-    let mut sz = DEFAULT_SZ;
+    let mut sz = defaults.sz;
     let mut fonts = defaults.clone();
     let mut color = [0u8, 0, 0];
     let mut color_set = false;
@@ -6433,6 +6434,7 @@ pub(super) fn push_inline_picture_sdt(
                                 east_asia: String::new(),
                                 cs: String::new(),
                                 cs_on: false,
+                                sz: DEFAULT_SZ,
                             };
                             let mut color = [0u8, 0, 0];
                             let mut color_set = false;

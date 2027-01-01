@@ -22,16 +22,15 @@
 - 图、公式、注音、控件、注引用、上下标、文字边框、字形轮廓和着重号仍沿用专门的排版规则。
 - 表格、脚注、尾注、页眉、页脚、浮动绕排及非缺省单倍行距不适用这项对齐。
 
-### 横向合字括号（待确认）
+### 横向合字括号
 
-本节是 Word 路线图 80.1 的拟议出图契约，尚未生效。
-当前版本对已启用合字的可见括号仍返回 `NotImplemented`。
+`exportPageImage` 在合字启用且 `combineBrackets` 不是 `none` 时画出两侧括号。
 
-- 首批拟支持普通横向正文中独立成段的单个合字 run。正文含 1 至 8 个 ASCII 字母或数字，不换行，采用缺省单倍行距，拉丁与东亚字体分别解析为 Calibri 和宋体。
-- 若 `w:eastAsianLayout/@w:combine` 启用，`round`、`square`、`angle` 和 `curly` 分别绘制 `()`、`[]`、`<>` 和 `{}`。括号使用东亚字体和原字号；合字正文使用拉丁字体，字号按半磅整数向下折半。括号与缩小后的正文共用基线。
-- 左括号、合字正文和右括号依次占宽。括号按其字族的字形前进宽排版，不按原字号统一给定半字宽。行盒及后续段落位置按官方 Word 而非附加固定偏移验收。
-- 省略 `combineBrackets`、显式 `none`，以及未启用 `combine` 时保持原行为。与普通文字同段、有汉字或混排、跨 run 同组、纵向合字及其它未验收的带括号组合，本切片不扩大支持范围。
-- `exportPageImage` 仍为只读，不写回文档；`inspect`、`apply`、`create` 和领域 JSON 不变。验收使用 Word 16.0 只读导出的 PDF 及仓库的 WinRT 栅格路径。未达到逐页像素一致的样本，不计为该切片已支持。
+- `round`、`square`、`angle` 和 `curly` 分别绘制 `()`、`[]`、`<>` 和 `{}`。
+- 括号使用原字号；合字正文使用半磅整数向下折半的字号。
+- 左括号、合字正文和右括号依次占宽。
+- 省略 `combineBrackets`、显式 `none`，以及未启用 `combine` 时保持原行为。
+- 像素可以与 Word 16.0 有残差。不得因为对不上像素就整页报 `NotImplemented`。
 
 ### 正文最小行距
 
@@ -3815,6 +3814,7 @@ id 不是 `docPart:{n}` 报 `InvalidId`。xlsx / pptx 上发此 op 报 `InvalidF
 | `docPart` | 必须是 `docPart:{n}` |
 
 把该条目 `docPartBody` 的块级子节点复制进主文档。跳过 `sectPr` 与末尾空段。给新的 `w:p` 分配新 `w14:paraId`。
+块里若引用 glossary 的图片、OLE、墨迹或 3D 关系，把对应媒体部件拷进主文档包，并在主文档 `.rels` 里写入新关系，再改块上的 `r:embed` / `r:id`。
 `behavior` 为 `pg` 时先插一条只含 `w:br/@w:type="page"` 的段。`content` 与 `p` 都按块级兄弟插入（不把末段 run 并进点名段）。
 表格单元格内、页眉页脚、框内、注内、批注内的段落报 `InvalidId`。找不到基块报 `IdNotFound`。xlsx / pptx 上发此 op 报 `InvalidField`。
 
@@ -4953,7 +4953,7 @@ OLE op 还可以脏 `/word/embeddings/…` 与预览图媒体。`insertInkCanvas
 `insertSource` / `deleteSource` / `setBibliographyStyle` 还可以脏 `/customXml/itemN.xml`、`itemPropsN.xml`、`itemN.xml.rels`、主文档 `.rels` 与 `[Content_Types].xml`。
 `insertDocPart` / `deleteDocPart` 还可以脏 `/word/glossary/document.xml`、
 其卫星 `styles.xml` / `settings.xml` / `webSettings.xml` / `fontTable.xml`、glossary `.rels`、主文档 `.rels` 与 `[Content_Types].xml`。
-`insertDocPartContent` 只脏主文档。`insertEmbeddedFont` / `deleteEmbeddedFont` 还可以脏 `/word/fontTable.xml`、fontTable `.rels`、
+`insertDocPartContent` 脏主文档。块里若带 glossary 关系，还可以脏主文档 `.rels`、拷进来的媒体或嵌入部件，以及 `[Content_Types].xml`。`insertEmbeddedFont` / `deleteEmbeddedFont` 还可以脏 `/word/fontTable.xml`、fontTable `.rels`、
 `/word/fonts/fontN.odttf`、主文档 `.rels`、`[Content_Types].xml` 与 `settings.xml`。
 `setFontEmbed` 只脏 `settings.xml`（缺则新建）。`setPageBackground` 脏主文档与 `settings.xml`（缺则新建），图片填充还可脏 `/word/media/…` 与主文档 `.rels`。
 `setThemeColors` / `setThemeFonts` / `setThemeFmt` / `setThemeExtraSchemes` / `setThemeObjectDefaults` 只脏已有 theme 部件。

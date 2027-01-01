@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use ooxp::{install_clock, peek_lang, run_bytes, ByteOutput, EnvGuard, Lang};
 
@@ -44,22 +44,8 @@ impl Host {
 
     /// `package` 是 inspect、apply、export 要打开的包。附属文件事先放进 `put_file`。
     pub fn run_inner(&self, request_json: &str, package: Option<&[u8]>) -> Outcome {
-        let lang = peek_lang(request_json).unwrap_or(Lang::ZhCn);
+        let lang = peek_lang(request_json).unwrap_or(Lang::En);
         let parsed = serde_json::from_str::<Value>(request_json).ok();
-        if let Some(value) = parsed.as_ref() {
-            let action = value.get("action").and_then(Value::as_str).unwrap_or("");
-            if needs_package(action) && package.is_none() {
-                let path = value.get("path").and_then(Value::as_str).unwrap_or("");
-                return Outcome::Fail(json!({
-                    "ok": false,
-                    "error": {
-                        "code": "Io",
-                        "message": format!("目录里没有「{path}」"),
-                        "path": "path"
-                    }
-                }));
-            }
-        }
         let refs: Vec<(&str, &[u8])> = self
             .files
             .iter()
@@ -86,22 +72,6 @@ impl Host {
             Err(err) => Outcome::Fail(err.to_json(lang)),
         }
     }
-}
-
-fn needs_package(action: &str) -> bool {
-    matches!(
-        action,
-        "inspect"
-            | "apply"
-            | "exportMedia"
-            | "exportChartData"
-            | "exportChartImage"
-            | "exportSparklineImage"
-            | "exportSheetImage"
-            | "exportSlideImage"
-            | "exportPageImage"
-            | "layoutCheck"
-    )
 }
 
 fn output_name(value: &Value) -> String {

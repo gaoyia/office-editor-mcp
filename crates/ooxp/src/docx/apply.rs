@@ -208,7 +208,7 @@ fn apply_pkg(bytes: &[u8], ops: &[DocxOp]) -> Result<crate::opc::Package, Error>
             }
             DocxOp::InsertDocPartContent(op) => {
                 super::glossary::apply_insert_doc_part_content(
-                    &pkg, &mut docs, &mut dirty, &doc_part, op, i,
+                    &mut pkg, &mut docs, &mut dirty, &doc_part, op, i,
                 )?;
             }
             DocxOp::InsertEmbeddedFont(op) => {

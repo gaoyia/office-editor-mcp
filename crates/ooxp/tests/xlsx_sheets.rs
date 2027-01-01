@@ -697,3 +697,44 @@ fn insert_sheet_on_docx_is_invalid_field() {
     .unwrap_err();
     assert_eq!(err.code(), ErrorCode::InvalidField);
 }
+
+#[test]
+fn export_sheet_image_rejects_dialog_and_macrosheet() {
+    let src = create_book(
+        "dlg-img",
+        json!([
+            { "name": "Sheet1", "cells": [{ "ref": "A1", "value": 1 }] },
+            { "name": "Dialog1", "cells": [{ "ref": "A1", "value": 2 }] },
+            { "name": "Macro1", "cells": [{ "ref": "A1", "value": 3 }] }
+        ]),
+    );
+    inject_special_sheet(
+        &src,
+        "xl/worksheets/sheet2.xml",
+        "xl/dialogsheets/sheet1.xml",
+        REL_DIALOGSHEET,
+        CT_DIALOGSHEET,
+        DIALOG_XML,
+    );
+    inject_special_sheet(
+        &src,
+        "xl/worksheets/sheet3.xml",
+        "xl/macrosheets/sheet1.xml",
+        REL_MACROSHEET,
+        CT_MACROSHEET,
+        MACRO_XML,
+    );
+    for id in ["sheet:Dialog1", "sheet:Macro1"] {
+        let out = tmp("no-img").with_extension("png");
+        let err = run(&json!({
+            "schemaVersion": 1,
+            "action": "exportSheetImage",
+            "path": src.to_string_lossy(),
+            "id": id,
+            "output": out.to_string_lossy()
+        })
+        .to_string())
+        .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::NotImplemented, "{id}");
+    }
+}

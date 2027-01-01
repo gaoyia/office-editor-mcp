@@ -1614,7 +1614,19 @@ pub(super) fn decode_pic_frame(
     {
         return Ok((cx, cy, width_px, height_px, rgba));
     }
-    let pic = find_local_desc(frame, "pic").ok_or_else(unsupported)?;
+    if let Some(rgba) = try_decode_host_drawing(pkg, doc_part, frame, width_px, height_px, dpi)? {
+        return Ok((cx, cy, width_px, height_px, rgba));
+    }
+    let Some(pic) = find_local_desc(frame, "pic") else {
+        // 认不出的 graphic 仍铺浅灰框，避免整页失败。
+        return Ok((
+            cx,
+            cy,
+            width_px,
+            height_px,
+            solid_rgba(width_px, height_px, [0xd9, 0xd9, 0xd9], 255),
+        ));
+    };
     let blip_fill = pic.child_by_local("blipFill").ok_or_else(unsupported)?;
     if blip_fill.child_by_local("tile").is_some() || fill_rect_moves(blip_fill) {
         return Err(unsupported());

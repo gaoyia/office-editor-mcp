@@ -483,6 +483,7 @@ pub fn apply_insert(
                 op.spec.layout.unique_id(),
                 op.spec.cx,
                 op.spec.cy,
+                "accent1",
             )?;
         }
     }
@@ -524,6 +525,7 @@ pub fn attach_to_para(
                 spec.layout.unique_id(),
                 spec.cx,
                 spec.cy,
+                "accent1",
             )?;
         }
     }
@@ -636,9 +638,7 @@ pub fn apply_text(
     smartart::set_point_text(pt, &op.text);
     pkg.set(&data_part, data.to_bytes()?)?;
     if !smartart::sync_drawing_text(pkg, &host, &data_part, &op.target.model_id, &op.text)? {
-        let uid =
-            layout_unique_id(pkg, docs, &host, &op.target.diagram, &op.id, i).unwrap_or_default();
-        smartart::rewrite_drawing_cache(pkg, &host, &data_part, &uid, DEFAULT_CX, DEFAULT_CY)?;
+        rewrite_current(pkg, docs, &host, &op.target.diagram, &op.id, i)?;
     }
     Ok(())
 }
@@ -696,8 +696,8 @@ pub fn apply_add_point(
     smartart::append_visible_pt(&mut data.root, &pt_id, op.role, &op.text);
     smartart::append_par_of(&mut data.root, &cxn_id, &parent_id, &pt_id);
     pkg.set(&data_part, data.to_bytes()?)?;
-    let uid = layout_uid.unwrap_or_default();
-    smartart::rewrite_drawing_cache(pkg, &host, &data_part, &uid, DEFAULT_CX, DEFAULT_CY)?;
+    let _ = layout_uid;
+    rewrite_current(pkg, docs, &host, &diagram, &id, i)?;
     Ok(())
 }
 
@@ -735,8 +735,7 @@ pub fn apply_delete_point(
     }
     smartart::delete_points_and_cxns(&mut data.root, &doomed);
     pkg.set(&data_part, data.to_bytes()?)?;
-    let uid = layout_unique_id(pkg, docs, &host, &op.target.diagram, &op.id, i).unwrap_or_default();
-    smartart::rewrite_drawing_cache(pkg, &host, &data_part, &uid, DEFAULT_CX, DEFAULT_CY)?;
+    rewrite_current(pkg, docs, &host, &op.target.diagram, &op.id, i)?;
     Ok(())
 }
 
@@ -770,8 +769,8 @@ pub fn apply_size(
             format!("ops[{i}].id"),
         ));
     }
-    dirty.insert(host, ());
-    Ok(())
+    dirty.insert(host.clone(), ());
+    rewrite_current(pkg, docs, &host, &op.target, &op.id, i)
 }
 
 pub fn apply_wrap(
@@ -829,7 +828,16 @@ pub fn apply_colors(
         "colors",
         &op.colors.unique_id(),
         &colors_xml(op.colors),
-    )
+    )?;
+    let host = part_for_target(
+        pkg,
+        catalog,
+        doc_part,
+        &op.target,
+        &op.id,
+        &format!("ops[{i}].id"),
+    )?;
+    rewrite_current(pkg, docs, &host, &op.target, &op.id, i)
 }
 
 pub fn apply_style(
@@ -856,7 +864,16 @@ pub fn apply_style(
         "quickStyle",
         op.style.unique_id(),
         &style_xml(op.style),
-    )
+    )?;
+    let host = part_for_target(
+        pkg,
+        catalog,
+        doc_part,
+        &op.target,
+        &op.id,
+        &format!("ops[{i}].id"),
+    )?;
+    rewrite_current(pkg, docs, &host, &op.target, &op.id, i)
 }
 
 pub fn apply_layout(
@@ -908,14 +925,7 @@ pub fn apply_layout(
             smartart::demote_asst(&mut data.root);
             pkg.set(&data_part, data.to_bytes()?)?;
         }
-        smartart::rewrite_drawing_cache(
-            pkg,
-            &host,
-            &data_part,
-            op.layout.unique_id(),
-            DEFAULT_CX,
-            DEFAULT_CY,
-        )?;
+        rewrite_current(pkg, docs, &host, &op.target, &op.id, i)?;
     }
     Ok(())
 }
@@ -1785,4 +1795,44 @@ fn remove_rel_if_unused(
         rels.write_to(pkg, part)?;
     }
     Ok(())
+}
+
+fn rewrite_current(
+    pkg: &mut Package,
+    docs: &mut HashMap<String, Document>,
+    host: &str,
+    target: &DiagramTarget,
+    id: &str,
+    i: usize,
+) -> Result<(), Error> {
+    let uid = layout_unique_id(pkg, docs, host, target, id, i)?;
+    let data_part = data_part_of(pkg, docs, host, target, id, i)?;
+    let (cx, cy, accent) = {
+        let doc = load_part(pkg, docs, host)?;
+        let drawing = find_drawing(&doc.root, target).ok_or_else(|| {
+            Error::with_path(
+                ErrorKind::SmartArtNotFound { id: id.to_string() },
+                format!("ops[{i}].id"),
+            )
+        })?;
+        let (cx, cy) = drawing_extent(drawing);
+        let accent = smartart::colors_accent_of(pkg, host, drawing);
+        (cx, cy, accent)
+    };
+    smartart::rewrite_drawing_cache(pkg, host, &data_part, &uid, cx, cy, &accent)
+}
+
+fn drawing_extent(drawing: &Element) -> (i64, i64) {
+    let Some(ext) = crate::xml::find_by_local(drawing, "extent") else {
+        return (DEFAULT_CX, DEFAULT_CY);
+    };
+    let cx = ext
+        .attr_local("cx")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_CX);
+    let cy = ext
+        .attr_local("cy")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_CY);
+    (cx.max(1), cy.max(1))
 }

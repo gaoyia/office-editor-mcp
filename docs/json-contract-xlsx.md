@@ -1499,6 +1499,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
 路径扩展名为 `.xlsm` 时，`/xl/workbook.xml` 的 Override 写成
 `application/vnd.ms-excel.sheet.macroEnabled.main+xml`，不建空的 `vbaProject.bin`。
 `format` 可写 `xlsm`。inspect 树的 `format` 仍为 `xlsx`。docx / pptx 图表 embedding 仍走非宏 Content Type。
+create 求外部引用时，相对路径相对即将写出的 `path` 所在目录。库公开入口若没有目录，相对外部引用打不开。
 
 ```json
 {
@@ -2848,7 +2849,8 @@ docx / pptx 上发此 op 报 `InvalidField`。create 可写允许编辑区域。
 - 数据表三种形状都把结果写入区域内每个格子。计算式在区域外：列输入在区域上方，行输入在区域左侧，二维在左上角外侧那一格。区域内找不到计算式就不写
 - 外部引用只认 `[n]表!格`、`[n]表!区域`，以及 `'[n]表名'!格`
 - 外部引用打开本机文件，读目标格已有的值。公式格写入 `<v>`，并写入该链的 `sheetDataSet`
-- 外部引用的相对路径相对工作簿所在目录。网页地址和打不开的文件不写
+- 外部引用的相对路径相对源工作簿所在目录。另存到别的目录时仍用源目录。`dryRun` 也用源目录。网页地址和打不开的文件不写
+- 求值通过 `host_files` 取外部工作簿字节。`run_bytes` 的调用方要把这些文件放进文件表。本机 `run` 由门口按路径装入
 - 图表里指向本工作簿连续区域的 `c:f`，在该区域至少有一个格子有值时，按格子缓存重写旁边的 `numCache` 或 `strCache`
 - 图表公式指向的区域全空时，保留写入时的缓存
 - 一个或多个行字段、没有列字段时，把表头、明细、非末级「某项 汇总」和「总计」写进 `sheetData`
@@ -4660,7 +4662,7 @@ docx / pptx 上发此 op 报 `InvalidField`。
 
 ### setSmartArtAnchor
 
-字段与 `setChartAnchor` 相同，`id` 必须是 xlsx 图示 id。改包含该 `xdr:graphicFrame` 的外层锚点，规则与 `setChartAnchor` 相同。docx / pptx 上发此 op 报 `InvalidField`。
+字段与 `setChartAnchor` 相同，`id` 必须是 xlsx 图示 id。改包含该 `xdr:graphicFrame` 的外层锚点，规则与 `setChartAnchor` 相同。改完后按当前宿主框重写 drawing 缓存。docx / pptx 上发此 op 报 `InvalidField`。
 
 ### setThemeColors
 
