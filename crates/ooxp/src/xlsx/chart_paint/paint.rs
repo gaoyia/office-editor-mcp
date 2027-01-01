@@ -1732,7 +1732,7 @@ pub(super) fn paint_pie(
         canvas.paint_fractional_plot(&plot, fill)?;
     }
     draw_pie_slices(canvas, chart, &plot);
-    draw_pie_value_labels(canvas, chart, &plot, font, gdi.as_ref(), label_px)?;
+    draw_pie_value_labels(canvas, chart, &plot, font, gdi.as_ref(), label_px, host)?;
     if !title_lines.is_empty() {
         let face = title_face.as_ref().or(gdi.as_ref());
         draw_chart_title(canvas, font, face, &title_lines, title_px, title_top);
@@ -4258,6 +4258,7 @@ fn draw_pie_value_labels(
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
     px: f32,
+    host: ChartHost,
 ) -> Result<(), Error> {
     let Some(ser) = chart.series.first() else {
         return Ok(());
@@ -4281,6 +4282,13 @@ fn draw_pie_value_labels(
     if radius <= 0.5 {
         return Ok(());
     }
+    let slide_out = matches!(host, ChartHost::Slide)
+        && matches!(ser.value_label, Some(ValueLabel::PieOutEnd))
+        && chart.hole_size.is_none()
+        && chart.other.is_none()
+        && chart.chart3d.is_none();
+    let mut labels = Vec::new();
+    let mut leaders = Vec::new();
     let mut start = chart.first_slice_ang.rem_euclid(360.0);
     for (ci, value) in ser.values.iter().enumerate() {
         let Some(value) = *value else {
@@ -4296,27 +4304,199 @@ fn draw_pie_value_labels(
         }
         let mid = (start + end) / 2.0;
         let mid_rad = mid.to_radians();
-        let Some(text) = point_label_text(chart, ser, ci, value, Some(sum)) else {
+        let layout = chart
+            .slide_pie_point_labels
+            .iter()
+            .find(|point| point.index == ci);
+        let (show_val, show_cat, show_percent, show_ser, show_key) = if let Some(point) = layout {
+            (
+                point.show_val,
+                point.show_cat,
+                point.show_percent,
+                point.show_ser,
+                point.show_legend_key,
+            )
+        } else {
+            (
+                ser.label_show_val,
+                ser.label_show_cat,
+                ser.label_show_percent,
+                ser.label_show_ser,
+                ser.label_show_legend_key,
+            )
+        };
+        let Some(text) = pie_point_caption(
+            chart,
+            ser,
+            ci,
+            value,
+            sum,
+            show_val,
+            show_cat,
+            show_percent,
+            show_ser,
+        ) else {
             start = end;
             continue;
         };
-        let key = ser
-            .label_show_legend_key
-            .then_some(series_label_color(chart, ser, ci));
+        let key = show_key.then_some(series_label_color(chart, ser, ci));
         let w = label_block_width(canvas, font, gdi, &text, px, key.is_some());
         let h = value_label_height(font, gdi, px);
-        // Doughnut labels sit in the ring, not in the hole. Mid-ring is
-        // close-enough; a plain pie keeps the existing mid-slice 0.55.
-        let mid_frac = chart
-            .hole_size
-            .map(|hole| ((hole / 100.0).clamp(0.05, 0.95) + 1.0) * 0.5)
-            .unwrap_or(0.55);
-        let x = cx + mid_rad.sin() * radius * mid_frac;
-        let y = cy - mid_rad.cos() * radius * mid_frac;
-        draw_label_block(canvas, font, gdi, &text, x - w / 2.0, y - h / 2.0, px, key);
+        let dir_x = mid_rad.sin();
+        let dir_y = -mid_rad.cos();
+        let (x, y) = if slide_out {
+            // 外侧标签按朝向贴边：右侧左对齐，左侧右对齐，上下居中。
+            // 宽标签若仍按中心对齐，会伸进扇区，这与官方图不符。
+            let gap = canvas.dpi.pt_to_px_font(8.0);
+            let mut ax = cx + dir_x * (radius + gap);
+            let mut ay = cy + dir_y * (radius + gap);
+            if let Some(point) = layout {
+                ax += point.x * f64::from(canvas.w);
+                ay += point.y * f64::from(canvas.h);
+            }
+            let left = if dir_x > 0.25 {
+                ax
+            } else if dir_x < -0.25 {
+                ax - w
+            } else {
+                ax - w / 2.0
+            };
+            let top = if dir_y > 0.25 {
+                ay
+            } else if dir_y < -0.25 {
+                ay - h
+            } else {
+                ay - h / 2.0
+            };
+            (left, top)
+        } else {
+            // 圆环标签落在环带中部。普通饼图的旧路径仍用扇区中部 0.55。
+            let mid_frac = chart
+                .hole_size
+                .map(|hole| ((hole / 100.0).clamp(0.05, 0.95) + 1.0) * 0.5)
+                .unwrap_or(0.55);
+            (
+                cx + dir_x * radius * mid_frac,
+                cy + dir_y * radius * mid_frac,
+            )
+        };
+        if slide_out && chart.slide_pie_leaders && layout.is_some() {
+            leaders.push((cx + dir_x * radius, cy + dir_y * radius, x, y, w, h));
+        }
+        labels.push((
+            text,
+            x - if slide_out { 0.0 } else { w / 2.0 },
+            y - if slide_out { 0.0 } else { h / 2.0 },
+            key,
+        ));
         start = end;
     }
+    let leader_gap = canvas.dpi.pt_to_px_font(6.0);
+    for (ex, ey, left, top, w, h) in leaders {
+        let path = pie_leader_path(ex, ey, left, top, w, h, leader_gap);
+        stroke_pie_leader(canvas, &path);
+    }
+    for (text, x, y, key) in labels {
+        draw_label_block(canvas, font, gdi, &text, x, y, px, key);
+    }
     Ok(())
+}
+
+/// 引导线接到标签近侧。标签仍盖住起点横坐标时走竖线，否则先斜后平。
+fn pie_leader_path(
+    ex: f64,
+    ey: f64,
+    left: f64,
+    top: f64,
+    w: f64,
+    h: f64,
+    gap: f64,
+) -> Vec<(f64, f64)> {
+    let right = left + w;
+    let mid_y = top + h / 2.0;
+    if left <= ex && ex <= right {
+        let ty = mid_y.clamp(top, top + h);
+        return vec![(ex, ey), (ex, ty)];
+    }
+    if left > ex {
+        let end_x = left - gap;
+        if end_x <= ex {
+            // 标签离外缘很近时，折点不得越过起点，否则线段会折回扇区。
+            let near_x = (left - 1.0).max(ex);
+            return vec![(ex, ey), (ex, mid_y), (near_x, mid_y)];
+        }
+        let elbow_x = (end_x - gap).max(ex);
+        vec![(ex, ey), (elbow_x, mid_y), (end_x, mid_y)]
+    } else {
+        let end_x = right + gap;
+        if end_x >= ex {
+            let near_x = (right + 1.0).min(ex);
+            return vec![(ex, ey), (ex, mid_y), (near_x, mid_y)];
+        }
+        let elbow_x = (end_x + gap).min(ex);
+        vec![(ex, ey), (elbow_x, mid_y), (end_x, mid_y)]
+    }
+}
+
+/// 官方引导线是 1 像素墨线。横平竖直的段落按整像素铺，斜段用平头 1 像素描边。
+fn stroke_pie_leader(canvas: &mut Canvas, path: &[(f64, f64)]) {
+    for pair in path.windows(2) {
+        let (x0, y0) = pair[0];
+        let (x1, y1) = pair[1];
+        if (x0 - x1).abs() < 0.51 {
+            let x = x0.round() as i32;
+            let top = y0.min(y1).round() as i32;
+            let bottom = y0.max(y1).round() as i32;
+            canvas.fill_rect(x, top, x + 1, bottom + 1, INK);
+        } else if (y0 - y1).abs() < 0.51 {
+            let y = y0.round() as i32;
+            let left = x0.min(x1).round() as i32;
+            let right = x0.max(x1).round() as i32;
+            canvas.fill_rect(left, y, right + 1, y + 1, INK);
+        } else if let Some(style) = stroke::Style::new(1.0, stroke::Cap::Flat) {
+            stroke_run_style(canvas, &[(x0, y0), (x1, y1)], style, INK);
+        }
+    }
+}
+
+fn pie_point_caption(
+    chart: &ColumnChart,
+    ser: &Series,
+    index: usize,
+    value: f64,
+    sum: f64,
+    show_val: bool,
+    show_cat: bool,
+    show_percent: bool,
+    show_ser: bool,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    if show_ser && !ser.name.is_empty() {
+        parts.push(ser.name.clone());
+    }
+    if show_cat {
+        if let Some(cat) = chart.categories.get(index) {
+            if !cat.is_empty() {
+                parts.push(cat.clone());
+            }
+        }
+    }
+    if show_val {
+        if let Some(text) = value_label_text_formatted(value, ser.label_num_format) {
+            parts.push(text);
+        }
+    }
+    if show_percent && sum > 0.0 && value.is_finite() {
+        let pct = (value.abs() / sum * 100.0).round();
+        if pct.is_finite() {
+            parts.push(format!("{pct:.0}%"));
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(", "))
+    }
 }
 
 fn draw_scatter_value_labels(
@@ -6625,7 +6805,7 @@ pub(super) fn draw_value_labels(
                         },
                     y - h / 2.0,
                 ),
-                ValueLabel::Center => {
+                ValueLabel::PieOutEnd | ValueLabel::Center => {
                     if matches!(
                         ser.plot_kind,
                         PlotKind::ClusteredColumn | PlotKind::ClusteredBar

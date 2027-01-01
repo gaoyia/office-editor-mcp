@@ -2967,6 +2967,60 @@ pub(super) fn read_chart_hosted_with_grid(
         series_name(source, sheet, cells)
     });
     let title_typo = title_typography(chart, title.is_some())?;
+    let plain_slide_pie = slide
+        && kind == PlotKind::Pie
+        && hole_size.is_none()
+        && other.is_none()
+        && chart3d.is_none();
+    let slide_pie_point_labels = if plain_slide_pie {
+        let flags = series.first();
+        let show_val = flags.map(|s| s.label_show_val).unwrap_or(false);
+        let show_cat = flags.map(|s| s.label_show_cat).unwrap_or(false);
+        let show_percent = flags.map(|s| s.label_show_percent).unwrap_or(false);
+        let show_ser = flags.map(|s| s.label_show_ser).unwrap_or(false);
+        let show_key = flags.map(|s| s.label_show_legend_key).unwrap_or(false);
+        let mut points = Vec::new();
+        if let Some(labels) = wrappers[0].child_by_local("dLbls") {
+            points.extend(read_slide_pie_point_labels(
+                labels,
+                n,
+                show_val,
+                show_cat,
+                show_percent,
+                show_ser,
+                show_key,
+            )?);
+        }
+        if let Some(labels) =
+            pie_painted_series(wrappers[0]).and_then(|(ser, _)| ser.child_by_local("dLbls"))
+        {
+            points.extend(read_slide_pie_point_labels(
+                labels,
+                n,
+                show_val,
+                show_cat,
+                show_percent,
+                show_ser,
+                show_key,
+            )?);
+        }
+        points.sort_by_key(|point| point.index);
+        if points.windows(2).any(|pair| pair[0].index == pair[1].index) {
+            return Err(unsupported());
+        }
+        points
+    } else {
+        Vec::new()
+    };
+    let plot_leaders = wrappers[0]
+        .child_by_local("dLbls")
+        .and_then(|labels| flag(labels, "showLeaderLines"))
+        .unwrap_or(false);
+    let series_leaders = pie_painted_series(wrappers[0])
+        .and_then(|(ser, _)| ser.child_by_local("dLbls"))
+        .and_then(|labels| flag(labels, "showLeaderLines"))
+        .unwrap_or(false);
+    let slide_pie_leaders = plain_slide_pie && (plot_leaders || series_leaders);
     Ok(ColumnChart {
         excel_workbook,
         categories,
@@ -3038,6 +3092,8 @@ pub(super) fn read_chart_hosted_with_grid(
         cat_ax_deleted,
         col_midcat,
         bar_midcat,
+        slide_pie_point_labels,
+        slide_pie_leaders,
     })
 }
 
@@ -6624,7 +6680,12 @@ pub(super) fn read_value_label_spec(
             }
             // Shape is checked here even for this parser's direct callers;
             // read_chart additionally checks indices against real values.
-            read_deleted_label_points(Some(labels), usize::MAX)?;
+            if slide && wrapper.local_name() == "pieChart" {
+                // 只有普通饼图接受单标签布局。圆环仍走原来的删点门限。
+                read_slide_pie_point_labels(labels, usize::MAX, true, false, false, false, false)?;
+            } else {
+                read_deleted_label_points(Some(labels), usize::MAX)?;
+            }
         }
         if let Some(v) = flag(labels, "showSerName") {
             if v && !slide && !matches!(kind, PlotKind::Pie) {
@@ -6775,6 +6836,7 @@ pub(super) fn read_value_label_spec(
         (PlotKind::Scatter { .. }, "b") if slide => ValueLabel::Bottom,
         (PlotKind::Scatter { .. }, "ctr") if slide => ValueLabel::Center,
         (PlotKind::StandardArea, "ctr" | "t" | "outEnd") => ValueLabel::Center,
+        (PlotKind::Pie, "outEnd") if slide => ValueLabel::PieOutEnd,
         (PlotKind::Pie, "ctr" | "inEnd" | "bestFit" | "outEnd") => ValueLabel::Center,
         (PlotKind::Scatter { .. }, "r") => ValueLabel::Right,
         _ => return Err(unsupported()),
@@ -6822,6 +6884,188 @@ pub(super) fn series_error_points(
         }
     }
     (errors, unavailable)
+}
+
+/// 幻灯片普通饼图的单标签布局。Excel 仍走 `read_deleted_label_points`。
+fn read_slide_pie_point_labels(
+    labels: &Element,
+    len: usize,
+    series_val: bool,
+    series_cat: bool,
+    series_percent: bool,
+    series_ser: bool,
+    series_key: bool,
+) -> Result<Vec<SlidePiePointLabel>, Error> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    let scalar = |e: &Element| {
+        e.element_children().next().is_none()
+            && e.attrs
+                .iter()
+                .filter(|(k, _)| !k.starts_with("xmlns"))
+                .all(|(k, _)| k == "val")
+            && e.attrs.iter().filter(|(k, _)| k == "val").count() <= 1
+    };
+    let mut points = Vec::new();
+    for point in labels
+        .element_children()
+        .filter(|e| e.local_name() == "dLbl")
+    {
+        if point.attrs.iter().any(|(k, _)| !k.starts_with("xmlns")) {
+            return Err(unsupported());
+        }
+        let mut idx = None;
+        let mut x = None;
+        let mut y = None;
+        let mut saw_layout = false;
+        let mut show_val = None;
+        let mut show_cat = None;
+        let mut show_percent = None;
+        let mut show_ser = None;
+        let mut show_key = None;
+        let mut ext_seen = false;
+        for child in point.element_children() {
+            match child.local_name() {
+                "idx" if idx.is_none() && scalar(child) => {
+                    let raw = child.attr_local("val").ok_or_else(unsupported)?;
+                    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err(unsupported());
+                    }
+                    idx = Some(raw.parse::<usize>().map_err(|_| unsupported())?);
+                }
+                "layout" if !saw_layout => {
+                    saw_layout = true;
+                    let manual = child
+                        .child_by_local("manualLayout")
+                        .ok_or_else(unsupported)?;
+                    if child
+                        .element_children()
+                        .any(|e| e.local_name() != "manualLayout")
+                    {
+                        return Err(unsupported());
+                    }
+                    for item in manual.element_children() {
+                        match item.local_name() {
+                            "x" if x.is_none() && scalar(item) => {
+                                x = Some(
+                                    item.attr_local("val")
+                                        .ok_or_else(unsupported)?
+                                        .parse::<f64>()
+                                        .ok()
+                                        .filter(|v| v.is_finite())
+                                        .ok_or_else(unsupported)?,
+                                );
+                            }
+                            "y" if y.is_none() && scalar(item) => {
+                                y = Some(
+                                    item.attr_local("val")
+                                        .ok_or_else(unsupported)?
+                                        .parse::<f64>()
+                                        .ok()
+                                        .filter(|v| v.is_finite())
+                                        .ok_or_else(unsupported)?,
+                                );
+                            }
+                            "xMode" | "yMode"
+                                if scalar(item)
+                                    && matches!(item.attr_local("val"), Some("factor") | None) => {}
+                            _ => return Err(unsupported()),
+                        }
+                    }
+                }
+                "dLblPos"
+                    if scalar(child)
+                        && matches!(child.attr_local("val"), Some("bestFit" | "outEnd")) => {}
+                "showVal" if show_val.is_none() && scalar(child) => {
+                    show_val = Some(parse_onoff_attr(child).ok_or_else(unsupported)?);
+                }
+                "showCatName" if show_cat.is_none() && scalar(child) => {
+                    show_cat = Some(parse_onoff_attr(child).ok_or_else(unsupported)?);
+                }
+                "showPercent" if show_percent.is_none() && scalar(child) => {
+                    show_percent = Some(parse_onoff_attr(child).ok_or_else(unsupported)?);
+                }
+                "showSerName" if show_ser.is_none() && scalar(child) => {
+                    show_ser = Some(parse_onoff_attr(child).ok_or_else(unsupported)?);
+                }
+                "showLegendKey" if show_key.is_none() && scalar(child) => {
+                    show_key = Some(parse_onoff_attr(child).ok_or_else(unsupported)?);
+                }
+                "showBubbleSize" if scalar(child) => {
+                    parse_onoff_attr(child).ok_or_else(unsupported)?;
+                }
+                "extLst" if !ext_seen => {
+                    ext_seen = true;
+                    for ext in child.element_children() {
+                        if ext.local_name() != "ext" {
+                            return Err(unsupported());
+                        }
+                        let mut settings = ext.element_children();
+                        let inert = match ext.attr_local("uri") {
+                            Some("{CE6537A1-D6FC-4f65-9D91-7224C49458BB}") => {
+                                settings.next().is_none()
+                            }
+                            Some("{C3380CC4-5D6E-409C-BE32-E72D297353CC}") => {
+                                settings.next().is_some_and(|e| {
+                                    e.local_name() == "uniqueId"
+                                        && scalar(e)
+                                        && e.attr_local("val").is_some()
+                                }) && settings.next().is_none()
+                            }
+                            _ => false,
+                        };
+                        if !inert {
+                            return Err(unsupported());
+                        }
+                    }
+                }
+                _ => return Err(unsupported()),
+            }
+        }
+        let idx = idx.ok_or_else(unsupported)?;
+        if !saw_layout || idx >= len {
+            return Err(unsupported());
+        }
+        let omitted = show_val.is_none()
+            && show_cat.is_none()
+            && show_percent.is_none()
+            && show_ser.is_none()
+            && show_key.is_none();
+        points.push(SlidePiePointLabel {
+            index: idx,
+            x: x.unwrap_or(0.0),
+            y: y.unwrap_or(0.0),
+            show_val: if omitted {
+                true
+            } else {
+                show_val.unwrap_or(series_val)
+            },
+            show_cat: if omitted {
+                true
+            } else {
+                show_cat.unwrap_or(series_cat)
+            },
+            show_percent: if omitted {
+                true
+            } else {
+                show_percent.unwrap_or(series_percent)
+            },
+            show_ser: if omitted {
+                true
+            } else {
+                show_ser.unwrap_or(series_ser)
+            },
+            show_legend_key: if omitted {
+                true
+            } else {
+                show_key.unwrap_or(series_key)
+            },
+        });
+    }
+    points.sort_by_key(|point| point.index);
+    if points.windows(2).any(|pair| pair[0].index == pair[1].index) {
+        return Err(unsupported());
+    }
+    Ok(points)
 }
 
 pub(super) fn data_labels_hidden(dlbls: Option<&Element>) -> Result<(), Error> {

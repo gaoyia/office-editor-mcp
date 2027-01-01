@@ -176,6 +176,8 @@ pub(super) struct LineSeriesStyle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ValueLabel {
     OutsideEnd,
+    /// 幻灯片普通饼图 `dLblPos=outEnd`。标签画在扇区外侧。Excel 仍走扇区中部。
+    PieOutEnd,
     InsideEnd,
     /// Slide-only official-like dLblPos=inBase. Close-enough placement
     /// near the value-axis origin inside the mark. Excel leftover still
@@ -652,6 +654,23 @@ pub(super) struct ColumnChart {
     /// categories sit on the plot edges and first/last bars clip. Excel
     /// leftover still rejects the encoding.
     pub(super) bar_midcat: bool,
+    /// 幻灯片普通饼图的单标签 factor 布局。Excel 与 Word 保持空。
+    pub(super) slide_pie_point_labels: Vec<SlidePiePointLabel>,
+    /// 幻灯片普通饼图系列是否打开 `c:showLeaderLines`。
+    pub(super) slide_pie_leaders: bool,
+}
+
+/// 幻灯片饼图单点标签覆盖。位移是相对默认位置的图表框分数。
+#[derive(Clone, Debug)]
+pub(super) struct SlidePiePointLabel {
+    pub(super) index: usize,
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) show_val: bool,
+    pub(super) show_cat: bool,
+    pub(super) show_percent: bool,
+    pub(super) show_ser: bool,
+    pub(super) show_legend_key: bool,
 }
 
 /// Close-enough official-like F25 encodings. Not unique official-matrix locks.
