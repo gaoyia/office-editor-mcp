@@ -112,8 +112,17 @@ impl Spec {
     /// Right stays on the existing path; l/t/b/tr are the F39 close-enough
     /// positions. Not a unique official-matrix lock of every layout.
     pub(super) fn official_like_pie_auto_legend(&self) -> bool {
-        !self.overlay
-            && self.style == TextStyle::default()
+        !self.overlay && self.official_like_pie_auto_legend_base()
+    }
+
+    /// Excel 普通饼图叠加：省略、空元素或真值都不预留绘图区。
+    /// 字体、手动布局和图例框仍走原来的拒绝路径。
+    pub(super) fn official_like_pie_overlay_legend(&self) -> bool {
+        self.overlay && self.official_like_pie_auto_legend_base()
+    }
+
+    fn official_like_pie_auto_legend_base(&self) -> bool {
+        self.style == TextStyle::default()
             && self.manual.is_none()
             && self.deleted.is_empty()
             && self.entries.is_empty()

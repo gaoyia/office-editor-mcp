@@ -13370,9 +13370,9 @@ fn official_like_f39_automatic_legend_positions_export_and_place() {
 #[test]
 fn leftover_f39_variants_without_official_gold_stay_not_implemented() {
     let left = official_like_f39_pie_xml("l");
-    let overlay_l = official_like_f38_pie_xml("").replace(
+    let overlay_font = official_like_f38_pie_xml("").replace(
         r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
-        r#"<c:legend><c:legendPos val="l"/><c:overlay val="1"/></c:legend>"#,
+        r#"<c:legend><c:legendPos val="l"/><c:overlay val="1"/><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1800"/></a:pPr></a:p></c:txPr></c:legend>"#,
     );
     let manual = official_like_f38_pie_xml("").replace(
             r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
@@ -13380,7 +13380,11 @@ fn leftover_f39_variants_without_official_gold_stay_not_implemented() {
         );
     let doughnut = official_like_doughnut_xml()
         .replace(r#"<c:legendPos val="r"/>"#, r#"<c:legendPos val="l"/>"#);
-    let cases = [overlay_l, manual, doughnut];
+    let doughnut_overlay = official_like_doughnut_xml().replace(
+        r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+        r#"<c:legend><c:legendPos val="l"/><c:overlay val="1"/></c:legend>"#,
+    );
+    let cases = [overlay_font, manual, doughnut, doughnut_overlay];
     for (i, xml) in cases.iter().enumerate() {
         let err = render_pie(xml)
             .expect_err(&format!("F39 leftover case {i} should stay NotImplemented"));
@@ -13391,6 +13395,71 @@ fn leftover_f39_variants_without_official_gold_stay_not_implemented() {
         );
     }
     render_pie(&left).unwrap();
+}
+
+fn official_like_f39_pie_overlay_xml(pos: &str, overlay: &str) -> String {
+    official_like_f38_pie_xml("").replace(
+        r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+        &format!(r#"<c:legend><c:legendPos val="{pos}"/>{overlay}</c:legend>"#),
+    )
+}
+
+fn render_pie_host(xml: &str, host: ChartHost) -> Result<Vec<u8>, Error> {
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    render_rgb_chart(&doc.root, 576, 336, FALLBACK_ACCENTS, None, host, None, "")
+}
+
+#[test]
+fn official_like_f39_excel_pie_overlay_does_not_reserve_plot() {
+    for pos in ["r", "l", "t", "b", "tr"] {
+        let reserved = official_like_f39_pie_xml(pos);
+        let explicit = official_like_f39_pie_overlay_xml(pos, r#"<c:overlay val="1"/>"#);
+        let omitted = official_like_f39_pie_overlay_xml(pos, "");
+        let empty = official_like_f39_pie_overlay_xml(pos, "<c:overlay/>");
+        let reserved_png = render_pie(&reserved).expect("overlay=0 pie must still export");
+        let explicit_png = render_pie(&explicit).expect("overlay=1 pie must export");
+        let omitted_png = render_pie(&omitted).expect("omitted overlay pie must export");
+        let empty_png = render_pie(&empty).expect("empty overlay pie must export");
+        assert_eq!(
+            omitted_png, explicit_png,
+            "{pos}: omitted overlay must follow Excel default true"
+        );
+        assert_eq!(
+            empty_png, explicit_png,
+            "{pos}: empty overlay element must follow Excel default true"
+        );
+        assert_ne!(
+            reserved_png, explicit_png,
+            "{pos}: overlay=0 must still reserve plot space"
+        );
+        let (w, h, rgb_overlay) = png_rgb(&explicit_png);
+        let (_, _, rgb_reserved) = png_rgb(&reserved_png);
+        let overlay_box = f39_colorful_bbox(&rgb_overlay, w, h);
+        let reserved_box = f39_colorful_bbox(&rgb_reserved, w, h);
+        let overlay_d = (overlay_box.2 - overlay_box.0).max(overlay_box.3 - overlay_box.1);
+        let reserved_d = (reserved_box.2 - reserved_box.0).max(reserved_box.3 - reserved_box.1);
+        if matches!(pos, "t" | "b") {
+            assert!(
+                overlay_d > reserved_d + 8,
+                "{pos}: overlay pie must grow after dropping the reserve, overlay={overlay_d} reserved={reserved_d}"
+            );
+        }
+        if pos == "l" {
+            assert!(
+                overlay_box.4 + 8.0 < reserved_box.4,
+                "left overlay pie must sit left of the reserved left pie, overlay cx={} reserved cx={}",
+                overlay_box.4,
+                reserved_box.4
+            );
+        }
+        let slide = render_pie_host(&explicit, ChartHost::Slide);
+        if pos == "r" {
+            slide.expect("PowerPoint right pie overlay stays on the existing right path");
+        } else {
+            let err = slide.expect_err("PowerPoint non-right pie overlay must stay NotImplemented");
+            assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+        }
+    }
 }
 
 fn official_like_f40_legend(extra: &str) -> String {

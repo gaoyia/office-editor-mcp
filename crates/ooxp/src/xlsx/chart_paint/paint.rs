@@ -1621,9 +1621,14 @@ pub(super) fn paint_pie(
     }
     let standard_pie =
         chart.hole_size.is_none() && chart.other.is_none() && chart.chart3d.is_none();
+    let excel_overlay = chart.excel_workbook
+        && matches!(host, ChartHost::Excel)
+        && standard_pie
+        && chart.legend_spec.official_like_pie_overlay_legend();
     if chart.legend.is_some()
         && !(chart.legend_spec.default_right_ink()
-            || (standard_pie && chart.legend_spec.official_like_pie_auto_legend()))
+            || (standard_pie && chart.legend_spec.official_like_pie_auto_legend())
+            || excel_overlay)
     {
         return Err(unsupported());
     }
@@ -1712,7 +1717,8 @@ pub(super) fn paint_pie(
     } else {
         0.0
     };
-    let plot = pie_plot_bounds_reserved(
+    // 叠加时饼框不预留图例边带；色块仍按 overlay=0 的预留框定位。
+    let reserved_plot = pie_plot_bounds_reserved(
         f64::from(canvas.w),
         f64::from(canvas.h),
         title_band,
@@ -1723,16 +1729,34 @@ pub(super) fn paint_pie(
         canvas.dpi,
     )
     .ok_or_else(unsupported)?;
+    let overlay_plot = if excel_overlay {
+        Some(
+            pie_plot_bounds_reserved(
+                f64::from(canvas.w),
+                f64::from(canvas.h),
+                title_band,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                canvas.dpi,
+            )
+            .ok_or_else(unsupported)?,
+        )
+    } else {
+        None
+    };
+    let plot = overlay_plot.as_ref().unwrap_or(&reserved_plot);
     let inset_right = if matches!(chart.legend, Some(LegendPos::Right | LegendPos::TopRight)) {
         pie_legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi)
     } else {
         canvas.dpi.scale_px(INSET_TOP)
     };
     if let Some(fill) = canvas.plot_fill.clone() {
-        canvas.paint_fractional_plot(&plot, fill)?;
+        canvas.paint_fractional_plot(plot, fill)?;
     }
-    draw_pie_slices(canvas, chart, &plot);
-    draw_pie_value_labels(canvas, chart, &plot, font, gdi.as_ref(), label_px)?;
+    draw_pie_slices(canvas, chart, plot);
+    draw_pie_value_labels(canvas, chart, plot, font, gdi.as_ref(), label_px)?;
     if !title_lines.is_empty() {
         let face = title_face.as_ref().or(gdi.as_ref());
         draw_chart_title(canvas, font, face, &title_lines, title_px, title_top);
@@ -1748,14 +1772,14 @@ pub(super) fn paint_pie(
             gdi.as_ref(),
             label_px,
             pos,
-            &plot,
+            &reserved_plot,
             canvas.w as i32 - inset_right,
         );
     }
     if matches!(host, ChartHost::Excel) {
-        canvas.finish_excel_frame(Some(&plot));
+        canvas.finish_excel_frame(Some(plot));
     } else {
-        canvas.finish_slide_frame_lines(Some(&plot));
+        canvas.finish_slide_frame_lines(Some(plot));
     }
     Ok(())
 }

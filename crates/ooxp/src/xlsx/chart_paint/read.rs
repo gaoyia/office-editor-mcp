@@ -2629,7 +2629,11 @@ pub(super) fn read_chart_hosted_with_grid(
         if legend_pos(chart).is_some() {
             let spec = legend::Spec::read(root, accents)?;
             let standard_pie = wrapper.local_name() == "pieChart" && chart3d.is_none();
-            if !(spec.default_right_ink() || (standard_pie && spec.official_like_pie_auto_legend()))
+            let excel_overlay =
+                excel_workbook && !slide && standard_pie && spec.official_like_pie_overlay_legend();
+            if !(spec.default_right_ink()
+                || (standard_pie && spec.official_like_pie_auto_legend())
+                || excel_overlay)
             {
                 return Err(unsupported());
             }
