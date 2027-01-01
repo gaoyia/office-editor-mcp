@@ -21272,3 +21272,98 @@ fn hlc_explicit_dates_stay_level_until_category_size_forces_a_slant() {
         );
     }
 }
+
+fn slide_pie_label_xml(point: &str, leaders: bool) -> String {
+    standard_pie_xml(
+        &line_ser(0, "S1", &[Some(2.0), Some(4.0), Some(3.0)], ""),
+        "",
+        &format!(
+            r#"<c:dLbls>{point}<c:dLblPos val="outEnd"/><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showLeaderLines val="{leaders}"/></c:dLbls>"#,
+            leaders = if leaders { 1 } else { 0 }
+        ),
+    )
+}
+
+fn render_slide_pie(xml: &str) -> Result<Vec<u8>, Error> {
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    render_rgb_chart(
+        &doc.root,
+        576,
+        360,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Slide,
+        None,
+        "",
+    )
+}
+
+#[test]
+fn slide_pie_manual_layout_is_accepted_and_excel_still_rejects_it() {
+    let layout = r#"<c:dLbl><c:idx val="0"/><c:layout><c:manualLayout><c:x val="0"/><c:y val="0"/></c:manualLayout></c:layout></c:dLbl>"#;
+    let xml = slide_pie_label_xml(layout, false);
+    assert!(render_slide_pie(&xml).is_ok());
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    assert!(render_rgb_chart(
+        &doc.root,
+        576,
+        360,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .is_err());
+}
+
+#[test]
+fn slide_pie_omitted_layout_ignores_leader_toggle_but_zero_layout_does_not() {
+    let auto_off = render_slide_pie(&slide_pie_label_xml("", false)).unwrap();
+    let auto_on = render_slide_pie(&slide_pie_label_xml("", true)).unwrap();
+    assert_eq!(png_rgb(&auto_off), png_rgb(&auto_on));
+    let zero = r#"<c:dLbl><c:idx val="0"/><c:layout><c:manualLayout><c:x val="0"/><c:y val="0"/></c:manualLayout></c:layout></c:dLbl>"#;
+    let zero_off = render_slide_pie(&slide_pie_label_xml(zero, false)).unwrap();
+    assert_ne!(png_rgb(&auto_off), png_rgb(&zero_off));
+    let zero_on = render_slide_pie(&slide_pie_label_xml(zero, true)).unwrap();
+    assert_ne!(png_rgb(&zero_off), png_rgb(&zero_on));
+}
+
+#[test]
+fn slide_pie_point_visibility_without_layout_preserves_the_chart() {
+    let hide = r#"<c:dLbl><c:idx val="0"/><c:showVal val="0"/></c:dLbl>"#;
+    let delete = r#"<c:dLbl><c:idx val="0"/><c:delete val="1"/></c:dLbl>"#;
+    let hide_all = r#"<c:dLbl><c:idx val="0"/><c:showVal val="0"/><c:showCatName val="0"/><c:showPercent val="0"/><c:showSerName val="0"/><c:showLegendKey val="0"/></c:dLbl>"#;
+    let show_others = r#"<c:dLbl><c:idx val="0"/><c:showVal val="0"/><c:showCatName val="1"/><c:showPercent val="1"/><c:showSerName val="1"/><c:showLegendKey val="1"/></c:dLbl>"#;
+    let normal = render_slide_pie(&slide_pie_label_xml("", false)).unwrap();
+    let hidden = render_slide_pie(&slide_pie_label_xml(hide, false)).unwrap();
+    let deleted = render_slide_pie(&slide_pie_label_xml(delete, false)).unwrap();
+    let hidden_all = render_slide_pie(&slide_pie_label_xml(hide_all, false)).unwrap();
+    let shown_others = render_slide_pie(&slide_pie_label_xml(show_others, false)).unwrap();
+    let leaders = render_slide_pie(&slide_pie_label_xml(hide, true)).unwrap();
+    assert_ne!(png_rgb(&normal), png_rgb(&deleted));
+    assert_ne!(png_rgb(&hidden), png_rgb(&deleted));
+    assert_eq!(png_rgb(&hidden_all), png_rgb(&deleted));
+    assert_eq!(png_rgb(&hidden), png_rgb(&shown_others));
+    assert_eq!(png_rgb(&hidden), png_rgb(&leaders));
+}
+
+#[test]
+fn slide_doughnut_manual_layout_stays_rejected() {
+    let xml = official_like_doughnut_xml().replace(
+        hidden_dlbls(),
+        r#"<c:dLbls><c:dLbl><c:idx val="0"/><c:layout><c:manualLayout><c:x val="0"/><c:y val="0"/></c:manualLayout></c:layout></c:dLbl><c:dLblPos val="outEnd"/><c:showVal val="1"/></c:dLbls>"#,
+    );
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    assert!(render_rgb_chart(
+        &doc.root,
+        576,
+        360,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Slide,
+        None,
+        "",
+    )
+    .is_err());
+}
