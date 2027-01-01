@@ -114,6 +114,42 @@ fn assert_block(rgb: &[u8], width: u32, x0: u32, x1: u32, y0: u32, y1: u32) {
 }
 
 #[test]
+fn smartart_on_sheet_is_painted_and_does_not_fail_the_sheet() {
+    let src = tmp("sa-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "workbook": { "sheets": [{ "name": "Sheet1", "cells": [{ "ref": "A1", "value": 1 }] }] }
+    }));
+    let deck = tmp("sa-ins");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [{
+            "op": "insertSmartArt",
+            "id": "sheet:Sheet1",
+            "layout": "list",
+            "from": "D4",
+            "points": [{ "text": "甲" }, { "text": "乙" }, { "text": "丙" }]
+        }]
+    }));
+    let (w, _, rgb) = decode_png(&export(&deck));
+    let mut accent = 0u32;
+    for y in 0..rgb.len() as u32 / 3 / w {
+        for x in 0..w {
+            let px = pixel(&rgb, w, x, y);
+            if i16::from(px[2]) > i16::from(px[0]) + 20 && px[1] > px[0] {
+                accent += 1;
+            }
+        }
+    }
+    assert!(accent > 50, "工作表 SmartArt 应画出节点，accent {accent}");
+}
+
+#[test]
 fn plain_rectangles_follow_the_measured_edges() {
     let src = tmp("src");
     run_ok(json!({

@@ -7,6 +7,7 @@ fn paint_tree(
     width: u32,
     height: u32,
     dpi: RenderDpi,
+    hatch_scale: Option<u32>,
 ) -> Result<(), Error> {
     let Some(tree) = root
         .child_by_local("cSld")
@@ -14,7 +15,7 @@ fn paint_tree(
     else {
         return Ok(());
     };
-    visit(pkg, slide_part, tree, &[], rgb, bg, width, height, dpi)
+    visit(pkg, slide_part, tree, &[], rgb, bg, width, height, dpi, hatch_scale)
 }
 
 /// 母版、版式上已经会画的对象先画。页底已经铺好，本页内容还没画。
@@ -39,12 +40,12 @@ fn paint_inherited(
         if let Some(master_part) = linked_part(pkg, &layout_part, "/slideMaster")? {
             let mut master = super::list_pin::parse_part(pkg, &master_part)?;
             drop_inherited_placeholders(&mut master.root);
-            paint_tree(pkg, &master_part, &master.root, rgb, bg, width, height, dpi)?;
+            paint_tree(pkg, &master_part, &master.root, rgb, bg, width, height, dpi, None)?;
         }
     }
     let mut layout = layout;
     drop_inherited_placeholders(&mut layout.root);
-    paint_tree(pkg, &layout_part, &layout.root, rgb, bg, width, height, dpi)
+    paint_tree(pkg, &layout_part, &layout.root, rgb, bg, width, height, dpi, None)
 }
 
 fn shows_master_shapes(root: &Element) -> bool {
@@ -93,6 +94,7 @@ fn visit(
     width: u32,
     height: u32,
     dpi: RenderDpi,
+    hatch_scale: Option<u32>,
 ) -> Result<(), Error> {
     for child in el.element_children() {
         if object_is_hidden(child) {
@@ -109,17 +111,21 @@ fn visit(
                 {
                     if let Some(resolved) = resolve_slide_placeholder(pkg, slide_part, child)? {
                         PH_RESOLVED.with(|c| c.set(true));
-                        let painted =
-                            blit_pic(pkg, slide_part, &resolved, chain, rgb, width, height, dpi);
+                        let painted = blit_pic(
+                            pkg, slide_part, &resolved, chain, rgb, width, height, dpi, false,
+                        );
                         PH_RESOLVED.with(|c| c.set(false));
                         painted?;
                         continue;
                     }
                 }
-                blit_pic(pkg, slide_part, child, chain, rgb, width, height, dpi)?;
+                blit_pic(
+                    pkg, slide_part, child, chain, rgb, width, height, dpi,
+                    slide_part_is_slide(slide_part) && shape_ph(child).is_none(),
+                )?;
             }
             "cxnSp" => paint_cxn(pkg, slide_part, child, chain, rgb, width, height, dpi)?,
-            "sp" => paint_sp(pkg, slide_part, child, chain, rgb, bg, width, height, dpi)?,
+            "sp" => paint_sp(pkg, slide_part, child, chain, rgb, bg, width, height, dpi, hatch_scale)?,
             "graphicFrame" => paint_frame(pkg, slide_part, child, chain, rgb, width, height, dpi)?,
             "grpSp" => {
                 if group_turns(child) {
@@ -129,7 +135,7 @@ fn visit(
                 } else {
                     let mut next = chain.to_vec();
                     next.push(super::layout_check::group_xfrm(child));
-                    visit(pkg, slide_part, child, &next, rgb, bg, width, height, dpi)?;
+                    visit(pkg, slide_part, child, &next, rgb, bg, width, height, dpi, None)?;
                 }
             }
             "contentPart" => {
@@ -137,7 +143,7 @@ fn visit(
             }
             "AlternateContent" => {
                 if let Some(choice) = child.child_by_local("Choice") {
-                    visit(pkg, slide_part, choice, chain, rgb, bg, width, height, dpi)?;
+                    visit(pkg, slide_part, choice, chain, rgb, bg, width, height, dpi, hatch_scale)?;
                 }
             }
             // 未知 spTree 子节点：跳过该对象，继续画其余页面。
@@ -174,7 +180,9 @@ fn paint_content_part(
     if cx <= 0 || cy <= 0 {
         return Ok(());
     }
-    paint_inkml(&doc.root, rgb, width, height, dpi, x, y, cx, cy);
+    paint_inkml(
+        pkg, &doc.root, xfrm, chain, rgb, width, height, dpi, x, y, cx, cy,
+    );
     Ok(())
 }
 
@@ -185,7 +193,10 @@ struct InkBrush {
 }
 
 fn paint_inkml(
+    pkg: &Package,
     root: &Element,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
     width: u32,
     height: u32,
@@ -195,6 +206,11 @@ fn paint_inkml(
     box_cx: i64,
     box_cy: i64,
 ) {
+    if try_paint_native_ink(
+        pkg, root, xfrm, chain, rgb, width, height, box_x, box_y, box_cx, box_cy,
+    ) {
+        return;
+    }
     let (chan_max_x, chan_max_y, unit) = ink_context_space(root, box_cx, box_cy);
     let (min_x, max_x, min_y, max_y) = ink_fit_space(root, chan_max_x, chan_max_y);
     let default_brush = ink_brush(root, None, unit, chan_max_x, box_cx, dpi);
@@ -494,7 +510,7 @@ fn paint_rotated_group(
     let mut next = chain.to_vec();
     next.push(super::layout_check::group_xfrm(grp));
     if !rot_is_on(deg) {
-        return visit(pkg, slide_part, grp, &next, rgb, bg, width, height, dpi);
+        return visit(pkg, slide_part, grp, &next, rgb, bg, width, height, dpi, None);
     }
     let pix = (width as usize)
         .checked_mul(height as usize)
@@ -503,10 +519,10 @@ fn paint_rotated_group(
     let mut black = vec![0u8; pix];
     let mut white = vec![255u8; pix];
     visit(
-        pkg, slide_part, grp, &next, &mut black, bg, width, height, dpi,
+        pkg, slide_part, grp, &next, &mut black, bg, width, height, dpi, None,
     )?;
     visit(
-        pkg, slide_part, grp, &next, &mut white, bg, width, height, dpi,
+        pkg, slide_part, grp, &next, &mut white, bg, width, height, dpi, None,
     )?;
     let Some(xfrm) = grp
         .child_by_local("grpSpPr")

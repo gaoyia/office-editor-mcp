@@ -10,7 +10,7 @@ use crate::smartart::{
 };
 use crate::xml::{self, Document, Element};
 
-use super::picture::{self, EditAs};
+use super::picture::{self, AnchorKind, EditAs};
 use super::request::{
     AddSmartArtPointOp, DeleteSmartArtOp, DeleteSmartArtPointOp, InsertSmartArtOp,
     SetSmartArtAnchorOp, SetSmartArtColorsOp, SetSmartArtLayoutOp, SetSmartArtSizeOp,
@@ -228,6 +228,19 @@ pub fn insert_smartart(
     );
     draw_doc.root.push_element(anchor);
     super::list_pin::write_part(pkg, &drawing_part, &draw_doc)?;
+    if let Some(dm) = rids.dm.as_deref() {
+        if let Ok(data_part) = crate::opc::resolve_id(pkg, &drawing_part, dm) {
+            smartart::rewrite_drawing_cache(
+                pkg,
+                &drawing_part,
+                &data_part,
+                op.layout.unique_id(),
+                cx,
+                cy,
+                "accent1",
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -456,7 +469,15 @@ pub fn apply_text(
         &op.target.model_id,
         &op.text,
     )? {
-        smartart::drop_drawing_caches(pkg, &drawing_part, &data_part)?;
+        rewrite_current(
+            pkg,
+            sheet_root,
+            &draw,
+            &drawing_part,
+            &op.target.diagram.key,
+            &op.id,
+            i,
+        )?;
     }
     Ok(())
 }
@@ -506,7 +527,8 @@ pub fn apply_add_point(
     smartart::append_visible_pt(&mut data.root, &pt_id, op.role, &op.text);
     smartart::append_par_of(&mut data.root, &cxn_id, &parent_id, &pt_id);
     super::list_pin::write_part(pkg, &data_part, &data)?;
-    smartart::drop_drawing_caches(pkg, &drawing_part, &data_part)?;
+    let _ = layout_uid;
+    rewrite_current(pkg, sheet_root, &draw, &drawing_part, &diagram.key, &id, i)?;
     Ok(())
 }
 
@@ -550,7 +572,15 @@ pub fn apply_delete_point(
     }
     smartart::delete_points_and_cxns(&mut data.root, &doomed);
     super::list_pin::write_part(pkg, &data_part, &data)?;
-    smartart::drop_drawing_caches(pkg, &drawing_part, &data_part)?;
+    rewrite_current(
+        pkg,
+        sheet_root,
+        &draw,
+        &drawing_part,
+        &op.target.diagram.key,
+        &op.id,
+        i,
+    )?;
     Ok(())
 }
 
@@ -577,6 +607,23 @@ pub fn set_smartart_size(
         ErrorKind::TwoCellSmartArtSize,
         ErrorKind::SmartArtNotFound { id: op.id.clone() },
         "setSmartArtSize",
+        op_index,
+    )?;
+    let (draw, drawing_part) = load_drawing(
+        pkg,
+        sheet_root,
+        sheet_part,
+        &op.target.key,
+        &op.id,
+        op_index,
+    )?;
+    rewrite_current(
+        pkg,
+        sheet_root,
+        &draw,
+        &drawing_part,
+        &op.target.key,
+        &op.id,
         op_index,
     )
 }
@@ -614,6 +661,23 @@ pub fn set_smartart_anchor(
         },
         op_index,
         ErrorKind::SmartArtNotFound { id: op.id.clone() },
+    )?;
+    let (draw, drawing_part) = load_drawing(
+        pkg,
+        sheet_root,
+        sheet_part,
+        &op.target.key,
+        &op.id,
+        op_index,
+    )?;
+    rewrite_current(
+        pkg,
+        sheet_root,
+        &draw,
+        &drawing_part,
+        &op.target.key,
+        &op.id,
+        op_index,
     )
 }
 
@@ -641,7 +705,15 @@ pub fn apply_colors(
         &colors_xml(op.colors),
     )?;
     super::list_pin::write_part(pkg, &drawing_part, &draw)?;
-    Ok(())
+    rewrite_current(
+        pkg,
+        sheet_root,
+        &draw,
+        &drawing_part,
+        &op.target.key,
+        &op.id,
+        i,
+    )
 }
 
 pub fn apply_style(
@@ -668,7 +740,15 @@ pub fn apply_style(
         &style_xml(op.style),
     )?;
     super::list_pin::write_part(pkg, &drawing_part, &draw)?;
-    Ok(())
+    rewrite_current(
+        pkg,
+        sheet_root,
+        &draw,
+        &drawing_part,
+        &op.target.key,
+        &op.id,
+        i,
+    )
 }
 
 pub fn apply_layout(
@@ -710,7 +790,15 @@ pub fn apply_layout(
             smartart::demote_asst(&mut data.root);
             super::list_pin::write_part(pkg, &data_part, &data)?;
         }
-        smartart::drop_drawing_caches(pkg, &drawing_part, &data_part)?;
+        rewrite_current(
+            pkg,
+            sheet_root,
+            &draw,
+            &drawing_part,
+            &op.target.key,
+            &op.id,
+            i,
+        )?;
     }
     super::list_pin::write_part(pkg, &drawing_part, &draw)?;
     Ok(())
@@ -750,4 +838,103 @@ fn retarget(
         smartart::drop_replaced_satellite(pkg, drawing_part, &draw_doc.root, &old_rid, &old_part)?;
     }
     Ok(())
+}
+
+fn rewrite_current(
+    pkg: &mut Package,
+    sheet_root: &Element,
+    draw: &Document,
+    drawing_part: &str,
+    key: &DrawKey,
+    id: &str,
+    i: usize,
+) -> Result<(), Error> {
+    let uid = layout_unique_id(pkg, &draw.root, drawing_part, key, id, i)?;
+    let data_part = data_part_of(pkg, &draw.root, drawing_part, key, id, i)?;
+    let (cx, cy) = host_extent(sheet_root, &draw.root, key);
+    let accent = shape::find_object(&draw.root, is_diagram_frame, key)
+        .map(|frame| smartart::colors_accent_of(pkg, drawing_part, frame))
+        .unwrap_or_else(|| "accent1".into());
+    smartart::rewrite_drawing_cache(pkg, drawing_part, &data_part, &uid, cx, cy, &accent)
+}
+
+fn host_extent(sheet: &Element, draw: &Element, key: &DrawKey) -> (i64, i64) {
+    let Some(frame) = shape::find_object(draw, is_diagram_frame, key) else {
+        return (DEFAULT_CX, DEFAULT_CY);
+    };
+    let cnv = frame_cnv(frame);
+    let mut found = None;
+    let _ = picture::walk_anchors(draw, &mut |anchor, kind| {
+        if found.is_some() {
+            return Ok(());
+        }
+        if !anchor_has_cnv(anchor, cnv.as_deref()) {
+            return Ok(());
+        }
+        found = Some(anchor_extent(sheet, anchor, kind, frame));
+        Ok(())
+    });
+    found.unwrap_or_else(|| frame_xfrm_extent(frame).unwrap_or((DEFAULT_CX, DEFAULT_CY)))
+}
+
+fn anchor_extent(
+    sheet: &Element,
+    anchor: &Element,
+    kind: AnchorKind,
+    frame: &Element,
+) -> (i64, i64) {
+    if kind == AnchorKind::TwoCell {
+        if let (Ok((Some(from), off_x, off_y)), Ok((to, to_x, to_y))) = (
+            picture::read_marker(anchor.child_by_local("from")),
+            picture::read_marker(anchor.child_by_local("to")),
+        ) {
+            let to = to.unwrap_or(from);
+            let x = super::layout::col_origin_emu(sheet, from.col).saturating_add(off_x);
+            let y = super::layout::row_origin_emu(sheet, from.row).saturating_add(off_y);
+            let x2 = super::layout::col_origin_emu(sheet, to.col).saturating_add(to_x);
+            let y2 = super::layout::row_origin_emu(sheet, to.row).saturating_add(to_y);
+            return ((x2 - x).max(1), (y2 - y).max(1));
+        }
+    }
+    let (cx, cy) = picture::read_ext(anchor);
+    if let (Some(cx), Some(cy)) = (cx, cy) {
+        return (cx.max(1), cy.max(1));
+    }
+    frame_xfrm_extent(frame).unwrap_or((DEFAULT_CX, DEFAULT_CY))
+}
+
+fn frame_cnv(frame: &Element) -> Option<String> {
+    let mut id = None;
+    picture::walk_all(frame, &mut |el| {
+        if el.local_name() == "cNvPr" && id.is_none() {
+            id = el
+                .attr("id")
+                .or_else(|| el.attr_local("id"))
+                .map(str::to_string);
+        }
+    });
+    id
+}
+
+fn anchor_has_cnv(anchor: &Element, cnv: Option<&str>) -> bool {
+    let Some(cnv) = cnv else {
+        return false;
+    };
+    let mut hit = false;
+    picture::walk_all(anchor, &mut |el| {
+        if el.local_name() == "cNvPr" && el.attr("id").or_else(|| el.attr_local("id")) == Some(cnv)
+        {
+            hit = true;
+        }
+    });
+    hit
+}
+
+fn frame_xfrm_extent(frame: &Element) -> Option<(i64, i64)> {
+    let ext = frame
+        .child_by_local("xfrm")
+        .and_then(|x| x.child_by_local("ext"))?;
+    let cx = ext.attr_local("cx")?.parse().ok()?;
+    let cy = ext.attr_local("cy")?.parse().ok()?;
+    Some((cx, cy))
 }

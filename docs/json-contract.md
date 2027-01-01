@@ -13,8 +13,15 @@ xlsx / docx / pptx 的稳定 id、inspect、create 与专用 apply 分别见 [js
 xlsx、docx、pptx 的 inspect、create、apply 已经按本文实现。docx 另有 `exportMedia` 与 `exportChartData`。
 xlsx 另有 `exportChartImage`：按图表 id 把簇状柱形图、簇状条形图、普通折线图、带标记的散点图、普通面积图或普通饼图画成 PNG。像素不进 inspect。
 xlsx 另有 `exportSparklineImage`：按迷你图组 id 把一条折线、非负柱形或盈亏画成 PNG；合法日期轴按日期比例定位。像素不进 inspect。
-xlsx 另有 `exportSheetImage`：按工作表 id 把已用区域画成 PNG。像素不进 inspect。画不了的图片和形状改画报错占位。其余画不了的对象让整表失败。
-`exportChartImage`、`exportSparklineImage`、`exportSheetImage`、`exportSlideImage` 与 `exportPageImage` 可写可选整数字段 `dpi`（24 到 600）。省略或 `96` 时与现有 96 dpi 出图像素一致。`exportPageImage` 可写可选布尔字段 `includeSupported`：省略或 `false` 时，画不了的页只返回短句「这一页还不能画出 PNG。」；为 `true` 时错误文案附上已支持与还不画的清单。不改出图结果。按该 DPI 原生计算坐标、字体、描边和间距，不是先画 96 再拉伸位图。只影响本次 PNG，不改源包，也不改系统 DPI。非默认 DPI 会写入 pHYs（像素/米）；省略或 96 不写该块，以免改既有字节。宽或高超出 1 到 4096 像素仍报 NotImplemented。Word 与 PowerPoint 按请求 DPI 一次换算（twip×dpi/1440 四舍五入、EMU×dpi/914400、磅×dpi/72）；Word 嵌入图 extent 仍按 EMU 截断，与历史 96 dpi 截断一致。不要把 Excel 先按 96 量化再放大的行高等特例套到 Word / PowerPoint。这是每次出图请求上的参数，不是包级或进程全局开关。
+xlsx 另有 `exportSheetImage`：按工作表 id 把已用区域画成 PNG。像素不进 inspect。画不了的图片和形状改画报错占位。工作表上的 SmartArt 要画进锚点框，不让整表失败。其余画不了的对象让整表失败。
+
+`exportChartImage`、`exportSparklineImage`、`exportSheetImage`、`exportSlideImage` 与 `exportPageImage` 接受可选整数 `dpi`（24 到 600）。省略与显式写 `96` 等效。
+
+- 坐标、字体、描边和间距按请求 DPI 计算，不先画 96 DPI 位图再拉伸。`dpi` 不改变源包或系统 DPI。非默认值才写入记录每米像素数的 `pHYs` 块。
+- 画布宽或高超出 1 到 4096 像素时返回 `NotImplemented`。
+- PowerPoint 按请求 DPI 一次换算。Word 绘制坐标仍按 `twip × dpi / 1440` 四舍五入，嵌入图 extent 仍按 EMU 截断。Word PNG 画布另按[页图画布取整](#word-页图画布取整)换算。
+- Excel 某些行高会先在 96 DPI 下量化再放大。Word 和 PowerPoint 不使用这项规则。
+- `exportPageImage` 的可选布尔字段 `includeSupported` 只控制错误文案。省略或为 `false` 时，无法绘制的页只返回「这一页还不能画出 PNG。」；为 `true` 时，错误文案还列出支持范围。
 
 示例（库默认仍是 96；对照官方 106 dpi 窗口时显式传入）：
 
@@ -49,9 +56,16 @@ ooxp --input spark-106.json
 ```text
 ooxp --input - < spark-106.json
 ```
-pptx 另有 `exportSlideImage`：按幻灯片 id 把页底（没有颜色变换的纯色、不透明拉伸铺满 PNG（也可以是 JPEG、GIF、BMP、TIFF、WebP（各平台），以及 Windows 上的 EMF 或 WMF），以及两停点、不透明线性渐变（含非直角）或不透明的多停点 circle/rect/shape 路径渐变）、PNG（可按 xfrm 旋转或水平/垂直翻转；视频或音频的海报 PNG 同样画，含 1x1 海报放大），以及 JPEG、GIF、BMP、TIFF、WebP（各平台，GIF 只取第一帧），以及 Windows 上的 EMF 和 WMF、两种纯色预设图案填充（前景或背景可半透明或带常见颜色变换，残差不自动标通过）、形状和图片上可解析的外阴影（偏移、模糊、颜色、不透明度和缩放或倾斜）、常见发光、常见垂直映像（含缩放或倾斜）、常见柔化边缘、常见内阴影和预设阴影（含缩放或倾斜的预设，以及它们与外阴影的简单组合；接近 Office，残差不自动标通过）、直线、折线和弯曲连接符上已覆盖的效果同样会画、连接符上的形状填充会忽略、连接符线条上的两停点线性渐变、正交正面相机下的顶棱台和常见挤出侧壁、可见的底棱台、透视挤出锥体、常见三维材质、连接符挤出或正面棱台、带预览图的 OLE 对象、InkML 墨迹、SmartArt 图示、SmartArt 的 drawing 缓存、带常见描边和正文的组织图或循环图、矩形、带 `a:alpha` 的半透明纯色矩形、线宽恰好是 1 或 2 像素的直角矩形描边、圆角矩形和椭圆（可按 xfrm 绕框中心旋转，并支持水平/垂直翻转）、常见多边形预设（三角形、菱形、箭头、星形等）、圆角或切口圆角矩形、弧形、饼形、环形、块弧和常见标注、常见装饰或立体预设（心形、罐头、立方体、笑脸、云、波浪、折角、条纹箭头、弯曲箭头、牌匾、泪滴、禁止吸烟、太阳、月亮、棱台、图文框、缎带、双波浪、云形标注），以及按官方路径定义画出的常见圆环箭头（左、右、左右）、U 形或弯曲箭头、括号和大括号、弦形和楔形、其余星形、数学运算符、其余常见流程图预设、卷轴和缎带、动作按钮、齿轮、印章、选项卡形、漏斗和图表标记等、以及较简单的自定义路径（move/line/cubic/quad/arc/close，可带公式）、两色直线渐变、水平或垂直的直线、直角折线连接符、弯曲连接符（可带常见虚线、线端箭头、圆头或方头、常见复合线和其它宽度），以及矩形、椭圆等形状描边和表格显式边框上的常见复合线（平行轨按折线尖角偏移，直角边保持轴对齐，形状闭合描边转角按尖角相接；椭圆按同心环出图；四边同款的表格复合线按独立边交叉出图，转角留出方形空隙），直线形状上的常见线端箭头（triangle / stealth 为填充、尖端落在几何端点；arrow 为圆头空心燕尾；oval / diamond 以端点为中心并向外伸出；闭合形状上的 headEnd/tailEnd 官方不画，库也不发明）、形状文字、簇状或堆积（含百分比堆积）柱形图和条形图、普通或堆积折线图、带标记的散点图、普通或堆积（含百分比堆积）面积图、普通饼图、圆环图、带标记雷达图、气泡图、高低收盘股价图、三系列曲面图、复合饼图和纯色单元格的表写成图。像素不进 inspect。画不了的对象让整页失败。
-两色直线渐变画在矩形、圆角矩形、椭圆和已列出的预设形状上（这些形状均可旋转或翻转），两档可以带 `alpha`，半透明会叠在已画像素上。形状上的 `blipFill` 会按拉伸、平铺或非负 `fillRect` 内缩铺进没有旋转的矩形、圆角矩形和椭圆；旋转或翻转的矩形、椭圆、圆角矩形，以及已列出的预设形状可用简单拉伸、平铺或非负 `fillRect` 内缩的 `blipFill`；图片也可以缩小或单轴缩放。画不了的变体让整页失败，不再静默跳过。
-create 把文本里的换行写成 `a:br` 时，预览器也会画出后续行。
+
+- `dpi` 必须是整数。小数、字符串、布尔、`null`、数组或对象报 `InvalidField`
+- 整数 `dpi` 小于 24 或大于 600 报 `TruncatedLimit`。中文文案是「dpi 允许范围是 24 到 600」
+- 只有上述五种出图动作接受 `dpi`。其它动作写 `dpi` 报未知字段，对外码是 `InvalidField`
+- `exportSheetImage` 可写可选整数 `tilePx`（1 到 4096）。省略或 `null` 时不切块。不是整数、小于 1 或大于 4096 报 `NotImplemented`
+- `includeSupported` 只给 `exportPageImage`。不是布尔报 `InvalidField`。其它动作写它报未知字段，对外码是 `InvalidField`
+
+PPTX 的 [`exportSlideImage`](#exportslideimage) 按幻灯片 id 将一页写成 PNG。
+它绘制已支持的页底、图片、形状、文字、表格和图表；不修改源包，也不把像素放入 `inspect`。
+出图成功不代表画出了每个对象。跳过对象和整页失败的区别见动作说明。
 docx 另有 `exportPageImage`：按页 id 把没有字的一页，或单节或多节拉丁或东亚文字多段（可空段、段前段后、左缩进、按空格换行），或 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断；整像素 srcRect 裁剪与 8 位透明度，src-over 叠到页面；`a:alphaModFix` 在 0..=100000 时按比例乘到像素 alpha（四舍五入）再 src-over，空或缺省/100000 仍为无操作），或段内 inline 文图混排（图占位，文字按剩余行宽换行），或表（单元格填色、`single`/`nil` 边、`tblGrid`/`tblInd`/`trHeight`、默认单元格边距、表内拉丁或东亚文字），或 default / first / even 页眉/页脚拉丁或东亚文字（`pgMar/@header` 顶距、`@footer` 底距到内容底，正文原点不位移；`titlePg` 首页用 first，`evenAndOddHeaders` 偶数页用 even，其余用 default；缺部件则空白、不回退到 default），或显式行距（`w:spacing/@w:line|@w:lineRule` auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl），写成 PNG。像素不进 inspect。左/首行/悬挂/右缩进已按官方 Export 画出：首行起点为 left+firstLine 或 left-hanging（可进入页左边距，但不得为负），其余行在 left，可排宽度同时减去 right；与浮动图绕排同时出现，或用在混排/图/表段上，还不画。wp:anchor 浮动图（square / topAndBottom 绕排；无 wrapPolygon 的 tight/through 按 square；wrapNone 按 behindDoc 叠放；positionH/V 支持 page 与 margin，以及 positionV 相对 paragraph 的偏移、顶对齐，以及居中/底对齐（官方 Export 与顶对齐同位置，不发明按段高下移））已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点。前文先按正文宽度自排（不含本浮动图绕排），再取最后一行最后一个字符的字框原点，然后把图放到该点；文字再绕图，不迭代原点。无缩进的默认 Latin 已画；缩进、非缺省字号、段对齐、wordWrap=off、以及 positionV relativeFrom=line 落到第二行及以后，还不画。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 已按官方 21600 坐标系画出：多边形缩放到图框，按 typo 行带取轮廓后再与图框并集并加上 dist（多边形不能把排斥区收到图框以内；21600 满框矩形与 square 相同）。已测凸包与 L 形上 tight 与 through 画法相同，不发明二者差异。坐标超出 0..21600 仍不画。水平/垂直合并（gridSpan/vMerge/hMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；表样式与单元格 shd 的 themeFill 已按文档主题槽位画纯色（已按官方 typo 画出单元格、样式根 tcPr 与 tblStylePr firstRow 等条件上已测的 themeFillShade/themeFillTint（HSL 亮度、精确分数、通道截断；官方 PDF 色与公式差 1 的未测 hex 不写死像素；仅有 tblStylePr wholeTable 的底官方不涂，库也不涂；同时带 shade 和 tint 时官方涂 tint（两种属性顺序相同）；已按官方 typo 画出 run themeTint/themeShade 与段 shd themeFill/themeFillShade/themeFillTint（含段落样式 pPr/rPr，theme 赢过陈旧 val/fill；无 theme 部件仍 NI；官方 PDF 色与公式差 1 的未测 hex 不写死像素）；已按官方 typo 画出 run 级 shd 填色（与 highlight 同一 typo 行盒，只铺该 run typo 宽，不铺段内容宽；已按官方 typo 画出字符样式与段落样式 rPr 上的 shd 填色（与正文 run shd typo 相同）；已按官方 typo 画出段落样式 rPr highlight（与正文 run highlight typo 相同）；字符样式 highlight 官方不涂、与省略 typo 相同（不发明填色）；highlight 与 shd 叠用（同一 rPr 两种属性顺序，以及样式与正文交叉）官方涂 highlight））；tblStylePr 的 firstCol / lastCol 与 firstColumn / lastColumn 别名均可识别；同时打开 firstRow/lastRow 与 firstCol/lastCol 且没有 nw/ne/sw/se 时，行条件赢交格；有 nwCell/neCell/swCell/seCell 时由交格样式赢；单元格 shd themeFill 赢过表样式填色；官方 Export 把单元格 shd / themeFill 纯色填到单元格网格线，有边框时也不内缩，边框叠在填色之上；不把官方 PDF 的 1 通道色差或表线抗锯齿拟合成填色）；hMerge（restart/continue，省略 val 视为 continue）已按官方 Export 画出：继续格不单独占列（若某列全是 continue 则去掉该列宽），锚格填色与文字铺满合并框，继续格的填色与文字不画。显式格级 tcBorders 的 single/nil 正交四边（sz 2/4/8）已按官方画出：未点名的边继承表边，共享边在任一侧为开时画，格上 nil 只关掉自己那一侧，不能单独打掉邻居或表内框仍开的线。带 themeFillTint / themeFillShade 的表样式、非 single 边框、表样式条件单元格边框还不画；表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图还不画；已按官方 typo 画出最多 10 层的嵌套表（0 边距无边框 720 列的 1–10 层 typo 相同；嵌套表后的缺省空段不另占 typo 行；11 层仍 NI）。页眉 DrawingML 文字与图片水印（页面对齐、可按 xfrm 旋转）已画；页眉 VML（w:pict）文字路径水印（position:absolute，按样式宽高放在页边距左上与页眉顶距，按 textpath 字号勾边，宽度超出时压进形状宽度；不发明页心居中、旋转或冲蚀填充）已画；其它 VML pict 还不画。十进制、大小写罗马数字、大小写字母与芝加哥编号的脚注（页底、含默认分隔线）和文末尾注已画（编号按节 footnotePr/endnotePr 的 numFmt；仅写在 settings 上的 numFmt 官方仍画十进制，不按 settings 发明）；续排跨页、beneathText/sectEnd、其它编号格式、自定义标记与自定义/VML 分隔符还不画。常见公式（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵、数学斜体、重音、横条、极限、方程阵列、前置上下标、斜线分式、无杠分式、幻影、边框、自定义括号、公式 box 与 groupChr）已画。官方 Word 16 把公式里的斜体拉丁或希腊字母画成 Cambria Math 的数学斜体字形（Mathematical Italic 字母表），不用正文斜体字体。官方 Word 16 把省略 pos 的 m:bar 画成未移动基础字下方的下横线（与显式 pos=bot 相同）；显式 pos=top 画上横线。不把缺省画成上横线。官方 Word 16 把 limLow 画成未移动基础字下方居中的脚本级极限，把 limUpp 画成基础字上方居中的脚本级极限。不发明括号。官方 Word 16 把 eqArr 画成基础字号的多行堆叠，各行在最宽行的字框宽度上水平居中。不发明括号或对齐标记排法。官方 Word 16 把 sPre 的脚本级上下标画在未移动基础字左侧，按较宽脚本的字框右对齐并紧贴基础框；竖直位移与后置上下标相同。不发明括号。官方 Word 16 把 noBar 分式画成与有杠分式相同的上下堆叠并水平居中，但没有分数线，也不加横线左右留白；lin 分式把分子、分数斜线 U+2044 与分母排在同一基线上；skw 分式用同一斜线，分子上移、分母下移，并与斜线有少量重叠。不发明自定义括号。官方 Word 16 把缺省幻影画成可见的内部公式并保留字框；show=0 时保留字框但不画内容；zeroWid 把占用宽度视为 0。官方 Word 16 把 borderBox 画成紧贴内容墨迹、线粗与分式横线相同的四边框，隐藏的边不加线也不留那一侧的留白。自定义括号按官方排法画出：官方 Word 16 把省略 begChr/endChr 的括号画成圆括号，把省略 sepChr 的分隔符画成竖线且后面不加空格；显式逗号或分号分隔符后面跟一个空格。官方缺省 m:box 按内部公式画出，不加框。官方 Word 16 把缺省或 pos=bot 的 groupChr 画在与未移动基础字同一字框基线上，并把分组符在基础字框上居中；选用字框宽度不超过基础字的最大 Cambria Math MATH 横向上下标尺寸变体，若所有变体都更宽则保留缺省字形。pos=top 把脚本级基础字画在基础字号上括号下方，竖直位移为 MATH StretchStackBottomShiftDown。不发明比尺寸变体更大的字形拼接，也不发明 8 磅脚本字号。官方 Word 16 把缺省重音画在未移动的基础字上方（省略 chr 时用组合音调 U+0302，显式 m:chr 用该字符）；组合音调原点在整个基础框右沿，间距型音调在基础框上居中。不发明宽基础上的拉伸音调变体。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter；rightVertical 把注音放在基础字右侧的字号列宽里，按字形宽度向下推进并相对基础字竖直居中，字母按顺时针 90°／GDI escapement -90 画出）已画；复杂多 run 与注音内嵌对象还不画。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注还不画。正文与表单元格内常见内容控件（纯文本、富文本、日期、下拉与组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 还不画。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节、节末尾注还不画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画；正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算，常见日期或文档属性域使用包内已保存的域结果；书签 PAGEREF / REF 已按印刷页码与书签文字出图；正文与页眉页脚内 TOC 域按包内已保存的域结果出图（与同等纯文本 typo 一致；空缓存与同等空段 typo 一致；默认开关 `\o "1-3" \h \z \u` 为 typo 无操作），不按大纲现场重算目录；表单元格内带缓存结果的 TOC typo 尚未与单元格纯文本对齐，连同带制表符或点线前导符、超链接、跨段域结果或其他 TOC 开关的排法，以及 IF 等复杂域还不画（NotImplemented，不静默丢段）。字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过。
 docx 的 `exportMedia` 认图 id、OLE id、墨迹画布 id、3D 模型 id 与嵌入字体 id：图 id 写出 `/word/media/…`，OLE id 写出 embeddings 部件，
 墨迹画布 id 写出 `/word/ink/…` 的 InkML 原字节，
@@ -311,6 +325,7 @@ apply 的入参是操作列表，不是树。另可带布尔字段 `dryRun`。
 
 - `dryRun: true` 时各条 op 仍按顺序在内存树上执行，但不生成包字节，也不写盘。
 - `dryRun: true` 时 `output` 被忽略，不报 `InvalidField`，仍然不写文件。`dryRun` 省略或为 `false` 时，`output` 照旧是另存路径。
+- xlsx 的 `dryRun` 求外部引用时，相对路径相对 `path` 所在目录，与正式 apply 相同。另存到别的目录时，正式 apply 仍按源 `path` 的目录打开相对外部引用，不按 `output` 的目录。
 - 成功响应不带 `path`，改带 `dryRun: true`、`opsApplied` 与 `parts`。`parts` 是本批标脏的部件名，排序去重。
 - 任一 op 失败仍按现有错误形态返回，源包不变。不新增事务或回滚类型。
 - 省略或 `false` 时行为不变。响应形状见 [errors.md](errors.md#成功形态)。
@@ -2558,21 +2573,40 @@ xlsx 规则与图相同：`oneCell` / `absolute` 改 `xdr:ext`，`twoCell` 改�
 
 xlsx 认同一套 SmartArt op，但几何走工作表锚点：用 `setSmartArtAnchor`，
 不用 `setSmartArtPos` / `setSmartArtWrap`（这两条在 xlsx 上报 `InvalidField`）。
-pptx 认同一套 SmartArt op。改点只动 data 部件里对应 `dgm:pt` 的 `dgm:t`，以及必要的 `cxnLst`。不自己算版式坐标、连接线或形状几何。
-包里若有 diagram drawing 缓存（常见 `/word/diagrams/drawingN.xml` 或 `/xl/diagrams/drawingN.xml`，
+pptx 认同一套 SmartArt op。改点只动 data 部件里对应 `dgm:pt` 的 `dgm:t`，以及必要的 `cxnLst`。
+版式算法按布局 uniqueId 和可见点算出形状框、连接线和文字位置。
+包里若有 diagram drawing 缓存（常见 `/word/diagrams/drawingN.xml`、`/ppt/diagrams/drawingN.xml` 或 `/xl/diagrams/drawingN.xml`，
 关系 Type 含 `diagramDrawing`）：改字时同步改缓存里对应形状的可见 `a:t`；
-对不上 modelId 则删掉该缓存部件及其关系，让 Office 打开时重排。插入不写这份缓存。
+对不上 modelId 则按当前点和布局重写该缓存。插入时写出这份缓存。
+加点、删点、改布局、改尺寸、改锚点、改色板或改样式后，也按当前可见点、当前布局和当前宿主框重写这份缓存。
+layout 关系解不出时，改字、加点或删点报错，不用空 uniqueId 重写。
+缓存几何求可辨认，不宣称与 Office 16.0 逐像素一致。Office 打开后可以按自己的版式重排。
 
-库内模板写在 `crates/ooxp` 资源里，不从 Office 安装目录抄。三份 layout 短名与 uniqueId：
+库内模板写在 `crates/ooxp` 资源里，不从 Office 安装目录抄。`list` 与 `cycle` 的 layout 部件必须让 PowerPoint 16.0 打开后仍是列表或循环，不能被修成另一种布局。PowerPoint 16.0 打开库插入的 `cycle` 后，可能把 uniqueId 改成 `urn:microsoft.com/office/officeart/2005/8/layout/cycle2#1`，图示仍是基本循环。layout 短名与 uniqueId：
 
 | 短名 | uniqueId |
 | --- | --- |
 | `list` | `urn:microsoft.com/office/officeart/2005/8/layout/default` |
 | `org` | `urn:microsoft.com/office/officeart/2005/8/layout/orgChart1` |
 | `cycle` | `urn:microsoft.com/office/officeart/2005/8/layout/cycle2` |
+| `process` | `urn:microsoft.com/office/officeart/2005/8/layout/process1` |
+| `equation` | `urn:microsoft.com/office/officeart/2005/8/layout/equation1` |
+| `pyramid` | `urn:microsoft.com/office/officeart/2005/8/layout/pyramid1` |
+| `chevron` | `urn:microsoft.com/office/officeart/2005/8/layout/chevron1` |
+| `matrix` | `urn:microsoft.com/office/officeart/2005/8/layout/matrix1` |
 
-家族按 uniqueId 最后一个 `/` 之后的末段判定（大小写不敏感）：`default`，或以 `hList` / `vList` 开头，属 `list`；`orgChart1`，或以 `orgChart` 开头，属 `org`；
-`cycle2`，或以 `cycle` 开头，属 `cycle`。其余 uniqueId 不属于这三族。
+家族按 uniqueId 最后一个 `/` 之后的末段判定（大小写不敏感）。末段若带 `#` 加编号，判定时去掉 `#` 及其后的编号：
+
+- `default`，或以 `hList` / `vList` 开头，属 `list`
+- `orgChart1`，或以 `orgChart` 开头，属 `org`
+- `cycle2`，或以 `cycle` 开头，属 `cycle`
+- `process1` 或 `process2`，属 `process`
+- 以 `equation` 开头，属 `equation`
+- 以 `pyramid` 开头，属 `pyramid`
+- 以 `chevron` 开头，或末段为 `hchevron3`，属 `chevron`
+- 以 `matrix` 开头，属 `matrix`
+
+其余 uniqueId 不属于这八族。`list`、`cycle`、`process`、`equation`、`pyramid`、`chevron`、`matrix` 都是一层子点，不要 `asst`，也不要更深的 `parent`。
 
 ### setSmartArtText
 
@@ -2620,7 +2654,7 @@ pptx 认同一套 SmartArt op。改点只动 data 部件里对应 `dgm:pt` 的 `
   - xlsx：工作表 id `sheet:{name}`
   - pptx：页 id `slide:{n}`、备注容器 id `slide:{n}/notes`、母版 id `master:{n}` 或版式 id `master:{n}/layout:{k}`
 - **`layout`**
-  - `list`、`org` 或 `cycle`
+  - `list`、`org`、`cycle`、`process`、`equation`、`pyramid`、`chevron` 或 `matrix`
 - **`points`**
   - 可选
   - 可见点数组
@@ -2667,11 +2701,11 @@ pptx：在该宿主 `p:spTree` 插入 `p:graphicFrame`。新建 `/ppt/diagrams/`
 `id` 为 `slide:{n}/notes` 且该页还没有 notesSlide 时，按 `setNotesText` 同一套规则新建最小备注页再插入。
 对图 id、图表 id、图示 id、点 id、形状 id、批注 id 或 `pptx:presentation` 发此 op 报 `InvalidId`。找不到页报 `IdNotFound`。
 
-`dgm:relIds` 的 `r:dm` / `r:lo` / `r:qs` / `r:cs` 指向这四条。不强制套 `mc:AlternateContent`，不写 Fallback 位图，不写 diagram drawing 缓存。
+`dgm:relIds` 的 `r:dm` / `r:lo` / `r:qs` / `r:cs` 指向这四条。不强制套 `mc:AlternateContent`，不写 Fallback 位图。插入后按当前布局和可见点写出 diagram drawing 缓存，并补上 `diagramDrawing` 关系。
 
-省略 `points` 时：`list` / `cycle` 写三个可见点，文本为 `文本 1`、`文本 2`、`文本 3`，都挂在文档根点下；`org` 写一个根点 `文本 1`，再写两个子点 `文本 2`、`文本 3`。
+省略 `points` 时：一层布局写三个可见点，文本为 `文本 1`、`文本 2`、`文本 3`，都挂在文档根点下；`org` 写一个根点 `文本 1`，再写两个子点 `文本 2`、`文本 3`。
 给了 `points` 则按数组顺序写；`parent` 越界、指向自身或成环报 `InvalidField`。`layout` 不认识报 `InvalidField`。
-`list` / `cycle` 上出现 `role` 为 `asst`，或 `parent` 指向另一个可见点（深度大于 1）报 `InvalidField`。
+一层布局上出现 `role` 为 `asst`，或 `parent` 指向另一个可见点（深度大于 1）报 `InvalidField`。
 
 Content Type：data 为 `application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml`，
 layout 为 `…diagramLayout+xml`，colors 为 `…diagramColors+xml`，quickStyle 为 `…diagramQuickStyle+xml`。
@@ -2691,10 +2725,159 @@ pptx 删 `p:graphicFrame`；若在 Choice 里同样整段 `AlternateContent` 删
 重新解析关系之后，若该图示的 data / layout / colors / quickStyle / drawing 缓存再无人引用，删掉这些部件、关系条目和对应内容类型。Fallback 用过的媒体部件若再无人引用也删。
 找不到报 `IdNotFound`。id 不是图示 id 报 `InvalidId`。
 
+### SmartArt 出图
+
+`exportSlideImage` 画幻灯片上的 SmartArt 时，像素不进 inspect，也不改包。
+
+- 包里有 drawing 缓存时，只按缓存里的形状和文字画。
+- 没有缓存时，按 layout uniqueId 的末段走专用回退。末段若带 `#` 加编号，先去掉再匹配。已经有专用回退的末段包括：
+  - 列表：`default`、`list1`、`hList1`、`hList3`、`hList6`、`hList9`、`vList2`、`vList5`、`vList6`、`LinedList`、`lProcess1`、`lProcess2`、`lProcess3`、`target3`、`TextCardSideLineNumbered`、`SquareAccentList`、`VerticalAccentList`、`VerticalCircleList`、`VerticalCurvedList`、`VerticalActionList`、`HorizontalActionList`、`BlockDescendingList`、`ReverseList`、`NumberedTitleList`、`NumberedTitleCardList`、`NumberedDotsVertical`、`NumberedDotsHorizontal`、`SmallDotsVertical`、`SmallDotsHorizontal`、`TextCardShortLine`、`TextCardShortLineNumber`、`TextCardShortLineQuote`、`TextCardShortLineWide`、`IconCircleLabelList`、`MeetTheTeam`、`MeetTheTeamCard`、`MeetTheTeamOval`、`MeetTheTeamCardVertical`、`TextCardSideLineIcon`、`TextCardSideLineQuote`、`TitledPictureBlocks`、`TitlePictureLineup`、`vList4`、`vList3`、`FramedTextPicture`、`AlternatingPictureBlocks`、`AlternatingPictureCircles`、`SnapshotPictureList`、`hList7`、`SpiralPicture`、`BubblePictureList`、`BendingPictureSemiTransparentText`、`BendingPictureBlocks`、`BendingPictureCaption`、`BendingPictureCaptionList`、`bList2`、`AscendingPictureAccentProcess`、`pList2`、`CaptionedPictures`、`PictureLineup`、`pList1`、`PictureStrips`、`PictureGrid`、`PictureAccentBlocks`、`PictureAccentList`、`hProcess10`、`CircularPictureCallout`、`CirclePictureHierarchy`、`AccentedPicture`、`TextCardSideLineWideImage`
+  - 流程：`process1`、`process2`、`process3`、`process4`、`process5`、`chevron1`、`chevron2`、`hChevron3`、`hProcess3`、`hProcess4`、`hProcess6`、`hProcess7`、`hProcess9`、`hProcess11`、`DescendingProcess`、`StepDownProcess`、`StepUpProcess`、`IncreasingArrowsProcess`、`CircleArrowProcess`、`PhasedProcess`、`PieProcess`、`IncreasingCircleProcess`、`bProcess2`、`bProcess3`、`bProcess4`、`vProcess5`、`SubStepProcess`、`funnel1`、`NumberedLinearArrowProcess`、`AlternatingCircleProcess`、`RandomtoResultProcess`、`CircleAccentTimeline`、`BulletTimeline`、`BulletTimelineInverted`
+  - 循环：`cycle1`、`cycle2`、`cycle3`、`cycle4`、`cycle5`、`cycle6`、`cycle7`、`cycle8`、`gear1`、`radial6`
+  - 层次：`orgChart1`、`hierarchy1`、`hierarchy2`、`hierarchy3`、`hierarchy4`、`hierarchy5`、`hierarchy6`、`HorizontalOrganizationChart`、`HalfCircleOrganizationChart`、`HorizontalMultiLevelHierarchy`、`NameandTitleOrganizationalChart`
+  - 关系：`CircleRelationship`、`balance1`、`PlusandMinus`、`OpposingIdeas`、`arrow1`、`arrow2`、`arrow3`、`arrow4`、`arrow5`、`arrow6`、`AlternatingHexagons`、`HexagonCluster`、`RadialCluster`
+  - 棱锥、矩阵、公式、射线、目标、维恩：`pyramid1`、`pyramid2`、`pyramid3`、`pyramid4`、`matrix1`、`matrix2`、`matrix3`、`equation1`、`equation2`、`radial1`、`radial2`、`radial3`、`radial4`、`radial5`、`target1`、`target2`、`venn1`、`venn2`、`venn3`、`chart3`
+  - 图库其余：`hList2`、`CloudGridList`、`AlternatingWaveProcess`、`NumberedDropPinTimeline`、`OrgChartCircle`、`OrgChartOval`、`ConnectedCircleProcess`、`VerticalBubblesTimeline`
+- `default` 按基本列表画：蛇形矩形，节点高为宽的 0.6 倍，间距为宽的 0.1 倍，末行居中。
+- `cycle2` 按基本循环画：椭圆节点，第一项在顶部，其后顺时针排列，节点之间画右箭头。
+- `hList6` 按梯形列表画：每个顶层节点是左高右低的梯形，横排铺满对象，文字居中写白字。
+- `target3` 按目标图列表画：左侧是同心左半圆，右侧是白底描边矩形。多个顶层节点时每项一行。只有一个顶层且带下级时，父文字写在矩形左半，下级以项目符号写在右半。
+- `vList5` 按垂直块列表画：多个顶层节点时，圆角矩形宽为对象宽的 0.36 倍，纵向铺满，间距为行高的 0.05 倍，整列水平居中。只有一个顶层节点且带下级时，左侧父块宽 0.36，右侧下级板宽 0.64，下级板高度为父块的 0.8 倍并垂直居中。
+- `hList9` 按堆叠列表画：每个顶层节点左侧是圆，右侧是矩形。多个顶层节点横排。只有一个顶层节点且带下级时，下级矩形在圆的右侧纵向堆叠。
+- `vList2` 按垂直项目符号列表画：顶层节点是通栏圆角矩形；下级写成项目符号行，不铺底色。各行纵向铺满对象。
+- `LinedList` 按线型列表画：多个顶层节点时，每行上方一条横线，文字写在横线下方。只有一个顶层节点且带下级时，父文字在左侧，约占对象宽的 0.2 倍，下级在右侧分行，行间画横线。
+- `lProcess1` 按流程列表画：多个顶层节点时横排圆角矩形，节点宽为高的 4 倍，间距为节点宽的 0.14 倍，整行垂直居中。只有一个顶层节点且带下级时，父节点与下级改成纵向排列，节点之间画向下箭头。
+- `cycle6` 按不定向循环画：圆角矩形节点高为宽的 0.65 倍，第一项在顶部，其后顺时针排列，节点背后画圆环，不画箭头。
+- `hierarchy3` 按层次结构列表画：多个顶层节点时横排圆角矩形，间距为节点宽的 0.25 倍。只有一个根且带下级时，根在上方居中，下级在下方纵向排列，下级框为浅底描边，并用折线连到根。
+- `hList3` 按表格列表画：多个顶层节点时，各行通栏矩形纵向铺满，行间留细缝。只有一个顶层且带下级时，第一行是表头，下级在下方作为表体行。Office 16.0 会把三个同级节点收成表头加空表体，无缓存回退仍把同级节点画成表行。
+- `VerticalCircleList` 按垂直圆形列表画：各行纵向铺满，左侧是圆，文字写在圆的右侧，不铺底色。
+- `VerticalAccentList` 按垂直重点列表画：每行上方写文字，下方画一排平行四边形短条。
+- `cycle7` 按多向循环画：三个节点时，第一项在顶部居中，第二项在右下，第三项在左下，节点之间画双向箭头。
+- `SquareAccentList` 按方形重点列表画：多个顶层节点横排，每项上方写文字，下方是带左侧小方块的色条。
+- `lProcess2` 按分组列表画：多个顶层节点横排通高圆角矩形，间距约为节点宽的 0.08 倍。
+- `BlockDescendingList` 按降序基本块列表画：各块等宽横排，底边对齐，高度从左到右递减。
+- `radial2` 按射线列表画：左侧是空心圆，右侧节点沿弧排列，并用直线连到左侧圆。
+- `ReverseList` 按反转列表画：左右两块圆角矩形，上下各一条环形箭头。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `cycle4` 按循环矩阵画：圆分成四块扇形，前三个节点依次放在左上、右上、右下，左下留空，圆心画一对反向环形箭头。
+- `VerticalCurvedList` 按垂直曲形列表画：左侧一条弧线和白色圆点，右侧横条写文字，中间一条比上下两条更靠右、更短。
+- `VerticalActionList` 按垂直操作列表画：各行纵向铺满，左侧是色块，右侧是白底描边圆角矩形。
+- `hierarchy4` 按表层次结构画：多个顶层节点时横排通高圆角矩形。只有一个顶层且带下级时，顶层在上，下级在下方分列。
+- `process4` 按分段流程画：各节点通栏纵向排列，除最后一项外，每项底部带向下箭头。
+- `hProcess9` 按连续块状流程画：背后一条向右的大箭头，前面横排圆角矩形。
+- `DescendingProcess` 按降序流程画：一条向下弯曲的箭头，文字沿箭头从左上排到右下。
+- `hChevron3` 按闭合 V 形流程画：节点横排相接，第一项是右端带尖的底板，其后各项是 V 形。
+- `StepDownProcess` 按步骤下移流程画：节点从左上到右下阶梯排列，相邻节点之间画折线箭头。
+- `bProcess4` 按垂直蛇形流程画：前两项在左侧上下排列，第三项在右下，节点之间画连接条。
+- `funnel1` 按漏斗画：上方是漏斗轮廓，节点圆放在漏斗内，最后一项写在漏斗下方。
+- `target1` 按基本目标图画：左侧同心圆，右侧文字列出各项，并用折线指向对应圆环。
+- `venn1` 按基本维恩图画：三个半透明圆交叠，第一项在上，第二项在右下，第三项在左下。
+- `hierarchy5` 按水平标记的层次结构画：多个顶层节点时，第一项作为前景横幅，其余项在后方分列。只有一个顶层且带下级时，下级在后方分列，顶层横幅盖在前方。
+- `HorizontalActionList` 按水平操作列表画：各列横排，上方是色条标题，下方是白底描边圆角矩形。
+- `StepUpProcess` 按步骤上移流程画：各步从左下排到右上，每步是左竖上横的折角，文字写在折角内侧，相邻步骤之间画向上的小三角。
+- `IncreasingArrowsProcess` 按递增箭头流程画：各条右箭头从上到下排列，后一条比前一条更短、更靠右，文字写在箭头左侧。
+- `hProcess3` 按连续箭头流程画：背后一条通栏右箭头，各项文字横排写在箭头杆上。
+- `gear1` 按齿轮画：第一项是较大的九齿轮，其余项是较小的六齿轮，齿轮之间画环形箭头。环形箭头填 accent1 的 60% 淡色。齿轮和箭头按对象框比例排列。文字写在齿轮内孔。
+- `target2` 按嵌套目标图画：圆角矩形层层内收，第一项铺满对象，其后各项从上往下叠在内侧，文字写在各层左上。Office 16.0 可能打乱同级节点的显示顺序，无缓存回退仍按数据顺序由外向内叠。
+- `venn2` 按堆积维恩图画：椭圆层层内收且底边对齐，第一项最大，文字写在各层上部。
+- `radial6` 按射线循环画：中间是圆心，其余项沿圆环排列。只有一个顶层且带下级时，顶层在圆心，下级沿圆环。多个顶层节点时，第一项在圆心，其余项沿圆环。
+- `CircleRelationship` 按循环关系画：第一项是中间大圆，其余项作为卫星圆分列左右，周围点缀小圆。只有一个顶层且带下级时，顶层在中间，下级作卫星。多个顶层节点时，第一项在中间，其余项作卫星。
+- `hProcess6` 按流程箭头画：各项左侧是圆，右侧是浅色右箭头，圆压在箭头左端。
+- `CircleArrowProcess` 按圆箭头流程画：各项纵向排列，每项是一段环形箭头，文字写在环心。
+- `venn3` 按线性维恩图画：各圆横排交叠，使用半透明填色。
+- `chart3` 按基本饼图画：圆按节点数等分扇形，第一项略向外移，文字写在各扇形内。
+- `balance1` 按平衡画：上方左右各一块圆角矩形，下方是横梁和三角支点。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `PlusandMinus` 按加和减画：中间一块矩形，左侧加号，右侧减号，中间一条竖线。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `OpposingIdeas` 按对立观点画：中间一块圆角矩形，左侧向上箭头，右侧向下箭头。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `hProcess11` 按基本日程表画：中间一条带缺口的右箭头，各项文字上下交错，箭头上对应位置画圆点。
+- `hProcess4` 按交替流画：各项是描边圆角矩形，文字写在色块上。奇数项的色块靠下，偶数项的色块靠上。相邻项之间画环形箭头，末项后面不画箭头。
+- `hProcess7` 按详细流程画：各项是横排通高圆角矩形，文字写在左上。相邻矩形之间的下方画白色右三角。
+- `PhasedProcess` 按分阶段流程画：各项文字横排，相邻项之间画一对相对的弧线。
+- `PieProcess` 按饼图流程画：各项上方是左半圆，蓝色扇形随项序增大，文字写在半圆下方。
+- `IncreasingCircleProcess` 按递增循环流程画：各项左侧是圆，圆内蓝色填充从下往上增加，文字写在圆的右侧。
+- `radial3` 按射线维恩图画：中间大圆，其余项作为小圆叠在上下。只有一个顶层且带下级时，顶层在中间，下级作卫星。多个顶层节点时，第一项在中间，其余项作卫星。Office 16.0 对三个同级节点只显示第一项，无缓存回退仍画出全部节点。
+- `radial4` 按聚合射线画：中间是圆，其余项是两侧圆角矩形，并用箭头指向中间。只有一个顶层且带下级时，顶层在中间，下级在两侧。多个顶层节点时，第一项在中间，其余项在两侧。Office 16.0 对三个同级节点只显示第一项，无缓存回退仍画出全部节点。
+- `radial5` 按分离射线画：中间是圆，其余项作为圆分列上下，箭头从中间指向其余项。只有一个顶层且带下级时，顶层在中间，下级在上下。多个顶层节点时，第一项在中间，其余项在上下。Office 16.0 对三个同级节点只显示第一项，无缓存回退仍画出全部节点。
+- `bProcess2` 按环状蛇形流程画：第一项是左上大圆，第二项是左下小圆，第三项是右下大圆，相邻项之间画三角箭头。
+- `bProcess3` 按重复蛇形流程画：前两项在上方左右排列，第三项在左下，项与项之间画折线箭头。
+- `vProcess5` 按交错流程画：各项是圆角矩形，从上到下逐项右移，相邻项之间在右侧画向下箭头。
+- `SubStepProcess` 按子步骤流程画：各项横排成圆。只有一个顶层且带下级时，顶层在左，下级依次向右。Office 16.0 可能把下级提升为同级并打乱顺序，无缓存回退仍按数据顺序排列。
+- `arrow1` 按分叉箭头画：第一项是向上箭头，其后各项是向外分开的箭头。
+- `arrow2` 按向上箭头画：一条从左下弯向右上的 `swooshArrow`，铺满对象宽，高度约为对象高的 0.83。各项沿箭头排列，圆点随项序增大。
+- `AlternatingHexagons` 按交替六边形画：六边形交错堆叠，文字写在交错的六边形上，其余六边形留空。
+- `HexagonCluster` 按六边形群集画：各项是填色六边形，周围点缀空心六边形和小六边形。
+- `arrow3` 按平衡箭头画：左上向下箭头配第一项，右下向上箭头配第二项，中间一条斜向浅色横梁。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `arrow4` 按反向箭头画：左上向上箭头配第一项，左下向下箭头配第二项，文字写在箭头右侧。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `arrow5` 按汇聚箭头画：第一项是向下箭头，其后各项向内汇聚，文字随箭头旋转。
+- `arrow6` 按带形箭头画：左上是向左的带形箭头，右下是向右的带形箭头，中间折带相连。第一项写在左箭头上，第二项写在右箭头上。Office 16.0 最多接受两个节点，回退也只画前两个节点。
+- `HalfCircleOrganizationChart` 按半圆组织结构图画：每项上下各一段弧，文字居中。多个顶层节点时横排。只有一个顶层且带下级时，顶层在上，下级在下，并用折线相连。Office 16.0 可能打乱同级节点的显示顺序，无缓存回退仍按数据顺序排列。
+- `HorizontalMultiLevelHierarchy` 按水平多层层次结构画：多个顶层节点时竖排细条，文字在竖条上旋转 90 度。只有一个顶层且带下级时，顶层是左侧竖条，下级在右侧纵向排列，并用折线相连。Office 16.0 可能打乱同级节点的显示顺序，无缓存回退仍按数据顺序排列。
+- `NameandTitleOrganizationalChart` 按姓名和职务组织结构图画：每项是姓名色块，下方叠一块白底职务条。多个顶层节点时横排。只有一个顶层且带下级时，顶层在上，下级在下，并用折线相连。Office 16.0 可能打乱同级节点的显示顺序，无缓存回退仍按数据顺序排列。
+- `RadialCluster` 按射线群集画：中间是较大的圆角矩形，其余项是较小的圆角矩形，并用直线连到中间。只有一个顶层且带下级时，顶层在中间，下级分列上下。多个顶层节点时，第一项在中间，其余项分列上下。Office 16.0 对三个同级节点只显示第一项，无缓存回退仍画出全部节点。
+- `NumberedTitleList` 按编号标题列表画：各项是白底描边圆角矩形，上方是带序号的色圆，文字写在圆的下方。
+- `NumberedTitleCardList` 按编号卡片列表画：各项是白底描边圆角矩形，左上写两位序号，文字写在序号下方。
+- `NumberedLinearArrowProcess` 按编号线性箭头流程画：上方是带序号的色圆，圆之间画右箭头，下方是白底描边圆角矩形。
+- `AlternatingCircleProcess` 按交替圆形流程画：各项是交叠的圆，奇数项白底描边，偶数项填色，圆内写序号。奇数项文字在圆下方，偶数项文字在圆上方，并用短线连到圆。
+- `RandomtoResultProcess` 按随机至结果流程画：第一项周围点缀大小圆点，中间项两侧画 V 形箭头，最后一项是填色圆。终点圆直径约为对象高的 0.42 倍。
+- `CircleAccentTimeline` 按圆形重点日程表画：各项是空心圆环，文字写在圆环上方，并顺时针旋转约 45 度。
+- `NumberedDotsVertical` 按垂直编号点画：左侧是带序号的色圆，圆之间画竖线，文字写在圆的右侧。
+- `NumberedDotsHorizontal` 按水平编号点画：各项上方写文字，下方是带序号的色圆，圆之间画横线。
+- `SmallDotsVertical` 按垂直小点画：中间一条竖线，各项在竖线上画小圆点，文字写在圆点左侧。
+- `SmallDotsHorizontal` 按水平小点画：中间一条横线，各项在横线上画小圆点，文字写在圆点上方。
+- `BulletTimeline` 按项目符号时间线画：中间一条向右箭头，各项在箭头上画圆点。奇数项文字在上方，偶数项文字在下方，并用竖线连到圆点。
+- `BulletTimelineInverted` 按项目符号时间轴倒置画：中间一条向右箭头。奇数项圆点在上方，偶数项圆点在下方，并用竖线连到箭头，文字写在竖线旁。
+- `TextCardShortLine` 按文本卡短线画：各项横排，上方一条短横线，文字写在短线下方。
+- `TextCardShortLineNumber` 按文本卡短线编号画：各项横排，上方一条短横线，其下写两位序号，文字写在序号下方。序号字号大于正文。
+- `TextCardShortLineQuote` 按文本卡短线引文画：各项横排，短横线靠近下方，文字写在短线下方。
+- `TextCardShortLineWide` 按文本卡片短线宽画：各项纵向排列，每项上方一条短横线，文字写在短线下方。
+- `IconCircleLabelList` 按图标圆形标签列表画：各项横排，上方是空心圆环，文字写在圆环下方。没有图标时圆环内保持空白。
+- `MeetTheTeam` 按团队介绍画：各项横排，上方是浅色圆，姓名写在圆下方。没有照片时圆内保持浅色填色。
+- `MeetTheTeamCard` 按团队介绍卡片画：各项纵向排列，每项是白底描边圆角卡片，左侧浅色圆，右侧写姓名。
+- `MeetTheTeamOval` 按椭圆形团队介绍画：各项横排，上方是浅色竖向胶囊，姓名写在胶囊下方。
+- `MeetTheTeamCardVertical` 按垂直团队介绍卡片画：各项横排，每项是浅色竖向胶囊，姓名写在上方，下方叠更深的圆。
+- `TextCardSideLineIcon` 按文本卡侧边线图标画：各项横排，左侧一条竖线，竖线右侧上方是色块，文字写在色块下方。
+- `TextCardSideLineQuote` 按文本卡侧边线引文画：各项横排，左侧一条竖线，文字写在竖线右侧靠近下方。
+- `TitledPictureBlocks` 按标题图片块画：每项上方一条色条写标题，下方一块浅色占位矩形。两项以上时按两列排，末行居中。没有图片时占位矩形保持浅色。
+- `TitlePictureLineup` 按标题图片排列画：各项横排，上方色条写标题，下方色块作图片占位，左侧一条竖线向下延伸。
+- `vList4` 按垂直图片列表画：各项是通栏圆角色条，左侧浅色圆角占位块，文字写在色条上。
+- `vList3` 按垂直图片重点列表画：各项左侧浅色圆，右侧向左的五边形色条，文字写在色条上。
+- `FramedTextPicture` 按带框架的文本图片画：每项左上浅色占位块，文字周围四角括号。两项以上时按两列排，末行居中。
+- `AlternatingPictureBlocks` 按交替图片块画：奇数项图片占位在左、文字在右，偶数项对调。
+- `AlternatingPictureCircles` 按交替图片圆形画：中间圆环套浅色圆并写文字，奇数项占位矩形在左，偶数项在右，项间画小圆点。圆内文字小于内圆直径。
+- `SnapshotPictureList` 按快照图片列表画：浅色占位矩形压在偏右下的框上，标题写在占位矩形下沿。两项以上时先填左列再填右列。
+- `hList7` 按连续图片列表画：各项是竖向圆角卡片，上方浅色圆作图片占位，文字写在圆下方，底部画左右箭头。
+- `SpiralPicture` 按螺旋图画：第一项是左侧大占位块，其后各项在右侧由大到小排列，文字写在底部。
+- `BubblePictureList` 按气泡图片列表画：各项是由大到小的圆，文字写在圆旁，周围点缀小圆环。
+- `BendingPictureSemiTransparentText` 按蛇形图片半透明文本画：占位块下方叠半透明色条并写文字。两项以上时按两列排，末行居中。
+- `BendingPictureBlocks` 按蛇形图片块画：浅色占位块左下叠色块并写文字。两项以上时按两列排，末行居中。
+- `BendingPictureCaption` 按蛇形图片题注画：浅色占位块右下叠色条并写文字。两项以上时按两列排，末行居中。
+- `BendingPictureCaptionList` 按蛇形图片题注列表画：浅色占位块下方叠色条并写文字，色条上沿带波浪。两项以上时按两列排，末行居中。
+- `bList2` 按蛇形图片重点列表画：上方白底描边占位块，下方色条写文字，右下叠浅色圆。两项以上时按两列排，末行居中。
+- `AscendingPictureAccentProcess` 按升序图片重点流程画：各项从左下向右上排列，浅色圆叠在圆角色条左侧，文字写在色条上，项间用小圆点相连，顶端画一组小圆点。
+- `pList2` 按水平图片列表画：浅色圆角底板上横排浅色占位块，下方各接一块色条并写文字。文字写在色条上沿，字号小于色条高度。
+- `CaptionedPictures` 按题注图片画：各项是白底描边框，上方浅色占位块，下方写文字。
+- `PictureLineup` 按图片排列画：各项横排，上方色块作图片占位，下方白底写文字，左侧画竖线。文字靠左上，字号小于白底高度。
+- `pList1` 按图片题注列表画：上方圆角色块作图片占位，下方写文字。两项以上时按两列排，末行居中。
+- `PictureStrips` 按图片条纹画：各项纵向排列，左侧浅色占位条压在白底描边横条上，文字写在横条上。
+- `PictureGrid` 按图片网格画：文字写在浅色占位块上方。两项以上时按两列排，末行居中。
+- `PictureAccentBlocks` 按图片重点块画：各项是色块，文字写在色块左侧。两项时左右排列，三项时第三项在右上。
+- `PictureAccentList` 按图片重点列表画：各项是横排圆角色条，文字写在色条上。没有图片时不另画占位块。
+- `hProcess10` 按图片重点流程画：各项横排，浅色占位块在后，圆角色块叠在右下并写文字，项间画向右箭头。
+- `CircularPictureCallout` 按圆形图片标注画：第一项是大浅色圆并写文字，其余项是右侧较小浅色圆，用横线连到大圆，文字写在小圆右侧。
+- `CirclePictureHierarchy` 按圆形图片层次结构画：各项横排，浅色或同色圆在左，文字写在圆右侧。Office 16.0 可能打乱同级节点的显示顺序，无缓存回退仍按数据顺序排列。
+- `AccentedPicture` 按重音图片画：第一项是大圆角浅色块，文字写在左下，其余项是叠在右侧的浅色圆，文字写在圆右侧。
+- `TextCardSideLineWideImage` 按文本卡侧边线宽幅图像画：各项纵向排列，左侧竖线，文字写在竖线右侧，右侧浅色占位矩形。文字靠左，字号小于行高。
+- 对不上专用回退的 uniqueId，按出图算法族画通用方块：列表蛇形、线性流程、弯曲流程、循环、层次、棱锥、矩阵、射线。
+- `target3` 的父文字、子文字，以及 `hList6` 的父文字、子文字，从布局给出的起始字号按 1 磅往下收，直到换行后的段落能放进文字框。长句按可用宽度换行。
+
+Word 的 `exportPageImage` 有缓存时复用同一套缓存绘制。没有缓存时，专用回退与幻灯片相同。库插入的 `list`、`cycle`、`org` 分别走 `default`、`cycle2`、`orgChart1`。对不上专用回退时，其余可见点在 1 到 8 个之间画格子，超过 8 个则该页失败。
+
+Excel 的 `exportSheetImage` 遇到 SmartArt 时，按与幻灯片相同的顺序画：有 drawing 缓存只画缓存，没有缓存走专用回退，再对不上走家族方块。画不出时在锚点框画报错占位，整表继续。
+
 ### setSmartArtSize
 
 字段与 `setPictureSize` 相同，`id` 为图示 id。docx 改宿主 `wp:extent`（以及 `a:ext` 若有），规则与图相同。
 xlsx 规则与图相同：`oneCell` / `absolute` 改 `xdr:ext`，`twoCell` 改右下角 `to`。pptx 改 graphicFrame 的 `p:xfrm/a:ext`。
+改完宿主框后，按新的宽高重写 drawing 缓存。
 
 `setSmartArtAnchor` 见 [xlsx](json-contract-xlsx.md#setsmartartanchor)。
 `setSmartArtPos` 见 [pptx](json-contract-pptx.md#setsmartartpos)。
@@ -2708,7 +2891,7 @@ xlsx 规则与图相同：`oneCell` / `absolute` 改 `xdr:ext`，`twoCell` 改�
 | `id` | 图示 id |
 | `colors` | `accent1`、`accent2`、`accent3`、`accent4`、`accent5` 或 `accent6` |
 
-换成库内对应色板模板。包里已有相同 uniqueId 的 colors 部件则只改 `r:cs` 指向它；否则写入新部件并改 `r:cs`。不认识的取值报 `InvalidField`。找不到图示报 `IdNotFound`。id 不是图示 id 报 `InvalidId`。
+换成库内对应色板模板。包里已有相同 uniqueId 的 colors 部件则只改 `r:cs` 指向它；否则写入新部件并改 `r:cs`。改完后按当前点和宿主框重写 drawing 缓存，缓存形状使用新色板对应的主题色。不认识的取值报 `InvalidField`。找不到图示报 `IdNotFound`。id 不是图示 id 报 `InvalidId`。
 
 ### setSmartArtStyle
 
@@ -2718,7 +2901,7 @@ xlsx 规则与图相同：`oneCell` / `absolute` 改 `xdr:ext`，`twoCell` 改�
 | `id` | 图示 id |
 | `style` | `simple`、`subtle` 或 `intense` |
 
-换成库内对应 quickStyle 模板。包里已有相同 uniqueId 的 style 部件则只改 `r:qs`；否则写入新部件并改 `r:qs`。不认识的取值报 `InvalidField`。找不到图示报 `IdNotFound`。id 不是图示 id 报 `InvalidId`。
+换成库内对应 quickStyle 模板。包里已有相同 uniqueId 的 style 部件则只改 `r:qs`；否则写入新部件并改 `r:qs`。改完后按当前点和宿主框重写 drawing 缓存。不认识的取值报 `InvalidField`。找不到图示报 `IdNotFound`。id 不是图示 id 报 `InvalidId`。
 
 ### setSmartArtLayout
 
@@ -2726,12 +2909,12 @@ xlsx 规则与图相同：`oneCell` / `absolute` 改 `xdr:ext`，`twoCell` 改�
 | --- | --- |
 | `op` | 必须是 `"setSmartArtLayout"` |
 | `id` | 图示 id |
-| `layout` | `list`、`org` 或 `cycle` |
+| `layout` | `list`、`org`、`cycle`、`process`、`equation`、`pyramid`、`chevron` 或 `matrix` |
 
 不认识的短名报 `InvalidField`。当前 uniqueId 已经是目标那一条：空操作，仍计入 `opsApplied`。
-当前 uniqueId 属于库内 `list` / `org` / `cycle` 三族之一：把 layout 部件换成库内对应模板，并改 `r:lo`；可见点与 `parOf` 连接不动。
-目标是 `list` 或 `cycle` 时，助手点改成普通节点，以免文字在新版式里消失。删掉 diagram drawing 缓存，让 Office 打开时重排。
-当前 uniqueId 不在这三族里报 `NotImplemented`，不写文件。不要写出 Word / PowerPoint 要修复的包。找不到图示报 `IdNotFound`。id 不是图示 id 报 `InvalidId`。
+当前 uniqueId 属于库内八族之一：把 layout 部件换成库内对应模板，并改 `r:lo`；可见点与 `parOf` 连接不动。
+目标是一层布局时，助手点改成普通节点，以免文字在新版式里消失。按新布局、当前可见点和当前宿主框重写 diagram drawing 缓存。
+当前 uniqueId 不在这八族里报 `NotImplemented`，不写文件。不要写出 Word / PowerPoint 要修复的包。找不到图示报 `IdNotFound`。id 不是图示 id 报 `InvalidId`。
 
 ### setShapeText
 
@@ -3022,6 +3205,7 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 | `id` | 是 | 工作表图表 id，与 inspect 的 `charts[].id` 相同 |
 | `output` | 是 | 本地目标路径。缺了报 `MissingField`。不得默认写成源 `path` |
 | `format` | 否 | 可省略，从 `path` 扩展名推断 |
+| `dpi` | 否 | 整数 24 到 600，默认 96 |
 
 - 系列、类目和系列名优先用图里的 `numCache`、`strCache` 或字面量。
   没有这些缓存时，公式必须是本簿一张表上的连续区域或单个格子，点用格子里已有的缓存。
@@ -3090,6 +3274,19 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - 图例修复：有效 `r/l/t/b/tr` 位置不静默丢失。没有 legend 表示关闭；缺失或畸形的可选位置、数值按缺省处理，不强制生成图例。
 - 图例继承 chartSpace 与 legend 的普通 `txPr` 字体、字号、粗体、斜体和不透明 sRGB/accent 文字色（lumMod/lumOff/shade/tint）；非 accent 主题色、未支持的透明/颜色变换、段落/文本框配置、命名字体不可用、未解析主题字族、富文本/装饰等有效但未实现的配置明确报未实现，不伪装成异常缺省。
 - `overlay` 决定是否预留绘图区；普通 manualLayout 支持 chart 分数尺寸与 edge/factor 坐标。factor 是相对默认位置，不是绝对坐标；手工框按原生 Office 行为保留自动布局的预留量。
+- Excel 工作簿的普通二维饼图支持 `r/l/t/b/tr` 五种自动图例位置的叠加。
+  - 图例使用默认字体，且没有手动布局、条目覆盖、删项、填充、边框或效果。
+  - `overlay` 省略、为空或为真时，图例不占用绘图区，但仍使用 `overlay=0` 的自动位置。明确为假时，仍按既有规则预留空间。
+  - 圆环、复合饼、三维饼以及 Word、PowerPoint 的既有行为不变。
+- Excel 工作簿的普通二维饼图支持右侧手动图例的窄范围。
+  - 图例使用默认字体，且没有条目覆盖、删项、填充、边框或效果。`overlay` 必须明确为假。
+  - `xMode/yMode` 为 `edge`。`x/y` 分数在 0 至 1 以内，`w/h` 大于 0 且不超过 1。宽高模式可省略，也可使用 `factor` 或 `edge`。
+  - 三种布局目标使用同一图例框。只有省略 `layoutTarget` 才预留自动右侧图例带；显式 `inner` 和 `outer` 均不预留。
+  - 此规则不改变柱形图或非工作簿宿主的行为，也不保证整图与 Excel 逐像素一致。
+- Excel 工作簿的普通二维簇状柱形图支持图例框的不透明主题实底。
+  - 颜色从工作簿的 `accent1` 至 `accent6` 取值，未提供主题时沿用图表默认主题。支持原色、`lumMod`、`lumOff` 及先缩放后偏移的组合。
+  - 图例框位置与同色的显式 sRGB 实底一致。其他主题槽位、变换、半透明主题底及范围外图表仍不支持。
+  - 这条规则不扩展图例边框、线型或效果的支持范围。
 - 图例 key 与间距随文字 em/空间度量，条目按可用宽度排布，宽手动框把剩余空间分给外侧与条目间隙，不把同一窄组仅搬到中央；普通 legendEntry.delete 可隐藏条目。有效复杂背景/entry文字覆盖等不静默忽略，暂报未实现。
 - 旧缺省右图例仍保留已有像素基线。新样式布局修复不代表 106 DPI 官方图与库 96 DPI 整图像素验收已过。
 - 右侧图例的系列名整段留在图内。名字比缺省右边距宽时，绘图区右缘向左让。短名字仍用原来的边距
@@ -3131,6 +3328,7 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 | `id` | 是 | 迷你图组 id，与 inspect 的 `sparklines[].id` 相同 |
 | `output` | 是 | 本地目标路径。缺了报 `MissingField`。不得默认写成源 `path` |
 | `format` | 否 | 可省略，从 `path` 扩展名推断 |
+| `dpi` | 否 | 本次栅格化的整数 DPI，24 到 600。省略或 96 时与现有 96 dpi 像素一致 |
 
 - 一组里只能有一条迷你图，落点只能是一个格子。落在合并单元格里报 `NotImplemented`
 - 宽高是这个格子的列宽和行高，缺省 96 dpi。列宽与工作表共用同一套几何：按请求 `dpi`（缺省 96）重测 MDW 后套公式，Calibri 11 缺省列在 96 仍是 64、在 106 是 72，不再把 96 像素按 `round(64*dpi/96)` 放大成 71。迷你图宿主行高仍用布局的 `round(emu*dpi/914400)`（与工作表 `excel_row_px` 的先 96 截断再放大不是同一条路径，20 磅等自定义行可能差 1 像素）；未写行高的 Calibri 11 与 等线 11 均为 14.25 磅（96 下 19 像素），不再把 Calibri 11 当成 15 磅/20 像素
@@ -3159,7 +3357,7 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 
 ## exportSheetImage
 
-按工作表 id 把已用区域画成 PNG，写到本地。只读。不改源包，不把像素放进 inspect。图里是格子。没有描边或仅有 1/2 像素实线描边、没有字的纯色矩形可以画。PNG（含索引色、灰度、tRNS 和直通 alpha），以及各平台的 JPEG、GIF（只取第一帧）、BMP、TIFF、WebP，在目标框正好等于要贴的像素时可以画，整像素裁剪（含裁后再放大到目标）也画。没有裁剪时，把整张图缩进锚点框：Windows 用已有的 GDI+ 窗口缩放，其它平台用与幻灯片相同的双线性。带透明像素的缩小也走这一套，并保留 alpha。图片可按 `a:xfrm` 先水平或垂直翻转，再绕锚点中心顺时针旋转。这几档不宣称与 Office 差 0。半透明像素按与幻灯片相同的 SourceOver 叠到已画格子上。Windows 上的 EMF、WMF 直接画进锚点框，不先按图元名义像素采样；其它平台解不开图元文件。同一单元格里、变换是恒等的组合，里面只有这种矩形时也画。图片或形状这一刀画不了时，在锚点框里画报错占位，整表继续。占位是浅蓝底、1 像素蓝边、框内居中短字，不是官方像素。只有绘图、格子已用区域只有左上角时，出图范围扩到这些锚点所在的格。
+按工作表 id 把已用区域画成 PNG，写到本地。只读。不改源包，不把像素放进 inspect。图里是格子。没有描边或仅有 1/2 像素实线描边、没有字的纯色矩形可以画。PNG（含索引色、灰度、tRNS 和直通 alpha），以及各平台的 JPEG、GIF（只取第一帧）、BMP、TIFF、WebP，在目标框正好等于要贴的像素时可以画，整像素裁剪（含裁后再放大到目标）也画。没有裁剪时，把整张图缩进锚点框：Windows 用已有的 GDI+ 窗口缩放，其它平台用与幻灯片相同的双线性。带透明像素的缩小也走这一套，并保留 alpha。图片可按 `a:xfrm` 先水平或垂直翻转，再绕锚点中心顺时针旋转。这几档不宣称与 Office 差 0。半透明像素按与幻灯片相同的 SourceOver 叠到已画格子上。Windows 上的 EMF、WMF 直接画进锚点框，不先按图元名义像素采样；其它平台解不开图元文件。同一单元格里、变换是恒等的组合，里面只有这种矩形时也画。图片或形状这一刀画不了时，在锚点框里画报错占位，整表继续。占位是浅蓝底、1 像素蓝边、框内居中短字，不是官方像素。工作表上的 SmartArt 按幻灯片同一套缓存、专用回退和家族方块画进锚点框；画不出时同样改占位，不让整表失败。只有绘图、格子已用区域只有左上角时，出图范围扩到这些锚点所在的格。
 
 ``json
 {
@@ -3177,10 +3375,13 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 | `id` | 是 | 工作表 id，与 inspect 的 `sheet:{name}` 相同 |
 | `output` | 是 | 本地目标路径。缺了报 `MissingField`。不得默认写成源 `path` |
 | `format` | 否 | 可省略，从 `path` 扩展名推断 |
+| `dpi` | 否 | 本次栅格化的整数 DPI，24 到 600。省略或 96 时与现有 96 dpi 像素一致 |
+| `tilePx` | 否 | 切块边长，整数 1 到 4096。省略或 `null` 时不切块 |
 
 - 范围取 `dimension` 和有格子的外框的并集。只有一边时用那一边。两边都空报 `NotImplemented`
 - 可选 `tilePx`（1–4096）：按该边长切块导出，**不**先分配整表再裁。未超限时仍一张 PNG，像素与不加 `tilePx` 一致；超限时写出多张 `{stem}-r{row}c{col}.png`，响应 `paths` 列出全部路径，单块边长不超过 `tilePx`。不设 `tilePx` 时一边超过 4096 仍整表 `NotImplemented`（默认不绕上限）。`rightToLeft` 切块报 `NotImplemented` 切块张数上限 1024、全图合计像素上限 64Mi；超限在编码/落盘前 NotImplemented（`tilePx=1` 不留下海量文件）。中途落盘失败时已写出的分块文件可能残留。 超限切块的官方对照（2026-11-18）：有界 65 列×16 行、网格关、Calibri 缺省列。Excel 16.0 窗口 DPI 106、Zoom=100 的全表 `Range.CopyPicture`（`xlScreen=1, xlBitmap=2`）成功为 4681×337（`1+65×72` 宽、`1+16×21` 高），未超内存。当时库 `tilePx=1024` 缝合 96=4161×321（`1+65×64`、`1+16×20`）、106=4616×353（`1+65×71`、`1+16×22`），反映旧的「先按 96 测 MDW 再比例放大」以及 Calibri 11 未写行高按 15 磅。本次改为按请求 dpi 重测 MDW、未写宽度用 `8×MDW+8`、行高先按 96 截断再放大、Calibri 11 未写行高改 14.25 磅后，库 106 期望与当时官方全表 4681×337（`1+65×72`、`1+16×21`）同尺寸，库 96 高度由 `1+16×20=321` 变为 `1+16×19=305`（宽度 4161 不变）。这是授权的缺省 96 几何修正，不是把旧失败改写成早已通过。须用当时合格源包做库回归，不以缝合差 0 冒充官方验收。内部块只在全表官方图上取窗才与库瓦片同一坐标系；对内部子范围再 `CopyPicture` 会在该子范围原点新画 `leading_frame`，不得与全表窗口或库内部块直接逐像素等同。库内部块不再画左框，与全表窗口一致。不以库内缝合差 0 冒充官方验收，也不把本对照写成整图通过。
-- `iconSet` 条件格式：cfvo/reverse/showValue/gte **选择语义**在库内可测；**出图仍 NotImplemented**（无公开可合法复现标准图标字形前不绘制）。最小锁定：`3Arrows` / `3ArrowsGray` / `3TrafficLights1`。不声称完整图标集或与 Excel 差 0。
+- `iconSet` 条件格式可绘制 `3Arrows`、`3ArrowsGray` 和 `3TrafficLights1`；未指定集合时用 `3TrafficLights1`。分档遵循 `cfvo`、`gte` 和 `reverse`；`showValue` 为假时只画图标，不画对应数值。
+- 这些图标由库绘制，与 Excel 的标准图标仍有像素差异。其它集合、自定义图标或包含 `cfIcon` 的规则仍报 `NotImplemented`。
 - 公式差分边框 `dashed` / `slantDashDot`：与格子边框共用绘制；`expression`+dxf 可出图。`cellIs` 带边框、差分对角线仍 NotImplemented。整图与 Excel CopyPicture 若屏 DPI≠96 可能 sizeDiffer，不以缩金样宣称差 0。
 - 像素对齐 Excel 16.0 的 `Range.CopyPicture`（`xlScreen`、`xlBitmap`）。不乘工作表 `zoomScale`
 - 工作表、切块、迷你图及图表 twoCell 锚点共用同一套列几何。MDW 按请求 `dpi`（缺省 96）用公开 GDI 重测，再套列宽公式，不把 96 dpi 像素按 `dpi/96` 放大；不读取本机显示 DPI，也不改系统 DPI。非 Windows 打不开所请求的字体时，不用内嵌回退字形的数字宽度冒充 MDW。仅普通 Calibri 11 在非 96 dpi 下退回旧的 96 像素再 `scale_px`，不把本机 106 写成常量。
@@ -3259,10 +3460,11 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - 线宽恰好是 1 或 2 像素（9525 / 19050 EMU）的不透明实线描边也会画：`prst` 为 `rect`，轴对齐、无旋转无翻转；用与幻灯片相同的 GDI+ `DrawRectangle`（1 像素无像素偏移，2 像素半像素偏移，圆角接缝，平头线帽）叠在已画格子上。填充可以是不透明 `srgbClr` / 没有颜色变换的 `schemeClr`，或 `noFill`。`absoluteAnchor` 的原点按 `pos` 在请求 dpi 下四舍五入，远边按 `pos+ext` 四舍五入（尺寸是两者之差），与 `oneCell` 的未钳位 EMU 差相同，不是把 `ext` 单独四舍五入后再加到原点。组合内描边、其它线宽（含缺省非 9525/19050）、虚线、箭头、显式 `miter`/`bevel`/`round`、`algn` 不是 `ctr`、半透明填或线，整块形状仍 `NotImplemented`。本机屏 DPI≠96 时 CopyPicture 可能 sizeDiffer，不以缩金样宣称差 0
 - 格子 `diagonalUp` / `diagonalDown` 且 `<diagonal style>` 为 `thin`（1 像素）或 `medium`（中心加四邻，约 3 像素）实线时画斜线，色取 `diagonal/color`。细线从格子上角网格 LineTo 到远边网格（down：`(x0,y0)→(x1,y1)`，up：`(x1,y0)→(x0,y1)`），含起点不含终点；medium 含终点后再加粗。允许落在远边网格 `x=x1` / `y=y1`；不得朝左/上渗进邻格；整表左/上外框 `x=0` 或 `y=0` 不落斜线墨。其它斜线线型、只有方向标志没有 style、条件格式斜线仍报 `NotImplemented`
 - `fills` 里 `gradientFill`：`type` 缺省或 `linear`、恰好两停点、每停不透明 `rgb`（8 位且 A=`FF`，或 6 位）时，按 `degree`（缺省 0=左→右，90=上→下）做通道直线插值（与条件格式 colorScale 同 `mix`）。这是 SpreadsheetML 单元格渐变，**不是** DrawingML/PPT 形状的 `gamma_mix`/S 曲线；PPT 渐变证伪不拿来挡本档，也不照抄 PPT 曲线。Excel 16.0 ExportAsFixedFormat PDF 对 FF92D050→FF0070C0 条带 RMSE(sRGB)≈0.68、gamma2.2≈18.5。`type=path`、theme/indexed/auto/tint、A≠FF、停点不是两个，仍报 `NotImplemented`
-- 认不出的图案、条件格式里的图案、图标集和其它还没画的条件格式，报 `NotImplemented`
+- 认不出的图案、条件格式里的图案，以及未列入上述支持范围的图标集和其它条件格式报 `NotImplemented`。
 - 宽或高小于 1 或大于 4096 报 `NotImplemented`
 - docx 与 pptx 报 `InvalidField`
 - 找不到工作表报 `IdNotFound`。id 不是 `sheet:{name}` 报 `InvalidId`
+- 对 `dialogsheet` 或 `macrosheet` 报 `NotImplemented`。图表工作表仍按该表上的图出图
 - 成功时 `contentType` 为 `image/png`。源包不写回
 - 字形灰度可以和 Excel 不同。差多少记在手测里，不靠加大容差算通过
 
@@ -3290,6 +3492,8 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 
 - 宽高按 `p:sldSz` 的 EMU，按请求 DPI 四舍五入（`EMU × dpi / 914400`）。省略或 96 时与现有 96 dpi 像素一致。这是原生换算，不是先按 96 量化再放大，也不套用 Excel 的行高特例
 - 宽或高小于 1 或大于 4096 报 `NotImplemented`
+- Windows 上，不透明纯色页底按独立的中间画布计算覆盖，并在绘制前景前写入目标画布。能够整页验收的简单页面上，未旋转、未组合、无描边的纯色矩形与页底一起取样。
+- 页宽高以每英寸 576 单位归一化后用于中间画布，矩形坐标保留原始 EMU。目标尺寸、DPI、页底继承和取色规则不变。混合页面不对已绘前景做整体重采样，见 [59.8 实施切片](../.plan/2026年-12月-31日-⚠️-pptx-页底与齐页矩形覆盖.md)。已验证的纯色底、无字 Medium Style 1 单表页面除外，见下面 59.9 契约。
 - 页底先用本页的 `p:bg`。本页没有时用版式，版式也没有时用母版
 - `showMasterSp` 不改变页底。它只决定画不画母版和版式上的形状
 - 不透明 `srgbClr` 直接铺色。`a:alpha` 不是 `100000` 时，这一层页底不认
@@ -3300,17 +3504,28 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - `p:bgRef` 引用不透明的线性渐变时，用引用颜色替换样式中的 `phClr`，再应用渐变停点的颜色变换。
 - 半透明页底、无法解析的填充或带颜色变换的纯色主题引用仍不认。
   这一层已经写了页底但画不成时铺白，不改用更下层。
-- 没有旋转、没有裁剪、没有 `fillRect` 偏移、拉伸铺满或基本平铺（`a:tile` 且 `flip` 为 `none` 或省略）的不透明嵌入 PNG 页底，在 Windows 上按与图片放大同一套公开 GDI+（`InterpolationMode.HighQualityBicubic`、`WrapMode.TileFlipXY`、`PixelOffsetMode.Half`）画到整页，**包括源与页同尺寸的 1:1**，不走 `p:pic` 的逐字节拷贝。关系从拥有该页底的部件（本页、版式或母版）解析。官方 `pptx-preview-page-bg-image` 覆盖 1280×720 与 960×720 页、1:1 / 2× / 4×、版式与母版继承、矩形与图片遮盖，均为 `differ=0`、`maxDelta=0`（2026-11-17 03:59:14–04:00:04 Asia/Shanghai）。透明、平铺、裁剪、缩小或不透明条件不满足的图片页底铺白，不把 t93u 残差接受扩到页底。非 Windows 没有这条 GDI+ 对照路径，不声称与 Office 差 0
+- 页底 `bgPr` 带 `shadeToTitle` 为真时，纯色、渐变、图片和图案这一层都不画，铺白。
+- 没有裁剪或 `fillRect` 偏移的不透明嵌入图片页底可以拉伸铺满，也可以按受支持的 `a:tile` 平铺。关系从拥有该页底的部件解析。半透明、裁剪、偏移或无法绘制的图片页底铺白，不继承更下层。
+- 平铺走既有瓦片绘制路径，支持 `flip` 省略、`none`、`x`、`y` 和 `xy`。拉伸支持放大、缩小和 1:1；Windows 用公开 GDI+ 的 `HighQualityBicubic`、`TileFlipXY` 和 `Half`，不走 `p:pic` 的逐字节拷贝。
+- 官方 `pptx-preview-page-bg-image` 的拉伸对照覆盖 1280×720 与 960×720 页、1:1／2×／4×、版式与母版继承和对象遮盖，均为零差异。该记录不代表平铺、缩小或非 Windows 路径通过了逐像素验收。
 - 位置和尺寸用 `a:off` 与 `a:ext`，与页画布同一套请求 DPI。后画的盖住先画的，超出页面的部分裁掉
 - `p:pic` 和形状 `blipFill` 里的嵌入 PNG。目标宽高都等于源像素时原样拷贝。没有 `srcRect` 时，目标与源不等（放大、缩小或单轴缩放）在 Windows 上按 GDI+ `InterpolationMode.HighQualityBicubic`、`WrapMode.TileFlipXY`、`PixelOffsetMode.Half` 缩放。放大路径仍与既有对照对齐；缩小或单轴缩放靠近 Office，残差不自动标通过。不透明图（全部 alpha=255）官方对照多种源尺寸、整数与非整数倍率、不均匀拉伸、形状填充和左缘裁切，均为 `differ=0`、`maxDelta=0`
-- 带透明通道的放大在 Windows 上先按同一套插值，再叠到已画内容上。用户 t93u 验收范围只限当前图片放大及其透明度：位置、目标尺寸和边界必须与官方一致，色彩/alpha 混合可以有残差。官方 `pptx-preview-scale-image` 透明 2×2→4×4 页记录为 `differ=13`、`maxDelta=2`，几何锚点通过；不把这页写成像素差 0，也不放宽全局 MaxDelta。t93u 的残差接受不扩到渐变、半透明纯色矩形或其它绘制
+- 带透明通道的放大在 Windows 上先按同一套插值，再叠到已画内容上。下述普通透明 PNG 路径实施前，`pptx-preview-scale-image` 的透明 2×2→4×4 页记录为 `differ=13`、`maxDelta=2`，只通过几何验收。该历史结果不扩展到渐变、半透明纯色矩形或其它绘制，也不放宽全局像素验收。
 - 非 Windows 没有这条 GDI+ 对照路径。不透明图的整像素窗口沿用最近邻。
 - 带透明像素的整图或整像素窗口缩放时，非 Windows 用预乘透明度双线性插值。裁剪边缘不采入窗口外的像素。非直角旋转带透明像素的图片时，也按预乘透明度插值。这些软件路径不声称与 Office 差 0。
 - `a:srcRect` 四边是从原图边缘向内的百分比。四边都落到整像素，并且裁完的宽高正好等于目标像素时，这块原图原样拷贝
 - 四边落到整像素后，若裁完后再放到目标框（放大、缩小或单轴缩放），Windows 上把源矩形画在原图上，按同一套 GDI+ `InterpolationMode.HighQualityBicubic`、`WrapMode.TileFlipXY`、`PixelOffsetMode.Half` 放大，并按页面上的真实 `dest_x` / `dest_y` 取相位。这档是部分实现，尚未整体与 PowerPoint 16.0 差 0。不透明图官方对照多种源尺寸、裁剪边（左/右/上/下/中心）、整数与非整数倍率、不均匀放大、形状 `blipFill`，以及 `dest_y=0/64/66/96`，均为 `differ=0`、`maxDelta=0`。等像素整像素裁剪仍走原来的拷贝路径。未裁的放大仍走原来的紧凑目标位图，不改已验收路径
 - 顶裁 4×3→8×6 在 `dest_y=65` 时，官方已切到高相位、本库 GDI+ 仍是低相位。官方 `pptx-preview-crop-scale-image` 该页原文为 `differ=34`、`maxDelta=2`（921600 像素）。这是未接受的不透明插值相位残差，不在 t93u 透明度放宽范围，不能当作本切片已通过，也不能靠套件 PASS 汇总掩盖。裁剪边界、定位和目标尺寸与官方一致，几何锚点通过。不把这一页写成像素差 0，也不放宽全局 MaxDelta=0。有限对照表明该残差只出现在这一几何的 `dest_y=65`，不是普遍奇偶 dest_y，也不随 dest_x 或其它顶裁倍率一起出现；不加坐标特判
-- 透明裁剪后再放大沿用同一套插值后再 `over()` 的机制，只验收几何，不把 t93u 自动扩成零差声明。官方同一用例透明左上 2×2→4×4 页记录为 `differ=15`、`maxDelta=2`，几何锚点通过
+- 下述普通透明 PNG 路径以外，透明裁剪后再放大仍沿用同一套插值和 `over()`。新路径实施前，透明左上 2×2→4×4 页记录为 `differ=15`、`maxDelta=2`，只通过几何验收。
 - 百分比落在像素中间的 `srcRect` 裁剪会画，位置和尺寸靠近 Office，残差不自动标通过。缩小或单轴缩放、平铺和非负 `fillRect` 内缩会画，位置和尺寸靠近 Office，残差不自动标通过。
+- **待确认：Windows 幻灯片普通不透明 PNG 的平铺周期。** 对没有裁剪、内缩或图像效果，且图源未写分辨率、`p:blipFill` 未写 `dpi` 的图片，以源图的 96 DPI 基准尺寸、`sx`／`sy` 和输出 DPI 计算设备周期。
+- 官方导出既有分数周期，也有缩小时的整像素周期。试作须保留舍入前的尺寸信息；是否缩小要结合两轴判断。
+- 周期恰落半格时，用同一条计算链上的设备倍率做乘加，按舍入前残差的符号决定进位或退位。普通乘法再减半格会丢掉这一位。
+- 对已确认进入预缩小的情况，拟用 Windows WIC 的 Fant 模式一次生成缩小后的源纹理，再做平铺。一轴不缩小时保留该轴的源采样尺寸；若该轴仍为分数周期，按其设备周期取样。不把两轴分别舍入到 8 位后再缩一次。
+- 平铺对齐、偏移和交替翻转仍在图片的局部坐标中计算，再随整个图片作直角旋转或翻转。保留既有目标框与裁切。此项不规定带源分辨率或显式 `dpi` 的处理，不扩展到形状、页底和效果，也不宣称整图已无差异。验收条件见[平铺周期切片](../.plan/2026年-12月-23日-⚠️-pptx-平铺设备周期.md)。
+- Windows 对幻灯片本页未编组、没有旋转、翻转、平铺、内缩或图像效果的普通透明 PNG `p:pic`，保留 GDI+ 采样后的 8 位预乘颜色和 alpha。各颜色通道取 `预乘源＋round(已有颜色×(255−alpha)／255)`。一比一贴图不重采样，只预乘一次。
+- 该路径覆盖不裁剪、整像素或部分像素裁剪，以及放大、缩小和单轴缩放。源窗口、目标框、插值、页面裁切和叠放顺序保持不变。
+- 占位符、版式、母版、OLE 预览、形状图片填充、其它图像格式和非 Windows 路径不变。零差异验收范围见[透明图片混色切片](../.plan/2026年-12月-23日-✅-pptx-普通透明图片预乘混色.md)。
 - 实心矩形：`prst` 为 `rect`。没有描边，或线写成 `noFill` 时，旁边的虚线和空的效果列表不画。填充是不透明 `srgbClr`，或没有颜色变换的 `schemeClr`。`srgbClr` 带不是缺省、也不是 `100000` 的 `a:alpha` 时，按 8 位覆盖率把源和目标各自四舍五入后再相加，叠在已有像素上，与 PowerPoint 16.0 / GDI+ 默认 SourceOver 对齐；官方对照覆盖 10000 / 25000 / 50000 / 75000，以及多种独立填色、页底、重叠和左缘裁剪。`alpha` 为 0 时不涂色。线宽恰好是 1 或 2 像素（9525 / 19050 EMU）的不透明实线描边也会画，外角与 PowerPoint 16.0 对齐：用 GDI+ `DrawRectangle` 抗锯齿绘制，1 像素无像素偏移，2 像素半像素偏移，圆角接缝，平头线帽，叠在已有页底上。填充也可以是 `noFill`。其它线宽（包括默认 12700）、虚线、箭头、显式的 `miter` / `bevel` / `round`、`algn` 不是 `ctr`、带旋转的描边、半透明描边，或半透明填充再加描边，整块形状仍不画，页面继续成功
 - 符合上述填充与描边样式的直角矩形，未旋转、未编组、居中、不透明、无端点且无复合样式的显式正宽度实线，换算后不足 1 像素时设备宽度取 1
 - 远边按起点加边长取整只用于上一档。恰好 1 或 2 像素（含编组）仍分别取整原点和边长
@@ -3324,9 +3539,41 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - 未旋转矩形上的渐变或图片填充可叠一条简单实线描边。圆角矩形和椭圆上的渐变可以带不透明描边。不要用渐变调色去补覆盖率；圆角纯色已差 0 的 `FillPath` 路径不扩展成渐变的零差声明
 - 线性渐变停点不必落在两端，个数不限，可用 `srgbClr`、`schemeClr`、预设、系统、`scrgbClr` 或 `hslClr` 色，并应用常见亮度或着色变换。不是直线 `a:lin` 且无法解析为已覆盖路径渐变时，整页失败。残差不自动标通过
 - `p:cxnSp` 或形状上的 `line`、`lineInv`、`straightConnector1`，在没有翻转、并且宽或高有一边的 EMU 是 0 时，画水平或垂直直线。`lineInv` 按左下到右上画出（相对 `line` 对调竖直端点）。描边是不透明 `srgbClr`，或 `p:style` 里 `lnRef` 的主题色
-- 描边宽度四舍五入到 1 或 2 像素。2 像素是实心，不含终点那一像素，并往坐标较小的一侧加一像素。1 像素横线两端按约 75% 覆盖。1 像素竖线只涂一列，起点（坐标较小的一端）按约 5/8 覆盖，终点按约 7/8 覆盖。宽和高都不为 0 的不透明实线斜线，笔画像素四舍五入为 1 或 2 时也可以画，并可带 `flipH` / `flipV` 表示方向；抗锯齿与 PowerPoint 16.0 对齐。`bentConnector2` 与 `bentConnector3` 的不透明实线直角折线，笔画像素四舍五入为 1 或 2 时也可以画，并可带 `flipH` / `flipV`。`bentConnector3` 的转折取 `adj1`（单位是宽度的十万分之一，缺省 50000），转折点可以不是整像素。`bentConnector4` 与 `bentConnector5` 同样按 ECMA-376 预设多段直角折线来画：`adj1` / `adj2` 缺省 50000（分别相对宽度和高度），`bentConnector5` 再取 `adj3`（相对宽度，缺省 50000）；官方 `pptx-preview-elbow45-image` 多种尺寸、方向、`adj`、翻转和 1 / 2 像素均为 `differ=0`、`maxDelta=0`。`curvedConnector2` 与 `curvedConnector3` 的不透明实线弯曲连接符，笔画像素四舍五入为 1 或 2 时也可以画，并可带 `flipH` / `flipV`。几何按预设三次贝塞尔；`curvedConnector3` 的控制点取 `adj1`（单位是宽度的十万分之一，缺省 50000），控制点可以不是整像素。`curvedConnector4` 与 `curvedConnector5` 同样按 ECMA-376 预设多段三次贝塞尔来画：`adj1` / `adj2` 缺省 50000（分别相对宽度和高度），`curvedConnector5` 再取 `adj3`（相对宽度，缺省 50000）；官方 `pptx-preview-curve45-image` 多种尺寸、方向、`adj`、翻转和 1 / 2 像素均为 `differ=0`、`maxDelta=0`。1 / 2 像素不透明平头实线仍走原来与 PowerPoint 16.0 对齐的路径。常见预设虚线（dash / dot / dashDot / lgDash / lgDashDot / lgDashDotDot / sysDash / sysDot / sysDashDot / sysDashDotDot）、自定义虚线、圆头或方头、`headEnd` / `tailEnd` 常见箭头（triangle / stealth 为填充且尖端落在几何端点，arrow 为圆头空心燕尾，oval / diamond 以端点为中心并向外伸出；尺寸 sm / med / lg）、以及 `cmpd` 为 sng / dbl / thickThin / thinThick / tri 的复合线和其它宽度也可以画，位置和尺寸靠近 Office，不保证与官方导出逐像素一致。`cmpd="sng"` 或未写复合线时仍按单线画。直线、折线和弯曲连接符还可以按 `a:xfrm/@rot` 绕框中心旋转。渐变或图案描边、半透明描边、未覆盖的效果、以及无法识别的虚线 / 线帽 / 箭头 / 复合线值仍整页失败
+- 直线的描边宽度四舍五入到 1 或 2 像素。2 像素是实心，不含终点那一像素，并往坐标较小的一侧加一像素。1 像素横线两端按约 75% 覆盖。1 像素竖线只涂一列，起点按约 5/8 覆盖，终点按约 7/8 覆盖。宽和高都不为 0 的不透明实线斜线也可以画，并可带 `flipH` / `flipV`。
+- `bentConnector2` 至 `bentConnector5` 按 ECMA-376 预设画直角折线。`bentConnector3` 的 `adj1` 相对宽度，缺省 50000，转折点可以不是整像素。`bentConnector4` 和 `bentConnector5` 的 `adj1` / `adj2` 分别相对宽度和高度，`bentConnector5` 的 `adj3` 相对宽度，缺省均为 50000。
+- `curvedConnector2` 至 `curvedConnector5` 按 ECMA-376 预设画三次贝塞尔曲线。`curvedConnector3` 的 `adj1` 相对宽度，缺省 50000，控制点可以不是整像素。`curvedConnector4` 和 `curvedConnector5` 的 `adj1` / `adj2` 分别相对宽度和高度，`curvedConnector5` 的 `adj3` 相对宽度，缺省均为 50000。
+- 折线和曲线支持 1 或 2 像素的不透明实线和 `flipH` / `flipV`。直线、折线和曲线也支持按 `a:xfrm/@rot` 绕框中心旋转。历史 `pptx-preview-elbow45-image` 和 `pptx-preview-curve45-image` 的 1 或 2 像素对照逐像素一致；这不保证其它 DPI、方向或位置的像素一致。
+- 下列样式按近似路径绘制，不保证与官方导出逐像素一致：
+  - 预设虚线 `dash`、`dot`、`dashDot`、`lgDash`、`lgDashDot`、`lgDashDotDot`、`sysDash`、`sysDot`、`sysDashDot`、`sysDashDotDot`，以及自定义虚线、圆头或方头。
+  - `headEnd` / `tailEnd` 的常见箭头：`triangle` / `stealth` 为填充且尖端落在几何端点，`arrow` 为圆头空心燕尾，`oval` / `diamond` 以端点为中心并向外伸出。尺寸为 `sm` / `med` / `lg`。
+  - 复合线 `dbl`、`thickThin`、`thinThick`、`tri`，以及其它宽度。`cmpd="sng"` 或未写复合线时仍按单线画。
+- 可解析的连接符线性渐变及图案描边会画。显式的半透明 `srgbClr` 实线描边不在此范围。未覆盖的效果或无法识别的虚线、线帽、箭头、复合线值仍会报 `NotImplemented`。
+- 直线、折线和曲线连接符明确写入 `a:ln/a:noFill` 时，不绘制描边、箭头或从描边生成的效果，也不从主题补入描边。幻灯片继续绘制其它对象。
+- Windows 上，两轴精确对应实际整数画布且线宽恰为至少 2 个整像素时，未变换的轴对齐直线与单折连接符可用原生渐变描边。只处理非负原点、简单平头线、显式 `scaled="0"` 及两个端点上的不透明无变换 `srgbClr`。直线只做沿线渐变，折线只做水平或竖直渐变。
+- 原生渐变保留源跨度，只对原点取整。奇数线宽的画刷和描边在两轴均移半像素；渐变域按线段方向延长半个线宽。
+- 上述条件也适用于水平直线、单折连接符上至少 2.5 像素的精确半整数渐变线宽。描边和渐变域保留未取整的线宽。仅计算相位时，以双精度的每 EMU 像素比例乘源线宽，再就近取整，奇数时两轴均移半像素。竖直直线的分数线宽仍走现有路径。
+- 同类连接符的原生纯色描边只接受无变换的不透明 `srgbClr` 和显式正线宽。非半整数线宽就近取整且至少为 1 像素，按所得奇偶确定两轴相位。精确半整数线宽在计算相位时使用双精度的每 EMU 像素比例，在计算实际绘笔宽度时先把该比例转为单精度，再转回双精度与源线宽相乘，最后就近取整且至少为 1 像素。两种纯色描边均量化原点，保留源跨度。
+- 其它样式、画布、平台及原生失败沿用现有路径。纯色线宽取整不适用于渐变。
+- Windows 上，96、144、192 DPI 的实际画布两轴均精确符合请求时，本页未编组的 `p:cxnSp` 直连接符可用原生 `ltHorz` 图案描边。只处理水平、竖直或等宽高的对角线，允许垂直翻转，不处理旋转、水平翻转或负原点。
+- 原生图案只接受简单平头线、至少 2 个整像素的显式线宽，以及无颜色变换的不透明 sRGB 前景和背景。不接管虚线、箭头、复合线和效果；范围外及原生失败沿用现有路径。
+- 以 96 DPI 页原点为相位，每 4 行的首行取前景。按输出像素覆盖行的面积平均颜色，再用公开 GDI＋纹理画刷描边，由原生绘制合成覆盖和颜色。原点按 `floor(v + 0.5)` 量化，跨度不取整，奇数线宽的两轴各移半像素。
+- `a:ln/a:blipFill` 不属于 ECMA-376 定义的线条填充。它是连接符 `p:cxnSp` 线条上唯一的填充时，出图忽略描边、箭头及派生效果，不从主题补入描边，继续绘制同页其它对象。
+- 上述容错只用于出图，不改包内 XML，也不改变合法的形状图片填充（`p:spPr/a:blipFill`）、普通形状描边及同时写入其它线条填充的行为。
 - 形状上的 `blipFill`（图片填充）按拉伸、平铺或非负 `fillRect` 内缩铺进矩形、圆角矩形、椭圆和已列出的预设形状（这些形状均可旋转或翻转）。平铺可带 `flip` x/y/xy；负的 `fillRect` 裁到形状内。`p:pic` 图片会画，并可按自身 `a:xfrm` 绕中心旋转或水平/垂直翻转；平铺或会移动的 `fillRect` 在旋转或翻转时也会画，残差不自动标通过。JPEG、GIF、BMP、TIFF、WebP 在各平台与 PNG 走同一条缩放、裁剪、旋转/翻转、平铺和已覆盖的颜色变换路径（GIF 只取第一帧）。EMF 和 WMF 仍只在 Windows 上走这条路径；非 Windows 解不了图元文件时跳过该对象，页继续导出，不因此整页失败。视频或音频对象上的海报若是这些格式同样画，不解码媒体流
-- 形状、页底和表单元格上的两种纯色 `a:pattFill` 会画，覆盖全部 `ST_PresetPatternVal` 预设。前景和背景可以是 `srgbClr`、`schemeClr`、`prstClr`、`sysClr`、`scrgbClr` 或 `hslClr`，并可带透明度或常见亮度、着色变换；缺省时前景为黑、背景为白。图案按 96 dpi 上 8×8 格子随请求 DPI 原生换算，原点在形状或单元格左上角，页底以页面原点为准。残差不自动标通过。连接符线条和形状描边上的图案填充同样会画；形状描边上的线性渐变、半透明纯色和图片填充也会画，残差不自动标通过。非直角旋转矩形带描边不再整页失败，能画的描边会画出来。无法识别的 `prst` 仍整页失败（页底解析不了时仍铺白）
+- Windows 上未裁切、未旋转、未翻转的可放置 WMF 图片，若原生转换所得设备边界和物理框可与源图元对应，则从媒体原字节在内存中转换为 EMF＋后绘制。不改包内媒体，不依赖 PowerPoint 运行或预先导出的图元。
+- 对符合条件的 WMF 图片，横纵按实际画布比例换算。四条非负目标边分别按 `floor(v + 0.5)` 取整，再计算宽高。转换失败、边界无法确认、整块参考设备边界、负坐标、退化目标矩形及未覆盖的变换仍沿用原路径。EMF 和非 Windows 行为不变。
+- **59.11 预乘合成拟议，尚未生效：** Windows 上符合上述条件的普通 WMF，在 96 或 192 DPI 且两轴画布尺寸均精确符合请求时，先把转换后的 EMF＋绘制到与目标框同宽高的全透明 32 位预乘 Alpha 位图。
+- 保持现有源图元和目标框换算。中间位图以 1∶1 由原生 GDI＋按 SourceOver 合成到目标框已有像素上，不再次缩放，不用固定底色代替已有像素。
+- 中间位图或合成失败时，保留原绘制路径。其它 DPI、非整像素画布、独立 EMF、位图与非 Windows 行为不变。此项只调整合成顺序，不修订图片框位置或 109／137 DPI 取样规则。
+- 此拟议合成不作为透明图元或页边裁切的修复。双色叠放留出中，透明椭圆在页内及越界时仍有偏差；正式实现与整页验收仍待完成。
+- 形状、页底和表单元格上的两种纯色 `a:pattFill` 会画，覆盖全部 `ST_PresetPatternVal` 预设。前景和背景支持 `srgbClr`、`schemeClr`、`prstClr`、`sysClr`、`scrgbClr` 或 `hslClr`，可以带透明度、常见亮度或着色变换。缺省时前景为黑、背景为白。
+- 图案按 96 DPI 下的 8×8 格子随请求 DPI 换算。形状和单元格以左上角为原点，页底以页面原点为准。无法识别的 `prst` 仍整页失败；页底解析不了时铺白。
+- Windows 上有一条例外：请求 DPI 为 96 的正整数倍，即 96、192、288、384、480 或 576，且实际画布两轴均精确符合请求时，无颜色变换的不透明 sRGB 图案页底和本页的简单矩形使用公开 GDI＋画刷的基本纹理，以页面为原点。
+- 每个轴必须满足 `EMU × dpi = 像素数 × 914400`，且像素数必须在 1 至 4096 之间。
+- 矩形须未编组、未变换，且没有可见文字、描边或效果；非负起点与远边分别从 EMU 取整。叠放和裁切不重置图案原点。
+- 基本纹理的每个格子沿两轴均扩为 `dpi / 96` 个输出像素；不先画整张 96 DPI 幻灯片再放大。
+- 非 Windows 平台、分数倍率、任一轴不精确、颜色变换、其他宿主及原生绘制失败的情形均沿用原有取样。此例外不改变表格、连接符线掩码或图表的图案填充。
+- 连接符线条和形状描边上的图案填充同样会画。形状描边上的线性渐变和半透明纯色也会画；普通形状描边中的非标准 `a:ln/a:blipFill` 保留现有容错。非直角旋转矩形带描边时，能画的描边会画出来。这些路径不保证与官方出图逐像素一致。
 - 形状和图片上仅含可解析 `a:outerShdw` 的外阴影会画：支持 `dist` / `dir` 偏移、`blurRad` 模糊、以及 `srgbClr` / 常见 `prstClr` / `schemeClr` / `sysClr` / `scrgbClr` / `hslClr` 与 `a:alpha` 不透明度，并可应用常见亮度或着色变换。还支持 `sx` / `sy` 缩放和 `kx` / `ky` 倾斜（绕 `algn` 对齐点，缺省为底边）。常见发光会画轮廓外的色晕；映像按局部框对齐点做缩放或倾斜（常见垂直映像是底边翻转）并沿竖直方向淡出。它们与可解析外阴影的简单组合会一起画。常见柔化边缘会按半径模糊形状边缘（矩形、椭圆、圆角矩形、已列出预设和图片）；带 `extLst` 子项时仍会画。常见内阴影会按模糊、偏移和颜色叠在这些形状和图片的填充上，不要缩放或倾斜。预设阴影会把 shdw1 到 shdw20 映射为已落地的外阴影（dist / dir 取自元素，缺省为 0，rotWithShape 恒为 false；缩放或倾斜预设写入对应的 sx / sy / kx / ky / algn；shdw13 另画一层更远的浅色外阴影，shdw17 / shdw18 另画一层方向相反的浅色外阴影）。接近 Office，残差不自动标通过。直线、折线和弯曲连接符上已覆盖的效果同样会画。形状和图片上的 `a:effectDag` 若只含这些已覆盖效果（含已命名容器），会按同样方式画出。形状和图片 `effectLst` 里的 blur 与 fillOverlay（固体、渐变、图案或拉伸或平铺图片，`grpFill` 仍不叠组色）会画。其它未知或不覆盖的 `effectLst` 子项会跳过该效果，不再因此整页失败；同一列表里已覆盖的效果仍会画。未知的 `spTree` 子节点会跳过该对象，不再因此整页失败
 - 平铺（`a:tile`，默认 1:1 或按 `sx`/`sy` 缩放，可带 `tx`/`ty` 偏移和常见对齐，以及 `flip` x/y/xy）、`fillRect` 内缩（含负偏移，裁到形状内）、以及缩小或单轴缩放都会画，位置和尺寸靠近 Office，残差不自动标通过。对不齐的 srcRect 裁剪会画，残差不自动标通过。无法解码的图（如 SVG；非 Windows 上的 EMF / WMF；解不开的 WebP，以及无法识别的字节）会跳过该对象，不再因此整页失败；`a:blip` 上除灰度 / `lumMod` / `lumOff` / `alphaModFix` / 可用 `schemeClr` 的 `duotone` / `biLevel` / `clrRepl` / `blur` / `clrChange` / 固体或渐变或图案或拉伸或平铺图片 `fillOverlay`（含 `grpFill`） / 图片 `lum` / `tint` / `hsl` / `alphaCeiling` / `alphaFloor` / `alphaInv` / `alphaRepl` / `alphaBiLevel` / `alphaOutset` / `alphaMod` 容器（含多子节点，以及 `outerShdw` / `innerShdw` / `prstShdw` / `reflection` / `relOff` / `xfrm` / `blend`）、`effect` 引用（`fill` / `line` / `fillLine` / `children` 或已命名容器）以外的颜色变换会跳过该变换，不再因此整页失败。未旋转矩形上的图片填充还可叠一条简单实线描边
 - create 把文本里的 `\n` 写成段落里的 `a:br` 加后续 run。预览器按这些换行画出后续行。同一行里多个 run 目前共用第一个 run 的字号和颜色
@@ -3342,12 +3589,24 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - 椭圆的左上角和右下角按 96 dpi 四舍五入。有描边时，外接矩形的宽和高再各加 1 像素
 - 椭圆边缘用抗锯齿，并按半像素偏移。填充和描边同色时，可见轮廓就是这个外接矩形
 - 半透明填充叠在已经画好的像素上。描边颜色不同时，只留外接矩形外侧的一圈，不先把整圆涂成描边色
+- **59.3 空心细线拟议，尚未生效：** Windows 上，未编组、未旋转或翻转的本页 `ellipse` 可用原生椭圆描线。
+  只处理显式 `noFill`、不带颜色变换的不透明 `srgbClr` 居中实线、无可见文字和效果的形状。
+  页面两轴的物理尺寸均须在请求 DPI 下精确换成实际整数画布。源笔宽换算后须至少为 0.5 且小于 1.5 设备像素。
+- 从源 EMU 分别量化四边。右边和下边用起点加跨度计算；各边乘请求 DPI、除以 914400，再按 `floor(v + 0.5)` 取整。
+  对宽高均为正的整数框，两轴各移正半像素。使用 `GdipDrawEllipse`、1 像素画笔、抗锯齿和半像素偏移，直接在已有页像素上描线。
+  不用黑白覆盖图重建彩色边缘，也不新增全局混色规则。
+- 裁切由页面边界完成，不裁短椭圆几何。独立重绘已通过叠放及右下裁切；正式导出仍需逐页复验，并验证范围外输出不变。
+  更宽或更细的线、填充椭圆、其它画布、复杂样式、非 Windows 及原生绘制失败时，保留现有路径。
 - 圆角矩形的简单不透明实线用一条闭合轮廓绘制直边与圆弧。轴对齐时，以设备像素取整四边的位置及线宽；右边和下边按起点加长度后取整。
 - 带简单实线时，轴对齐的形状填充与描边共用取整后的外接框，避免细线与填充之间露出页底。
 - 大于零的线宽至少画 1 个输出像素。默认居中描边；`algn="in"` 让描边留在轮廓内侧。`noFill` 不画描边，导出不会改写源包。
 - 简单实线的抗锯齿覆盖率接近 PowerPoint；不声明逐像素一致。可用 `manual-check/office/check-pptx-round-rect-outline.ps1` 生成分宽度、尺寸和半径的对照片。
+- 不旋转的半透明纯色椭圆，内部填充与半透明纯色矩形使用同一混色规则。源色和已画像素各自按覆盖率四舍五入后相加。
+- 同一混色规则也适用于带不透明实线描边的椭圆内部；描边和抗锯齿边缘不属于本项逐像素验收范围。
 - 常见多边形预设（`triangle`、`rtTriangle`、`diamond`、`parallelogram`、`trapezoid`、`pentagon`、`hexagon`、`heptagon`、`octagon`、`decagon`、`dodecagon`、`star4` / `star5` / `star6` / `star8` / `star16` / `star24` / `star32`、`plus`、`homePlate`、`chevron`、`rightArrow` / `leftArrow` / `upArrow` / `downArrow` / `leftRightArrow` / `upDownArrow` / `quadArrow`、`notchedRightArrow`、`lightningBolt`、`snip1Rect` / `snip2SameRect` / `snip2DiagRect`，以及 `flowChartProcess` / `flowChartDecision` / `flowChartInputOutput` / `flowChartExtract` / `flowChartMerge` 别名，还有 `round1Rect` / `round2SameRect` / `round2DiagRect` / `snipRoundRect`、`arc`、`pie`、`donut`、`blockArc`、`wedgeRectCallout` / `wedgeRoundRectCallout` / `wedgeEllipseCallout` 和 `borderCallout1` / `borderCallout2` / `borderCallout3`）在不透明纯色或没有颜色变换的主题色填充下会画；顶点按默认或仅含 `val N` 的 adj 计算，并可按 `flipH` / `flipV` 与任意旋转绕框中心变换。环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。带引出线的边框标注在有简单实线时画出引出线。位置和尺寸靠近 Office，残差不自动标通过。简单描边可省略不画。较简单的自定义路径（`moveTo` / `lnTo` / `cubicBezTo` / `quadBezTo` / `arcTo` / `close`，可带常见公式）和常见装饰或立体预设会画。lighten/darken 面为近似着色，残差不自动标通过。不能求值的公式或未识别的路径命令、以及仍未列出的预设（如圆环箭头）仍整页失败
 - 另有一批常见预设按官方 DrawingML 路径定义画出，包括圆环箭头（`leftCircularArrow`、`circularArrow`、`leftRightCircularArrow`）、`bentArrow` / `uturnArrow` / `swooshArrow` 与弯曲箭头、括号和大括号、弦形和楔形、其余星形（`star7` / `star10` / `star12`）、数学运算符、其余常见流程图预设、卷轴和缎带等。接近 Office，残差不自动标通过。动作按钮、齿轮（`gear6` / `gear9`）、印章（`irregularSeal1` / `irregularSeal2`）、选项卡形（`cornerTabs` / `plaqueTabs` / `squareTabs`）、漏斗和图表标记（`chartPlus` / `chartStar` / `chartX`）同样按官方路径定义画出
+- Windows 上，本页未编组、未变换的 `funnel` 可使用原生曲线填充。该路径只处理显式不透明纯色、无描边或效果的非负坐标形状，且页面两轴在请求 DPI 下均须精确对应实际整数画布。
+- 漏斗边界从实际 EMU 分别取整，再计算预设导引。内外轮廓保留三次贝塞尔曲线并一起按偶奇规则填充。其它画布、样式、平台及自定义路径沿用现有路径。
 - 形状里的文字按 ECMA-376 21.1.2.3 逐字选字体槽。表内拉丁区间用 `a:latin`，复杂文种用 `a:cs`，`U+F000`–`U+F0FF` 用 `a:sym`，其余用 `a:ea`
 - `U+2018`–`U+201F` 在 `lang` 为 `ii-CN`、`ja-JP`、`ko-KR`、`zh-CN`、`zh-HK`、`zh-MO`、`zh-SG`、`zh-TW` 时用 `a:ea`
 - 一行的宽度是各字在自己字体里的前进宽度之和。没有本机字体时这页字不画
@@ -3355,17 +3614,35 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - 形状和表单元格文字的竖直位置按 Windows 单元格模型排：基线落在内边距顶边加 `tmAscent`。未写行距时按 1.2 倍字号累加。这是布局近似，不保证与 PowerPoint 16.0 `Slide.Export` 的字形灰阶逐像素一致
 - 宋体和微软雅黑的普通形状文字，实测竖直残差不靠全局平移或单一单元格居中公式消除。本批保持这条原路径
 - 非 Windows 上，没有描边的不透明纯色矩形按非直角绕中心填充，不整块留空。折线、弯曲连接符和 1 或 2 像素直角矩形描边会画。这些灰阶以 Windows GDI+ 为准，其它平台只要求同一位置留下墨迹。Windows 上仍是页底的邻像素，在非 Windows 上可以是页底或黑线灰阶。本机没有可区分的 Arial、Calibri、宋体、微软雅黑或黑体时，这些名字回退到同一套字形，像素可以相同；Windows 上必须能分出来
-- 形状和表单元格文字：rPr i=1 按已有单元格斜体字出图；rPr cap=all 按大写出图；a:fld 按其中已有 a:t 出图，不求值域代码；不透明 solidFill 按已有配色（含 schemeClr、prstClr 与亮度变换）出图；段前段后 spcPts 与 pPr marL/indent 按已有排版偏移出图。短段未换行的文本框上，`a:buChar` 按 typo 前进宽把该字符紧挨着写在 run 文字前（不加空格；可选仅 typeface=Calibri 的 `a:buFont` 与省略相同）；空的 `a:pPr` 与 `a:buNone` 与省略像素相同。不发明 `a:buAutoNum`、悬挂缩进、其它项目符号字体/字号/颜色，或换行后的项目符号排法。短段未换行的文本框上，非负的 `a:rPr/@spc`（百分之一磅；已测 0 / 100 / 200 / 300 / 600 / 1200）按 typo 前进宽之后加上该间距画出（0 与省略像素相同）。负间距，或与居中/右对齐、制表符、换行溢出、浮动绕排同时出现，还不画。短段未换行的 18 磅（sz=1800）Calibri 文本框上，`a:rPr/@cap=small` 按 typo 画出：已大写的 ASCII 字母仍为 18 磅；小写 ASCII 字母改为大写并画成 14.4 磅（sz=1440，即该 run 字号的 80%），typo 基线与 18 磅正文相同（官方 `Hello` 与同段 `H` 18 磅加 `ELLO` 14.4 磅像素相同；官方全小写 `hello` 与 14.4 磅 `HELLO` 下移到 18 磅基线后像素相同）。其它字号、换行、非 ASCII、数字或标点，或与斜体/粗体、字符间距、居中/右对齐、制表符、换行溢出、浮动绕排同时出现，还不画。短段未换行的 18 磅（sz=1800）Calibri 文本框上，非零 `a:rPr/@baseline`（已测 |val| 1000–50000）按 typo 画出：字号为 12 磅（sz=1200，即该 run 字号的 2/3），落在 12 磅 typo 原点上，再按 `-round(val/100000 × 18pt × 96/72)` 像素竖直平移（向上为负）。负值且该四舍五入偏移不为 0 时，官方比该式少下移 1 像素；`val=±1000` 与 12 磅字面 Hello 像素相同。`val=0` 与 `±1` 与省略的 18 磅像素相同。其它字号、换行，或与 cap/斜体/粗体、字符间距、居中/右对齐、制表符、换行溢出、浮动绕排同时出现，还不画；不发明通用 vertAlign 竖直公式。短段未换行的文本框上，run 未写 `a:rPr` 时，`a:pPr/a:defRPr` 按 typo 与把同一属性写在 `a:rPr` 上像素相同（已测 sz=2400 的 Calibri Hello）。run 已写 `a:rPr` 时以 run 为准（官方与省略 defRPr 像素相同）。短段未换行的文本框上，run 未写 `a:rPr` 且没有 `pPr` defRPr 时，`a:lstStyle/a:lvl1pPr/a:defRPr` 按 typo 与把同一属性写在 `a:rPr` 上像素相同（已测 sz=2400 的 Calibri Hello；缺省 lvl 0）。run 已写 `a:rPr` 时以 run 为准。run 已写部分 `a:rPr` 但缺 `sz`、`solidFill`、`latin`、`cap`、`baseline`、`spc`、`b` 或 `i` 时，从 `pPr` defRPr 或（没有 pPr defRPr 时）`lstStyle` lvl1pPr defRPr 按 typo 补上该缺属性，与把补全后的属性写在 `a:rPr` 上像素相同（已测缺 sz 时补 2400、缺 solidFill 时补红、缺 latin 时补 Arial、缺 cap=small / baseline=30000 / spc=300 / b=1 / i=1；空 rPr 同样补 b=1 与 18 磅 Calibri）。run 已写的属性仍以 run 为准（已测 run 仅写 sz=1800、或显式 b=0 / i=0 / cap=none / spc=0 时不采用 defRPr 的对应值）。官方同场的 `a:lstStyle/a:defPPr/a:defRPr` 在部分 rPr 上仍与省略像素相同，不发明 defPPr 继承、其它列表级别，或把 defRPr 补到 ea 等未测属性。表格单元格显式正交实线边框按已有描边色出图，已知 prstDash 虚线和对角线 lnTlToBr / lnBlToTr 同样出图；未知虚线省略。表格单元格线性渐变按已有渐变出图，半透明纯色按已有叠色出图；Medium Style 2 的 firstCol、lastRow、lastCol 按主题色出图，仅 bandCol（无 bandRow）按已有 60%/80% 列带出图；bandCol 与 bandRow 同时打开时，偶数正文行或偶数列用 60%，只有奇数正文行且奇数列才是 80%，不发明第三种混色；cNvPr hidden=1 的对象不出图；bodyPr wrap=none 按单行溢出而不折行；文字半透明 solidFill 按覆盖率叠色出图；Medium Style 2 的 lastRow 顶边按已有表头底边白条出图，firstCol、lastRow、lastCol 主题色格子在未写 run 填色时按已有表头浅色加粗文字出图；Medium Style 2 的 Accent 2–6 与无强调色（dk1）按同一已有路径用对应主题色出图；Medium Style 1 家族按主题槽本色表头与 80%/白带出图（firstCol、lastRow、lastCol 不改填色；表头浅色加粗，firstCol、lastRow、lastCol 仅加粗不改字色；lastRow 打开时末行顶边按已有主题槽色双线出图，不画 Medium Style 2 白条），并在无单元格显式边线时复用已有 2 像素、50% source-over 网格（颜色为主题槽；只画外框和横向内线，不画竖向内线；lastRow 顶边的双线替换该处横向内线）；Medium Style 4 家族按 80% 表头与 60%/80% 正文带出图（字色仍黑）：firstRow 关闭时带从第 0 行起算，bandRow 关闭时各行都是 80%，仅 bandCol（无 bandRow）时列带同样是 60%/80%；bandCol 与 bandRow 同时打开时，偶数正文行或偶数列用 60%，只有奇数正文行且奇数列才是 80%，不发明第三种混色；网格同样复用这条 2 像素路径（外框与横竖内线都画）；Medium Style 2 在已有表头底边和 lastRow 顶边白条之外，同样复用这条 2 像素路径，颜色为 lt1/白，外框和横竖内线都画；内置 No Style, Table Grid 仍走已有默认灰边；Dark Style 2 按 dk1 或双槽 Accent 表头与 60%/80% 正文带出图（firstCol、lastRow、lastCol 不改填色；表头浅色加粗，firstCol、lastRow、lastCol 仅加粗不改字色；打开 lastRow 时末行顶边按已有主题槽双线画出固定 dk1 黑条，不随 Accent 变色）；Light Style 1 家族在 firstRow+bandRow 下按 20% 主题槽叠色正文带出图（表头不填、字色仍黑；同时打开 bandCol 时，偶数正文行或偶数列叠色，只有奇数正文行且奇数列才不填），网格复用已有 2 像素路径但只画上下外框横线和表头底边横线。未写 a:ln 或写成空 a:ln（没有 noFill 或显式填色）时，p:style 的 lnRef 按主题 lnStyleLst 线宽和 lnRef 上已有配色出图。形状上已知 prstDash 虚线按已有折线虚线路出图。未写 spPr 填充且没有 noFill 时，p:style 的 fillRef 若指向主题 fillStyleLst 里纯色 phClr，按 fillRef 上已有配色出图；椭圆、圆角矩形和已列出的预设形状同样按这条纯色 fillRef 出图；未写 run 填色时，fontRef 上已有配色作为缺省字色出图。未写 spPr 填充且没有 noFill 时，p:sp 的 useBgFill 按已画好的页底在该形状覆盖处取样出图（可打穿中间图层，含非直角旋转的矩形、椭圆和圆角矩形；直角旋转的矩形与已列出的预设形状仍走同一取样；显式 solidFill 或 noFill 优先，useBgFill 优先于 fillRef）。其它 tableStyleId 的细描边仍不画。残差不自动标通过
+- 形状和表单元格文字：rPr i=1 按已有单元格斜体字出图；rPr cap=all 按大写出图；a:fld 按其中已有 a:t 出图，不求值域代码；不透明 solidFill 按已有配色（含 schemeClr、prstClr 与亮度变换）出图；段前段后 spcPts 与 pPr marL/indent 按已有排版偏移出图。短段未换行的文本框上，`a:buChar` 按 typo 前进宽把该字符紧挨着写在 run 文字前（不加空格；可选仅 typeface=Calibri 的 `a:buFont` 与省略相同）；空的 `a:pPr` 与 `a:buNone` 与省略像素相同。不发明 `a:buAutoNum`、悬挂缩进、其它项目符号字体/字号/颜色，或换行后的项目符号排法。短段未换行的文本框上，非负的 `a:rPr/@spc`（百分之一磅；已测 0 / 100 / 200 / 300 / 600 / 1200）按 typo 前进宽之后加上该间距画出（0 与省略像素相同）。负间距，或与居中/右对齐、制表符、换行溢出、浮动绕排同时出现，还不画。短段未换行的 18 磅（sz=1800）Calibri 文本框上，`a:rPr/@cap=small` 按 typo 画出：已大写的 ASCII 字母仍为 18 磅；小写 ASCII 字母改为大写并画成 14.4 磅（sz=1440，即该 run 字号的 80%），typo 基线与 18 磅正文相同（官方 `Hello` 与同段 `H` 18 磅加 `ELLO` 14.4 磅像素相同；官方全小写 `hello` 与 14.4 磅 `HELLO` 下移到 18 磅基线后像素相同）。其它字号、换行、非 ASCII、数字或标点，或与斜体/粗体、字符间距、居中/右对齐、制表符、换行溢出、浮动绕排同时出现，还不画。短段未换行的 18 磅（sz=1800）Calibri 文本框上，非零 `a:rPr/@baseline`（已测 |val| 1000–50000）按 typo 画出：字号为 12 磅（sz=1200，即该 run 字号的 2/3），落在 12 磅 typo 原点上，再按 `-round(val/100000 × 18pt × 96/72)` 像素竖直平移（向上为负）。负值且该四舍五入偏移不为 0 时，官方比该式少下移 1 像素；`val=±1000` 与 12 磅字面 Hello 像素相同。`val=0` 与 `±1` 与省略的 18 磅像素相同。其它字号、换行，或与 cap/斜体/粗体、字符间距、居中/右对齐、制表符、换行溢出、浮动绕排同时出现，还不画；不发明通用 vertAlign 竖直公式。短段未换行的文本框上，run 未写 `a:rPr` 时，`a:pPr/a:defRPr` 按 typo 与把同一属性写在 `a:rPr` 上像素相同（已测 sz=2400 的 Calibri Hello）。run 已写 `a:rPr` 时以 run 为准（官方与省略 defRPr 像素相同）。短段未换行的文本框上，run 未写 `a:rPr` 且没有 `pPr` defRPr 时，`a:lstStyle/a:lvl1pPr/a:defRPr` 按 typo 与把同一属性写在 `a:rPr` 上像素相同（已测 sz=2400 的 Calibri Hello；缺省 lvl 0）。run 已写 `a:rPr` 时以 run 为准。run 已写部分 `a:rPr` 但缺 `sz`、`solidFill`、`latin`、`cap`、`baseline`、`spc`、`b` 或 `i` 时，从 `pPr` defRPr 或（没有 pPr defRPr 时）`lstStyle` lvl1pPr defRPr 按 typo 补上该缺属性，与把补全后的属性写在 `a:rPr` 上像素相同（已测缺 sz 时补 2400、缺 solidFill 时补红、缺 latin 时补 Arial、缺 cap=small / baseline=30000 / spc=300 / b=1 / i=1；空 rPr 同样补 b=1 与 18 磅 Calibri）。run 已写的属性仍以 run 为准（已测 run 仅写 sz=1800、或显式 b=0 / i=0 / cap=none / spc=0 时不采用 defRPr 的对应值）。官方同场的 `a:lstStyle/a:defPPr/a:defRPr` 在部分 rPr 上仍与省略像素相同，不发明 defPPr 继承、其它列表级别，或把 defRPr 补到 ea 等未测属性。表格单元格显式正交实线边框按已有描边色出图，已知 prstDash 虚线和对角线 lnTlToBr / lnBlToTr 同样出图；未知虚线省略。表格单元格线性渐变按已有渐变出图，半透明纯色按已有叠色出图；Medium Style 2 的 firstCol、lastRow、lastCol 按主题色出图，仅 bandCol（无 bandRow）按已有 60%/80% 列带出图；bandCol 与 bandRow 同时打开时，偶数正文行或偶数列用 60%，只有奇数正文行且奇数列才是 80%，不发明第三种混色；cNvPr hidden=1 的对象不出图；bodyPr wrap=none 按单行溢出而不折行；文字半透明 solidFill 按覆盖率叠色出图；Medium Style 2 的 lastRow 顶边按已有表头底边白条出图，firstCol、lastRow、lastCol 主题色格子在未写 run 填色时按已有表头浅色加粗文字出图；Medium Style 2 的 Accent 2–6 与无强调色（dk1）按同一已有路径用对应主题色出图；Medium Style 1 家族按主题槽本色表头与 80%/白带出图（firstCol、lastRow、lastCol 不改填色；表头浅色加粗，firstCol、lastRow、lastCol 仅加粗不改字色；lastRow 打开时末行顶边按已有主题槽色双线出图，不画 Medium Style 2 白条），并在无单元格显式边线时复用已有 2 像素、50% source-over 网格（颜色为主题槽；只画外框和横向内线，不画竖向内线；lastRow 顶边的双线替换该处横向内线）；Medium Style 4 家族按 80% 表头与 60%/80% 正文带出图（字色仍黑）：firstRow 关闭时带从第 0 行起算，bandRow 关闭时各行都是 80%，仅 bandCol（无 bandRow）时列带同样是 60%/80%；bandCol 与 bandRow 同时打开时，偶数正文行或偶数列用 60%，只有奇数正文行且奇数列才是 80%，不发明第三种混色；Windows 上未组合、未旋转或翻转时默认网格走原生 1 磅主题色描边，其它情况回退到这条 2 像素、50% 路径（外框与横竖内线都画）；Medium Style 2 在已有表头底边和 lastRow 顶边白条之外，同样复用这条 2 像素路径，颜色为 lt1/白，外框和横竖内线都画；内置 No Style, Table Grid 在 Windows 已覆盖的无字单表上走 tx1 色原生 1 磅网格，缺少 tableStyleId 时用黑线，其它情况仍走已有默认灰边；Dark Style 2 按 dk1 或双槽 Accent 表头与 60%/80% 正文带出图（firstCol、lastRow、lastCol 不改填色；表头浅色加粗，firstCol、lastRow、lastCol 仅加粗不改字色；打开 lastRow 时末行顶边按已有主题槽双线画出固定 dk1 黑条，不随 Accent 变色）；Light Style 1 家族在 firstRow+bandRow 下按 20% 主题槽叠色正文带出图（表头不填、字色仍黑；同时打开 bandCol 时，偶数正文行或偶数列叠色，只有奇数正文行且奇数列才不填），网格复用已有 2 像素路径但只画上下外框横线和表头底边横线。未写 a:ln 或写成空 a:ln（没有 noFill 或显式填色）时，p:style 的 lnRef 按主题 lnStyleLst 线宽和 lnRef 上已有配色出图。形状上已知 prstDash 虚线按已有折线虚线路出图。未写 spPr 填充且没有 noFill 时，p:style 的 fillRef 若指向主题 fillStyleLst 里纯色 phClr，按 fillRef 上已有配色出图；椭圆、圆角矩形和已列出的预设形状同样按这条纯色 fillRef 出图；未写 run 填色时，fontRef 上已有配色作为缺省字色出图。未写 spPr 填充且没有 noFill 时，p:sp 的 useBgFill 按已画好的页底在该形状覆盖处取样出图（可打穿中间图层，含非直角旋转的矩形、椭圆和圆角矩形；直角旋转的矩形与已列出的预设形状仍走同一取样；显式 solidFill 或 noFill 优先，useBgFill 优先于 fillRef）。其它 tableStyleId 的细描边仍不画。残差不自动标通过
 - 对 Calibri 12/18/24 磅，首墨与金图对齐；36/48/72 磅首墨会低 1 像素。灰阶差记在手测里。不靠加大渐变或整页容差把差不为 0 的图算成通过。图表文字仍走 typographic 路径
 - 幻灯片图表走与 `exportChartImage` 相同的共享绘制器，按图表框的像素大小来画。位置和尺寸靠近 Office，文字不要求字素级像素对齐，残差不自动标通过。本条只约束 `exportSlideImage`，不改 xlsx 合同。
 - 已覆盖的稳定子集：簇状或堆积（含百分比堆积）柱形图和条形图、普通或堆积（含百分比堆积）折线图、带标记的散点图、普通或堆积（含百分比堆积）面积图、普通饼图、圆环图、带标记雷达图、气泡图、高低收盘股价图、三系列曲面图和复合饼图。
 - HLC 的收盘值按收盘系列的 OOXML 标记出图，不额外画固定横线。`none` 隐藏标记，`dot` 从高低竖线向右略伸，`dash` 和方形等显式标记以收盘点为中心。右图例的收盘项使用同一种标记。
 - HLC 的高低竖线包含超出高、低系列区间的有限收盘值，即使收盘标记被隐藏。
 - 堆积柱形或条形图需 `overlap` 为 100 且 `invertIfNegative` 为 0。百分比堆积还需数值轴最小 0、最大 1 和 `numFmt` `0%`。堆积面积在 Excel leftover 中需 `valAx` 的 `crossBetween` 为 `midCat`；幻灯片上 `crossBetween` 为 `between` 时按类目中心槽位出图，与类目标签和跌落线同一套横坐标。堆积折线的标记须为 `none`。圆环图只画单系列且 `holeSize` 在 10 到 90。雷达图只画 `radarStyle` 为 `marker`。散点图的 x 须为数值。股价图只画三系列高低收盘且带 `hiLowLines`、没有涨跌柱。曲面图只画三系列非线框。复合饼图只画 pie-of-pie 的缺省末三项拆分。
-- 幻灯片上还会尽量画出仅改 grouping 的堆积柱/面积/折线、`holeSize` 为 5 的圆环、`radarStyle` 为 standard 或 filled 的雷达、条形复合饼、常见柱+折线（以及柱+面积、条+折线、折线+面积、堆积柱+折线、平滑折线组合、三包装、条+面积、折线+条、面积+条、折线+柱、面积+折线、条+柱、柱+条，或四包装柱+折线+面积+条，或柱+散点、柱+饼组合，以及次坐标轴上的柱+面积、面积+折线、条+面积、折线+面积、面积+柱、条+柱、折线+柱、折线+条、面积+条或柱+条，三包装带次轴（含柱+面积+折线），或没有隐藏次分类轴的双数值轴编码（两个 valAx、一个 catAx，含柱+面积、折线+面积或柱+折线），含 insertChart 默认写出的柱形坐标轴+barDir=bar 布局）组合图、带官方式涨跌柱的高低收盘或开高低收股价图、成交量股价图（vhlc/vohlc），以及网状三维曲面或网状等高线、官方可导出的三维柱/折线/面积/饼图、三维柱或三维饼上的可见数值标签、ChartEx 漏斗、瀑布、树状图、旭日图、簇状柱形、帕累托或箱须图（按 insertChart 编码画短横标，不是统计四分位箱），以及面积、饼、散点或柱+折线组合上的可见 showVal 数据标签，饼图 showCatName / showPercent（及二者组合），柱形或折线 showCatName，showSerName 与 showLegendKey（色块在有文字的标签左侧；仅 showLegendKey 时官方不单独画出色块），次轴组合上的系列标签，环形/复合饼/气泡/雷达/股价上的可见数据标签（曲面 showVal 官方无点标签，只让图表画出），三维柱或三维饼上的 showSerName（三维 showLegendKey 色块不发明），以及带可见标签时的 showLeaderLines（不发明引导线路径），柱形、条形或散点图上的类目轴或数值轴标题（柱形和散点的数值轴标题、以及条形的类目轴标题逆时针旋转 90°），以及官方式线性、对数、指数、乘幂、多项式或移动平均趋势线（线性、对数、指数、乘幂或多项式可带接近官方的 dispEq/dispRSqr 公式；线性可按 c:forward/c:backward 前后延伸；不发明「线性 (系列名)」等本地化图例项）和 y 向或 x 向 fixedVal、stdErr、stdDev、percentage 或 cust 误差线（含簇状柱形和条形），簇状条形的对数数值轴，柱形数值轴的 c:dispUnits 缩放（不发明「千」等本地化单位标题），以及堆积柱形或条形上的官方式系列线。线性趋势线可带 c:intercept 强制截距；同一系列可同时有 x 向和 y 向误差线。同一系列可有多条趋势线；包内 c:name 可作为图例项（不发明「线性 (S1)」等本地化文案）；复合饼可按 splitType=pos（最后 splitPos 个点）、val（值严格小于 splitPos）、percent（占比×100 严格小于 splitPos）或 cust（c:secondPiePt 下标）分到第二饼或第二柱；柱形、折线或条形图上的 dateAx 可按 Excel 序列数格式化为 yyyy-mm-dd 类目标签（等距分类槽，不发明连续时间轴）；趋势线可带官方式实线 c:spPr（纯色 a:ln，或不带填充的线宽，用默认墨色，不发明本地化图例）；误差线、降线或高低线也可带官方式实线 c:spPr；气泡图 showNegBubbles 可画出负 y 的气泡（不发明负尺寸空心画法）；气泡图 bubble3D 可按相同二维位置和大小加接近的高光（不是 view3d 投影）；面积系列可带官方式 a:gradFill（在绘图区矩形上采样，省略 a:lin 时按水平默认，不发明路径渐变）；包裹或系列上的个别 dLbl 可在系列默认关闭时只画出该点的 showVal（不发明未打开的系列名或类目名）；折线涨跌柱可带官方式实心 upBars/downBars 填色（缺省仍用白/黑）；堆积折线或面积上的空跌落线从堆顶落到坐标轴；散点上的 dropLines 官方并不画，幻灯片只接受该元素、不发明跌落线；柱或条系列可带官方式 a:gradFill（在柱条自身矩形上采样，省略 a:lin 时按水平默认，不发明路径渐变）、官方式图案填充或 noFill；百分比堆积折线或面积上的空跌落线从 100% 堆顶落到坐标轴；散点上的空 hiLowLines 或空涨跌柱官方并不画，幻灯片只接受这些元素、不发明高低线或涨跌柱；堆积柱或条上带官方式实线 spPr 的 serLines 按该颜色和线宽连接堆顶（不发明其它线型）；簇状柱或条的个别 dPt 可带官方式实心、线性渐变（在该柱条矩形上采样，省略 a:lin 时沿用水平默认）、图案填充或 noFill；堆积或百分比堆积柱或条系列也可带同样的官方式填充；幻灯片可画出图表区或绘图区上显式写出的纯色、官方式图案或官方式线性渐变填色（缺省仍透明，不画 Excel 圆角外框，不把解析扩回全量 read_frame_with），也可带官方式不透明实线 a:ln（直角描边，不发明圆角）；折线或散点系列标记的 a:noFill 按空心描边画出；簇状柱或条系列可带官方式实线 a:ln 描边；气泡 sizeRepresents=w 按包内尺寸做相对宽度（标签开关关闭时不发明尺寸标签）；类目轴同时写 crosses=autoZero 与 crossesAt 时，幻灯片按 crossesAt 画交叉（与官方只写 crossesAt 相同），簇状条形同样按该交叉画条，Excel leftover 仍拒绝该组合；散点 scatterStyle=line 官方与 lineMarker 相同，幻灯片按连线散点接受该包装、不发明无标记样式（scatterStyle=none 官方无法打开，仍拒绝）；类目轴 tickLblPos=none 时隐藏类目标签、保留刻度线；tickLblPos=high 时数值标签放在远端、类目标签放在绘图区顶部（tickLblPos=low 官方与缺省相同，不发明）；tickLblSkip 按每隔 n 个类目显示标签；坐标轴上的官方式实线 a:ln 只给已有 1px 轴线着色，不发明虚线、复合线或线宽对齐；数值轴 crosses=min 官方与缺省侧相同，幻灯片接受以免跳过该图；crosses=max 把数值轴和标签放到远端；Excel leftover 仍拒绝非 autoZero 的数值轴 crosses，也不发明数值轴 crossesAt；数值轴或簇状条形数值轴 majorGridlines 上的官方式实线 a:ln 只给已有 1px 网格着色，不发明虚线或线宽对齐；类目轴 majorGridlines 在类目中心画 1px 竖向网格，簇状条形则在类目中心画 1px 横向网格（Excel leftover 仍拒绝该编码），其上的官方式实线 a:ln 同样只着色、不发明线宽对齐；簇状柱、折线或面积图的类目轴 orientation=maxMin 会颠倒类目顺序并把数值轴放到远端；类目轴 delete=1 在簇状柱、折线、面积图和簇状条形上隐藏类目轴线和标签（与 tickLblPos=none 保留轴线不同；Excel leftover 仍忽略或拒绝该编码）；簇状柱或折线 valAx crossBetween=midCat 把首尾类目放在绘图区边缘（复用面积图 midCat 槽），簇状条形 midCat 沿类目方向同样把首尾类目放在边缘并裁切首尾条，堆积或百分比堆积的柱、条和折线 midCat 复用同一类目中心槽，Excel leftover 仍拒绝柱形、折线和条形 midCat；散点图 x/y 轴 orientation=maxMin 按已有数值映射翻转坐标，delete=1 隐藏该轴线和标签，面积图 valAx delete=1 与气泡图 x/y 轴 delete=1 同样隐藏该轴线和标签，堆积或百分比堆积的柱、条、折线和面积图 valAx delete=1 同样隐藏该轴线和标签，orientation=maxMin 按已有数值映射翻转坐标，这些图上的 showVal（不写显式 dLblPos）按已有堆积标签位置出图，堆积柱、条、折线和面积图 valAx logBase=10 按已有对数刻度出图，普通面积图 valAx logBase=10 与散点图 x/y 轴 logBase=10 同样按已有对数映射出图，幻灯片上对数轴可与 showVal 同时出图（柱、条、折线、面积，含堆积），dLbl numFmt formatCode=0.00（配合 showVal，含簇状或堆积柱）按两位小数出图、formatCode=0.0 按一位小数出图、formatCode=0.000 按三位小数出图，幻灯片上簇状柱形图 valAx numFmt formatCode=0.000（sourceLinked=0）按三位小数刻度出图，幻灯片形状或表格文字的 rPr i=1 按已有单元格斜体字出图、rPr cap=all 按大写出图、a:fld 按其中已有 a:t 出图，幻灯片上散点图系列可带官方式 a:prstDash（沿已有虚线笔），堆积或百分比堆积折线系列 c:smooth=1 按已有平滑折线出图，幻灯片上面积图系列可带官方式 a:prstDash（沿已有虚线笔，含簇状、堆积与百分比堆积），Excel leftover 仍拒绝散点、面积、气泡或堆积轴反向或删除以及堆积可见数值标签、堆积或面积或散点对数坐标、对数轴上的可见数值标签、非常规 numFmt、散点虚线笔、堆积或百分比堆积平滑折线以及面积虚线笔；柱或条形 dLblPos=inBase/ctr、折线 dLblPos=t/ctr/l/b、散点 dLblPos=t/ctr/l/b 与气泡 dLblPos=t/b 的可见数值标签按接近官方的位置出图，Excel leftover 仍拒绝这些位置；饼或圆环系列可带官方式 a:gradFill（省略 a:lin 时按水平默认，在饼图正方形上采样）或官方式 a:pattFill（含单个 dPt；按已有图案规则在画布像素上采样，不发明扇区描边）；气泡系列的 a:noFill 不画气泡（标签开关关闭时不发明尺寸标签）；折线包装 c:smooth=1 且系列 smooth=0 时官方不画曲线，幻灯片只接受该包装、不发明平滑线。均接近 Office，残差保持待审，不自动标通过。缺省图表区透明，透出幻灯片底色。xlsx 里同样因不完整夹具而保持 NI 的门限不在本项放宽。其它还不能画的不完整或未列出图表变体，在还不能画时会跳过该图表，不再因此整页失败。不是 InkML 的 `contentPart` 会跳过该对象，不再因此整页失败。
+- 幻灯片上还会尽量画出仅改 grouping 的堆积柱/面积/折线、`holeSize` 为 5 的圆环、`radarStyle` 为 standard 或 filled 的雷达、条形复合饼、常见柱+折线（以及柱+面积、条+折线、折线+面积、堆积柱+折线、平滑折线组合、三包装、条+面积、折线+条、面积+条、折线+柱、面积+折线、条+柱、柱+条，或四包装柱+折线+面积+条，或柱+散点、柱+饼组合，以及次坐标轴上的柱+面积、面积+折线、条+面积、折线+面积、面积+柱、条+柱、折线+柱、折线+条、面积+条或柱+条，三包装带次轴（含柱+面积+折线），或没有隐藏次分类轴的双数值轴编码（两个 valAx、一个 catAx，含柱+面积、折线+面积或柱+折线），含 insertChart 默认写出的柱形坐标轴+barDir=bar 布局）组合图、带官方式涨跌柱的高低收盘或开高低收股价图、成交量股价图（vhlc/vohlc），以及网状三维曲面或网状等高线、官方可导出的三维柱/折线/面积/饼图、三维柱或三维饼上的可见数值标签、ChartEx 漏斗、瀑布、树状图、旭日图、簇状柱形、帕累托或箱须图（按 insertChart 编码画短横标，不是统计四分位箱），以及面积、饼、散点或柱+折线组合上的可见 showVal 数据标签，饼图 showCatName / showPercent（及二者组合），柱形或折线 showCatName，showSerName 与 showLegendKey（色块在有文字的标签左侧；仅 showLegendKey 时官方不单独画出色块），次轴组合上的系列标签，环形/复合饼/气泡/雷达/股价上的可见数据标签（曲面 showVal 官方无点标签，只让图表画出），三维柱或三维饼上的 showSerName（三维 showLegendKey 色块不发明），以及带可见标签时的 showLeaderLines（普通二维饼图见下述 59.6，其余类型不构造新引导线路径），柱形、条形或散点图上的类目轴或数值轴标题（柱形和散点的数值轴标题、以及条形的类目轴标题逆时针旋转 90°），以及官方式线性、对数、指数、乘幂、多项式或移动平均趋势线（线性、对数、指数、乘幂或多项式可带接近官方的 dispEq/dispRSqr 公式；线性可按 c:forward/c:backward 前后延伸；不发明「线性 (系列名)」等本地化图例项）和 y 向或 x 向 fixedVal、stdErr、stdDev、percentage 或 cust 误差线（含簇状柱形和条形），簇状条形的对数数值轴，柱形数值轴的 c:dispUnits 缩放（不发明「千」等本地化单位标题），以及堆积柱形或条形上的官方式系列线。线性趋势线可带 c:intercept 强制截距；同一系列可同时有 x 向和 y 向误差线。同一系列可有多条趋势线；包内 c:name 可作为图例项（不发明「线性 (S1)」等本地化文案）；复合饼可按 splitType=pos（最后 splitPos 个点）、val（值严格小于 splitPos）、percent（占比×100 严格小于 splitPos）或 cust（c:secondPiePt 下标）分到第二饼或第二柱；柱形、折线或条形图上的 dateAx 可按 Excel 序列数格式化为 yyyy-mm-dd 类目标签（等距分类槽，不发明连续时间轴）；趋势线可带官方式实线 c:spPr（纯色 a:ln，或不带填充的线宽，用默认墨色，不发明本地化图例）；误差线、降线或高低线也可带官方式实线 c:spPr；气泡图 showNegBubbles 可画出负 y 的气泡（不发明负尺寸空心画法）；气泡图 bubble3D 可按相同二维位置和大小加接近的高光（不是 view3d 投影）；面积系列可带官方式 a:gradFill（在绘图区矩形上采样，省略 a:lin 时按水平默认，不发明路径渐变）；包裹或系列上的个别 dLbl 可在系列默认关闭时只画出该点的 showVal（不发明未打开的系列名或类目名）；折线涨跌柱可带官方式实心 upBars/downBars 填色（缺省仍用白/黑）；堆积折线或面积上的空跌落线从堆顶落到坐标轴；散点上的 dropLines 官方并不画，幻灯片只接受该元素、不发明跌落线；柱或条系列可带官方式 a:gradFill（在柱条自身矩形上采样，省略 a:lin 时按水平默认，不发明路径渐变）、官方式图案填充或 noFill；百分比堆积折线或面积上的空跌落线从 100% 堆顶落到坐标轴；散点上的空 hiLowLines 或空涨跌柱官方并不画，幻灯片只接受这些元素、不发明高低线或涨跌柱；堆积柱或条上带官方式实线 spPr 的 serLines 按该颜色和线宽连接堆顶（不发明其它线型）；簇状柱或条的个别 dPt 可带官方式实心、线性渐变（在该柱条矩形上采样，省略 a:lin 时沿用水平默认）、图案填充或 noFill；堆积或百分比堆积柱或条系列也可带同样的官方式填充；幻灯片可画出图表区或绘图区上显式写出的纯色、官方式图案或官方式线性渐变填色（缺省仍透明，不画 Excel 圆角外框，不把解析扩回全量 read_frame_with），也可带官方式不透明实线 a:ln（直角描边，不发明圆角）；折线或散点系列标记的 a:noFill 按空心描边画出；簇状柱或条系列可带官方式实线 a:ln 描边；气泡 sizeRepresents=w 按包内尺寸做相对宽度（标签开关关闭时不发明尺寸标签）；类目轴同时写 crosses=autoZero 与 crossesAt 时，幻灯片按 crossesAt 画交叉（与官方只写 crossesAt 相同），簇状条形同样按该交叉画条，Excel leftover 仍拒绝该组合；散点 scatterStyle=line 官方与 lineMarker 相同，幻灯片按连线散点接受该包装、不发明无标记样式（scatterStyle=none 官方无法打开，仍拒绝）；类目轴 tickLblPos=none 时隐藏类目标签、保留刻度线；tickLblPos=high 时数值标签放在远端、类目标签放在绘图区顶部（tickLblPos=low 官方与缺省相同，不发明）；tickLblSkip 按每隔 n 个类目显示标签；坐标轴上的官方式实线 a:ln 只给已有 1px 轴线着色，不发明虚线、复合线或线宽对齐；数值轴 crosses=min 官方与缺省侧相同，幻灯片接受以免跳过该图；crosses=max 把数值轴和标签放到远端；Excel leftover 仍拒绝非 autoZero 的数值轴 crosses，也不发明数值轴 crossesAt；数值轴或簇状条形数值轴 majorGridlines 上的官方式实线 a:ln 只给已有 1px 网格着色，不发明虚线或线宽对齐；类目轴 majorGridlines 在类目中心画 1px 竖向网格，簇状条形则在类目中心画 1px 横向网格（Excel leftover 仍拒绝该编码），其上的官方式实线 a:ln 同样只着色、不发明线宽对齐；簇状柱、折线或面积图的类目轴 orientation=maxMin 会颠倒类目顺序并把数值轴放到远端；类目轴 delete=1 在簇状柱、折线、面积图和簇状条形上隐藏类目轴线和标签（与 tickLblPos=none 保留轴线不同；Excel leftover 仍忽略或拒绝该编码）；簇状柱或折线 valAx crossBetween=midCat 把首尾类目放在绘图区边缘（复用面积图 midCat 槽），簇状条形 midCat 沿类目方向同样把首尾类目放在边缘并裁切首尾条，堆积或百分比堆积的柱、条和折线 midCat 复用同一类目中心槽，Excel leftover 仍拒绝柱形、折线和条形 midCat；散点图 x/y 轴 orientation=maxMin 按已有数值映射翻转坐标，delete=1 隐藏该轴线和标签，面积图 valAx delete=1 与气泡图 x/y 轴 delete=1 同样隐藏该轴线和标签，堆积或百分比堆积的柱、条、折线和面积图 valAx delete=1 同样隐藏该轴线和标签，orientation=maxMin 按已有数值映射翻转坐标，这些图上的 showVal（不写显式 dLblPos）按已有堆积标签位置出图，堆积柱、条、折线和面积图 valAx logBase=10 按已有对数刻度出图，普通面积图 valAx logBase=10 与散点图 x/y 轴 logBase=10 同样按已有对数映射出图，幻灯片上对数轴可与 showVal 同时出图（柱、条、折线、面积，含堆积），dLbl numFmt formatCode=0.00（配合 showVal，含簇状或堆积柱）按两位小数出图、formatCode=0.0 按一位小数出图、formatCode=0.000 按三位小数出图，幻灯片上簇状柱形图 valAx numFmt formatCode=0.000（sourceLinked=0）按三位小数刻度出图，幻灯片形状或表格文字的 rPr i=1 按已有单元格斜体字出图、rPr cap=all 按大写出图、a:fld 按其中已有 a:t 出图，幻灯片上散点图系列可带官方式 a:prstDash（沿已有虚线笔），堆积或百分比堆积折线系列 c:smooth=1 按已有平滑折线出图，幻灯片上面积图系列可带官方式 a:prstDash（沿已有虚线笔，含簇状、堆积与百分比堆积），Excel leftover 仍拒绝散点、面积、气泡或堆积轴反向或删除以及堆积可见数值标签、堆积或面积或散点对数坐标、对数轴上的可见数值标签、非常规 numFmt、散点虚线笔、堆积或百分比堆积平滑折线以及面积虚线笔；柱或条形 dLblPos=inBase/ctr、折线 dLblPos=t/ctr/l/b、散点 dLblPos=t/ctr/l/b 与气泡 dLblPos=t/b 的可见数值标签按接近官方的位置出图，Excel leftover 仍拒绝这些位置；饼或圆环系列可带官方式 a:gradFill（省略 a:lin 时按水平默认，在饼图正方形上采样）或官方式 a:pattFill（含单个 dPt；按已有图案规则在画布像素上采样，不发明扇区描边）；气泡系列的 a:noFill 不画气泡（标签开关关闭时不发明尺寸标签）；折线包装 c:smooth=1 且系列 smooth=0 时官方不画曲线，幻灯片只接受该包装、不发明平滑线。均接近 Office，残差保持待审，不自动标通过。缺省图表区透明，透出幻灯片底色。xlsx 里同样因不完整夹具而保持 NI 的门限不在本项放宽。其它还不能画的不完整或未列出图表变体，在还不能画时会跳过该图表，不再因此整页失败。不是 InkML 的 `contentPart` 会跳过该对象，不再因此整页失败。
 - 幻灯片上不画 Excel 的圆角外框。有标题时，绘图区比 Excel 再低 7 像素。右侧图例按 GDI+ 默认排版宽度留空。字形前进宽度更窄，用它会把类目槽撑宽，柱越往右越偏。
-- 表先画纯色单元格。横向合并：锚格 `gridSpan`、后续 `hMerge`；纵向合并：锚格 `rowSpan`、后续 `vMerge`。锚格填色和文字铺满合并框；有表样式、显式边线或默认无样式灰边都可以画，默认灰边在合并内部不画内线（外框和未合并区的内线仍画）。同时有两种合并的矩形块也可以画。去掉表样式且单元格没有显式边线（`lnL` / `lnR` / `lnT` / `lnB` 等）时，在文字之前画默认 2 像素、50% 黑 source-over 网格；每条外框和内线单独描，交点两次叠色。列、行边缘按累计 EMU 取整。有 `tableStyle`、单元格显式边线、或不是内置 No Style, Table Grid（`{5940675A-B579-460E-94D1-54222C63F5DA}`）的 `tableStyleId` 时不加这套默认网格；该内置 Table Grid 样式仍走已有默认灰边。中段和整数内角已与 PowerPoint 16.0 对齐；交点抗锯齿尚未差 0，见 `.plan/2026年-11月-16日-⚠️-pptx-表单元格灰边.md`。然后画单元格文字。缺少对应锚格或继续格、合并重叠、或继续格自己带大于 1 的 span 时仍尽量画，不再因此整页失败。
+- PowerPoint 59.7 为普通簇状柱形图的数值轴主网格线读取不透明实线主题色。基础主题来自本页版式关联的母版主题。
+- 只有通过内部关系关联且带完整 `a:clrScheme` 的覆盖部件参与取色。图表色板优先于幻灯片色板，幻灯片色板优先于基础主题。此切片不读取版式色板覆盖。
+- 色表映射与色板选择分开处理。优先使用图表 `c:clrMapOvr` 的显式映射，再依次检查幻灯片、版式和母版。
+- 在有效色板中取映射后的槽位，再按 XML 顺序应用整数 `lumMod` 和 `lumOff`。前者逐通道乘以给定比例，后者逐通道加上 `255` 乘以给定偏移。变换全部完成后才四舍五入并限制在 0 到 255。
+- 此路径接受样本中的平头笔 `cap="flat"` 和 `a:round` 圆接缝组合。等效直接色也可使用该组合。已支持的直接色保持原值；未覆盖的描边仍按旧规则处理。
+- 此路径只给已有的 1 像素网格着色，不改变绘图区、笔宽和文字位置。堆积柱、组合图、其它图表元素和宿主仍走原路径。
+- 整页仍可能有差异，见 [59.7 实施切片](../.plan/2026年-12月-31日-⚠️-pptx-簇状柱形图网格线主题描边.md)。
+- PowerPoint 59.6 的近似绘制只用于幻灯片普通二维饼图。`c:dLblPos=outEnd` 的默认标签画在扇区外侧。
+- 对单点 `c:dLbl`，带受支持 `c:manualLayout` 时按整幅图表框的宽高换算 factor 位移。省略 `c:xMode` 与 `c:yMode` 时视为 factor。显式零位移不同于省略单点布局。
+- 删除单个标签或关闭单点数值不需要手动布局。点级配置中省略的显隐项视为开启；没有点级配置的点仍用系列开关。
+- 省略手动布局时，开关 `c:showLeaderLines` 不改变输出。对已覆盖的手动布局，开启时尝试绘制引导线；关闭时只移动标签。
+- 该路径的标签默认位置、折线接点及像素覆盖仍有偏差。绘制不是逐像素支持。圆环、复合饼、三维图、其它图表类型、Excel 和 Word 不使用此路径。详见 [59.6 实施切片](../.plan/2027年-1月-1日-⚠️-pptx-二维饼图手动标签与引导线.md)。
+- 表先画纯色单元格。横向合并用 `gridSpan` 和 `hMerge`，纵向合并用 `rowSpan` 和 `vMerge`，两种合并可以组成同一矩形块。锚格填色和文字铺满合并框。
+- 合并区域仍支持表样式、显式边线和默认灰边。默认灰边跳过合并区内部的线，保留外框和未合并区内线。
+- 没有自定义表样式或显式边线时，缺少 `tableStyleId` 或引用内置 `No Style, Table Grid`（`{5940675A-B579-460E-94D1-54222C63F5DA}`）使用默认网格。其他 `tableStyleId` 不使用这套网格。
+- 列、行边缘按累计 EMU 取整，先画网格再画文字。适用 59.17 时走原生网格；默认灰边回退则逐段画 2 像素、50% 不透明的黑线，交点两次叠色。
+- 默认灰边的中段和整数内角与 PowerPoint 16.0 对齐，交点抗锯齿仍有差异，见[表单元格灰边切片](../.plan/2026年-11月-16日-⚠️-pptx-表单元格灰边.md)。
+- 缺少锚格或继续格、合并重叠或继续格自身的跨度大于 1 时仍尽量画，整页不因此失败。
 - 单元格文字跟形状文字同一套字体槽和基线。run 没写 `sz` 时用 18 磅
+- PowerPoint 59.9 的 Medium Style 1 默认网格以本节后面三条正式契约为准。未覆盖的缩放、变换、合并、其它前景、非 Windows 或原生绘制失败时，回退到下面旧的 2 像素网格和双线。详见 [59.9 实施切片](../.plan/2026年-12月-31日-⚠️-pptx-Medium-Style-1-默认网格.md)。
 - 水平默认靠左，垂直默认靠上。边距没写时左右各 91440 EMU，上下各 45720 EMU
 - `a:tcPr` 写了 `marL`、`marR`、`marT`、`marB` 或 `anchor` 就用写下的值
 - run 没写字体时，拉丁用主题 minor 的 `a:latin`。主题里没有这个名字就用 Calibri
@@ -3373,16 +3650,31 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - 内置样式 `{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}` 且 `firstRow` 打开时，首行在 run 没写粗体和字色的情况下加粗，字用白色
 - 同一内置样式的最小外观子合同（公开官方多样本锁定，含默认 Office 主题 accent1=4F81BD 与 accent1=FF0000）：无显式不透明单元格 solidFill 时画样式填色。
 firstRow 打开时首行填主题 accent1 本色；bandRow 打开时正文行从首行之后（或 firstRow 关闭时从第 0 行）起算，偶数行把 accent1 在线性 sRGB（IEC 61966-2-1）里向白做 60% tint，奇数行做 80%。显式不透明 solidFill 覆盖样式填色。横向或纵向合并的样式填色铺满合并框，不在合并格内画内线。
-firstRow 打开时，在 96dpi 幻灯片画布上沿首行底边画 4 像素实心白条（上下各 2 像素），横向铺满表宽；纵向合并穿过首行底边时，白条在合并框内被抑制。Medium Style 1 家族（MS-OE376：底样式 dk1，Accent 1–6 把 dk1 换成对应 accent）官方锁定：firstRow 打开时首行填主题槽本色；bandRow 打开时正文行从首行之后（或 firstRow 关闭时从第 0 行）起算，偶数行把主题槽在线性 sRGB 里向白做 80% tint，奇数行为白；仅 bandCol（无 bandRow）时列带同样是 80%/白；bandCol 与 bandRow 同时打开时，偶数正文行或偶数列用 80% tint，只有奇数正文行且奇数列才是白；firstRow 打开且带色关闭时正文为白。firstCol、lastRow、lastCol 不把格子改成主题色。不画 Medium Style 2 那条白条。lastRow 打开时，沿末行顶边以格线为中线画两条 1 像素主题槽本色实线（中间 2 像素空隙露出已有填色），并省略该处原 2 像素 50% 内横线；不是白条，也不发明 Dark Style 2 那类黑条。表头在 run 没写粗体和字色时加粗并用白色；firstCol、lastRow、lastCol 的非表头格子只加粗、字色仍黑。
+firstRow 打开时，在 96dpi 幻灯片画布上沿首行底边画 4 像素实心白条（上下各 2 像素），横向铺满表宽；纵向合并穿过首行底边时，白条在合并框内被抑制。Medium Style 1 家族（MS-OE376：底样式 dk1，Accent 1–6 把 dk1 换成对应 accent）官方锁定：firstRow 打开时首行填主题槽本色；bandRow 打开时正文行从首行之后（或 firstRow 关闭时从第 0 行）起算，偶数行把主题槽在线性 sRGB 里向白做 80% tint，奇数行为白；仅 bandCol（无 bandRow）时列带同样是 80%/白；bandCol 与 bandRow 同时打开时，偶数正文行或偶数列用 80% tint，只有奇数正文行且奇数列才是白；firstRow 打开且带色关闭时正文为白。firstCol、lastRow、lastCol 不把格子改成主题色。不画 Medium Style 2 那条白条。lastRow 打开时，Windows 原生路径按后面 59.9 契约画两条 4／3 磅实条；未覆盖时回退为沿末行顶边以格线为中线画两条 1 像素主题槽本色实线（中间 2 像素空隙露出已有填色），并省略该处原 2 像素 50% 内横线。不是白条，也不发明 Dark Style 2 那类黑条。表头在 run 没写粗体和字色时加粗并用白色；firstCol、lastRow、lastCol 的非表头格子只加粗、字色仍黑。
 Medium Style 4 家族（同样 dk1 / accent 替换）锁定 firstRow / bandRow / 仅 bandCol：首行（或 bandRow 关闭时的各行）是 80% tint；bandRow 打开时正文带从首行之后（或 firstRow 关闭时从第 0 行）起算，偶数行 60%、奇数行 80%；仅 bandCol（无 bandRow）时列带同样是 60%/80%；bandCol 与 bandRow 同时打开时，偶数正文行或偶数列用 60%，只有奇数正文行且奇数列才是 80%，不发明第三种混色。firstCol、lastRow、lastCol 不改填色；字色仍黑。
 Dark Style 2 家族官方锁定：底样式（`{5202B0CA-FC54-4496-8BCA-5EF66A818D29}`）firstRow 打开时首行填 dk1 本色，正文带把 dk1 在线性 sRGB 里向白做 60%/80% tint。双槽 Accent 变体表头改用偶数 accent 本色（Accent 1/2 用 accent2，3/4 用 accent4，5/6 用 accent6），正文带改用奇数 accent 的同样 60%/80% tint；末行顶边双线颜色仍是 dk1，不随 Accent 替换。bandRow 打开时正文行从首行之后（或 firstRow 关闭时从第 0 行）起算；仅 bandCol（无 bandRow）时列带同样是 60%/80%；bandCol 与 bandRow 同时打开时，偶数正文行或偶数列用 60%，只有奇数正文行且奇数列才是 80%，不发明第三种混色；firstRow 打开且带色关闭时正文为 80% tint。firstCol、lastRow、lastCol 不把格子改成主题色。不画 Medium Style 2 白条。打开 lastRow 时，沿末行顶边以格线为中线画两条 1 像素实心 dk1 线（中间 2 像素空隙露出已有填色）；不发明条带外侧抗锯齿。表头在 run 没写粗体和字色时加粗并用白色；firstCol、lastRow、lastCol 的非表头格子只加粗、字色仍黑。
-Medium Style 1 / 4 在单元格没有显式边线时，复用已有默认 2 像素网格路径，把 50% 黑换成主题槽色（底样式 dk1，Accent 1–6 为对应 accent）source-over 叠在已有填色和页底上；交点仍是两次 50% 叠色。Medium Style 1 只画外框和横向内线，不画竖向内线；打开 lastRow 时末行顶边改走上面的主题槽双线，不再画该处 2 像素 50% 内横线；Medium Style 4 与 Table Grid 仍画完整横竖网格。Medium Style 2 在已有 4 像素实心白条之外，同样复用这条 2 像素路径，颜色为主题 lt1（缺省为白），外框和横竖内线都画。残差与交点抗锯齿不自动标通过。Light Style 1 家族（MS-OE376：底样式 tx1/dk1，Accent 1–6 把 tx1 换成对应 accent）锁定 firstRow+bandRow：表头不填色；偶数正文行把主题槽以 20% sRGB source-over 叠在已有页底上；同时打开 bandCol 时，偶数列同样叠色（与带1 行做 OR），只有奇数正文行且奇数列才不填；无单元格显式边线时复用已有 2 像素、50% 主题槽网格，只画上下外框横线和表头底边横线，不画竖线或其它内横线。打开 lastRow 时末行顶边也走同一条 2 像素 50% 横线，未写 run 填色时末行字仍黑并加粗。firstRow=0 或 bandRow=0 不发明。Light Style 2 家族（同样 dk1 / accent 替换）只锁定 firstRow+bandRow：表头填主题槽本色，正文即使打开 bandRow 也不填色；无单元格显式边线时复用已有 2 像素、50% 主题槽网格，只画外框和全部横线，不画竖向内线。打开 lastRow 时末行顶边按已有 Medium Style 1 的双线出图，颜色为表头同一主题槽本色（不是固定 dk1），不发明外侧抗锯齿，未写 run 填色时末行字仍黑并加粗。表头在 run 没写粗体和字色时加粗并用白色。Light Style 3 家族锁定 firstRow+bandRow：填色与 Light Style 1 相同（表头不填，偶数正文行 20% 叠色；同时打开 bandCol 时同样按行或列的带1 叠色）；无单元格显式边线时复用已有 2 像素、50% 主题槽完整横竖网格，并在表头底边以格线为中线画 2 像素主题槽本色实条，覆盖该处 50% 网格。打开 lastRow 时末行顶边按已有 Medium Style 1 的双线出图，颜色为表头同一主题槽本色（不是固定 dk1），不发明外侧抗锯齿，未写 run 填色时末行字仍黑并加粗。表头字色仍黑。Light Style 2 / 3 的 firstRow=0 或 bandRow=0 不发明。Medium Style 3 家族（MS-OE376：底样式 dk1，Accent 1–6 只替换表头主题槽）只锁定 firstRow+bandRow：表头填主题槽本色；正文带1 固定为 dk1 的 80% 线性 sRGB tint，带2 为白，不随 Accent 变体改成主题槽带；同时打开 bandCol 时按带1 行或列的 OR 填色，只有奇数正文行且奇数列才是白。没有竖线和正文内横线。上下外框和表头底边各以格线为中线画 2 像素实心 dk1 条；打开 lastRow 时末行填色仍为白，顶边按已有 Medium Style 1 的 dk1 双线出图（即使 Accent 变体也是 dk1，不发明外侧抗锯齿），未写 run 填色时末行字仍黑并加粗。打开 firstCol 或 lastCol 时，对应列的正文格改为表头同一主题槽本色，未写 run 填色时用白色加粗字；不发明内侧白条。同时打开 lastRow 时，末行交格仍走 lastRow 白底和加粗黑字，不改成侧列主题槽填色或白字。firstRow=0 或 bandRow=0 不发明。Dark Style 1 家族只锁定 firstRow+bandRow：表头始终填 dk1。底样式正文带是 dk1 的 60%/80% 线性 sRGB tint；Accent 1–6 正文偶数行把对应 accent 向黑做 40% 线性 sRGB shade，奇数行填 accent 本色。打开 firstCol 或 lastCol 时，对应列的正文格改为同一 40% 线性 sRGB tint（底样式）或 40% shade（Accent），表头仍是 dk1；并沿该列内侧格线以格线为中线，从表头底边白条画到表底画 2 像素实心白条，不穿过表头格子；同时打开 lastRow 时这条白条只画到末行顶边白条，不穿过末行格子，末行填色仍走 lastRow（firstCol 或 lastCol 交格都一样）。不发明条带外侧抗锯齿。没有正文内横线。表头底边以格线为中线画 2 像素实心白条（不是 Medium Style 2 的 4 像素白条）；不发明条带外侧抗锯齿。表头在 run 没写粗体和字色时加粗并用白色；正文未写 run 填色时也用白色、不加粗。同时打开 bandCol 时按已有带1 行或列的 OR 填色，只有奇数正文行且奇数列才走带2。打开 lastRow 时，末行改为 dk1 的 40% 线性 sRGB tint（底样式）或 accent 的 60% 线性 sRGB shade（Accent，对应 dml shade 40000），未写 run 填色时仍用白色并加粗；末行顶边以格线为中线画 2 像素实心白条，不发明外侧抗锯齿。firstRow=0 或 bandRow=0 不发明。其它 tableStyleId 以及 Themed Style 仍不发明（Themed Style 的 tblBg 主题渐变停点与现有 dml tint/satMod 路径对不上，不发明新算法）。
+Medium Style 1 在 Windows 原生描边未覆盖或失败时，回退到已有默认 2 像素网格路径，把 50% 黑换成主题槽色（底样式 dk1，Accent 1–6 为对应 accent）source-over 叠在已有填色和页底上；交点仍是两次 50% 叠色。回退路径只画外框和横向内线，不画竖向内线；打开 lastRow 时末行顶边改走上面的主题槽双线，不再画该处 2 像素 50% 内横线。Medium Style 4 在 Windows 原生描边未覆盖或失败时，回退到同一套 2 像素、50% 主题槽完整横竖网格；Table Grid 在 Windows 原生描边未覆盖或失败时，仍画这套完整横竖网格。Medium Style 2 在已有 4 像素实心白条之外，同样复用这条 2 像素路径，颜色为主题 lt1（缺省为白），外框和横竖内线都画。残差与交点抗锯齿不自动标通过。Light Style 1 家族（MS-OE376：底样式 tx1/dk1，Accent 1–6 把 tx1 换成对应 accent）锁定 firstRow+bandRow：表头不填色；偶数正文行把主题槽以 20% sRGB source-over 叠在已有页底上；同时打开 bandCol 时，偶数列同样叠色（与带1 行做 OR），只有奇数正文行且奇数列才不填；无单元格显式边线时复用已有 2 像素、50% 主题槽网格，只画上下外框横线和表头底边横线，不画竖线或其它内横线。打开 lastRow 时末行顶边也走同一条 2 像素 50% 横线，未写 run 填色时末行字仍黑并加粗。firstRow=0 或 bandRow=0 不发明。Light Style 2 家族（同样 dk1 / accent 替换）只锁定 firstRow+bandRow：表头填主题槽本色，正文即使打开 bandRow 也不填色；无单元格显式边线时复用已有 2 像素、50% 主题槽网格，只画外框和全部横线，不画竖向内线。打开 lastRow 时末行顶边按已有 Medium Style 1 的双线出图，颜色为表头同一主题槽本色（不是固定 dk1），不发明外侧抗锯齿，未写 run 填色时末行字仍黑并加粗。表头在 run 没写粗体和字色时加粗并用白色。Light Style 3 家族锁定 firstRow+bandRow：填色与 Light Style 1 相同（表头不填，偶数正文行 20% 叠色；同时打开 bandCol 时同样按行或列的带1 叠色）；无单元格显式边线时复用已有 2 像素、50% 主题槽完整横竖网格，并在表头底边以格线为中线画 2 像素主题槽本色实条，覆盖该处 50% 网格。打开 lastRow 时末行顶边按已有 Medium Style 1 的双线出图，颜色为表头同一主题槽本色（不是固定 dk1），不发明外侧抗锯齿，未写 run 填色时末行字仍黑并加粗。表头字色仍黑。Light Style 2 / 3 的 firstRow=0 或 bandRow=0 不发明。Medium Style 3 家族（MS-OE376：底样式 dk1，Accent 1–6 只替换表头主题槽）只锁定 firstRow+bandRow：表头填主题槽本色；正文带1 固定为 dk1 的 80% 线性 sRGB tint，带2 为白，不随 Accent 变体改成主题槽带；同时打开 bandCol 时按带1 行或列的 OR 填色，只有奇数正文行且奇数列才是白。没有竖线和正文内横线。上下外框和表头底边各以格线为中线画 2 像素实心 dk1 条；打开 lastRow 时末行填色仍为白，顶边按已有 Medium Style 1 的 dk1 双线出图（即使 Accent 变体也是 dk1，不发明外侧抗锯齿），未写 run 填色时末行字仍黑并加粗。打开 firstCol 或 lastCol 时，对应列的正文格改为表头同一主题槽本色，未写 run 填色时用白色加粗字；不发明内侧白条。同时打开 lastRow 时，末行交格仍走 lastRow 白底和加粗黑字，不改成侧列主题槽填色或白字。firstRow=0 或 bandRow=0 不发明。Dark Style 1 家族只锁定 firstRow+bandRow：表头始终填 dk1。底样式正文带是 dk1 的 60%/80% 线性 sRGB tint；Accent 1–6 正文偶数行把对应 accent 向黑做 40% 线性 sRGB shade，奇数行填 accent 本色。打开 firstCol 或 lastCol 时，对应列的正文格改为同一 40% 线性 sRGB tint（底样式）或 40% shade（Accent），表头仍是 dk1；并沿该列内侧格线以格线为中线，从表头底边白条画到表底画 2 像素实心白条，不穿过表头格子；同时打开 lastRow 时这条白条只画到末行顶边白条，不穿过末行格子，末行填色仍走 lastRow（firstCol 或 lastCol 交格都一样）。不发明条带外侧抗锯齿。没有正文内横线。表头底边以格线为中线画 2 像素实心白条（不是 Medium Style 2 的 4 像素白条）；不发明条带外侧抗锯齿。表头在 run 没写粗体和字色时加粗并用白色；正文未写 run 填色时也用白色、不加粗。同时打开 bandCol 时按已有带1 行或列的 OR 填色，只有奇数正文行且奇数列才走带2。打开 lastRow 时，末行改为 dk1 的 40% 线性 sRGB tint（底样式）或 accent 的 60% 线性 sRGB shade（Accent，对应 dml shade 40000），未写 run 填色时仍用白色并加粗；末行顶边以格线为中线画 2 像素实心白条，不发明外侧抗锯齿。firstRow=0 或 bandRow=0 不发明。其它 tableStyleId 以及 Themed Style 仍不发明（Themed Style 的 tblBg 主题渐变停点与现有 dml tint/satMod 路径对不上，不发明新算法）。
 - 其余单元格没写字色时用黑色。Light Style 1 / 2 / 3、Medium Style 3 与 Dark Style 1 已按上面锁定的填色、网格与字色出图；其它表样式（Themed 等）仍不套上述规则
+- Windows 上未组合、未旋转或翻转的 Medium Style 4 默认网格使用原生描边。表格原点和累计格线保留 EMU，横纵分别按实际画布比例换算。以主题色画 1 磅平头线，线段两端各伸出 0.5 磅；先内线后外框，每组先竖后横，合并区内部仍断开。
+- Medium Style 4 的填色、文字和显式边框不变。仅有对角线的表格仍保留默认网格；其它样式、未覆盖的变换、非 Windows 或原生绘制失败时，保留原有网格路径。
+- Windows 上未组合、未旋转、未翻转的 Medium Style 1 表格，默认网格先画内横线，再画外框的竖线和横线，不画内竖线。表格原点和累计格线保留 EMU，横纵按实际绘制画布的比例分别换算。普通网格用主题槽色的不透明 1 磅平头笔，两端各沿线伸出 0.5 磅。
+- 打开 `lastRow` 时，用两条各厚 4／3 磅的同色实条替换末行顶边的普通内线。两条相对于格线覆盖 −2 至 −2／3 磅、+2／3 至 +2 磅，横向两端也各伸出 0.5 磅。
+- 对纯色底、无字单表且没有自定义单元格填充的页面，需要中间画布时，先绘制底色、表格填色及网格，再对整页取样。
+- 填色、文字及显式边框规则不变。合并、仅有对角线、未覆盖的缩放场景、变换、非 Windows 或原生绘制失败时，保留已有的 2 像素网格和双线回退。
+- PowerPoint 59.17 扩展了 Windows 上 Table Grid 的默认网格。详见 [59.17 实施切片](../.plan/2027年-1月-1日-⚠️-pptx-Table-Grid-默认网格.md)。
+- Windows 上不透明纯色页底的无字单表，表格未组合、未旋转、未翻转，且无合并、显式边线或自定义单元格填充、页面没有其它可见前景时，默认 Table Grid 使用原生描边。
+- 显式引用内置 `No Style, Table Grid` 的线色为幻灯片颜色映射解析后的 `tx1`。缺少 `tableStyleId` 且无 `tableStyle` 的默认网格用黑色。两者不共用取色规则。
+- 保留表格原点和累计格线的 EMU，按 59.8 归一化页尺寸及实际绘制画布分轴换算。用不透明的 1 磅平头笔；两端各沿线伸出 0.5 磅。先内线后外框，每组先竖后横。
+- 需要中间画布时，先绘制页底和网格，再按 59.8 对整页取样。
+- 填色、文字及其他表样式不变。合并、带字、自定义填充、其他前景、变换、非 Windows 和原生绘制失败时，仍使用已有出图路径，不保留部分原生笔画。适用默认网格时仍画 2 像素、50% 不透明的黑线；适用显式边线时不另加默认网格。
 - 组合里已经会画的对象，子矩形先绕自己的中心转 90 度的倍数，再按 `layoutCheck` 的组合换算落到幻灯片 EMU，然后按上面的像素规则取整。
   子矩形的直角可以和组合自己的直角或翻转叠在一起。子矩形自己的水平或垂直翻转不改变这块纯色。组合可以再套一层，换算从内到外。里层也可以绕中心转 90 度。里层也可以水平翻转，外层保持原样。里层和外层可以同时绕中心转 90 度。组合可以绕中心转任意角度，也可以水平或垂直翻转。90 度倍数仍走原来的整数换算；其它角度把组内已覆盖的形状和图片绕中心旋转后贴回，溢出组合外框的部分可能被裁切
 - 母版和版式上已经会画的对象画在本页内容下面，盖在页底上面。本页 `showMasterSp` 为假时不画这两层。版式 `showMasterSp` 为假时不画母版上的对象。没写这个属性时照样画
-- 视频和音频若还有画不了的对象，报 `NotImplemented`，整页不画。对不齐的 `srcRect` 裁剪会画
-- 还有认不出的形状时，整页失败，不交出缺一块的图
+- 视频和音频只画海报，不解码媒体流。无法解码的海报与其它无法解码的图片一样跳过。对不齐的 `srcRect` 裁剪仍会画。
+- Windows 上的单条 InkML 笔迹，在每个采样点只有两个绝对坐标、定位框为正、没有旋转或翻转、画布等比且笔宽显式采用 himetric 或英寸时，使用原生方式绘制不透明圆头笔。其他输入沿用原路径。
+- 原生墨迹先将两轴的 trace 值向零取整，再按各轴极差加一，将顶点映射到按 himetric 向上取整的定位框。保留逻辑坐标与笔宽，通过同一矩阵变换到实际画布；纵向多半个 himetric。取整后全部重合的笔迹不产生可见绘制，水平和垂直笔迹仍绘制。
+- 未知的 `spTree` 子节点、能解析为 XML 但不是 InkML 的 `contentPart`，以及部件可解析但无法渲染的普通图表会跳过。ChartEx 在部件缺失、无法解析或无法渲染时也会跳过。未知的图片颜色变换和未覆盖的 `effectLst` 子项只跳过该步骤。
+- 未落入上述跳过分支的错误仍会使整页失败。例如无法解析的自定义形状导引，或普通图表缺失关系、部件或有效 XML。不能用成功写出的 PNG 证明内容完整。
 - xlsx 与 docx 报 `InvalidField`
 - id 不是 `slide:N` 报 `InvalidId`。页不存在报 `IdNotFound`
 - 成功时 `contentType` 为 `image/png`。源包不写回
@@ -3409,17 +3701,18 @@ Medium Style 1 / 4 在单元格没有显式边线时，复用已有默认 2 像�
 | `output` | 是 | 本地目标路径。缺了报 `MissingField`。不得默认写成源 `path` |
 | `format` | 否 | 可省略，从 `path` 扩展名推断 |
 | `dpi` | 否 | 本次栅格化的整数 DPI，24 到 600。省略或 96 时与现有 96 dpi 像素一致 |
+| `includeSupported` | 否 | 布尔。`true` 时，不支持该页出图的错误消息附上支持清单 |
 
 - 可以画没有可见内容的页，或 Windows 上单节或多节、单段的不透明拉丁（ASCII）Calibri 正文（同一段可按空格换行（GDI+ GenericTypographic 测宽；可排宽扣左缩进），行距与空段分页同一档并按半磅字号比例）。一节或多节（段末/段内 `sectPr` 与文末 `w:body`/`sectPr`）
-- 没有页眉、页脚、页面边框、行号、文档网格，也没有多栏。有字页不允许非零 `gutter`，垂直对齐只接受 top
-- 文档默认字体必须是 Calibri，默认字号 11 磅（`w:sz` 为 22）。默认段落样式没有额外段属性
-- 空段行距按 Calibri 的 2500/2048 × 11 磅。一页放不下就换页。有字页只接受恰好一段；同一段拉丁按空格贪心换行（`Face::typo_width`，与绘制同套 StringFormat；不按逐字 GetGlyphOutline 前进宽之和）。可排宽度为页左右边距之间减去左/start 缩进。单词本身宽于可排区或换行后总高度超出本页剩余正文高时报 `NotImplemented`
-- 有字页可带左/start 缩进、段前段后间距，以及首行/悬挂/右缩进（首行起点为 left+firstLine 或 left-hanging，可进入页左边距但不得为负；其余行在 left；可排宽度同时减去 right；与浮动图绕排同时出现，或用在混排/图/表段上，仍报 `NotImplemented`）；对齐已覆盖 left/start/center/right（每条 typo 行在其可排宽度内独立对齐，居中为多余宽度的一半，右对齐为全部多余宽度，可与已覆盖的缩进叠用；与浮动图绕排同时出现，或 both/distribute，仍报 `NotImplemented`）。已按官方 typo 画出正文短拉丁段的 `w:bidi`（缺省/left 为 RTL start，贴在内容区物理右侧；`jc=right` 为 end，贴在物理左侧，与左对齐 Hello typo 相同；`jc=center` 仍居中；`w:ind left/start` 在 bidi 段上是 start 缩进，从物理右侧扣；换行/右缩进/首行悬挂/单元格/页眉页脚/浮动/混排/非拉丁/`w:cs` 叠用仍 NI），以及 run 的 `w:rtl`（与已测 `w:cs` typo 相同：缺 szCs 时 Times New Roman 10 磅；与显式 `cs=off` 叠用仍 NI），以及 `w:dir val=rtl` 在短拉丁 Hello 上与省略 typo 相同（不镜像、不反序；非拉丁或未测叠用仍 NI）。run 可带 `sz` / 匹配的 `szCs`，`rFonts` 的 ascii/hAnsi 须为 Calibri 或沿用默认，颜色接受 auto 或六位 RGB（无主题色）；斜体（`w:i` / 匹配的 `w:iCs`）已按官方 Export 用斜体字形量宽并绘制，可与加粗叠用，显式 val=0 仍为正体，i 与 iCs 冲突仍报 `NotImplemented`。`w:caps` 已按官方 Export 把拉丁字母改成大写再量宽绘制。`w:spacing`（twip，非负）已按每个 typo 前进宽之后加上该间距画出（已测 60 与 120）。`w:noBreakHyphen` 在未换行时已按连字符画出；`w:softHyphen` 在未换行时不画。换行处的软连字符或禁止断开、与居中/右对齐、制表符、手动换行/分页、浮动绕排同时出现，或非 ASCII 字母的 caps，仍报 `NotImplemented`。`w:vertAlign` 的 superscript/subscript 在缺省 11 磅（sz=22）时已按官方 Export 画出：字号为 `floor(sz*2/3)` 半磅（11 磅→7 磅），上标 typo 基线相对正文抬高 4 磅（80 twip），下标降低 1 磅（20 twip）；混排的 `x`+`2` 无额外字距（`2` 从 `x` 的 typo 终点起排）。其它字号，或与居中/右对齐、制表符、手动换行/分页/分栏、浮动绕排、caps/字距/连字符同时出现，仍报 `NotImplemented`。`w:color`（仅 `val`，auto 或六位 RGB，无主题色）已按官方 Export 用该颜色在同一 typo 原点与字号画出；混色 run 无额外字距。`w:vanish` 在未换行时不画（与只保留可见邻字官方像素相同）。`w:webHidden` 在官方 Export 中不隐藏，仍画出。换行处的 vanish，或与居中/右对齐、制表符、手动换行/分页/分栏、浮动绕排、caps/字距/连字符/vertAlign 同时出现，仍报 `NotImplemented`。`w:smallCaps` 已按官方 Export 在已测字号（11/14/15/16/18/20 磅）画出：已大写字母（ASCII 与已测拉丁/希腊文）仍为 run 字号；小写字母改为 1:1 大写并画成 `round(run_sz*4/5)` 半磅（11 磅→9 磅/18 半磅，不是 80% 或上标字号），typo 基线与正文相同（按 typo ascent 补偿行顶）；官方 `ß` 仍画 `ß` 字形的缩小字号（不是 SS）；run 内空格用缩小字号；数字、标点、符号与包括 CJK 在内的无大小写字母仍为 run 字号、字形不变。与居中/右对齐、制表符、手动换行/分页/分栏、caps/字距/连字符/vertAlign/vanish/outline 同时出现，仍报 `NotImplemented`。缺省 11 磅未换行的短行与浮动图绕排同时出现已画。Titlecase、其它多字符大写映射、非空格空白仍报 `NotImplemented`。`w:w` 在缺省 11 磅（sz=22）时已按官方 Export 画出：typo 前进宽与字形墨迹按 `val/100` 水平缩放，typo 基线与字号仍为 11 磅（不采用官方 PDF 报出的 15.61 / 7.81 磅）。其它字号、换行，或与居中/右对齐、制表符、手动换行/分页/分栏、浮动绕排、caps/字距/连字符/vertAlign/vanish/smallCaps 同时出现，仍报 `NotImplemented`。短段未换行的缺省 11 磅拉丁 Hello 上，官方 Export 对以下属性开或关与省略像素相同，因此按忽略处理：`w:autoSpaceDE` / `w:autoSpaceDN`、`w:adjustRightInd`、段与 run 的 `w:snapToGrid`、`w:wordWrap`、`w:overflowPunct`、`w:kinsoku`、`w:topLinePunct`、`w:contextualSpacing`、`w:outlineLvl` val=0、`w:textAlignment` 的 auto/baseline/center/top/bottom，以及只作用于段落标记的 `w:pPr/w:rPr`（官方在标记上写颜色或 16 磅仍与省略相同）。东亚文字上的 autoSpace/kinsoku/overflowPunct/topLinePunct，wordWrap 关闭且发生自动换行，已按官方 typo 画出正文同为 Normal 的连续纯文本段 contextualSpacing（相邻段间隙按已锁定两段规则逐对计算：无 CS 为 max(after, before)；后段 CS 忽略其 before；前段 CS 从间隙减去 after 且不小于 0；0 间距为无操作；已测 2/3/4 段；页眉页脚或单元格内、非纯文本段、框/边框/浮动、以及 3 段及以上且含非 Normal 样式仍 NI），已按官方 typo 画出缺省 11 磅短拉丁段 `w:textAlignment`：auto/baseline 为 typo 空操作；center/top/bottom 在 auto/240、auto/480 与 atLeast/480 上为 typo 空操作；在 exact 行距上相对省略 textAlignment 的基线位移为 top +10.44 pt、center +3.84 pt、bottom −1.44 pt（已测 exact 240/480/720，位移与行高无关）。exact/480 上已测非缺省字号（sz 28/44/56/66）的短拉丁 Hello 也按官方相对同字号省略 textAlignment 的基线位移画出：top 为 +13.2/+20.76/+26.52/+31.32 pt，center 为 +4.8/+7.56/+9.6/+11.28 pt，bottom 为 −1.8/−2.88/−3.72/−4.44 pt；相对墨迹与官方相差不超过 1 px，exact 行距本身的绝对基线仍与官方有既有偏差。不发明未测排法：其它 auto/atLeast 倍数、其它非缺省字号、非 exact/480 的非缺省字号、换行或多 run、单元格/页眉页脚等。此外若 outlineLvl 非 0，adjustRightInd 且右缩进或非左对齐，仍报 `NotImplemented`。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对以下标记开或关与省略像素相同，因此按忽略处理：段内 `w:bookmarkStart` / `w:bookmarkEnd`、`w:proofErr`（spell/gram Start/End）、run 内 `w:lastRenderedPageBreak`、`w:suppressAutoHyphens`、`w:suppressLineNumbers`、无缩进时的 `w:mirrorIndents`、关闭的 `w:bidi`、`w:pStyle` val=Normal、关闭的 run `w:rtl`，以及 `w:em val=none`。已按官方 typo 画出缺省首页未换行左对齐短拉丁段上带 `left` / `right` / `firstLine` 的 `w:mirrorIndents`：与省略 mirror 的相同缩进栅格相同（不发明偶页对调、折行、悬挂缩进、非左对齐、页眉页脚或单元格排法）。开启的 `w:bidi`（官方把 Hello 排到内容区右侧，且空格落在词左）、开启的 run `w:rtl`（官方改用约 9.96 磅字体并下移基线）、非 Normal 的 `w:pStyle`，已按官方 typo 画出 `w:em` 的 `dot` / `underDot` / `comma` / `circle`：每字一枚常规着重号，颜色随 run；dot/underDot 用宋体 U+FF0E，相对字母顶 +5/13 em；baseline `comma` 用 Yu Gothic U+3001，相对字母顶 −72/55 em；baseline `circle` 用 Malgun Gothic U+02DA，相对字母顶 −5/13 em。与 `w:vertAlign` superscript/subscript 叠用时，dot/circle 仍用同一 em 比例，字号与原点改为 script 的 `super_sz` 与 script 字母顶；superscript/subscript 的 `comma` 按官方 Export 改用 MS Mincho U+3001，着重号半磅字号为 `paint_sz - ceil(paint_sz/18)`，typo 基线相对 script 字母 typo 基线抬高 `mark_sz/2` 磅（与官方 PDF Tm 一致）。未测字号或与未放行叠用仍报 `NotImplemented`。styles.xml 中的字符样式已按官方 typo 画出：Hyperlink / FollowedHyperlink 的颜色与单下划线（有 theme 部件时 `themeColor` 用包内 scheme 槽；没有 theme 的包不发明宿主缺省主题）、Strong 加粗、Emphasis 斜体，与把相同 rPr 写在 run 上 typo 相同；run 上的 rPr 覆盖样式。缺失的字符样式是空操作。其它样式属性还不画。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对以下标记开或关与省略像素相同，因此按忽略处理：`w:rStyle` val=DefaultParagraphFont、关闭的 `w:cs`、`w:specVanish`（官方仍画出，与 webHidden 相同）、`w:effect val=none`、`w:textDirection` 的 lrTb，以及同一短段拉丁 Hello 上的 tbRl。开启的 `w:cs`（官方改用 Times New Roman，约 9.96 磅并下移基线）、`w:permStart` / `w:permEnd`（官方 typo 原点相同，但墨迹外围多出痕迹）、其它 `w:effect` 值、其它 `w:textDirection` 值，以及带东亚文字、换行、缩进或非左对齐的 tbRl，仍报 `NotImplemented`。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello（文档唯一段、已在页顶）上，对以下标记开或关与省略像素相同，因此按忽略处理：`w:suppressOverlap`、关闭的 `w:outline` / `w:shadow` / `w:emboss` / `w:imprint`，以及四边均为 `val=nil` 的 `w:pBdr`。已按官方 typo 画出开启的 `w:outline`（0.14 pt 未填充描边，typo 原点与实心 Hello 相同，官方墨迹可高 1 px）；在缺省 11 磅未换行左对齐短拉丁段上，与 `w:strike` / `w:dstrike` 或 single/double/wave 下划线叠用时，空心字形加上与各标记单独绘制相同的槽位（1–3 px 官方 AA 残差待审）。不发明与 highlight、字距、非缺省字号或 outline+strike+underline 三重叠用等未测排法。已按官方 typo 画出缺省 11 磅未换行左对齐短拉丁段上非 nil 的 `w:pBdr` box（四边或单边；`space+sz` 作为 typo 衬垫）与匹配的 `w:between`（后段 typo 下移 `2*space+sz`，规则画在段间）。相邻短段的 box 边与 `between` 均匹配时，合并为一道外框（仅首段上边、末段下边、左右贯通；段间不画中缝顶/底边；匹配的 `between` 间隙与规则留在合并框内）。相邻短段的 box 与 `between` 匹配、但 left 缩进不同时，官方不合并：每段按自己的 left 缩进画独立外框，段间不画 between 规则（已测首段 left=720、后段省略）。不发明换行、匹配缩进以外的缩进叠用、非左对齐、段前段后非 0、边或 `between` 不匹配、分页拆分，或页眉页脚/单元格中的 pBdr 排法。同一短段上 `w:keepNext` / `w:keepLines` / `w:pageBreakBefore` / `w:widowControl` 开或关也与省略像素相同（分页排法此前已按官方画出；不从这一短段单行 Hello 发明多页或换行分页排法）。无可见批注内容的 `w:commentRangeStart` / `w:commentRangeEnd` 官方也与省略像素相同（库已接受且不画范围标记本身）。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对以下标记开或关与省略像素相同，因此按忽略处理：12 位 `w:cnfStyle` val（包括 firstRow 位；不发明表格条件样式排法）、非负整数 `w:divId`（不发明 webSettings 分区排法）、仅含 `dropCap=none` 的 `w:framePr`、`w:eastAsianLayout` 的 vert=0 且 combine=0、run `w:bdr val=nil`，以及包裹正文的 `w:dir val=ltr`。已按官方 typo 画出缺省页上短拉丁段矩形 `w:framePr`：wrap=around/auto/tight/through（矩形环绕）、notBeside（上下绕排）、none（脱离正文流叠印）、margin/page 锚点，以及在正文起点 typo 与 margin 相同的 text 锚点；x/y 偏移；xAlign=left（即 x=0）、xAlign=center（正文栏宽减框宽后水平居中）、xAlign=right（贴正文栏右缘）、yAlign=top（即 y=0）；anchorLock 为 typo 空操作；h 已给出时 hRule=exact/atLeast/auto 均为 typo 空操作。同时给出 x 与 xAlign 时官方 typo 以 x 为准；同时给出 y 与 yAlign=top 或 yAlign=center 时以 y 为准（不发明 y 与 bottom/inline/outside 叠用）。yAlign=center：typo_top = margin + (正文栏高 − 框高) / 2（vAnchor=margin）；vAnchor=page 时 typo_top = (page_h − 框高) / 2（缺省等边距 A4 上与 margin 居中 typo 相同）。yAlign=bottom：typo_top = margin + 正文栏高 − 框高（vAnchor=margin）。yAlign=inline 在正文起点 typo 与 y=0 相同。缺省首页 typo：xAlign=inside 即 left，xAlign=outside 即 right，yAlign=inside 即 top，yAlign=outside 即 bottom。xAlign=center 配正文起点的 hAnchor=text，或 hAnchor=page（typo_left = (page_w − 框宽) / 2，缺省等边距上与 margin 居中 typo 相同）；xAlign=right 配 hAnchor=page（typo_left = page_w − 框宽），或在正文起点配 hAnchor=text（与 margin 右对齐 typo 相同）。不发明未测排法：无显式 h 的 hRule=auto（本短包官方栅格虽与 h=1440 相同，但高度不会在只需一行绕排时显现，故不按 1440 落地）、同时给出 y 与 yAlign=bottom/inline/outside、xAlign=outside 配 hAnchor=text、yAlign=bottom 配 page/text 锚点、yAlign=center 配 text 锚点、非首页的 inside/outside（偶页/对开未测）、不在正文起点的 inline 或 text 锚点、单元格/页眉页脚/混合段/多字 dropCap+wrap/非缺省字号等。其它 eastAsianLayout 值、非 nil 的 run 边框，以及非 ltr 的 `w:dir`，仍报 `NotImplemented`。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对 `w:smartTag`、`w:ins`、`w:customXml` 以及 `w:bdo val=ltr` 与省略像素相同（无修订痕迹），因此按解开子元素处理。`w:del` 官方不画出被删文字（整页无墨迹，无修订标记），因此按省略处理。官方 `w:bdo val=rtl` 在短段未换行、左对齐的拉丁字母、空格、`!` 与 ASCII 数字上，把字符在同一 typo 框内反向排列（字形不镜像），与反向后的普通 run typo 相同；东亚文字与其它标点仍不画。不发明修订气球或插入/删除标记的画法。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对 `w:moveTo`、`w:moveToRangeStart` / `w:moveToRangeEnd`、`w:moveFromRangeStart` / `w:moveFromRangeEnd`、`w:pPrChange` 以及 `w:rPrChange` 与省略像素相同（无修订痕迹，且不采用历史 pPr/rPr），因此分别按解开子元素、忽略范围标记或忽略属性变更记录处理。`w:moveFrom`（包裹正文）官方不画出被移走文字（整页无墨迹，无修订标记），因此按省略处理。不发明移动标记画法或属性变更排法。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对 `w:customXmlInsRangeStart` / `End`、`w:customXmlDelRangeStart` / `End`、`w:customXmlMoveFromRangeStart` / `End`、`w:customXmlMoveToRangeStart` / `End`、带 `w:attr` 的 `w:customXmlPr` / `w:smartTagPr`、仅含 `w:anchor` 的 `w:hyperlink`、以及块级 `w:ins` / `w:moveTo` 与省略像素相同（无修订痕迹、无下划线或主题色），因此分别按忽略范围标记、忽略属性子元素、解开子元素或解开块级子段落处理。块级 `w:moveFrom` 官方不画出被移走文字（整页无墨迹，无修订标记），因此按省略处理。块级 `w:del` 官方无法打开，不强制导出，也不发明其排法。不发明其他超链接属性（含 r:id）或超链接字形排法，也不发明移动/插入标记画法。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对空的或含历史边距/栏设置的 `w:sectPrChange`、四边 `w:val="nil"` 的 `w:pgBorders`、以及 `w:conflictIns` / `w:conflictDel` 与省略像素相同（无修订痕迹），因此分别按忽略属性变更记录（不采用历史 sectPr）、忽略全 nil 页面边框或解开子元素处理。`w:conflictDel` 官方仍画出正文，与 `w:del` 不同。不发明历史节属性排法或修订气球。已实测且不发明：`w:docGrid type=lines linePitch=360` 会把 typo 基线下移，以及 `w:lnNumType` 会在页边画出行号。官方 Export 在短段 1 格拉丁 Hello 表上，对空的或含历史缩进/行高/底纹的 `w:tblPrChange` / `w:trPrChange` / `w:tcPrChange`、含历史列宽的 `w:tblGridChange`、空的 `w:tblPrEx`、含历史缩进的 `w:tblPrExChange`、以及 `w:cellIns` / `w:cellDel` / `w:cellMerge`（含仅 id 或 vMerge/vMergeOrig 为 cont/rest）与省略像素相同（无修订痕迹，且不采用历史表属性），因此按忽略处理。`w:cellDel` 官方仍画出单元格正文，与 `w:del` 不同。不发明历史表属性排法或修订气球。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对空的 `w:numPr`、仅含 `w:ilvl val=0` 的 `w:numPr`、仅含 `w:numberingChange`（可带 original）或仅含 `w:ins` 的 `w:numPr`、以及 `w:wCs`（cs 关闭，含 val=22 与 32）与省略像素相同（无修订痕迹，且不画出编号），因此按忽略处理。不发明带 numId 的编号或列表排法。已实测且不发明：`w:fitText` 会按指定宽度拉开字形。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对 `w:textboxTightWrap`（val 为 none、allLines、firstAndLastLine、firstLineOnly 或 lastLineOnly）、段或 run 上 val=clear 或 val=nil 且至多带 fill=auto 的 `w:shd`、空的 `w:tabs`、以及 val=0 的 `w:oMath` 与省略像素相同，因此按忽略处理。在短段一字 Hello 表上，val=0 的 `w:bidiVisual` 与省略像素相同，亦按忽略处理。不发明应用到的底纹填色高度、自定义制表位、开启的 oMath，或开启的 bidiVisual 排法（官方会把该一字表移到右侧）。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对 val=clear 或 val=nil 且可带 fill=auto 与 color=auto 的段或 run `w:shd` 与省略像素相同，因此按忽略处理。在短段仅一页的一字 Hello 表上，开或关的 `w:cantSplit`、`w:tblHeader`、`w:hideMark`、`w:noWrap`，以及 val=0 的 `w:tcFitText`、val=lrTb 的格 `w:textDirection`、带 color=auto 的 clear 格底纹与省略像素相同，亦按忽略处理。不发明跨页表头重复、禁拆行、格子换行、开启的 tcFitText，或其他文字方向排法。官方 Export 在短段仅一页的一字 Hello 表上，对开或关的 `w:hidden` 以及 val=left 或 val=start 的行 `w:jc` 与省略像素相同（隐藏行仍画出该行），因此按忽略处理。已实测且不发明：行 jc 为 center 或 right 会移动该表；看起来像缺省的格 `w:tcMar` 或表 `w:tblCellMar`（上下 0、左右 108）会把正文右移；`w:tblCellSpacing` 为 0 也会改变字形位置。官方 Export 在无 `tblStyle`、无 `tblCellMar`、无 `tcMar` 的一字 Hello 表上不应用 108 twip 的隐式左右格边距（typo 几乎贴左边框），因此缺省左右为 0；显式 `tblCellMar` 仍按已解析的值应用，不把上述显式 108 当作新的排法页。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上（以及短段一字 Hello 表页上），对 color=auto 的 `w:background` 与省略像素相同，因此按忽略处理。空的 `w:background`、仅 `themeColor=none`，以及 color=auto 且 themeColor=none 的 `w:background` 在短段未换行的缺省 11 磅拉丁 Hello 上亦与省略像素相同，按忽略处理。不发明其它 themeColor，或带子元素的背景填充。在短段仅一页的一字 Hello 表上，行 `w:ins` 与省略像素相同且无修订痕迹（仍画出该行），亦按忽略处理。已实测且不发明：color=FFFFFF 或 ffffff 的背景在官方 PDF 右缘有 1 通道残差；彩色背景会铺满页面；行 `w:del` 会去掉该行。官方 Export 在短段仅一页的一字 Hello 表上，对格 `w:headers`（可省略 val、val 为空或 val=h1）、空的 `w:tblpPr`、以及距为 0、vertAnchor=text、horzAnchor=margin、tblpX 与 tblpY 为 0 的 `w:tblpPr` 与省略像素相同，因此按忽略处理。不发明无障碍表头排法，或其他浮动表排法。手动换行（`w:br`，省略 type 或 `textWrapping`）已按官方 Export 在同一段内强制开始下一条 typo 行（行距与自动换行相同；首 typo 行仍走首行框，换行后的行走其余框，可与已覆盖的缩进和 left/start/center/right 对齐叠用）；与浮动图绕排同时出现仍报 `NotImplemented`。`w:cr` 已按与省略 type 的 `w:br` 相同排法画出。`w:br type=page` 已按官方 Export 另起一页，续行走其余框（首行缩进只作用于段内第一条 typo 行），可与已覆盖的左/首行/悬挂缩进叠用；与居中/右对齐或浮动绕排同时出现仍报 `NotImplemented`。`w:br type=column` 在单栏节（省略 cols 或 num=1）已按与 `type=page` 相同排法画出。等宽两栏（`w:cols num=2`，省略 `space` 或 `space=720`）已按官方 Export 画出：栏宽为（内容区宽 − 栏距）/ 2，栏距默认 720 twip；无分栏符时短段留在第一栏；`type=column` 把续行走同一页第二栏顶（续行走其余框），可与已覆盖的左/首行/悬挂缩进叠用。三栏及以上、不等宽、栏线、栏底自动流入下一栏、最后一栏的 `type=column`、栏内自动换行超出、与居中/右对齐或浮动绕排同时出现，仍报 `NotImplemented`。正文默认制表位（`w:tab`）已按官方 Export 画出：省略 `defaultTabStop` 时以内容区左缘起每 420 twip 一档，显式 `defaultTabStop` 按其值分档；tab 跳到严格大于当前 typo 终点的下一档，可与已覆盖的左/首行/悬挂缩进叠用；与居中/右对齐、右缩进、自动换行超出、浮动绕排、自定义 `w:tabs`，或与手动换行/分页同时出现，仍报 `NotImplemented`
+- 没有页眉、页脚、页面边框、行号、文档网格，也没有多栏。有字页的非零 `gutter` 加在左边距上，正文宽同时减去该值。`gutterAtTop` 把非零 `gutter` 加在上边距上。打开的 `rtlGutter` 把非零 `gutter` 加在右边距上。节上打开的 `mirrorMargins` 在左右边距相等时与省略相同；左右不等时奇数页用左边距，偶数页对调左右边距。垂直对齐只接受 top
+- 文档默认字体必须是 Calibri。默认字号接受 `w:sz` 2 到 3276，正文按该默认字号排版和绘字。默认段落样式没有额外段属性
+- 空段行距按 Calibri 的 2500/2048 乘以文档默认字号。一页放不下就换页。有字页只接受恰好一段；同一段拉丁按空格贪心换行（`Face::typo_width`，与绘制同套 StringFormat；不按逐字 GetGlyphOutline 前进宽之和）。可排宽度为页左右边距之间减去左/start 缩进。单词本身宽于可排区或换行后总高度超出本页剩余正文高时报 `NotImplemented`
+- 有字页可带左/start 缩进、段前段后间距，以及首行/悬挂/右缩进（首行起点为 left+firstLine 或 left-hanging，可进入页左边距但不得为负；其余行在 left；可排宽度同时减去 right；与浮动图绕排同时出现，或用在混排/图/表段上，仍报 `NotImplemented`）；对齐已覆盖 left/start/center/right（每条 typo 行在其可排宽度内独立对齐，居中为多余宽度的一半，右对齐为全部多余宽度，可与已覆盖的缩进叠用；与浮动图绕排同时出现，或 both/distribute，仍报 `NotImplemented`）。已按官方 typo 画出正文短拉丁段的 `w:bidi`（缺省/left 为 RTL start，贴在内容区物理右侧；`jc=right` 为 end，贴在物理左侧，与左对齐 Hello typo 相同；`jc=center` 仍居中；`w:ind left/start` 在 bidi 段上是 start 缩进，从物理右侧扣；换行/右缩进/首行悬挂/单元格/页眉页脚/浮动/混排/非拉丁/`w:cs` 叠用仍 NI），以及 run 的 `w:rtl`（与已测 `w:cs` typo 相同：缺 szCs 时 Times New Roman 10 磅；与显式 `cs=off` 叠用仍 NI），以及 `w:dir val=rtl` 在短拉丁 Hello 上与省略 typo 相同（不镜像、不反序；非拉丁或未测叠用仍 NI）。run 可带 `sz` / 匹配的 `szCs`，`rFonts` 的 ascii/hAnsi 须为 Calibri 或沿用默认，颜色接受 auto 或六位 RGB（无主题色）；斜体（`w:i` / 匹配的 `w:iCs`）已按官方 Export 用斜体字形量宽并绘制，可与加粗叠用，显式 val=0 仍为正体，i 与 iCs 冲突仍报 `NotImplemented`。`w:caps` 已按官方 Export 把拉丁字母改成大写再量宽绘制。`w:spacing`（twip，非负）已按每个 typo 前进宽之后加上该间距画出（已测 60 与 120）。`w:noBreakHyphen` 在未换行时已按连字符画出；`w:softHyphen` 在未换行时不画。换行处的软连字符或禁止断开、与居中/右对齐、制表符、手动换行/分页、浮动绕排同时出现，或非 ASCII 字母的 caps，仍报 `NotImplemented`。`w:vertAlign` 的 superscript/subscript 在缺省 11 磅（sz=22）时已按官方 Export 画出：字号为 `floor(sz*2/3)` 半磅（11 磅→7 磅），上标 typo 基线相对正文抬高 4 磅（80 twip），下标降低 1 磅（20 twip）；混排的 `x`+`2` 无额外字距（`2` 从 `x` 的 typo 终点起排）。其它字号，或与居中/右对齐、制表符、手动换行/分页/分栏、浮动绕排、caps/字距/连字符同时出现，仍报 `NotImplemented`。`w:color`（仅 `val`，auto 或六位 RGB，无主题色）已按官方 Export 用该颜色在同一 typo 原点与字号画出；混色 run 无额外字距。`w:vanish` 在未换行时不画（与只保留可见邻字官方像素相同）。`w:webHidden` 在官方 Export 中不隐藏，仍画出。换行处的 vanish，或与居中/右对齐、制表符、手动换行/分页/分栏、浮动绕排、caps/字距/连字符/vertAlign 同时出现，仍报 `NotImplemented`。`w:smallCaps` 已按官方 Export 在已测字号（11/14/15/16/18/20 磅）画出：已大写字母（ASCII 与已测拉丁/希腊文）仍为 run 字号；小写字母改为 1:1 大写并画成 `round(run_sz*4/5)` 半磅（11 磅→9 磅/18 半磅，不是 80% 或上标字号），typo 基线与正文相同（按 typo ascent 补偿行顶）；官方 `ß` 仍画 `ß` 字形的缩小字号（不是 SS）；run 内空格用缩小字号；数字、标点、符号与包括 CJK 在内的无大小写字母仍为 run 字号、字形不变。与居中/右对齐、制表符、手动换行/分页/分栏、caps/字距/连字符/vertAlign/vanish/outline 同时出现，仍报 `NotImplemented`。缺省 11 磅未换行的短行与浮动图绕排同时出现已画。Titlecase、其它多字符大写映射、非空格空白仍报 `NotImplemented`。`w:w` 在缺省 11 磅（sz=22）时已按官方 Export 画出：typo 前进宽与字形墨迹按 `val/100` 水平缩放，typo 基线与字号仍为 11 磅（不采用官方 PDF 报出的 15.61 / 7.81 磅）。其它字号、换行，或与居中/右对齐、制表符、手动换行/分页/分栏、浮动绕排、caps/字距/连字符/vertAlign/vanish/smallCaps 同时出现，仍报 `NotImplemented`。短段未换行的缺省 11 磅拉丁 Hello 上，官方 Export 对以下属性开或关与省略像素相同，因此按忽略处理：`w:autoSpaceDE` / `w:autoSpaceDN`、`w:adjustRightInd`、段与 run 的 `w:snapToGrid`、`w:wordWrap`、`w:overflowPunct`、`w:kinsoku`、`w:topLinePunct`、`w:contextualSpacing`、`w:outlineLvl` val=0、`w:textAlignment` 的 auto/baseline/center/top/bottom，以及只作用于段落标记的 `w:pPr/w:rPr`（官方在标记上写颜色或 16 磅仍与省略相同）。东亚文字上的 autoSpace/kinsoku/overflowPunct/topLinePunct，wordWrap 关闭且发生自动换行，已按官方 typo 画出正文同为 Normal 的连续纯文本段 contextualSpacing（相邻段间隙按已锁定两段规则逐对计算：无 CS 为 max(after, before)；后段 CS 忽略其 before；前段 CS 从间隙减去 after 且不小于 0；0 间距为无操作；已测 2/3/4 段；页眉页脚或单元格内、非纯文本段、框/边框/浮动、以及 3 段及以上且含非 Normal 样式仍 NI），已按官方 typo 画出缺省 11 磅短拉丁段 `w:textAlignment`：auto/baseline 为 typo 空操作；center/top/bottom 在 auto/240、auto/480 与 atLeast/480 上为 typo 空操作；在 exact 行距上相对省略 textAlignment 的基线位移为 top +10.44 pt、center +3.84 pt、bottom −1.44 pt（已测 exact 240/480/720，位移与行高无关）。exact/480 上已测非缺省字号（sz 28/44/56/66）的短拉丁 Hello 也按官方相对同字号省略 textAlignment 的基线位移画出：top 为 +13.2/+20.76/+26.52/+31.32 pt，center 为 +4.8/+7.56/+9.6/+11.28 pt，bottom 为 −1.8/−2.88/−3.72/−4.44 pt；相对墨迹与官方相差不超过 1 px，exact 行距本身的绝对基线仍与官方有既有偏差。不发明未测排法：其它 auto/atLeast 倍数、其它非缺省字号、非 exact/480 的非缺省字号、换行或多 run、单元格/页眉页脚等。此外若 outlineLvl 非 0，adjustRightInd 且右缩进或非左对齐，仍报 `NotImplemented`。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对以下标记开或关与省略像素相同，因此按忽略处理：段内 `w:bookmarkStart` / `w:bookmarkEnd`、`w:proofErr`（spell/gram Start/End）、run 内 `w:lastRenderedPageBreak`、`w:suppressAutoHyphens`、`w:suppressLineNumbers`、无缩进时的 `w:mirrorIndents`、关闭的 `w:bidi`、`w:pStyle` val=Normal、关闭的 run `w:rtl`，以及 `w:em val=none`。已按官方 typo 画出缺省首页未换行左对齐短拉丁段上带 `left` / `right` / `firstLine` 的 `w:mirrorIndents`：与省略 mirror 的相同缩进栅格相同（不发明偶页对调、折行、悬挂缩进、非左对齐、页眉页脚或单元格排法）。开启的 `w:bidi`（官方把 Hello 排到内容区右侧，且空格落在词左）、开启的 run `w:rtl`（官方改用约 9.96 磅字体并下移基线）、非 Normal 的 `w:pStyle`，已按官方 typo 画出 `w:em` 的 `dot` / `underDot` / `comma` / `circle`：每字一枚常规着重号，颜色随 run；dot/underDot 用宋体 U+FF0E，相对字母顶 +5/13 em；baseline `comma` 用 Yu Gothic U+3001，相对字母顶 −72/55 em；baseline `circle` 用 Malgun Gothic U+02DA，相对字母顶 −5/13 em。与 `w:vertAlign` superscript/subscript 叠用时，dot/circle 仍用同一 em 比例，字号与原点改为 script 的 `super_sz` 与 script 字母顶；superscript/subscript 的 `comma` 按官方 Export 改用 MS Mincho U+3001，着重号半磅字号为 `paint_sz - ceil(paint_sz/18)`，typo 基线相对 script 字母 typo 基线抬高 `mark_sz/2` 磅（与官方 PDF Tm 一致）。未测字号或与未放行叠用仍报 `NotImplemented`。styles.xml 中的字符样式已按官方 typo 画出：Hyperlink / FollowedHyperlink 的颜色与单下划线（有 theme 部件时 `themeColor` 用包内 scheme 槽；没有 theme 的包不发明宿主缺省主题）、Strong 加粗、Emphasis 斜体，与把相同 rPr 写在 run 上 typo 相同；run 上的 rPr 覆盖样式。缺失的字符样式是空操作。其它样式属性还不画。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对以下标记开或关与省略像素相同，因此按忽略处理：`w:rStyle` val=DefaultParagraphFont、关闭的 `w:cs`、`w:specVanish`（官方仍画出，与 webHidden 相同）、`w:effect val=none`、`w:textDirection` 的 lrTb，以及同一短段拉丁 Hello 上的 tbRl。开启的 `w:cs`（官方改用 Times New Roman，约 9.96 磅并下移基线）、`w:permStart` / `w:permEnd`（官方 typo 原点相同，但墨迹外围多出痕迹）、其它 `w:effect` 值、其它 `w:textDirection` 值，以及带东亚文字、换行、缩进或非左对齐的 tbRl，仍报 `NotImplemented`。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello（文档唯一段、已在页顶）上，对以下标记开或关与省略像素相同，因此按忽略处理：`w:suppressOverlap`、关闭的 `w:outline` / `w:shadow` / `w:emboss` / `w:imprint`，以及四边均为 `val=nil` 的 `w:pBdr`。已按官方 typo 画出开启的 `w:outline`（0.14 pt 未填充描边，typo 原点与实心 Hello 相同，官方墨迹可高 1 px）；在缺省 11 磅未换行左对齐短拉丁段上，与 `w:strike` / `w:dstrike` 或 single/double/wave 下划线叠用时，空心字形加上与各标记单独绘制相同的槽位（1–3 px 官方 AA 残差待审）。不发明与 highlight、字距、非缺省字号或 outline+strike+underline 三重叠用等未测排法。已按官方 typo 画出缺省 11 磅未换行左对齐短拉丁段上非 nil 的 `w:pBdr` box（四边或单边；`space+sz` 作为 typo 衬垫）与匹配的 `w:between`（后段 typo 下移 `2*space+sz`，规则画在段间）。相邻短段的 box 边与 `between` 均匹配时，合并为一道外框（仅首段上边、末段下边、左右贯通；段间不画中缝顶/底边；匹配的 `between` 间隙与规则留在合并框内）。相邻短段的 box 与 `between` 匹配、但 left 缩进不同时，官方不合并：每段按自己的 left 缩进画独立外框，段间不画 between 规则（已测首段 left=720、后段省略）。不发明换行、匹配缩进以外的缩进叠用、非左对齐、段前段后非 0、边或 `between` 不匹配、分页拆分，或页眉页脚/单元格中的 pBdr 排法。同一短段上 `w:keepNext` / `w:keepLines` / `w:pageBreakBefore` / `w:widowControl` 开或关也与省略像素相同（分页排法此前已按官方画出；不从这一短段单行 Hello 发明多页或换行分页排法）。无可见批注内容的 `w:commentRangeStart` / `w:commentRangeEnd` 官方也与省略像素相同（库已接受且不画范围标记本身）。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对以下标记开或关与省略像素相同，因此按忽略处理：12 位 `w:cnfStyle` val（包括 firstRow 位；不发明表格条件样式排法）、非负整数 `w:divId`（不发明 webSettings 分区排法）、仅含 `dropCap=none` 的 `w:framePr`、`w:eastAsianLayout` 的 vert=0 且 combine=0、run `w:bdr val=nil`，以及包裹正文的 `w:dir val=ltr`。已按官方 typo 画出缺省页上短拉丁段矩形 `w:framePr`：wrap=around/auto/tight/through（矩形环绕）、notBeside（上下绕排）、none（脱离正文流叠印）、margin/page 锚点，以及在正文起点 typo 与 margin 相同的 text 锚点；x/y 偏移；xAlign=left（即 x=0）、xAlign=center（正文栏宽减框宽后水平居中）、xAlign=right（贴正文栏右缘）、yAlign=top（即 y=0）；anchorLock 为 typo 空操作；h 已给出时 hRule=exact/atLeast/auto 均为 typo 空操作。同时给出 x 与 xAlign 时官方 typo 以 x 为准；同时给出 y 与 yAlign=top 或 yAlign=center 时以 y 为准（不发明 y 与 bottom/inline/outside 叠用）。yAlign=center：typo_top = margin + (正文栏高 − 框高) / 2（vAnchor=margin）；vAnchor=page 时 typo_top = (page_h − 框高) / 2（缺省等边距 A4 上与 margin 居中 typo 相同）。yAlign=bottom：typo_top = margin + 正文栏高 − 框高（vAnchor=margin）。yAlign=inline 在正文起点 typo 与 y=0 相同。缺省首页 typo：xAlign=inside 即 left，xAlign=outside 即 right，yAlign=inside 即 top，yAlign=outside 即 bottom。xAlign=center 配正文起点的 hAnchor=text，或 hAnchor=page（typo_left = (page_w − 框宽) / 2，缺省等边距上与 margin 居中 typo 相同）；xAlign=right 配 hAnchor=page（typo_left = page_w − 框宽），或在正文起点配 hAnchor=text（与 margin 右对齐 typo 相同）。不发明未测排法：无显式 h 的 hRule=auto（本短包官方栅格虽与 h=1440 相同，但高度不会在只需一行绕排时显现，故不按 1440 落地）、同时给出 y 与 yAlign=bottom/inline/outside、xAlign=outside 配 hAnchor=text、yAlign=bottom 配 page/text 锚点、yAlign=center 配 text 锚点、非首页的 inside/outside（偶页/对开未测）、不在正文起点的 inline 或 text 锚点、单元格/页眉页脚/混合段/多字 dropCap+wrap/非缺省字号等。其它 eastAsianLayout 值、非 nil 的 run 边框，以及非 ltr 的 `w:dir`，仍报 `NotImplemented`。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对 `w:smartTag`、`w:ins`、`w:customXml` 以及 `w:bdo val=ltr` 与省略像素相同（无修订痕迹），因此按解开子元素处理。`w:del` 官方不画出被删文字（整页无墨迹，无修订标记），因此按省略处理。官方 `w:bdo val=rtl` 在短段未换行、左对齐的拉丁字母、空格、`!` 与 ASCII 数字上，把字符在同一 typo 框内反向排列（字形不镜像），与反向后的普通 run typo 相同；东亚文字与其它标点仍不画。不发明修订气球或插入/删除标记的画法。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对 `w:moveTo`、`w:moveToRangeStart` / `w:moveToRangeEnd`、`w:moveFromRangeStart` / `w:moveFromRangeEnd`、`w:pPrChange` 以及 `w:rPrChange` 与省略像素相同（无修订痕迹，且不采用历史 pPr/rPr），因此分别按解开子元素、忽略范围标记或忽略属性变更记录处理。`w:moveFrom`（包裹正文）官方不画出被移走文字（整页无墨迹，无修订标记），因此按省略处理。不发明移动标记画法或属性变更排法。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对 `w:customXmlInsRangeStart` / `End`、`w:customXmlDelRangeStart` / `End`、`w:customXmlMoveFromRangeStart` / `End`、`w:customXmlMoveToRangeStart` / `End`、带 `w:attr` 的 `w:customXmlPr` / `w:smartTagPr`、仅含 `w:anchor` 的 `w:hyperlink`、以及块级 `w:ins` / `w:moveTo` 与省略像素相同（无修订痕迹、无下划线或主题色），因此分别按忽略范围标记、忽略属性子元素、解开子元素或解开块级子段落处理。块级 `w:moveFrom` 官方不画出被移走文字（整页无墨迹，无修订标记），因此按省略处理。块级 `w:del` 官方无法打开，不强制导出，也不发明其排法。不发明其他超链接属性（含 r:id）或超链接字形排法，也不发明移动/插入标记画法。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对空的或含历史边距/栏设置的 `w:sectPrChange`、四边 `w:val="nil"` 的 `w:pgBorders`、以及 `w:conflictIns` / `w:conflictDel` 与省略像素相同（无修订痕迹），因此分别按忽略属性变更记录（不采用历史 sectPr）、忽略全 nil 页面边框或解开子元素处理。`w:conflictDel` 官方仍画出正文，与 `w:del` 不同。不发明历史节属性排法或修订气球。已实测且不发明：`w:docGrid type=lines linePitch=360` 会把 typo 基线下移，以及 `w:lnNumType` 会在页边画出行号。官方 Export 在短段 1 格拉丁 Hello 表上，对空的或含历史缩进/行高/底纹的 `w:tblPrChange` / `w:trPrChange` / `w:tcPrChange`、含历史列宽的 `w:tblGridChange`、空的 `w:tblPrEx`、含历史缩进的 `w:tblPrExChange`、以及 `w:cellIns` / `w:cellDel` / `w:cellMerge`（含仅 id 或 vMerge/vMergeOrig 为 cont/rest）与省略像素相同（无修订痕迹，且不采用历史表属性），因此按忽略处理。`w:cellDel` 官方仍画出单元格正文，与 `w:del` 不同。不发明历史表属性排法或修订气球。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对空的 `w:numPr`、仅含 `w:ilvl val=0` 的 `w:numPr`、仅含 `w:numberingChange`（可带 original）或仅含 `w:ins` 的 `w:numPr`、以及 `w:wCs`（cs 关闭，含 val=22 与 32）与省略像素相同（无修订痕迹，且不画出编号），因此按忽略处理。不发明带 numId 的编号或列表排法。已实测且不发明：`w:fitText` 会按指定宽度拉开字形。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对 `w:textboxTightWrap`（val 为 none、allLines、firstAndLastLine、firstLineOnly 或 lastLineOnly）、段或 run 上 val=clear 或 val=nil 且至多带 fill=auto 的 `w:shd`、空的 `w:tabs`、以及 val=0 的 `w:oMath` 与省略像素相同，因此按忽略处理。在短段一字 Hello 表上，val=0 的 `w:bidiVisual` 与省略像素相同，亦按忽略处理。不发明应用到的底纹填色高度、自定义制表位、开启的 oMath，或开启的 bidiVisual 排法（官方会把该一字表移到右侧）。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上，对 val=clear 或 val=nil 且可带 fill=auto 与 color=auto 的段或 run `w:shd` 与省略像素相同，因此按忽略处理。在短段仅一页的一字 Hello 表上，开或关的 `w:cantSplit`、`w:tblHeader`、`w:hideMark`、`w:noWrap`，以及 val=0 的 `w:tcFitText`、val=lrTb 的格 `w:textDirection`、带 color=auto 的 clear 格底纹与省略像素相同，亦按忽略处理。不发明跨页表头重复、禁拆行、格子换行、开启的 tcFitText，或其他文字方向排法。官方 Export 在短段仅一页的一字 Hello 表上，对开或关的 `w:hidden` 以及 val=left 或 val=start 的行 `w:jc` 与省略像素相同（隐藏行仍画出该行），因此按忽略处理。已实测且不发明：行 jc 为 center 或 right 会移动该表；看起来像缺省的格 `w:tcMar` 或表 `w:tblCellMar`（上下 0、左右 108）会把正文右移；`w:tblCellSpacing` 为 0 也会改变字形位置。官方 Export 在无 `tblStyle`、无 `tblCellMar`、无 `tcMar` 的一字 Hello 表上不应用 108 twip 的隐式左右格边距（typo 几乎贴左边框），因此缺省左右为 0；显式 `tblCellMar` 仍按已解析的值应用，不把上述显式 108 当作新的排法页。官方 Export 在短段未换行的缺省 11 磅拉丁 Hello 上（以及短段一字 Hello 表页上），对 color=auto 的 `w:background` 与省略像素相同，因此按忽略处理。空的 `w:background`、仅 `themeColor=none`，以及 color=auto 且 themeColor=none 的 `w:background` 在短段未换行的缺省 11 磅拉丁 Hello 上亦与省略像素相同，按忽略处理。`color` 为 `FFFFFF` 或 `ffffff` 且没有其它 `themeColor` 时，Word 16.0.20625 的 96 DPI 页图与省略逐像素相同，按白底处理。六位 RGB 纯色（无子元素、无 `themeColor`）铺满整页。Word 16.0.20625 的 PDF 在未写 `displayBackgroundShape` 时仍铺出该纯色，页图同样铺满。没有 theme 部件时，`themeColor=accent1` 盖过 `color`，铺成 `156082`。其它 `themeColor` 按包内或内置主题槽铺色。渐变背景和非纯色图片背景按上面「Word 页图尽量画出」铺满。`v:background` 图片填充在解码后每个像素都是同一不透明 RGB 时，整页铺成该色。在短段仅一页的一字 Hello 表上，行 `w:ins` 与省略像素相同且无修订痕迹（仍画出该行），亦按忽略处理。行 `w:del` 会去掉该行。官方 Export 在短段仅一页的一字 Hello 表上，对格 `w:headers`（可省略 val、val 为空或 val=h1）、空的 `w:tblpPr`、以及距为 0、vertAnchor=text、horzAnchor=margin、tblpX 与 tblpY 为 0 的 `w:tblpPr` 与省略像素相同，因此按忽略处理。不发明无障碍表头排法，或其他浮动表排法。手动换行（`w:br`，省略 type 或 `textWrapping`）已按官方 Export 在同一段内强制开始下一条 typo 行（行距与自动换行相同；首 typo 行仍走首行框，换行后的行走其余框，可与已覆盖的缩进和 left/start/center/right 对齐叠用）；与浮动图绕排同时出现仍报 `NotImplemented`。`w:cr` 已按与省略 type 的 `w:br` 相同排法画出。`w:br type=page` 已按官方 Export 另起一页，续行走其余框（首行缩进只作用于段内第一条 typo 行），可与已覆盖的左/首行/悬挂缩进叠用；与居中/右对齐或浮动绕排同时出现仍报 `NotImplemented`。`w:br type=column` 在单栏节（省略 cols 或 num=1）已按与 `type=page` 相同排法画出。等宽两栏（`w:cols num=2`，省略 `space` 或 `space=720`）已按官方 Export 画出：栏宽为（内容区宽 − 栏距）/ 2，栏距默认 720 twip；无分栏符时短段留在第一栏；`type=column` 把续行走同一页第二栏顶（续行走其余框），可与已覆盖的左/首行/悬挂缩进叠用。三栏及以上、不等宽、栏线、栏底自动流入下一栏、最后一栏的 `type=column`、栏内自动换行超出、与居中/右对齐或浮动绕排同时出现，仍报 `NotImplemented`。正文默认制表位（`w:tab`）已按官方 Export 画出：省略 `defaultTabStop` 时以内容区左缘起每 420 twip 一档，显式 `defaultTabStop` 按其值分档；tab 跳到严格大于当前 typo 终点的下一档，可与已覆盖的左/首行/悬挂缩进叠用；与居中/右对齐、右缩进、自动换行超出、浮动绕排、自定义 `w:tabs`，或与手动换行/分页同时出现，仍报 `NotImplemented`
 - 有字页在 Windows 上走公开 GDI+ `AntiAliasGridFit`。非 Windows 走同一套排版，字形用 `Face`：先找系统字体，找不到再回退江城黑体子集，不再因为宿主不是 Windows 就报 `NotImplemented`。字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不把非 Windows 的像素当成和 Office 逐点相同
 - 表：按 `tblGrid` 累计列宽与行高（空自动行 = Calibri 11 行进 + 11 twip；显式 `trHeight` exact/atLeast）、`tblInd`、默认单元格边距、单元格 `shd` 纯色填色、表内拉丁或东亚文字；`tblBorders` 的 `single`（sz 2/4/8、color auto/000000）画 1px 黑，`nil`/`none` 或去掉边框节点为无边。水平/垂直合并（`gridSpan`/`vMerge`/`hMerge`）已画（合并区内边不画；hMerge 继续格不单独占列，若某列全是 continue 则去掉该列宽，继续格填色与文字不画）；显式格级 `tcBorders` 的 `single`/`nil` 正交四边（sz 2/4/8）已画（未点名的边继承表边，共享边在任一侧为开时画）；`tblStyle` 的 wholeTable 与 first/last 行或列、行列 banding 对单色填充、`single` 边框与文字加粗/字号/颜色已画；`tblStyle` 与单元格 `shd` 的 `themeFill` 已按文档主题槽位画纯色（不含 `themeFillTint` / `themeFillShade`）；带 `themeFillTint` / `themeFillShade` 的表样式、非 `single` 边框、`hMerge`、条件单元格边框、其它表内浮动图、嵌套表、非默认 `tblCellMar`、非上述边色/粗细报 `NotImplemented`。不等宽且 `tblW=auto` 时 Word 可能 autofit，本实现跟 OOXML 网格，不建模 autofit
 - 单节不透明 `wp:inline` PNG 按 extent 缩放绘制（extent 像素仍按 EMU×dpi/914400 截断）；段内 inline 文图混排（图占位，文字按剩余行宽换行）已画；整像素 srcRect 裁剪与 8 位透明度已画；`a:alphaModFix` 在 0..=100000 时按比例乘到像素 alpha（四舍五入）再走同一套 src-over，空或缺省/100000 仍为无操作；wp:anchor 浮动图（square / topAndBottom；无 wrapPolygon 的 tight/through 按 square；wrapNone 按 behindDoc）已画；带绕排多边形的 tight/through 已按官方 21600 坐标系画出（满框矩形与 square 相同；已测凸包与 L 形上 tight 与 through 相同；坐标超出 0..21600 仍报 `NotImplemented`）
-- 宽高按该节 `w:pgSz` 的 twip，按请求 DPI 将 `twip × dpi / 1440` 四舍五入成像素（96 dpi 时与现有 `twip × 96 / 1440` 一致）。磅按 `磅 × dpi / 72`。嵌入图 extent 按 `EMU × dpi / 914400` 截断，与历史 96 dpi 截断一致。不要套用 Excel 先按 96 量化再放大的行高规则
-- 宽或高小于 1 或大于 4096 报 `NotImplemented`
+- PNG 画布宽高按该页所属节解析后的 `w:pgSz`，用下方「Word 页图画布取整」换成像素。磅按 `磅 × dpi / 72`。嵌入图 extent 按 `EMU × dpi / 914400` 截断，与历史 96 dpi 截断一致。绘制坐标仍按 `twip × dpi / 1440`。不要套用 Excel 先按 96 量化再放大的行高规则
+- 画布宽或高小于 1 或大于 4096 报 `NotImplemented`
 - 页边距缺了按 1440 twip。正文区放不下一行报 `NotImplemented`
 - 表样式与单元格 shd 的 themeFill 已按文档主题槽位画纯色（已按官方 typo 画出已测 themeFillShade/themeFillTint，同时带二者时官方涂 tint；tblStylePr 的 firstCol / lastCol 与 firstColumn / lastColumn 别名均可识别；同时打开 firstRow/lastRow 与 firstCol/lastCol 且没有 nw/ne/sw/se 时，行条件赢交格；有 nwCell/neCell/swCell/seCell 时由交格样式赢；单元格 shd themeFill 赢过表样式填色）；非 single 边框、表样式条件单元格边框、其它表内浮动图、超过 10 层的嵌套表、分节符、或空段行距不是上面这一档，报 `NotImplemented`。plain 表（含表内拉丁或东亚文字、表内 inline 文图混排、水平/垂直合并与可落地的表样式、最多 10 层的嵌套表）与按 extent 缩放的 inline PNG（整像素 srcRect 裁剪与 8 位透明）已画
 - xlsx 与 pptx 报 `InvalidField`
@@ -3427,6 +3720,35 @@ Medium Style 1 / 4 在单元格没有显式边线时，复用已有默认 2 像�
 - 成功时 `contentType` 为 `image/png`。源包不写回
 - 像素差在绘制引擎里修。对照只标红区，不靠放宽容差过关
 - 正文混合字号和段距的规则见 [docx 页图正文排版](json-contract-docx.md#页图正文排版)。
+
+### Word 页图尽量画出
+
+`exportPageImage` 对能认出的对象尽量交出 PNG。像素可以与 Word 16.0 有残差。不得因为对不上像素就整页报 `NotImplemented`。
+
+- 渐变页面背景按停点颜色在页面上插值铺满。两停点线性渐变按 `a:lin/@ang` 的方向取样。
+- 非纯色图片背景按 `type=frame` 拉伸铺满整页。
+- 有 theme 部件时，页面背景 `themeColor` 用包内 scheme 槽。没有 theme 部件时，`accent1` 仍铺 `156082`，其它已知名槽用内置 Office 主题色。
+- 普通文本框画出填充、描边和框内可见文字。
+- 无框形状按外框画出填充和描边。矩形、椭圆按几何画；其它预设先按外接矩形画。
+- 连接线在外框内画直线。
+- 组合展开子形状、文本框和连接线后画进组合框。
+- 带预览图的 OLE 按预览图画出。没有预览图时画浅灰框。
+- 3D 模型优先画 `am3d:raster` 或 Fallback 里的海报图。没有海报时画浅灰框。
+- 墨迹画布按 InkML 轨迹描线。
+- 注内浮动图表和 SmartArt 画在注区当前位置，并计入注区高度。
+- `w:bdo val=rtl` 中的省略号与其它已允许字符一样反序画出。
+- 同一段多个 run 与显式换行并存时，按换行切开后继续排混排行。
+- 合字括号按 [docx 页图正文排版](json-contract-docx.md#横向合字括号)画出。
+- 画布宽高超限、页不存在、或源包无法打开，仍按原错误码返回。
+
+### Word 页图画布取整
+
+- `exportPageImage` 以该页所属节解析后的宽、高为输入。每轴独立换算；`orient` 不交换两轴。默认页尺寸和节归属仍沿用现行规则。
+- 对每条正边长 `t`（twip），先取 `g = (5 × t + 6) div 12`，其中 `div` 为整数除法。若 `t mod 60` 等于 `18` 或 `54`，则将 `g` 减 `1`。`g` 是 0.12 磅网格的序号。
+- 将 `g × 0.12` 磅转为单精度，再乘单精度 `4 / 3`，以单精度保存 DIP。以双精度计算 `DIP × dpi / 96`，取最近的整数；恰好居中时取偶数。省略 `dpi` 时仍使用 96 DPI。
+- 空白 A4 页的两边为 11906、16838 twip。使用此规则时，96 DPI 的画布仍为 794×1123，192 DPI 的画布为 1588×2245，300 DPI 的画布为 2481×3508。
+- 此规则只用于 PNG 画布宽、高及其 1 至 4096 像素限制。不改正文、分页、绘制坐标或嵌入图片尺寸，也不改 XLSX、PPTX 的出图。
+- 尺寸规则与 [Word 16.0 对照](ni-audit/desktop-office-followups-20261223.md#word-页面出图序号-80)一致。画布尺寸相同不等于整页像素一致。
 
 ## layoutCheck
 

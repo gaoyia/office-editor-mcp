@@ -44,7 +44,15 @@ pub(crate) fn apply_in(
 }
 
 pub fn dry_run(bytes: &[u8], ops: &[XlsxOp]) -> Result<Vec<String>, Error> {
-    Ok(apply_pkg(bytes, ops, None)?.dirty_part_names())
+    dry_run_in(bytes, ops, None)
+}
+
+pub(crate) fn dry_run_in(
+    bytes: &[u8],
+    ops: &[XlsxOp],
+    base_dir: Option<&std::path::Path>,
+) -> Result<Vec<String>, Error> {
+    Ok(apply_pkg(bytes, ops, base_dir)?.dirty_part_names())
 }
 
 fn apply_pkg(

@@ -378,3 +378,112 @@ fn header_has_no_doc_part_count() {
     assert!(tree["headers"][0].get("docPartCount").is_none());
     assert!(tree["headers"][0].get("docParts").is_none());
 }
+
+#[test]
+fn insert_doc_part_content_copies_glossary_picture() {
+    let src = create_docx("gl-pic-src", json!({ "paragraphs": [{ "text": "hello" }] }));
+    let with_part = seq_path("gl-pic-part", "docx");
+    apply(&src, &with_part, json!([insert_op()]));
+    inject_glossary_picture(&with_part);
+    let out = seq_path("gl-pic-out", "docx");
+    apply(
+        &with_part,
+        &out,
+        json!([{
+            "op": "insertDocPartContent",
+            "id": "docx:document",
+            "docPart": "docPart:1"
+        }]),
+    );
+    let doc = part_text(&out, "word/document.xml");
+    assert!(doc.contains("a:blip"), "{doc}");
+    assert!(!doc.contains("r:embed=\"rIdImg\""), "{doc}");
+    let rels = part_text(&out, "word/_rels/document.xml.rels");
+    assert!(rels.contains("/image"), "{rels}");
+    let has_media = {
+        let f = std::fs::File::open(&out).unwrap();
+        let mut zip = zip::ZipArchive::new(f).unwrap();
+        let mut found = false;
+        for i in 0..zip.len() {
+            if zip.by_index(i).unwrap().name().starts_with("word/media/") {
+                found = true;
+                break;
+            }
+        }
+        found
+    };
+    assert!(has_media);
+}
+
+fn inject_glossary_picture(path: &Path) {
+    let png: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8,
+        0xCF, 0xC0, 0x00, 0x00, 0x00, 0x03, 0x00, 0x01, 0x18, 0xDD, 0x8D, 0xB4, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let drawing = concat!(
+        r#"<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">"#,
+        r#"<wp:extent cx="914400" cy="914400"/><wp:docPr id="1" name="图"/>"#,
+        r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+        r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+        r#"<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+        r#"<pic:nvPicPr><pic:cNvPr id="1" name="图"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+        r#"<pic:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+        r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"#,
+        r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+    );
+    let bytes = std::fs::read(path).unwrap();
+    let mut zip_in = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut out = std::io::Cursor::new(Vec::new());
+    {
+        let mut zip_out = zip::ZipWriter::new(&mut out);
+        let opt = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for i in 0..zip_in.len() {
+            let mut file = zip_in.by_index(i).unwrap();
+            let name = file.name().replace('\\', "/");
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut data).unwrap();
+            if name == "word/glossary/document.xml" {
+                let mut xml = String::from_utf8(data).unwrap();
+                if !xml.contains("xmlns:r=") {
+                    xml = xml.replace(
+                        "<w:glossaryDocument",
+                        r#"<w:glossaryDocument xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing""#,
+                    );
+                }
+                xml = xml.replace("</w:docPartBody>", &format!("{drawing}</w:docPartBody>"));
+                data = xml.into_bytes();
+            }
+            if name == "word/glossary/_rels/document.xml.rels" {
+                let mut xml = String::from_utf8(data).unwrap();
+                xml = xml.replace(
+                    "</Relationships>",
+                    r#"<Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/glossary.png"/></Relationships>"#,
+                );
+                data = xml.into_bytes();
+            }
+            if name == "[Content_Types].xml" {
+                let mut xml = String::from_utf8(data).unwrap();
+                if !xml.contains("Extension=\"png\"") {
+                    xml = xml.replace(
+                        "</Types>",
+                        r#"<Default Extension="png" ContentType="image/png"/></Types>"#,
+                    );
+                }
+                data = xml.into_bytes();
+            }
+            zip_out.start_file(&name, opt).unwrap();
+            std::io::Write::write_all(&mut zip_out, &data).unwrap();
+        }
+        zip_out
+            .start_file("word/glossary/media/glossary.png", opt)
+            .unwrap();
+        std::io::Write::write_all(&mut zip_out, png).unwrap();
+        zip_out.finish().unwrap();
+    }
+    std::fs::write(path, out.into_inner()).unwrap();
+}

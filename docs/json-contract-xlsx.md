@@ -282,7 +282,7 @@ xlsx 改几何请用 `setTextBoxSize` / `setTextBoxAnchor`。出现 `x` / `y` �
 点 id 为 `{图示 id}/pt:{modelId}`，规则与 docx / pptx 相同。
 只认 `xdr:graphicFrame` 且 `a:graphicData/@uri` 为 `http://schemas.openxmlformats.org/drawingml/2006/diagram`（可带尾斜杠）。
 `dgm:relIds` 的四条关系写在 **drawing** `.rels` 上（Excel 16.0 另存如此；不要写到工作表 `.rels`）。组合里符合条件的框要展开；几何仍取外层锚点。页眉页脚里的图示本期不进树。
-`mc:AlternateContent` 只进第一个 `Choice`。drawing 缓存按 docx / pptx：对不上 `modelId` 则删缓存。
+`mc:AlternateContent` 只进第一个 `Choice`。drawing 缓存按 docx / pptx：插入时写出；改字对不上 `modelId`、改点或改布局后按当前点和布局重写。
 
 `insertSmartArt` 的 `id` 必须是 `sheet:{name}`，且该表 `kind` 为 `worksheet`。
 对图示 id、点 id、图 id、图表 id、文本框 id、单元格 id 或 `xlsx:workbook` 发 `insertSmartArt` 报 `InvalidId`。
@@ -1499,6 +1499,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
 路径扩展名为 `.xlsm` 时，`/xl/workbook.xml` 的 Override 写成
 `application/vnd.ms-excel.sheet.macroEnabled.main+xml`，不建空的 `vbaProject.bin`。
 `format` 可写 `xlsm`。inspect 树的 `format` 仍为 `xlsx`。docx / pptx 图表 embedding 仍走非宏 Content Type。
+create 求外部引用时，相对路径相对即将写出的 `path` 所在目录。库公开入口若没有目录，相对外部引用打不开。
 
 ```json
 {
@@ -1688,7 +1689,7 @@ Excel 16.0 另存通常不写该部件；自行写入后 Excel 仍能打开。
 | `shapes[].prst` | 可选。省略为 `rect`。必须是 pptx `insertShape` 那份可写预设名。连接线几何名报 `InvalidField` |
 | `textBoxes[]` / `shapes[]` / `connectors[]` 的 `flipH` / `flipV` / `rot` | 可选。与 `setShapeXfrm` 相同。`false` 与 `0` 不写属性 |
 | `connectors[].prst` | 可选。缺省 `straightConnector1`。允许取值与 `insertConnector` 相同 |
-| `smartArts[].layout` | 必须。`list` / `org` / `cycle` |
+| `smartArts[].layout` | 必须。`list` / `org` / `cycle` / `process` / `equation` / `pyramid` / `chevron` / `matrix` |
 | `smartArts[].points` | 可选。字段与 `insertSmartArt` 相同 |
 | `kind: chartsheet` 的 `type` / `series` / `dataFrom` | 必须。与 `insertChartSheet` 相同 |
 | `kind: chartsheet` 的 `dataSheet` | 可选。承接 `dataFrom` 的普通表名。省略则取 `sheets[]` 里第一张 `worksheet` |
@@ -2848,7 +2849,8 @@ docx / pptx 上发此 op 报 `InvalidField`。create 可写允许编辑区域。
 - 数据表三种形状都把结果写入区域内每个格子。计算式在区域外：列输入在区域上方，行输入在区域左侧，二维在左上角外侧那一格。区域内找不到计算式就不写
 - 外部引用只认 `[n]表!格`、`[n]表!区域`，以及 `'[n]表名'!格`
 - 外部引用打开本机文件，读目标格已有的值。公式格写入 `<v>`，并写入该链的 `sheetDataSet`
-- 外部引用的相对路径相对工作簿所在目录。网页地址和打不开的文件不写
+- 外部引用的相对路径相对源工作簿所在目录。另存到别的目录时仍用源目录。`dryRun` 也用源目录。网页地址和打不开的文件不写
+- 求值通过 `host_files` 取外部工作簿字节。`run_bytes` 的调用方要把这些文件放进文件表。本机 `run` 由门口按路径装入
 - 图表里指向本工作簿连续区域的 `c:f`，在该区域至少有一个格子有值时，按格子缓存重写旁边的 `numCache` 或 `strCache`
 - 图表公式指向的区域全空时，保留写入时的缓存
 - 一个或多个行字段、没有列字段时，把表头、明细、非末级「某项 汇总」和「总计」写进 `sheetData`
@@ -4660,7 +4662,7 @@ docx / pptx 上发此 op 报 `InvalidField`。
 
 ### setSmartArtAnchor
 
-字段与 `setChartAnchor` 相同，`id` 必须是 xlsx 图示 id。改包含该 `xdr:graphicFrame` 的外层锚点，规则与 `setChartAnchor` 相同。docx / pptx 上发此 op 报 `InvalidField`。
+字段与 `setChartAnchor` 相同，`id` 必须是 xlsx 图示 id。改包含该 `xdr:graphicFrame` 的外层锚点，规则与 `setChartAnchor` 相同。改完后按当前宿主框重写 drawing 缓存。docx / pptx 上发此 op 报 `InvalidField`。
 
 ### setThemeColors
 

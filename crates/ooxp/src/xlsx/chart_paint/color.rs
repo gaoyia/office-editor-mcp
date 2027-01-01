@@ -133,6 +133,111 @@ pub(super) fn scheme_slot(name: &str, scheme: &ThemeScheme) -> Option<[u8; 3]> {
     })
 }
 
+/// 幻灯片簇状柱主网格线取色用的有效色板和色表。只服务 59.7，不改其它图表元素。
+#[derive(Clone)]
+pub(crate) struct SlideChartGridTheme {
+    scheme: ThemeScheme,
+    map: SlideChartColorMap,
+}
+
+/// 有效 `clrMap` / `clrMapOvr`。缺项时按 ECMA 默认别名回退。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SlideChartColorMap {
+    pub(crate) bg1: Option<String>,
+    pub(crate) tx1: Option<String>,
+    pub(crate) bg2: Option<String>,
+    pub(crate) tx2: Option<String>,
+    pub(crate) accent1: Option<String>,
+    pub(crate) accent2: Option<String>,
+    pub(crate) accent3: Option<String>,
+    pub(crate) accent4: Option<String>,
+    pub(crate) accent5: Option<String>,
+    pub(crate) accent6: Option<String>,
+    pub(crate) hlink: Option<String>,
+    pub(crate) fol_hlink: Option<String>,
+}
+
+impl SlideChartColorMap {
+    pub(crate) fn from_attrs<'a, I>(attrs: I) -> Self
+    where
+        I: IntoIterator<Item = (&'a str, &'a str)>,
+    {
+        let mut map = Self::default();
+        for (key, value) in attrs {
+            match key {
+                "bg1" => map.bg1 = Some(value.to_string()),
+                "tx1" => map.tx1 = Some(value.to_string()),
+                "bg2" => map.bg2 = Some(value.to_string()),
+                "tx2" => map.tx2 = Some(value.to_string()),
+                "accent1" => map.accent1 = Some(value.to_string()),
+                "accent2" => map.accent2 = Some(value.to_string()),
+                "accent3" => map.accent3 = Some(value.to_string()),
+                "accent4" => map.accent4 = Some(value.to_string()),
+                "accent5" => map.accent5 = Some(value.to_string()),
+                "accent6" => map.accent6 = Some(value.to_string()),
+                "hlink" => map.hlink = Some(value.to_string()),
+                "folHlink" => map.fol_hlink = Some(value.to_string()),
+                _ => {}
+            }
+        }
+        map
+    }
+
+    fn mapped<'a>(&'a self, name: &'a str) -> &'a str {
+        let slot = match name {
+            "bg1" => self.bg1.as_deref(),
+            "tx1" => self.tx1.as_deref(),
+            "bg2" => self.bg2.as_deref(),
+            "tx2" => self.tx2.as_deref(),
+            "accent1" => self.accent1.as_deref(),
+            "accent2" => self.accent2.as_deref(),
+            "accent3" => self.accent3.as_deref(),
+            "accent4" => self.accent4.as_deref(),
+            "accent5" => self.accent5.as_deref(),
+            "accent6" => self.accent6.as_deref(),
+            "hlink" => self.hlink.as_deref(),
+            "folHlink" => self.fol_hlink.as_deref(),
+            _ => None,
+        };
+        if let Some(slot) = slot {
+            return slot;
+        }
+        match name {
+            "bg1" => "lt1",
+            "tx1" => "dk1",
+            "bg2" => "lt2",
+            "tx2" => "dk2",
+            other => other,
+        }
+    }
+}
+
+/// 从有效主题或覆盖 XML 构造 59.7 取色上下文。色板不完整时返回空。
+pub(crate) fn slide_chart_grid_theme(
+    theme_xml: &[u8],
+    map: SlideChartColorMap,
+) -> Option<SlideChartGridTheme> {
+    let accents = theme_accents(Some(theme_xml));
+    let scheme = theme_scheme(Some(theme_xml), accents);
+    if scheme.dk1.is_none()
+        || scheme.lt1.is_none()
+        || scheme.dk2.is_none()
+        || scheme.lt2.is_none()
+        || scheme.hlink.is_none()
+        || scheme.fol_hlink.is_none()
+    {
+        return None;
+    }
+    Some(SlideChartGridTheme { scheme, map })
+}
+
+pub(crate) fn resolve_slide_grid_scheme_rgb(
+    theme: &SlideChartGridTheme,
+    name: &str,
+) -> Option<[u8; 3]> {
+    scheme_slot(theme.map.mapped(name), &theme.scheme)
+}
+
 /// IEC 61966-2-1 sRGB. Excel chart-frame tint/shade interpolate in this space,
 /// not in gamma-encoded bytes and not with a pure 2.2 gamma.
 pub(super) fn srgb_to_linear(channel: u8) -> f64 {

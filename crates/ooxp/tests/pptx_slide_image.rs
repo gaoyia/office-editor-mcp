@@ -508,6 +508,40 @@ fn opaque_page_background_scale_up_matches_full_page_picture() {
 }
 
 #[test]
+fn opaque_page_background_can_scale_down() {
+    let (w, h, rgb) = export_page_bg_slide(unique_pattern_png(192, 192), 96, 96, None);
+    assert_eq!((w, h), (96, 96));
+    assert_ne!(pixel(&rgb, w, 0, 0), [255, 255, 255]);
+    assert_ne!(pixel(&rgb, w, 0, 0), pixel(&rgb, w, 12, 19));
+}
+
+#[test]
+fn opaque_page_background_tiles_with_flip_but_invalid_tile_stays_white() {
+    let deck = page_bg_deck(
+        rgba_png(2, 1, &[[255, 0, 0, 255], [0, 0, 255, 255]]),
+        96,
+        96,
+        None,
+    );
+    let tiled = tmp("page-bg-tile-flip");
+    let invalid = tmp("page-bg-tile-invalid");
+    for (dst, tile) in [
+        (&tiled, r#"<a:tile flip="x"/>"#),
+        (&invalid, r#"<a:tile flip="bad"/>"#),
+    ] {
+        rewrite_slide(&deck, dst, |xml| {
+            swap(xml, "<a:stretch><a:fillRect/></a:stretch>", tile)
+        });
+    }
+    let (w, rgb) = export_slide_png(&tiled, "page-bg-tile-flip");
+    assert_eq!(w, 96);
+    assert_eq!(&rgb[..12], &[255, 0, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0]);
+    let (w, rgb) = export_slide_png(&invalid, "page-bg-tile-invalid");
+    assert_eq!(w, 96);
+    assert_eq!(rgb, vec![255; 96 * 96 * 3]);
+}
+
+#[test]
 fn solid_rect_covers_opaque_page_background() {
     let png = unique_pattern_png(96, 96);
     let (_, _, base) = export_page_bg_slide(png.clone(), 96, 96, None);
@@ -680,6 +714,24 @@ fn export_page_bg_slide(
     page_h: u32,
     rect: Option<([u8; 3], i64, i64, i64, i64)>,
 ) -> (u32, u32, Vec<u8>) {
+    let deck = page_bg_deck(png, page_w, page_h, rect);
+    let out = tmp("page-bg-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+fn page_bg_deck(
+    png: Vec<u8>,
+    page_w: u32,
+    page_h: u32,
+    rect: Option<([u8; 3], i64, i64, i64, i64)>,
+) -> PathBuf {
     let src = tmp("page-bg-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -738,15 +790,7 @@ fn export_page_bg_slide(
         "output": deck.to_string_lossy(),
         "ops": ops
     }));
-    let out = tmp("page-bg-out").with_extension("png");
-    run_ok(json!({
-        "schemaVersion": 1,
-        "action": "exportSlideImage",
-        "path": deck.to_string_lossy(),
-        "id": "slide:1",
-        "output": out.to_string_lossy()
-    }));
-    decode_png(&std::fs::read(&out).unwrap())
+    deck
 }
 
 fn export_full_page_picture_slide(png: Vec<u8>, page_w: u32, page_h: u32) -> (u32, u32, Vec<u8>) {
@@ -1348,6 +1392,47 @@ fn translucent_solid_rects_blend_over_the_page() {
     assert_eq!(sample("slide:15", 0, 192), [0xCC, 0x7F, 0x91]);
     assert_eq!(sample("slide:15", 1, 192), [0xCC, 0x7F, 0x91]);
     assert_eq!(sample("slide:15", 2, 192), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn translucent_solid_ellipse_interiors_match_office_with_or_without_stroke() {
+    let deck = tmp("alpha-ellipse");
+    // PowerPoint 16.0 以 96 DPI 导出的实测色。三种配色可区分两种取整规则。
+    let cases = [
+        ("FFEEDD", "2266CC", 40000, [167, 184, 215]),
+        ("AABBCC", "EE4455", 50000, [204, 127, 145]),
+        ("4B5CB6", "24AF9D", 25000, [65, 113, 175]),
+    ];
+    let mut shapes = Vec::new();
+    for (row, &(background, foreground, alpha, _)) in cases.iter().enumerate() {
+        let y = 96 + 160 * row;
+        shapes.push(json!({
+            "prst": "rect", "x": 0, "y": y*9525, "cx": 12192000, "cy": 144*9525,
+            "fill": background, "line": { "color": null }
+        }));
+        for (col, stroke) in [0, 12700, 19050].into_iter().enumerate() {
+            let line = if stroke == 0 {
+                json!({ "color": null })
+            } else {
+                json!({ "color": "2E75B6", "width": stroke })
+            };
+            shapes.push(json!({
+                "prst": "ellipse", "x": (20+305*col)*9525, "y": y*9525, "cx": 288*9525,
+                "cy": 144*9525, "fill": { "type": "solid", "color": foreground, "alpha": alpha },
+                "line": line
+            }));
+        }
+    }
+    run_ok(json!({
+        "schemaVersion": 1, "action": "create", "path": deck,
+        "presentation": { "slides": [{ "shapes": shapes }] }
+    }));
+    let (w, rgb) = export_slide_png(&deck, "alpha-ellipse-out");
+    for (row, &(_, _, _, expected)) in cases.iter().enumerate() {
+        for x in [164, 469, 774] {
+            assert_eq!(pixel(&rgb, w, x, 168 + 160 * row as u32), expected);
+        }
+    }
 }
 
 #[test]
@@ -2230,6 +2315,33 @@ fn shape_blip_fill_is_painted() {
     assert_eq!(pixel(&rgb, w, 239, 143), [0x22, 0x88, 0x44]);
     assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
     assert_eq!(pixel(&rgb, w, 288, 96), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn unrotated_rect_picture_fill_keeps_a_simple_stroke() {
+    let path = tmp("picture-fill-stroke");
+    let image = path.with_extension("png");
+    let fill = [0x22, 0x88, 0x44];
+    std::fs::write(&image, solid_png(8, 8, fill)).unwrap();
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": path.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{
+            "prst": "rect",
+            "text": "",
+            "fill": { "type": "blip", "file": image.to_string_lossy() },
+            "line": { "color": "000000", "width": 19050 },
+            "x": 1828800,
+            "y": 914400,
+            "cx": 914400,
+            "cy": 457200
+        }] }] }
+    }));
+    let (w, rgb) = export_slide_png(&path, "picture-fill-stroke-out");
+    assert_eq!(pixel(&rgb, w, 240, 120), fill);
+    assert_eq!(pixel(&rgb, w, 240, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 240, 93), [255, 255, 255]);
 }
 
 fn pattern_2x2_png() -> Vec<u8> {
@@ -5942,16 +6054,27 @@ fn table_medium_style1_last_row_paints_accent_double_top_bar() {
     assert_eq!(w, w2);
     // 末行填色仍是白，不改成主题色。
     assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
-    // 官方双线：格线 y=224 处上下各 1px 主题槽本色，中间 2px 露出上行 80% 带与末行白底。
-    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 2), [79, 129, 189]);
-    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 1), [79, 129, 189]);
-    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 1), [233, 237, 244]);
-    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128), [255, 255, 255]);
-    // 未开 lastRow 时仍是普通 2px 50% 内横线。
-    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 2), [233, 237, 244]);
-    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 1), [156, 183, 217]);
-    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128), [167, 192, 222]);
-    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 + 1), [255, 255, 255]);
+    #[cfg(not(windows))]
+    {
+        // 非 Windows 回退：格线 y=224 处上下各 1px 主题槽本色，中间 2px 露出填色。
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 2), [79, 129, 189]);
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 1), [79, 129, 189]);
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 1), [233, 237, 244]);
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128), [255, 255, 255]);
+        assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 2), [233, 237, 244]);
+        assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 1), [156, 183, 217]);
+        assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128), [167, 192, 222]);
+        assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 + 1), [255, 255, 255]);
+    }
+    #[cfg(windows)]
+    {
+        // 原生 lastRow：两条 4／3 磅实条夹着格线空隙，中段能到不透明主题色。
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 2), [79, 129, 189]);
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 1), [79, 129, 189]);
+        assert_eq!(pixel(&last, w, 192 + 40, 96 + 128), [255, 255, 255]);
+        assert_ne!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 2), [79, 129, 189]);
+        assert_eq!(pixel(&ctrl, w, 288, 96 + 64 + 20), [233, 237, 244]);
+    }
 }
 
 #[test]
@@ -6062,16 +6185,88 @@ fn table_medium_style4_accent1_paints_half_accent_grid() {
         "style-ms4-accent1-grid",
         "{69CF1AB2-1976-4502-BF36-3FF5EA218861}",
     );
-    // 与 Table Grid 同一套 2px、50% source-over：外侧叠在缺省白页，内侧叠在已有填色上。
-    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [156, 183, 217]);
-    assert_eq!(pixel(&rgb, w, 191, 96 + 20), [167, 192, 222]);
-    assert_eq!(pixel(&rgb, w, 192, 96 + 20), [156, 183, 217]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [156, 183, 217]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [144, 173, 211]);
-    // Medium Style 4 仍画竖向内线。
-    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [144, 173, 211]);
-    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [144, 173, 211]);
+    // 非 Windows 仍走 2px、50% 回退。Windows 原生 1 磅线在 96 DPI 中段可以碰巧接近这组值。
+    #[cfg(not(windows))]
+    {
+        assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 96), [156, 183, 217]);
+        assert_eq!(pixel(&rgb, w, 191, 96 + 20), [167, 192, 222]);
+        assert_eq!(pixel(&rgb, w, 192, 96 + 20), [156, 183, 217]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 159), [156, 183, 217]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 160), [144, 173, 211]);
+        assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [144, 173, 211]);
+        assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [144, 173, 211]);
+    }
+    #[cfg(windows)]
+    {
+        // 原生网格仍画竖向内线，且中段不再是两次 50% 叠色才能达到的上限。
+        let inner = pixel(&rgb, w, 288, 96 + 64 + 20);
+        assert_ne!(inner, [208, 216, 232], "inner vertical {inner:?}");
+        assert_ne!(pixel(&rgb, w, 192 + 40, 96), [233, 237, 244]);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn table_medium_style4_native_grid_matches_opaque_accent_at_144dpi() {
+    let deck = tmp("style-ms4-accent1-grid-144");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 3,
+                    "cols": 3,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 2743200,
+                    "cy": 1828800,
+                    "cells": empty_table_cells(3, 3)
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("style-ms4-accent1-grid-144-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}")
+    });
+    let (w, _, rgb) = export_slide_png_dpi(&painted, "style-ms4-accent1-grid-144-out", 144);
+    // 144 DPI 下 1 磅约 2 像素，内横线中段应出现完整主题色，而不是 50% 叠色。
+    let y = 144 + 96;
+    let mid = (288 + 40, y);
+    let found = (0..3).any(|dy| pixel(&rgb, w, mid.0, y - 1 + dy) == [79, 129, 189]);
+    assert!(found, "144dpi inner horizontal should reach opaque accent1");
+}
+
+#[test]
+fn table_medium_style4_diagonal_keeps_default_grid() {
+    let (w, rgb) = export_style_table_slide("style-ms4-diag-grid", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        xml.replacen(
+            "<a:tcPr/>",
+            "<a:tcPr><a:lnTlToBr w=\"12700\"><a:solidFill><a:srgbClr val=\"C00000\"/></a:solidFill></a:lnTlToBr></a:tcPr>",
+            1,
+        )
+    });
+    // 仅有对角线时仍保留默认网格。
+    assert_ne!(pixel(&rgb, w, 192 + 40, 96), [233, 237, 244]);
+    assert_ne!(pixel(&rgb, w, 288, 96 + 64 + 20), [208, 216, 232]);
+}
+
+#[test]
+fn table_medium_style4_explicit_ortho_skips_default_grid() {
+    let (w, rgb) = export_style_table_slide("style-ms4-explicit-grid", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        xml.replacen(
+            "<a:tcPr/>",
+            "<a:tcPr><a:lnL w=\"12700\"><a:solidFill><a:srgbClr val=\"C00000\"/></a:solidFill></a:lnL></a:tcPr>",
+            1,
+        )
+    });
+    // 显式正交边框仍走现有分流，不画默认网格内线。
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [208, 216, 232]);
 }
 
 #[test]
@@ -6080,15 +6275,129 @@ fn table_medium_style1_accent1_paints_half_accent_grid() {
         "style-ms1-accent1-grid",
         "{B301B821-A1FF-4177-AEE7-76D212191A09}",
     );
-    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [79, 129, 189]);
-    assert_eq!(pixel(&rgb, w, 191, 96 + 20), [167, 192, 222]);
-    assert_eq!(pixel(&rgb, w, 192, 96 + 20), [79, 129, 189]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [79, 129, 189]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [156, 183, 217]);
     // Medium Style 1 官方不画竖向内线，格子仍是 80% 带。
     assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [233, 237, 244]);
     assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [233, 237, 244]);
+    #[cfg(not(windows))]
+    {
+        assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 96), [79, 129, 189]);
+        assert_eq!(pixel(&rgb, w, 191, 96 + 20), [167, 192, 222]);
+        assert_eq!(pixel(&rgb, w, 192, 96 + 20), [79, 129, 189]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 159), [79, 129, 189]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 160), [156, 183, 217]);
+    }
+    #[cfg(windows)]
+    {
+        // 96 DPI 顶边抗锯齿可以碰巧接近旧 50% 取样，中段仍须落到主题色，且不画内竖线。
+        assert_eq!(pixel(&rgb, w, 192 + 40, 96), [79, 129, 189]);
+        assert_eq!(pixel(&rgb, w, 192, 96 + 20), [79, 129, 189]);
+        assert_ne!(pixel(&rgb, w, 192 + 40, 96), [233, 237, 244]);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn table_medium_style1_native_grid_matches_opaque_accent_at_144dpi() {
+    let deck = tmp("style-ms1-accent1-grid-144");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 3,
+                    "cols": 3,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 2743200,
+                    "cy": 1828800,
+                    "cells": empty_table_cells(3, 3)
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("style-ms1-accent1-grid-144-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}")
+    });
+    let (w, _, rgb) = export_slide_png_dpi(&painted, "style-ms1-accent1-grid-144-out", 144);
+    // 144 DPI 下 1 磅约 2 像素。表头本身是主题色，改看正文第二条内横线中段。
+    let y = 144 + 192;
+    let found = (0..3).any(|dy| pixel(&rgb, w, 288 + 40, y - 1 + dy) == [79, 129, 189]);
+    assert!(found, "144dpi inner horizontal should reach opaque accent1");
+    assert_eq!(pixel(&rgb, w, 288 + 144, 144 + 96 + 20), [233, 237, 244]);
+}
+
+#[test]
+fn table_medium_style1_diagonal_keeps_default_grid() {
+    let (w, rgb) = export_style_table_slide("style-ms1-diag-grid", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        xml.replacen(
+            "<a:tcPr/>",
+            "<a:tcPr><a:lnTlToBr w=\"12700\"><a:solidFill><a:srgbClr val=\"C00000\"/></a:solidFill></a:lnTlToBr></a:tcPr>",
+            1,
+        )
+    });
+    // 仅有对角线时仍保留默认网格，且不画竖向内线。
+    assert_ne!(pixel(&rgb, w, 192 + 40, 96), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [233, 237, 244]);
+}
+
+#[test]
+fn table_medium_style1_explicit_ortho_skips_default_grid() {
+    let (w, rgb) = export_style_table_slide("style-ms1-explicit-grid", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        xml.replacen(
+            "<a:tcPr/>",
+            "<a:tcPr><a:lnL w=\"12700\"><a:solidFill><a:srgbClr val=\"C00000\"/></a:solidFill></a:lnL></a:tcPr>",
+            1,
+        )
+    });
+    // 显式正交边框仍走现有分流，不画默认网格内线。
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [233, 237, 244]);
+}
+
+#[cfg(windows)]
+#[test]
+fn table_medium_style1_merge_keeps_fallback_grid() {
+    let deck = tmp("style-ms1-merge-grid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 3,
+                    "cols": 3,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 2743200,
+                    "cy": 1828800,
+                    "cells": empty_table_cells(3, 3)
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("style-ms1-merge-grid-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        xml.replacen("<a:tc>", "<a:tc gridSpan=\"2\">", 1).replacen(
+            "<a:tc>",
+            "<a:tc hMerge=\"1\">",
+            1,
+        )
+    });
+    let (w, _, rgb) = export_slide_png_dpi(&painted, "style-ms1-merge-grid-out", 144);
+    // 合并未验证，回退 2 像素 50% 网格；144 DPI 正文内横线中段到不了不透明主题色。
+    let y = 144 + 192;
+    let opaque = (0..4).any(|dy| pixel(&rgb, w, 288 + 40, y - 1 + dy) == [79, 129, 189]);
+    assert!(
+        !opaque,
+        "merged Medium Style 1 should keep 50% fallback grid"
+    );
 }
 
 #[test]
@@ -6097,9 +6406,19 @@ fn table_medium_style1_base_paints_half_dk1_grid() {
         "style-ms1-base-grid",
         "{793D81CF-94F2-401A-BA57-92F5A7B2D0C5}",
     );
-    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [127, 127, 127]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
-    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [115, 115, 115]);
+    #[cfg(not(windows))]
+    {
+        assert_eq!(pixel(&rgb, w, 192 + 40, 95), [127, 127, 127]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 192 + 40, 160), [115, 115, 115]);
+    }
+    #[cfg(windows)]
+    {
+        assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
+        // 底样式 firstRow+bandRow 时，首行之后的第一正文行是 dk1 的 80% tint，内竖线位置仍是填色。
+        assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [231, 231, 231]);
+        assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [231, 231, 231]);
+    }
 }
 
 const LIGHT_STYLE_1_BASE: &str = "{9D7B26C5-4107-4FEC-AEDC-1716B250A1EF}";
@@ -6803,6 +7122,80 @@ fn table_no_style_table_grid_reuses_default_grid() {
         default, grid,
         "Table Grid should match the no-style default grid"
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn table_grid_native_grid_matches_opaque_black_at_144dpi() {
+    let deck = tmp("style-table-grid-144");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 3,
+                    "cols": 3,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 2743200,
+                    "cy": 1828800,
+                    "cells": empty_table_cells(3, 3)
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("style-table-grid-144-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        inject_table_style_id(xml, "{5940675A-B579-460E-94D1-54222C63F5DA}")
+    });
+    let (w, _, rgb) = export_slide_png_dpi(&painted, "style-table-grid-144-out", 144);
+    // 144 DPI 下 1 磅约 2 像素，内横线中段应出现不透明黑，而不是 50% 叠色。
+    let y = 144 + 96;
+    let found = (0..3).any(|dy| pixel(&rgb, w, 288 + 40, y - 1 + dy) == [0, 0, 0]);
+    assert!(
+        found,
+        "144dpi Table Grid inner horizontal should reach opaque black"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn table_grid_merge_keeps_fallback_grid() {
+    let deck = tmp("style-table-grid-merge");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 3,
+                    "cols": 3,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 2743200,
+                    "cy": 1828800,
+                    "cells": empty_table_cells(3, 3)
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("style-table-grid-merge-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        let xml = inject_table_style_id(xml, "{5940675A-B579-460E-94D1-54222C63F5DA}");
+        let mut out = xml;
+        let first = out.find("<a:tc>").expect("first tc");
+        out.insert_str(first + 5, " gridSpan=\"2\"");
+        let second = out[first + 10..].find("<a:tc>").expect("second tc") + first + 10;
+        out.insert_str(second + 5, " hMerge=\"1\"");
+        out
+    });
+    let (w, _, rgb) = export_slide_png_dpi(&painted, "style-table-grid-merge-out", 144);
+    let y = 144 + 96;
+    let opaque = (0..3).any(|dy| pixel(&rgb, w, 288 + 40, y - 1 + dy) == [0, 0, 0]);
+    assert!(!opaque, "merged Table Grid should keep 50% fallback grid");
 }
 
 const DARK_STYLE_1_BASE: &str = "{E8034E78-7F5D-4C2E-B375-FC64B27BC917}";
@@ -8497,6 +8890,204 @@ fn transparent_scale_up_keeps_geometry_on_windows() {
         max_delta < 40,
         "transparent residual too large maxDelta={max_delta}, likely not HQ bicubic"
     );
+}
+
+#[cfg(windows)]
+fn premul_over_rgb(dst: [u8; 3], src: [u8; 4]) -> [u8; 3] {
+    let alpha = src[3];
+    if alpha == 255 {
+        return [src[0], src[1], src[2]];
+    }
+    if alpha == 0 {
+        return dst;
+    }
+    let premul = |channel: u8| ((u16::from(channel) * u16::from(alpha) + 127) / 255) as u8;
+    let inv = u16::from(255 - alpha);
+    let mix = |channel: u8, under: u8| {
+        premul(channel).saturating_add(((u16::from(under) * inv + 127) / 255) as u8)
+    };
+    [
+        mix(src[0], dst[0]),
+        mix(src[1], dst[1]),
+        mix(src[2], dst[2]),
+    ]
+}
+
+#[cfg(windows)]
+fn straight_over_rgb(dst: [u8; 3], src: [u8; 4]) -> [u8; 3] {
+    let a = u16::from(src[3]);
+    if a == 255 {
+        return [src[0], src[1], src[2]];
+    }
+    if a == 0 {
+        return dst;
+    }
+    let inv = 255 - a;
+    [
+        ((u16::from(src[0]) * a + u16::from(dst[0]) * inv) / 255) as u8,
+        ((u16::from(src[1]) * a + u16::from(dst[1]) * inv) / 255) as u8,
+        ((u16::from(src[2]) * a + u16::from(dst[2]) * inv) / 255) as u8,
+    ]
+}
+
+#[cfg(windows)]
+#[test]
+fn plain_transparent_png_one_to_one_uses_premul_overlay_on_windows() {
+    let src = [200u8, 40, 40, 128];
+    let png = rgba_png(4, 4, &[src; 16]);
+    let (w, _, rgb) =
+        export_picture_slide(&png, 1828800, 914400, 38100, 38100, "FFFFFF", "premul-11");
+    let want = premul_over_rgb([255, 255, 255], src);
+    assert_eq!(pixel(&rgb, w, 192, 96), want);
+    assert_eq!(pixel(&rgb, w, 195, 99), want);
+    assert_eq!(pixel(&rgb, w, 191, 96), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn shape_blip_transparent_png_keeps_straight_over_on_windows() {
+    let src = [200u8, 40, 40, 128];
+    let png = rgba_png(4, 4, &[src; 16]);
+    let deck = blip_shape_deck("premul-shape", &png, 38100, 38100);
+    let out = tmp("premul-shape-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let want = straight_over_rgb([0xAA, 0xBB, 0xCC], src);
+    assert_eq!(pixel(&rgb, w, 192, 96), want);
+    assert_ne!(want, premul_over_rgb([0xAA, 0xBB, 0xCC], src));
+}
+
+#[cfg(windows)]
+#[test]
+fn flipped_transparent_png_keeps_straight_path_on_windows() {
+    let semi = [201, 41, 43, 128];
+    let png = rgba_png(
+        2,
+        2,
+        &[semi, [10, 20, 30, 255], [0, 0, 255, 0], [255, 255, 0, 64]],
+    );
+    let (w, _, rgb) = export_picture_xfrm(
+        &png,
+        1828800,
+        914400,
+        19050,
+        19050,
+        "FFFFFF",
+        "flipH=\"1\"",
+        "premul-flip",
+    );
+    assert_eq!(pixel(&rgb, w, 192, 96), [10, 20, 30]);
+    let legacy = straight_over_rgb([255, 255, 255], semi);
+    assert_eq!(pixel(&rgb, w, 193, 96), legacy);
+    assert_ne!(legacy, premul_over_rgb([255, 255, 255], semi));
+}
+
+#[cfg(windows)]
+#[test]
+fn inset_transparent_png_keeps_straight_path_on_windows() {
+    let semi = [201, 41, 43, 128];
+    let png = rgba_png(3, 4, &[semi; 12]);
+    let src = picture_deck(
+        &png,
+        1828800,
+        914400,
+        38100,
+        38100,
+        "FFFFFF",
+        "premul-inset",
+    );
+    let deck = tmp("premul-inset-deck");
+    rewrite_slide(&src, &deck, |xml| {
+        swap(xml, "<a:fillRect/>", r#"<a:fillRect l="25000"/>"#)
+    });
+    let out = tmp("premul-inset-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let legacy = straight_over_rgb([255, 255, 255], semi);
+    assert_eq!(pixel(&rgb, w, 192, 96), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 193, 96), legacy);
+    assert_ne!(legacy, premul_over_rgb([255, 255, 255], semi));
+}
+
+#[cfg(windows)]
+#[test]
+fn grouped_transparent_png_keeps_straight_path_on_windows() {
+    let semi = [201, 41, 43, 128];
+    let png = rgba_png(2, 2, &[semi; 4]);
+    let src = picture_deck(
+        &png,
+        1828800,
+        914400,
+        19050,
+        19050,
+        "FFFFFF",
+        "premul-group",
+    );
+    let deck = tmp("premul-group-deck");
+    rewrite_slide(&src, &deck, |xml| {
+        let group = concat!(
+            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="20" name="组合"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"#,
+            r#"<p:grpSpPr><a:xfrm><a:off x="1828800" y="914400"/><a:ext cx="19050" cy="19050"/>"#,
+            r#"<a:chOff x="1828800" y="914400"/><a:chExt cx="19050" cy="19050"/></a:xfrm></p:grpSpPr>"#,
+            "<p:pic"
+        );
+        let xml = swap(xml, "<p:pic", group);
+        swap(xml, "</p:pic>", "</p:pic></p:grpSp>")
+    });
+    let out = tmp("premul-group-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let legacy = straight_over_rgb([255, 255, 255], semi);
+    assert_eq!(pixel(&rgb, w, 192, 96), legacy);
+    assert_ne!(legacy, premul_over_rgb([255, 255, 255], semi));
+}
+
+#[cfg(windows)]
+#[test]
+fn plain_transparent_png_preserves_source_offset_at_clipped_page_edge() {
+    let semi = [201, 41, 43, 128];
+    let png = rgba_png(2, 1, &[[1, 2, 3, 255], semi]);
+    let src = picture_deck(&png, 0, 914400, 19050, 9525, "FFFFFF", "premul-clip");
+    let deck = tmp("premul-clip-deck");
+    rewrite_slide(&src, &deck, |xml| {
+        swap(
+            xml,
+            r#"<a:off x="0" y="914400"/>"#,
+            r#"<a:off x="-9525" y="914400"/>"#,
+        )
+    });
+    let out = tmp("premul-clip-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    assert_eq!(
+        pixel(&rgb, w, 0, 96),
+        premul_over_rgb([255, 255, 255], semi)
+    );
+    assert_eq!(pixel(&rgb, w, 1, 96), [255, 255, 255]);
 }
 
 fn unique_4x4_png() -> Vec<u8> {
@@ -10862,6 +11453,132 @@ fn webp_emf_and_wmf_pictures_are_drawn() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn placeable_wmf_native_path_keeps_green_and_falls_back_without_dropping() {
+    let (w, _, rgb) = export_picture_bytes(
+        "pic-wmf-native",
+        &raster_fixture("solid-green-32x32.wmf"),
+        "wmf",
+        32 * 9525,
+        32 * 9525,
+    );
+    assert_green_at(&rgb, w, 192 + 16, 96 + 16, "wmf-native");
+    assert_eq!(pixel(&rgb, w, 191, 96), rgb_at(0xAABBCC));
+
+    // 小 placeable 框会得到整块参考设备边界，必须回原路径，不能丢图。
+    let mut small = raster_fixture("solid-green-32x32.wmf");
+    small[10..12].copy_from_slice(&20i16.to_le_bytes());
+    small[12..14].copy_from_slice(&20i16.to_le_bytes());
+    let (w, _, rgb) = export_picture_bytes("pic-wmf-fallback", &small, "wmf", 32 * 9525, 32 * 9525);
+    assert_ne!(
+        pixel(&rgb, w, 192 + 16, 96 + 16),
+        rgb_at(0xAABBCC),
+        "回退后图框中心不能只剩页底"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn placeable_wmf_native_path_keeps_stacking_order() {
+    let wmf = raster_fixture("solid-green-32x32.wmf");
+    let under = picture_from_bytes("pic-wmf-under", &wmf, "wmf", 32 * 9525, 32 * 9525);
+    let stacked = tmp("pic-wmf-under-rect");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": under.to_string_lossy(),
+        "output": stacked.to_string_lossy(),
+        "ops": [{
+            "op": "insertShape",
+            "id": "slide:1",
+            "prst": "rect",
+            "text": "",
+            "x": 1828800 + 8 * 9525,
+            "y": 914400 + 8 * 9525,
+            "cx": 16 * 9525,
+            "cy": 16 * 9525,
+            "fill": "FF0000",
+            "line": { "color": null }
+        }]
+    }));
+    let out = tmp("pic-wmf-under-rect-png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": stacked.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_rgb(&std::fs::read(&out).unwrap());
+    assert_eq!(pixel(&rgb, w, 192 + 16, 96 + 16), rgb_at(0xFF0000));
+    assert_green_at(&rgb, w, 192 + 2, 96 + 2, "wmf-under-corner");
+
+    let src = tmp("pic-wmf-over-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let media = src.with_extension("wmf");
+    std::fs::write(&media, &wmf).unwrap();
+    let over = tmp("pic-wmf-over");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": over.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "x": 1828800,
+                "y": 914400,
+                "cx": 32 * 9525,
+                "cy": 32 * 9525,
+                "fill": "FF0000",
+                "line": { "color": null }
+            },
+            {
+                "op": "insertPicture",
+                "id": "slide:1",
+                "file": media.to_string_lossy(),
+                "x": 1828800,
+                "y": 914400,
+                "cx": 32 * 9525,
+                "cy": 32 * 9525
+            }
+        ]
+    }));
+    let out = tmp("pic-wmf-over-png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": over.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_rgb(&std::fs::read(&out).unwrap());
+    assert_green_at(&rgb, w, 192 + 16, 96 + 16, "wmf-over-red");
+}
+
 #[test]
 fn unsupported_raster_bytes_are_skipped_and_the_slide_still_exports() {
     let src = tmp("pic-bad-src");
@@ -11558,6 +12275,55 @@ fn sm_check_and_lt_vert_pattern_fills_are_drawn() {
     assert_eq!(pixel(&rgb, w, 196, 96), [0x00, 0xAA, 0x00]);
 }
 
+#[cfg(windows)]
+#[test]
+fn pattern_rect_uses_page_phase_and_rounds_both_edges() {
+    let mid = pattern_rect_deck("patt-phase-mid", "ltVert", "00AA00", "FFFFFF", 16, 16);
+    let deck = tmp("patt-phase");
+    rewrite_slide(&mid, &deck, |xml| {
+        let xml = swap(xml, r#"x="1828800""#, r#"x="1860233""#);
+        swap(xml, r#"cx="152400""#, r#"cx="155258""#)
+    });
+    let render = |deck: &Path, dpi| {
+        let out = tmp("patt-phase-out").with_extension("png");
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "exportSlideImage",
+            "path": deck,
+            "id": "slide:1",
+            "output": out,
+            "dpi": dpi
+        }));
+        decode_rgb(&std::fs::read(out).unwrap())
+    };
+    let (w, _, rgb) = render(&deck, 192);
+    let page = rgb_at(0xAABBCC);
+    let green = rgb_at(0x00AA00);
+    let white = rgb_at(0xFFFFFF);
+    // 左边从第 391 列起，纹理仍然从页面第 0 列开始。
+    assert_eq!(pixel(&rgb, w, 390, 192), page);
+    assert_eq!(pixel(&rgb, w, 391, 192), white);
+    assert_eq!(pixel(&rgb, w, 392, 192), green);
+    assert_eq!(pixel(&rgb, w, 393, 192), green);
+    // 远边单独取整；用左边加上取整后的宽度会额外画出第 423 列。
+    assert_eq!(pixel(&rgb, w, 422, 192), white);
+    assert_eq!(pixel(&rgb, w, 423, 192), page);
+
+    // 颜色子元素将填充限制在既有路径；在 144 DPI 两条输入必须仍走同一路径。
+    let transformed = tmp("patt-phase-transform");
+    rewrite_slide(&deck, &transformed, |xml| {
+        swap(
+            xml,
+            r#"<a:srgbClr val="00AA00"/>"#,
+            r#"<a:srgbClr val="00AA00"><a:alpha val="100000"/></a:srgbClr>"#,
+        )
+    });
+    assert_eq!(render(&deck, 144), render(&transformed, 144));
+    let (w, _, rgb) = render(&transformed, 192);
+    assert_eq!(pixel(&rgb, w, 391, 192), green);
+    assert_ne!(pixel(&rgb, w, 423, 192), page);
+}
+
 #[test]
 fn unknown_pattern_preset_still_fails_the_slide() {
     let mid = pattern_rect_deck("patt-bad-mid", "ltHorz", "FF0000", "FFFFFF", 16, 16);
@@ -12058,6 +12824,45 @@ fn lined_shape_deck(
         ]
     }));
     mid
+}
+
+#[cfg(windows)]
+#[test]
+fn hollow_snip_outline_matches_official_diagonals() {
+    let thin = [255, 255, 239, 64, 207, 255, 255];
+    let down = [255, 239, 48, 0, 32, 223, 255];
+    let up = [247, 72, 0, 16, 207, 255, 255];
+    for (prst, left_y) in [("snip2DiagRect", 316), ("snip2SameRect", 116)] {
+        let src = lined_shape_deck(prst, prst, 914_400, 914_400, 384, 240, 9525);
+        let deck = tmp(&format!("{prst}-hollow"));
+        rewrite_slide(&src, &deck, |xml| {
+            xml.replace(r#"val="AABBCC""#, r#"val="FFFFFF""#).replace(
+                r#"<a:solidFill><a:srgbClr val="112233"/></a:solidFill>"#,
+                "<a:noFill/>",
+            )
+        });
+        for dpi in [96_i64, 144, 192] {
+            let (w, h, rgb) = export_slide_png_dpi(&deck, &format!("{prst}-hollow-{dpi}"), dpi);
+            let px = |coord: i64| (coord * dpi / 96) as u32;
+            assert_eq!((w, h), (px(1280), px(720)));
+            // PowerPoint 16.0 源件的两条斜边中段。144 与 192 DPI 覆盖相同。
+            let right = if dpi == 96 { thin } else { down };
+            let left = if dpi > 96 && prst == "snip2SameRect" {
+                up
+            } else {
+                right
+            };
+            for (x, y, profile) in [(460, 116, right), (116, left_y, left)] {
+                for (i, gray) in profile.into_iter().enumerate() {
+                    assert_eq!(
+                        pixel(&rgb, w, px(x), px(y) - 3 + i as u32),
+                        [gray; 3],
+                        "{prst} {dpi} DPI，斜边 x={x}，取样行 {i}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 fn replace_ln_solid_fill(xml: &str, fill_xml: &str) -> String {
@@ -13398,6 +14203,350 @@ fn bent_connector_linear_gradient_stroke_shows_red_and_yellow() {
     );
 }
 
+/// 改写连接符线宽，供原生描边回归使用。不依赖外部金样文件名。
+fn rewrite_connector_width(deck: &std::path::Path, tag: &str, w_emu: i64) -> std::path::PathBuf {
+    map_cxn_rewrite(deck, tag, |block| {
+        let ln = block
+            .find("<a:ln")
+            .unwrap_or_else(|| panic!("connector is missing a:ln"));
+        let rel = block[ln..]
+            .find("w=\"")
+            .unwrap_or_else(|| panic!("connector line is missing w"));
+        let start = ln + rel + 3;
+        let end = start
+            + block[start..]
+                .find('"')
+                .unwrap_or_else(|| panic!("connector line width is unterminated"));
+        format!("{}{w_emu}{}", &block[..start], &block[end..])
+    })
+}
+
+#[test]
+fn native_connector_scope_keeps_fallback_and_clipping() {
+    let mid = connector_deck(
+        "cxn-native",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "cxn-native-2px");
+    let solid = map_cxn_rewrite(&two, "cxn-native-solid", |block| {
+        replace_cxn_ln_fill(
+            block,
+            r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&solid, "cxn-native-solid-out");
+    assert_eq!(
+        pixel(&rgb, w, 200, 96),
+        [0, 0, 0],
+        "范围内纯色直线应留下墨迹"
+    );
+
+    // 15875 EMU 在 144 DPI 下正好是 2.5 像素。纯色半整数现走原生路径，但仍须画出。
+    let half = rewrite_connector_width(&solid, "cxn-native-half", 15_875);
+    let (hw, _, half_rgb) = export_slide_png_dpi(&half, "cxn-native-half-out", 144);
+    assert_ne!(
+        pixel(&half_rgb, hw, 300, 144),
+        rgb_at(0xAABBCC),
+        "精确半整数线宽仍应画出"
+    );
+
+    let rotated = map_cxn_rewrite(&solid, "cxn-native-rot", |block| {
+        block.replace("<a:xfrm>", r#"<a:xfrm rot="5400000">"#)
+    });
+    let (_, rot_rgb) = export_slide_png(&rotated, "cxn-native-rot-out");
+    assert_ne!(rot_rgb, rgb, "旋转连接符应离开未变换原生路径");
+
+    let thin = rewrite_connector_width(&two, "cxn-native-thin-grad", 9_525);
+    let thin = map_cxn_rewrite(&thin, "cxn-native-thin-grad-fill", |block| {
+        replace_cxn_ln_fill(block, CXN_LINE_GRAD)
+    });
+    let (_, thin_rgb) = export_slide_png(&thin, "cxn-native-thin-grad-out");
+    assert_ne!(
+        pixel(&thin_rgb, w, 200, 96),
+        rgb_at(0xAABBCC),
+        "1 像素渐变仍走原路径"
+    );
+
+    let clipped = map_cxn_rewrite(&solid, "cxn-native-clip", |block| {
+        block.replace(
+            r#"<a:off x="1828800" y="914400"/><a:ext cx="762000" cy="0"/>"#,
+            r#"<a:off x="11887200" y="914400"/><a:ext cx="762000" cy="0"/>"#,
+        )
+    });
+    let (cw, clip_rgb) = export_slide_png(&clipped, "cxn-native-clip-out");
+    assert_eq!(cw, 1280);
+    assert_eq!(
+        pixel(&clip_rgb, cw, 10, 10),
+        rgb_at(0xAABBCC),
+        "裁切后页内远处仍是页底"
+    );
+
+    let stacked = tmp("cxn-native-stack");
+    rewrite_slide(&solid, &stacked, |xml| {
+        let rect = concat!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="R9"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#,
+            r#"<p:spPr><a:xfrm><a:off x="1905000" y="857250"/><a:ext cx="190500" cy="190500"/></a:xfrm>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="FF00AA"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#,
+        );
+        xml.replace("</p:cxnSp>", &format!("</p:cxnSp>{rect}"))
+    });
+    let (_, stack_rgb) = export_slide_png(&stacked, "cxn-native-stack-out");
+    assert_eq!(
+        pixel(&stack_rgb, w, 205, 96),
+        [0xFF, 0x00, 0xAA],
+        "后画矩形应盖住连接符"
+    );
+
+    let canvas = tmp("cxn-native-canvas");
+    rewrite_named(&solid, &canvas, |name, xml| {
+        if name == "ppt/presentation.xml" {
+            xml.replace(r#"cx="12192000""#, r#"cx="12195200""#)
+        } else {
+            xml
+        }
+    });
+    let (nw, canvas_rgb) = export_slide_png(&canvas, "cxn-native-canvas-out");
+    assert_eq!(nw, 1280, "非整数页宽仍按现有画布出图");
+    assert_eq!(
+        pixel(&canvas_rgb, nw, 200, 96),
+        [0, 0, 0],
+        "非整数画布上的连接符仍应画出"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn native_connector_odd_width_solid_and_gradient_export() {
+    let mid = connector_deck(
+        "cxn-native-odd",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "cxn-native-odd-2px");
+    let odd = rewrite_connector_width(&two, "cxn-native-odd-w", 28_575);
+    let odd = map_cxn_rewrite(&odd, "cxn-native-odd-solid", |block| {
+        replace_cxn_ln_fill(
+            block,
+            r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&odd, "cxn-native-odd-out");
+    assert_eq!(
+        pixel(&rgb, w, 200, 96),
+        [0, 0, 0],
+        "奇数整像素纯色应完全覆盖中心"
+    );
+
+    let grad = rewrite_connector_width(&two, "cxn-native-odd-grad-w", 28_575);
+    let grad = map_cxn_rewrite(&grad, "cxn-native-odd-grad", |block| {
+        replace_cxn_ln_fill(block, CXN_LINE_GRAD)
+    });
+    let (_, grad_rgb) = export_slide_png(&grad, "cxn-native-odd-grad-out");
+    let left = pixel(&grad_rgb, w, 193, 96);
+    let right = pixel(&grad_rgb, w, 270, 96);
+    assert!(left[0] > left[1], "左端应偏红 {left:?}");
+    assert!(right[1] > left[1], "右端应更黄 {right:?}");
+
+    // 竖直折线正向从原点上方半线宽起算，反向从同一域的末端出发。
+    let bent = connector_deck(
+        "cxn-native-bent-grad",
+        "bentConnector2",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        80 * 9525,
+    );
+    let bent = rewrite_connector_width(&bent, "cxn-native-bent-grad-w", 19_050);
+    let down = map_cxn_rewrite(&bent, "cxn-native-bent-grad-90", |block| {
+        replace_cxn_ln_fill(
+            block,
+            &CXN_LINE_GRAD.replace(r#"ang="0""#, r#"ang="5400000""#),
+        )
+    });
+    let (_, down_rgb) = export_slide_png(&down, "cxn-native-bent-grad-90-out");
+    let down_top = pixel(&down_rgb, w, 272, 100);
+    let down_bot = pixel(&down_rgb, w, 272, 170);
+    assert!(
+        down_top[1] < down_bot[1],
+        "正向竖直折线上端应更接近起始色 {down_top:?} {down_bot:?}"
+    );
+
+    let up = map_cxn_rewrite(&bent, "cxn-native-bent-grad-270", |block| {
+        replace_cxn_ln_fill(
+            block,
+            &CXN_LINE_GRAD.replace(r#"ang="0""#, r#"ang="16200000""#),
+        )
+    });
+    let (_, up_rgb) = export_slide_png(&up, "cxn-native-bent-grad-270-out");
+    let up_top = pixel(&up_rgb, w, 272, 100);
+    let up_bot = pixel(&up_rgb, w, 272, 170);
+    assert!(
+        up_bot[1] < up_top[1],
+        "反向竖直折线下端应更接近起始色 {up_top:?} {up_bot:?}"
+    );
+}
+
+#[cfg(windows)]
+fn half_solid_deck(tag: &str, bent: bool) -> PathBuf {
+    if bent {
+        let mid = connector_deck(
+            tag,
+            "bentConnector2",
+            1_828_800,
+            914_400,
+            80 * 9525,
+            80 * 9525,
+        );
+        let thick = rewrite_connector_width(&mid, &format!("{tag}-w"), 19_050);
+        map_cxn_rewrite(&thick, &format!("{tag}-solid"), |block| {
+            replace_cxn_ln_fill(
+                block,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+            )
+        })
+    } else {
+        let mid = connector_deck(
+            tag,
+            "straightConnector1",
+            1_828_800,
+            914_400,
+            80 * 9525,
+            762_000,
+        );
+        let two = flatten_connector(&mid, &format!("{tag}-2px"));
+        map_cxn_rewrite(&two, &format!("{tag}-solid"), |block| {
+            replace_cxn_ln_fill(
+                block,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+            )
+        })
+    }
+}
+
+#[cfg(windows)]
+fn half_grad_deck(tag: &str, bent: bool) -> PathBuf {
+    let solid = half_solid_deck(tag, bent);
+    map_cxn_rewrite(&solid, &format!("{tag}-grad"), |block| {
+        replace_cxn_ln_fill(block, CXN_LINE_GRAD)
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn native_connector_half_width_matches_official_profiles() {
+    let cases = [
+        (
+            "straight-solidfill",
+            half_solid_deck("cxn-half-straight-solid", false),
+            false,
+            false,
+        ),
+        (
+            "bent-solidfill",
+            half_solid_deck("cxn-half-bent-solid", true),
+            true,
+            false,
+        ),
+        (
+            "straight-lngrad",
+            half_grad_deck("cxn-half-straight-grad", false),
+            false,
+            true,
+        ),
+        (
+            "bent-lngrad",
+            half_grad_deck("cxn-half-bent-grad", true),
+            true,
+            true,
+        ),
+    ];
+    // PowerPoint 16.0 原件整页的截面。世界相位相同，纯色笔宽与渐变笔宽却会分开换档。
+    let bg = 0xAABBCC;
+    let half = 0x555D66;
+    let center = 0xFFB800;
+    let yellow = 0xFFFF00;
+    for (stem, deck, bent, gradient) in cases {
+        for dpi in [120_i64, 144, 168] {
+            let (w, h, rgb) = export_slide_png_dpi(&deck, &format!("{stem}-{dpi}-half"), dpi);
+            let px = |coord| (coord * dpi / 96) as u32;
+            assert_eq!((w, h), (px(1280), px(720)));
+            let (across, down) = match (dpi, gradient) {
+                (120, false) => ([bg, half, 0, half, bg], [bg, half, 0, half, bg]),
+                (144, false) => ([bg, 0, 0, 0, bg], [bg, 0, 0, 0, bg]),
+                (168, false) => ([half, 0, 0, 0, half], [half, 0, 0, 0, half]),
+                (120, true) => (
+                    [bg, 0xEAB933, center, 0xEAB933, bg],
+                    [bg, 0xEAEE33, yellow, 0xEAEE33, bg],
+                ),
+                (144, true) => (
+                    [bg, center, center, center, bg],
+                    [bg, 0xFFFE00, yellow, yellow, bg],
+                ),
+                (168, true) => (
+                    [0xBFBA99, center, center, center, 0xBFBA99],
+                    [0xBFCC99, 0xFFFE00, yellow, yellow, 0xBFCC99],
+                ),
+                _ => unreachable!(),
+            };
+            for (i, color) in across.into_iter().enumerate() {
+                assert_eq!(
+                    pixel(&rgb, w, px(232), px(96) - 2 + i as u32),
+                    rgb_at(color),
+                    "{stem} {dpi} DPI 横段截面 {i}"
+                );
+            }
+            if bent {
+                for (i, color) in down.into_iter().enumerate() {
+                    assert_eq!(
+                        pixel(&rgb, w, px(272) - 2 + i as u32, px(136)),
+                        rgb_at(color),
+                        "{stem} {dpi} DPI 竖段截面 {i}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 竖直直线的精确半整数渐变仍走旧路径，只要求画出，不按官方图验收。
+    let mid = connector_deck(
+        "cxn-half-vert-grad",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        80 * 9525,
+    );
+    let vert = map_cxn_rewrite(&mid, "cxn-half-vert-ext", |block| {
+        block.replace(r#"cx="762000""#, r#"cx="0""#)
+    });
+    let vert = rewrite_connector_width(&vert, "cxn-half-vert-w", 19_050);
+    let vert = map_cxn_rewrite(&vert, "cxn-half-vert-fill", |block| {
+        replace_cxn_ln_fill(
+            block,
+            &CXN_LINE_GRAD.replace(r#"ang="0""#, r#"ang="5400000""#),
+        )
+    });
+    let (vw, _, vrgb) = export_slide_png_dpi(&vert, "cxn-half-vert-out", 120);
+    let page = rgb_at(0xAABBCC);
+    let mut ink = 0u32;
+    for y in 118..220 {
+        for x in 236..246 {
+            if pixel(&vrgb, vw, x, y) != page {
+                ink += 1;
+            }
+        }
+    }
+    assert!(ink >= 20, "竖直半整数渐变仍应画出 ink={ink}");
+}
+
 fn glow_xml(rad: &str, color_xml: &str) -> String {
     format!(r#"<a:glow rad="{rad}">{color_xml}</a:glow>"#)
 }
@@ -13406,8 +14555,26 @@ fn tight_reflection_xml() -> &'static str {
     r#"<a:reflection blurRad="6350" stA="50000" endA="300" endPos="35000" dist="0" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/>"#
 }
 
+const CXN_LN_BLIP: &str = concat!(
+    r#"<a:blipFill><a:blip r:embed="rId2"/>"#,
+    r#"<a:stretch><a:fillRect/></a:stretch></a:blipFill>"#,
+);
+
+fn count_blue_ink(rgb: &[u8], w: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> u32 {
+    let mut blue = 0u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = pixel(rgb, w, x, y);
+            if p[2] >= 180 && p[0] < 80 {
+                blue += 1;
+            }
+        }
+    }
+    blue
+}
+
 #[test]
-fn connector_pattern_and_blip_strokes_are_painted() {
+fn connector_pattern_stroke_is_painted_and_unique_blip_is_skipped() {
     let mid = connector_deck(
         "cxn-patt",
         "straightConnector1",
@@ -13461,23 +14628,428 @@ fn connector_pattern_and_blip_strokes_are_painted() {
         &solid_png(8, 8, [0x00, 0x80, 0xFF]),
     );
     let blip = map_cxn_rewrite(&with_png, "cxn-blip-deck", |block| {
-        replace_cxn_ln_fill(
-            block,
-            r#"<a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#,
-        )
+        replace_cxn_ln_fill(block, CXN_LN_BLIP)
     });
     let (w, rgb) = export_slide_png(&blip, "cxn-blip-out");
-    let mut blue = 0u32;
-    for x in 193..270 {
-        let p = pixel(&rgb, w, x, 96);
-        if p[2] >= 180 && p[0] < 80 {
-            blue += 1;
+    assert_eq!(
+        page_ink_in(&rgb, w, 180, 80, 290, 120, page),
+        0,
+        "unique connector blipFill must leave no ink"
+    );
+    assert_eq!(
+        count_blue_ink(&rgb, w, 193, 90, 270, 102),
+        0,
+        "unique connector blipFill must not paint the blue poster"
+    );
+}
+
+/// 构造与历史图案连接符同几何的 `ltHorz` 页，线宽 2 像素。
+fn lthorz_connector_deck(tag: &str, cx: i64, cy: i64) -> std::path::PathBuf {
+    // create 拒绝零跨度，先写成非零框，再在 XML 里改成目标轴向。
+    let mid = connector_deck(
+        tag,
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        cx.max(80 * 9525),
+        cy.max(80 * 9525),
+    );
+    let sized = map_cxn_rewrite(&mid, &format!("{tag}-ext"), |block| {
+        block
+            .replace(
+                &format!(r#"cx="{}""#, cx.max(80 * 9525)),
+                &format!(r#"cx="{cx}""#),
+            )
+            .replace(
+                &format!(r#"cy="{}""#, cy.max(80 * 9525)),
+                &format!(r#"cy="{cy}""#),
+            )
+    });
+    let thick = rewrite_connector_width(&sized, &format!("{tag}-w"), 19_050);
+    map_cxn_rewrite(&thick, &format!("{tag}-deck"), |block| {
+        replace_cxn_ln_fill(
+            block,
+            r#"<a:pattFill prst="ltHorz"><a:fgClr><a:srgbClr val="FF0000"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill>"#,
+        )
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn native_connector_lthorz_half_row_phase_and_directions() {
+    let diag = lthorz_connector_deck("cxn-lthorz-diag", 80 * 9525, 80 * 9525);
+    let (w96, rgb96) = export_slide_png(&diag, "cxn-lthorz-diag-96");
+    assert_eq!(w96, 1280);
+    // 偶数 2 像素线宽不移相。完全覆盖处，页原点第 100 行是红条，第 97 行是白条。
+    assert_eq!(pixel(&rgb96, w96, 196, 100), [255, 0, 0]);
+    assert_eq!(pixel(&rgb96, w96, 193, 97), [255, 255, 255]);
+
+    let (w144, _, rgb144) = export_slide_png_dpi(&diag, "cxn-lthorz-diag-144", 144);
+    assert_eq!(w144, 1920);
+    // 奇数 3 像素线宽两轴移半像素。144 DPI 第 145 行是 96 DPI 红白各半的面积平均。
+    assert_eq!(pixel(&rgb144, w144, 289, 144), [255, 0, 0]);
+    assert_eq!(pixel(&rgb144, w144, 289, 145), [255, 128, 128]);
+    assert_eq!(pixel(&rgb144, w144, 289, 146), [255, 255, 255]);
+
+    let (w192, _, rgb192) = export_slide_png_dpi(&diag, "cxn-lthorz-diag-192", 192);
+    assert_eq!(w192, 2560);
+    assert_eq!(pixel(&rgb192, w192, 385, 192), [255, 0, 0]);
+    assert_eq!(pixel(&rgb192, w192, 385, 193), [255, 0, 0]);
+    assert_eq!(pixel(&rgb192, w192, 384, 194), [255, 255, 255]);
+
+    let horiz = lthorz_connector_deck("cxn-lthorz-horiz", 80 * 9525, 0);
+    let (hw, hrgb) = export_slide_png(&horiz, "cxn-lthorz-horiz-96");
+    assert_eq!(pixel(&hrgb, hw, 200, 96), [255, 0, 0]);
+
+    let vert = lthorz_connector_deck("cxn-lthorz-vert", 0, 80 * 9525);
+    let (vw, vrgb) = export_slide_png(&vert, "cxn-lthorz-vert-96");
+    assert_eq!(pixel(&vrgb, vw, 192, 100), [255, 0, 0]);
+    assert_eq!(pixel(&vrgb, vw, 192, 97), [255, 255, 255]);
+
+    let flipped = map_cxn_rewrite(&diag, "cxn-lthorz-flipv", |block| {
+        block.replace("<a:xfrm>", r#"<a:xfrm flipV="1">"#)
+    });
+    let (_, frgb) = export_slide_png(&flipped, "cxn-lthorz-flipv-96");
+    // 垂直翻转后对角线改走左下到右上，取样点也换到这条线上。
+    assert_eq!(pixel(&frgb, w96, 195, 172), [255, 0, 0]);
+    assert_eq!(pixel(&frgb, w96, 196, 171), [255, 255, 255]);
+}
+
+#[test]
+fn native_connector_lthorz_falls_back_outside_scope() {
+    let page = rgb_at(0xAABBCC);
+    let diag = lthorz_connector_deck("cxn-lthorz-scope", 80 * 9525, 80 * 9525);
+
+    let horz = map_cxn_rewrite(&diag, "cxn-lthorz-horz-prst", |block| {
+        block.replace(r#"prst="ltHorz""#, r#"prst="horz""#)
+    });
+    let (w, rgb) = export_slide_png(&horz, "cxn-lthorz-horz-prst-out");
+    assert_ne!(
+        pixel(&rgb, w, 232, 136),
+        page,
+        "非 ltHorz 图案仍应走旧路径画出"
+    );
+
+    let flipped_h = map_cxn_rewrite(&diag, "cxn-lthorz-fliph", |block| {
+        block.replace("<a:xfrm>", r#"<a:xfrm flipH="1">"#)
+    });
+    let (_, hrgb) = export_slide_png(&flipped_h, "cxn-lthorz-fliph-out");
+    assert_ne!(
+        pixel(&hrgb, w, 232, 136),
+        page,
+        "水平翻转不进原生图案路径，但仍应画出"
+    );
+
+    let thin = rewrite_connector_width(&diag, "cxn-lthorz-thin", 9_525);
+    let (_, trgb) = export_slide_png(&thin, "cxn-lthorz-thin-out");
+    assert_ne!(pixel(&trgb, w, 232, 136), page, "1 像素图案线宽仍走旧路径");
+}
+
+#[test]
+fn connector_unique_ln_blip_skips_arrows_theme_and_keeps_out_of_scope_paints() {
+    let page = rgb_at(0xAABBCC);
+    for prst in ["straightConnector1", "bentConnector2", "curvedConnector2"] {
+        let tag = format!("cxn-blip-skip-{prst}");
+        let source = connector_deck(&tag, prst, 1_828_800, 914_400, 762_000, 762_000);
+        let with_png = add_slide_png(
+            &source,
+            &tmp(&format!("{tag}-media")),
+            "image1.png",
+            "rId2",
+            &solid_png(8, 8, [0x00, 0x80, 0xFF]),
+        );
+        let deck = map_cxn_rewrite(&with_png, &format!("{tag}-deck"), |block| {
+            replace_cxn_ln_fill(
+                &block.replace(
+                    "</a:ln>",
+                    concat!(
+                        r#"<a:headEnd type="triangle" w="lg" len="lg"/>"#,
+                        r#"<a:tailEnd type="triangle" w="lg" len="lg"/>"#,
+                        "</a:ln>",
+                    ),
+                ),
+                CXN_LN_BLIP,
+            )
+        });
+        let deck = inject_connector_effect(
+            &deck,
+            &format!("{tag}-fx"),
+            concat!(
+                r#"<a:effectLst><a:outerShdw dist="91440" dir="2700000">"#,
+                r#"<a:srgbClr val="FF0000"/></a:outerShdw></a:effectLst>"#,
+            ),
+        );
+        let (w, rgb) = export_slide_png(&deck, &format!("{tag}-out"));
+        assert_eq!(w, 1280);
+        assert!(
+            rgb.chunks_exact(3).all(|p| p == page),
+            "{prst} unique blipFill must leave the page unchanged"
+        );
+    }
+
+    // 唯一 blipFill 不得回退到 p:style/lnRef。
+    let mid = connector_deck(
+        "cxn-blip-theme",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "cxn-blip-theme-2px");
+    let with_png = add_slide_png(
+        &two,
+        &tmp("cxn-blip-theme-media"),
+        "image1.png",
+        "rId2",
+        &solid_png(8, 8, [0x00, 0x80, 0xFF]),
+    );
+    let themed = map_cxn_rewrite(&with_png, "cxn-blip-theme-deck", |block| {
+        replace_cxn_ln_fill(block, CXN_LN_BLIP).replace(
+            "</p:spPr>",
+            concat!(
+                "</p:spPr>",
+                r#"<p:style><a:lnRef idx="2"><a:schemeClr val="accent1"/></a:lnRef>"#,
+                r#"<a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef>"#,
+                r#"<a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>"#,
+                r#"<a:fontRef idx="minor"><a:schemeClr val="dk1"/></a:fontRef></p:style>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&themed, "cxn-blip-theme-out");
+    assert_eq!(
+        page_ink_in(&rgb, w, 180, 80, 290, 120, page),
+        0,
+        "unique connector blipFill must not fall back to theme lnRef"
+    );
+
+    // 缺少 a:ln 时仍按主题 lnRef 描边。
+    let missing_ln = map_cxn_rewrite(&themed, "cxn-blip-missing-ln", |block| {
+        let start = block
+            .find("<a:ln")
+            .unwrap_or_else(|| panic!("missing a:ln"));
+        let rel_end = block[start..]
+            .find("</a:ln>")
+            .unwrap_or_else(|| panic!("missing a:ln end"));
+        let end = start + rel_end + "</a:ln>".len();
+        format!("{}{}", &block[..start], &block[end..])
+    });
+    let (w, rgb) = export_slide_png(&missing_ln, "cxn-blip-missing-ln-out");
+    assert!(
+        page_ink_in(&rgb, w, 180, 80, 290, 120, page) >= 20,
+        "missing a:ln should still resolve theme stroke"
+    );
+
+    // 同一线条同时写入 solidFill 与 blipFill 时，保留原来的容错绘制。
+    let mixed = map_cxn_rewrite(&with_png, "cxn-blip-mixed", |block| {
+        block.replace("</a:solidFill>", &format!("</a:solidFill>{CXN_LN_BLIP}"))
+    });
+    let (w, rgb) = export_slide_png(&mixed, "cxn-blip-mixed-out");
+    assert!(
+        count_blue_ink(&rgb, w, 193, 90, 270, 102) >= 20,
+        "connector line with both solidFill and blipFill must keep original paint"
+    );
+    let duplicate = map_cxn_rewrite(&with_png, "cxn-blip-duplicate", |block| {
+        replace_cxn_ln_fill(block, &format!("{CXN_LN_BLIP}{CXN_LN_BLIP}"))
+    });
+    let (w, rgb) = export_slide_png(&duplicate, "cxn-blip-duplicate-out");
+    assert!(
+        count_blue_ink(&rgb, w, 193, 90, 270, 102) >= 20,
+        "connector line with duplicate blipFill nodes must keep original paint"
+    );
+
+    // 普通 p:sp 直线上的非标准 blipFill 仍走现有容错。
+    let as_shape = tmp("cxn-blip-as-sp");
+    rewrite_slide(&with_png, &as_shape, |xml| {
+        map_cxn_sp(xml, |block| {
+            replace_cxn_ln_fill(block, CXN_LN_BLIP)
+                .replace(
+                    r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="3" name="连接线 3"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>"#,
+                    r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="形状 3"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#,
+                )
+                .replace("</p:cxnSp>", "</p:sp>")
+        })
+    });
+    let (w, rgb) = export_slide_png(&as_shape, "cxn-blip-as-sp-out");
+    assert!(
+        count_blue_ink(&rgb, w, 193, 90, 270, 102) >= 20,
+        "ordinary p:sp blip stroke must keep existing tolerance"
+    );
+
+    // 合法形状图片填充仍画。
+    let body = blip_shape_deck(
+        "cxn-blip-body",
+        &solid_png(8, 8, [0x00, 0x80, 0xFF]),
+        1_828_800,
+        914_400,
+    );
+    let (w, rgb) = export_slide_png(&body, "cxn-blip-body-out");
+    assert!(
+        count_blue_ink(&rgb, w, 192, 96, 272, 176) >= 20,
+        "legal shape blipFill must still paint"
+    );
+}
+
+fn connector_ln_no_fill(block: &str) -> String {
+    replace_cxn_ln_fill(block, "<a:noFill/>")
+}
+
+fn page_ink_in(rgb: &[u8], w: u32, x0: u32, y0: u32, x1: u32, y1: u32, page: [u8; 3]) -> u32 {
+    let mut ink = 0u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if pixel(rgb, w, x, y) != page {
+                ink += 1;
+            }
         }
     }
-    assert!(
-        blue >= 20,
-        "blip stroke should show the blue poster blue={blue}"
+    ink
+}
+
+#[test]
+fn connector_explicit_no_fill_skips_straight_elbow_and_curve() {
+    let page = rgb_at(0xAABBCC);
+    for prst in ["straightConnector1", "bentConnector2", "curvedConnector2"] {
+        let tag = format!("cxn-nofill-{prst}");
+        let source = connector_deck(&tag, prst, 1_828_800, 914_400, 762_000, 762_000);
+        let bare = map_cxn_rewrite(&source, &format!("{tag}-bare"), connector_ln_no_fill);
+        let deck = inject_connector_effect(
+            &bare,
+            &format!("{tag}-effects"),
+            &format!(
+                "{}{}",
+                concat!(
+                    r#"<a:effectLst><a:outerShdw dist="91440" dir="2700000">"#,
+                    r#"<a:srgbClr val="FF0000"/></a:outerShdw></a:effectLst>"#,
+                ),
+                shape3d_iso_extrusion_xml(),
+            ),
+        );
+        let (w, rgb) = export_slide_png(&deck, &format!("{tag}-out"));
+        assert_eq!(w, 1280);
+        assert!(
+            rgb.chunks_exact(3).all(|p| p == page),
+            "{prst} with noFill must leave the page unchanged"
+        );
+    }
+}
+
+#[test]
+fn connector_explicit_no_fill_keeps_sibling_and_skips_theme_and_arrows() {
+    let page = rgb_at(0xAABBCC);
+    let src = tmp("cxn-nofill-sib-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "prst": "rect",
+                    "fill": "FF0000",
+                    "line": { "color": null },
+                    "x": 457200,
+                    "y": 457200,
+                    "cx": 457200,
+                    "cy": 457200
+                }],
+                "connectors": [{
+                    "prst": "straightConnector1",
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 80 * 9525,
+                    "cy": 762000
+                }]
+            }]
+        }
+    }));
+    let mid = tmp("cxn-nofill-sib-bg");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [{ "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" }]
+    }));
+    let deck = map_cxn_rewrite(&mid, "cxn-nofill-sib-deck", |block| {
+        connector_ln_no_fill(
+            &block
+                .replace(r#"cy="762000""#, r#"cy="0""#)
+                .replace(r#"w="12700""#, r#"w="19050""#),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "cxn-nofill-sib-out");
+    assert_eq!(
+        pixel(&rgb, w, 60, 60),
+        [0xFF, 0x00, 0x00],
+        "sibling rect stays visible"
     );
+    assert_eq!(
+        page_ink_in(&rgb, w, 180, 80, 290, 120, page),
+        0,
+        "noFill connector beside a visible rect must not paint"
+    );
+
+    // 显式 noFill 不得回退到 p:style/lnRef。
+    let themed = map_cxn_rewrite(&deck, "cxn-nofill-theme", |block| {
+        if block.contains("<p:style>") {
+            panic!("connector already has style");
+        }
+        block.replace(
+            "</p:spPr>",
+            concat!(
+                "</p:spPr>",
+                r#"<p:style><a:lnRef idx="2"><a:schemeClr val="accent1"/></a:lnRef>"#,
+                r#"<a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef>"#,
+                r#"<a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>"#,
+                r#"<a:fontRef idx="minor"><a:schemeClr val="dk1"/></a:fontRef></p:style>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&themed, "cxn-nofill-theme-out");
+    assert_eq!(
+        page_ink_in(&rgb, w, 180, 80, 290, 120, page),
+        0,
+        "explicit noFill must not fall back to theme lnRef"
+    );
+    assert_eq!(pixel(&rgb, w, 60, 60), [0xFF, 0x00, 0x00]);
+
+    // 缺少 a:ln 时仍按主题 lnRef 描边。
+    let missing_ln = map_cxn_rewrite(&themed, "cxn-nofill-missing-ln", |block| {
+        let start = block
+            .find("<a:ln")
+            .unwrap_or_else(|| panic!("missing a:ln"));
+        let rel_end = block[start..]
+            .find("</a:ln>")
+            .unwrap_or_else(|| panic!("missing a:ln end"));
+        let end = start + rel_end + "</a:ln>".len();
+        format!("{}{}", &block[..start], &block[end..])
+    });
+    let (w, rgb) = export_slide_png(&missing_ln, "cxn-nofill-missing-ln-out");
+    assert!(
+        page_ink_in(&rgb, w, 180, 80, 290, 120, page) >= 20,
+        "missing a:ln should still resolve theme stroke"
+    );
+
+    // 显式 noFill 即使带箭头也不画。
+    let arrows = map_cxn_rewrite(&deck, "cxn-nofill-arrows", |block| {
+        block.replace(
+            "<a:noFill/></a:ln>",
+            concat!(
+                "<a:noFill/>",
+                r#"<a:headEnd type="triangle" w="lg" len="lg"/>"#,
+                r#"<a:tailEnd type="triangle" w="lg" len="lg"/>"#,
+                "</a:ln>",
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&arrows, "cxn-nofill-arrows-out");
+    assert_eq!(
+        page_ink_in(&rgb, w, 170, 70, 300, 130, page),
+        0,
+        "explicit noFill must not draw arrow ends"
+    );
+    assert_eq!(pixel(&rgb, w, 60, 60), [0xFF, 0x00, 0x00]);
 }
 
 #[test]
@@ -16402,6 +17974,157 @@ fn funnel_and_chart_marks_are_painted_from_official_path_defs() {
         );
         assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} outside the box");
         assert_eq!(pixel(&rgb, w, 50, 50), page, "{prst} page stays clear");
+    }
+}
+
+fn export_slide_png_dpi(deck: &Path, tag: &str, dpi: i64) -> (u32, u32, Vec<u8>) {
+    let out = tmp(tag).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "dpi": dpi,
+        "output": out.to_string_lossy()
+    }));
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+#[cfg(windows)]
+#[test]
+fn funnel_rounds_both_device_edges_before_building_curves() {
+    let deck = preset_deck_as("funnel-edges", "rect", "funnel");
+    let partial = tmp("funnel-partial-edges");
+    rewrite_slide(&deck, &partial, |xml| {
+        let xml = swap(xml, r#"x="1828800""#, r#"x="1832800""#);
+        swap(xml, r#"cx="914400""#, r#"cx="918400""#)
+    });
+    let whole = tmp("funnel-whole-edges");
+    rewrite_slide(&deck, &whole, |xml| {
+        swap(xml, r#"cx="914400""#, r#"cx="923925""#)
+    });
+    // 左边仍是第 192 列，右边进到第 289 列，不能分别取整原点和宽度。
+    let expected = export_slide_png(&whole, "funnel-whole-edges-png");
+    assert!(export_slide_png(&partial, "funnel-partial-edges-png") == expected);
+    assert!(export_slide_png(&deck, "funnel-original-edges-png") != expected);
+}
+
+#[test]
+fn funnel_out_of_scope_styles_still_export() {
+    let deck = preset_deck_as("funnel-scope", "rect", "funnel");
+    let (w, rgb) = export_slide_png(&deck, "funnel-scope-base");
+    let filled = (96..192u32)
+        .flat_map(|y| (192..288u32).map(move |x| (x, y)))
+        .filter(|&(x, y)| pixel(&rgb, w, x, y) == [0x00, 0xAA, 0x00])
+        .count();
+    assert!(filled > 200, "无描边漏斗应留下填充，实际 {filled}");
+
+    let stroked = tmp("funnel-scope-stroke");
+    rewrite_slide(&deck, &stroked, |xml| {
+        xml.replace(
+            "<a:ln><a:noFill/></a:ln>",
+            r#"<a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>"#,
+        )
+    });
+    let (_, stroke_rgb) = export_slide_png(&stroked, "funnel-scope-stroke-out");
+    assert_ne!(stroke_rgb, rgb, "带描边的漏斗应离开无描边路径");
+
+    let faded = tmp("funnel-scope-alpha");
+    rewrite_slide(&deck, &faded, |xml| {
+        xml.replace(
+            r#"<a:srgbClr val="00AA00"/>"#,
+            r#"<a:srgbClr val="00AA00"><a:alpha val="50000"/></a:srgbClr>"#,
+        )
+    });
+    let (_, alpha_rgb) = export_slide_png(&faded, "funnel-scope-alpha-out");
+    assert_ne!(alpha_rgb, rgb, "半透明漏斗应离开不透明路径");
+
+    let turned = tmp("funnel-scope-rot");
+    rewrite_slide(&deck, &turned, |xml| {
+        xml.replace("<a:xfrm>", r#"<a:xfrm rot="5400000">"#)
+    });
+    let (_, rot_rgb) = export_slide_png(&turned, "funnel-scope-rot-out");
+    assert_ne!(rot_rgb, rgb, "旋转漏斗应离开未变换路径");
+
+    let background = tmp("funnel-scope-bg");
+    rewrite_slide(&deck, &background, |xml| {
+        let xml = swap(xml, "<p:sp>", r#"<p:sp useBgFill="1">"#);
+        swap(
+            xml,
+            r#"<a:solidFill><a:srgbClr val="00AA00"/></a:solidFill>"#,
+            "",
+        )
+    });
+    let (_, bg_rgb) = export_slide_png(&background, "funnel-scope-bg-out");
+    assert!(bg_rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .all(|px| *px == [0xAA, 0xBB, 0xCC]));
+
+    let canvas = tmp("funnel-scope-canvas");
+    rewrite_named(&deck, &canvas, |name, xml| {
+        if name == "ppt/presentation.xml" {
+            xml.replace(r#"cx="12192000""#, r#"cx="12195200""#)
+        } else {
+            xml
+        }
+    });
+    let (cw, _, canvas_rgb) = export_slide_png_dpi(&canvas, "funnel-scope-canvas-out", 96);
+    assert_eq!(cw, 1280, "非整数页宽仍按现有四舍五入画布出图");
+    assert!(
+        canvas_rgb.as_chunks::<3>().0.contains(&[0x00, 0xAA, 0x00]),
+        "非整数画布上的漏斗仍应画出"
+    );
+    #[cfg(windows)]
+    assert!(canvas_rgb != rgb, "非整数画布应沿用折线路径");
+
+    let custom = tmp("funnel-scope-cust");
+    rewrite_slide(&deck, &custom, |xml| {
+        replace_prst_geom(
+            xml,
+            concat!(
+                r#"<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/>"#,
+                r#"<a:rect l="l" t="t" r="r" b="b"/>"#,
+                r#"<a:pathLst><a:path w="21600" h="21600">"#,
+                r#"<a:moveTo><a:pt x="0" y="0"/></a:moveTo>"#,
+                r#"<a:lnTo><a:pt x="21600" y="0"/></a:lnTo>"#,
+                r#"<a:lnTo><a:pt x="21600" y="21600"/></a:lnTo>"#,
+                r#"<a:lnTo><a:pt x="0" y="21600"/></a:lnTo>"#,
+                r#"<a:close/></a:path></a:pathLst></a:custGeom>"#
+            ),
+        )
+    });
+    let (_, cust_rgb) = export_slide_png(&custom, "funnel-scope-cust-out");
+    assert_eq!(pixel(&cust_rgb, w, 200, 110), [0x00, 0xAA, 0x00]);
+}
+
+#[test]
+#[cfg(windows)]
+fn funnel_native_fill_still_paints_shape_text() {
+    let src = preset_deck_fill("funnel-text-src", "rect", "00AA00", "Hi");
+    let deck = tmp("funnel-text");
+    rewrite_slide(&src, &deck, |xml| {
+        swap(xml, r#"prst="rect""#, r#"prst="funnel""#)
+    });
+    let blank = tmp("funnel-text-blank");
+    rewrite_slide(&deck, &blank, |xml| swap(xml, ">Hi</a:t>", "></a:t>"));
+    let (_, rgb) = export_slide_png(&deck, "funnel-text-out");
+    let (_, no_text) = export_slide_png(&blank, "funnel-text-blank-out");
+    assert!(rgb != no_text, "漏斗形状文字仍应画出");
+}
+
+#[test]
+fn chart_marks_keep_the_old_preset_path() {
+    let page = rgb_at(0xAABBCC);
+    for (prst, tag) in [
+        ("chartPlus", "prst-chart-plus-old"),
+        ("chartStar", "prst-chart-star-old"),
+        ("chartX", "prst-chart-x-old"),
+    ] {
+        let (w, rgb, n) = official_preset_fill_count(prst, tag);
+        assert!(n > 20, "{prst} 仍应按官方折线路径画出");
+        assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} 框外应保持页底");
     }
 }
 
@@ -20391,6 +22114,24 @@ fn val_grid_solid_ln_export() {
 }
 
 #[test]
+fn theme_grid_on_stacked_columns_preserves_fallback() {
+    let src = chart_deck_ex("cht-grid-theme-stacked", "col", series_ser_two(), None);
+    let stacked = tmp("cht-grid-stacked-mono");
+    let themed = tmp("cht-grid-stacked-theme");
+    rewrite_chart(&src, &stacked, stacked_bar_xml);
+    rewrite_chart(&src, &themed, |xml| {
+        val_grid_ln_xml(stacked_bar_xml(xml)).replace(
+            r#"<a:srgbClr val="FF0000"/>"#,
+            r#"<a:schemeClr val="accent1"/>"#,
+        )
+    });
+    let (w, h, base) = export_chart(&stacked, "cht-grid-stacked-mono");
+    let (_, _, candidate) = export_chart(&themed, "cht-grid-stacked-theme");
+    assert_chart_ink("cht-grid-stacked-mono", w, h, &base);
+    assert_eq!(base, candidate, "堆积柱使用原有主网格回退");
+}
+
+#[test]
 fn cat_ax_orient_maxmin_export() {
     // Official PowerPoint 16 Export of catAx orientation=maxMin reverses
     // category order and places the value axis at the far end. Close-enough;
@@ -22039,8 +23780,8 @@ fn ink_himetric_stroke_is_painted() {
     let deck = ink_stroke_deck("ink-himetric");
     let (w, rgb) = export_slide_png(&deck, "ink-himetric-out");
     assert_eq!(pixel(&rgb, w, 0, 0), [0xAA, 0xBB, 0xCC]);
-    // 框 192,96 起 400×200。官方把轨迹包围盒贴合到内容部件框：
-    // (1000,1000)→(192,96)，第一段中点约 (236,196)。笔宽 200 himetric ≈ 7.6px。
+    // 框原点 1828800,914400 EMU。Windows 原生路径按 ceil(EMU/360) 定位，
+    // 纵轴再加 0.5 himetric；起点附近与第一段中点仍应留下蓝笔。
     let start = pixel(&rgb, w, 192, 96);
     assert!(
         start[2] > start[0] + 40 && start[2] > start[1] + 20,
@@ -22051,6 +23792,40 @@ fn ink_himetric_stroke_is_painted() {
         mid[2] > mid[0] + 40 && mid[2] > mid[1] + 20,
         "expected blue ink at first-segment mid, got {mid:?}"
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn ink_native_collapsed_trace_does_not_fall_back_to_visible_stroke() {
+    let src = ink_stroke_deck("ink-collapse-src");
+    let dst = tmp("ink-collapse");
+    rewrite_named(&src, &dst, |_, xml| {
+        xml.replace(
+            "1000 1000, 3000 4000, 5000 1500, 8000 4000, 10000 1000",
+            "0.1 0.1, 0.2 0.5, 0.4 0.3, 0.6 0.4, 0.8 0.1",
+        )
+    });
+    let (_, rgb) = export_slide_png(&dst, "ink-collapse-native-out");
+    assert!(rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .all(|px| *px == [0xAA, 0xBB, 0xCC]));
+
+    // 未识别的显式单位不进入该路径，仍按以前的方式绘制原折线。
+    let fallback = tmp("ink-collapse-fallback");
+    rewrite_named(&dst, &fallback, |_, xml| {
+        xml.replace(
+            r#"value="200" units="himetric""#,
+            r#"value="200" units="unknown""#,
+        )
+    });
+    let (_, rgb) = export_slide_png(&fallback, "ink-collapse-fallback-out");
+    assert!(rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .any(|px| *px != [0xAA, 0xBB, 0xCC]));
 }
 
 #[test]
@@ -22125,20 +23900,51 @@ fn smartart_list_deck(tag: &str) -> PathBuf {
 }
 
 #[test]
+fn smartart_target3_stacks_rings_and_child_text() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_org_deck("sa-target3-src"),
+        "sa-target3",
+        "target3",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-target3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 280, 246)), "target3 inner ring");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 180)), "target3 outer ring");
+}
+
+#[test]
+fn smartart_hlist6_draws_trapezoids() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-hlist6-src"), "sa-hlist6", "hList6");
+    let (w, rgb) = export_slide_png(&deck, "sa-hlist6-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 220, 200)),
+        "hList6 first trapezoid"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 360, 200)),
+        "hList6 second trapezoid"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 500, 200)),
+        "hList6 third trapezoid"
+    );
+}
+
+#[test]
 fn smartart_list_nodes_are_painted() {
     let deck = smartart_list_deck("sa-list");
     let (w, rgb) = export_slide_png(&deck, "sa-list-out");
     assert_eq!(pixel(&rgb, w, 0, 0), [0xAA, 0xBB, 0xCC]);
-    // 蛇形两列框仍在原位置。中心是正文，取框内偏上的填色点。
-    for (x, y) in [(210u32, 130u32), (420, 130), (315, 264)] {
+    // 基本列表按两列蛇形矩形排。中心是正文，取框内偏上的填色点。
+    for (x, y) in [(210u32, 140u32), (430, 140), (315, 270)] {
         let px = pixel(&rgb, w, x, y);
         assert!(
             i16::from(px[2]) > i16::from(px[0]) + 20 && px[1] > px[0],
             "expected accent box at ({x},{y}), got {px:?}"
         );
     }
-    // 甲字中心是镂空，不能取 (287,179)。框内应有浅色正文，边线为 lt1。
-    let edge = pixel(&rgb, w, 192, 179);
+    // 甲字中心是镂空。框内应有浅色正文，边线为 lt1。
+    let edge = pixel(&rgb, w, 192, 180);
     assert!(
         edge[0] > 200 && edge[1] > 200 && edge[2] > 200,
         "expected a light outline, got {edge:?}"
@@ -22376,6 +24182,2145 @@ fn smartart_cycle_arrows_run_between_nodes() {
     }
 }
 
+fn rewrite_smartart_layout_tail(src: &std::path::Path, tag: &str, tail: &str) -> PathBuf {
+    let dest = tmp(tag);
+    if dest.exists() {
+        let _ = std::fs::remove_file(&dest);
+    }
+    let bytes = std::fs::read(src).expect("read deck");
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("zip");
+    let mut buf = Vec::new();
+    {
+        let mut zout = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = zip::write::SimpleFileOptions::default();
+        for i in 0..zin.len() {
+            let mut file = zin.by_index(i).expect("entry");
+            let name = file.name().to_string();
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut data).expect("read entry");
+            if name.contains("diagrams/drawing") {
+                continue;
+            }
+            if name.contains("diagrams/layout") && name.ends_with(".xml") {
+                let xml = String::from_utf8(data).expect("layout utf8");
+                data = xml
+                    .replace("/layout/default", &format!("/layout/{tail}"))
+                    .replace("/layout/orgChart1", &format!("/layout/{tail}"))
+                    .into_bytes();
+            }
+            if name.ends_with(".rels") {
+                let xml = String::from_utf8(data).expect("rels utf8");
+                data = strip_diagram_drawing_rels(&xml).into_bytes();
+            }
+            if name == "[Content_Types].xml" {
+                let xml = String::from_utf8(data).expect("ct utf8");
+                data = strip_drawing_content_types(&xml).into_bytes();
+            }
+            zout.start_file(&name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+        zout.finish().unwrap();
+    }
+    std::fs::write(&dest, buf).expect("write rewritten deck");
+    dest
+}
+
+fn strip_diagram_drawing_rels(xml: &str) -> String {
+    let mut out = String::new();
+    for part in xml.split("<Relationship ") {
+        if part.contains("diagramDrawing") {
+            continue;
+        }
+        if out.is_empty() {
+            out.push_str(part);
+        } else {
+            out.push_str("<Relationship ");
+            out.push_str(part);
+        }
+    }
+    out
+}
+
+fn strip_drawing_content_types(xml: &str) -> String {
+    let mut out = String::new();
+    for part in xml.split("<Override ") {
+        if part.contains("diagramDrawing") {
+            continue;
+        }
+        if out.is_empty() {
+            out.push_str(part);
+        } else {
+            out.push_str("<Override ");
+            out.push_str(part);
+        }
+    }
+    out
+}
+
+fn accent_pixel(px: [u8; 3]) -> bool {
+    i16::from(px[2]) > i16::from(px[0]) + 20 && px[1] > px[0]
+}
+
+#[test]
+fn smartart_vlist5_stacks_centered_blocks() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-vlist5-src"), "sa-vlist5", "vList5");
+    let (w, rgb) = export_slide_png(&deck, "sa-vlist5-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 0, 0), page);
+    // 框 192,96 400×300：三块宽 0.36，水平居中，纵向铺满。
+    assert!(accent_pixel(pixel(&rgb, w, 330, 110)), "first block");
+    assert!(accent_pixel(pixel(&rgb, w, 330, 210)), "second block");
+    assert!(accent_pixel(pixel(&rgb, w, 330, 310)), "third block");
+    assert_eq!(
+        pixel(&rgb, w, 220, 130),
+        page,
+        "left of the column stays the page"
+    );
+}
+
+#[test]
+fn smartart_vlist2_paints_full_width_bars() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-vlist2-src"), "sa-vlist2", "vList2");
+    let (w, rgb) = export_slide_png(&deck, "sa-vlist2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 130)), "first bar");
+    assert!(accent_pixel(pixel(&rgb, w, 560, 246)), "second bar");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 360)), "third bar");
+}
+
+#[test]
+fn smartart_gallery_remainders_use_dedicated_fallbacks() {
+    let cases = [
+        ("hList2", 220u32, 130u32),
+        ("CloudGridList", 280, 160),
+        ("AlternatingWaveProcess", 250, 130),
+        ("NumberedDropPinTimeline", 250, 180),
+        ("OrgChartCircle", 350, 150),
+        ("OrgChartOval", 350, 150),
+        ("ConnectedCircleProcess", 250, 246),
+        ("VerticalBubblesTimeline", 300, 160),
+    ];
+    for (tail, x, y) in cases {
+        let deck = rewrite_smartart_layout_tail(
+            &smartart_list_deck(&format!("sa-{tail}-src")),
+            &format!("sa-{tail}"),
+            tail,
+        );
+        let (w, rgb) = export_slide_png(&deck, &format!("sa-{tail}-out"));
+        assert!(
+            accent_pixel(pixel(&rgb, w, x, y)),
+            "{tail} should paint a dedicated node at ({x},{y}), got {:?}",
+            pixel(&rgb, w, x, y)
+        );
+    }
+}
+
+#[test]
+fn smartart_lprocess1_places_siblings_in_a_row() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-lproc-src"), "sa-lproc", "lProcess1");
+    let (w, rgb) = export_slide_png(&deck, "sa-lproc-out");
+    let page = rgb_at(0xAABBCC);
+    assert!(accent_pixel(pixel(&rgb, w, 240, 246)), "left process node");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 246)),
+        "middle process node"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 540, 246)), "right process node");
+    assert_eq!(
+        pixel(&rgb, w, 392, 140),
+        page,
+        "row stays vertically centered"
+    );
+}
+
+#[test]
+fn smartart_cycle6_leaves_the_center_open() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-cycle6-src"), "sa-cycle6", "cycle6");
+    let (w, rgb) = export_slide_png(&deck, "sa-cycle6-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 392, 246), page, "cycle6 center stays open");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 110)), "top cycle6 node");
+}
+
+#[test]
+fn smartart_hierarchy3_places_sibling_roots_in_a_row() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hier3-src"),
+        "sa-hier3",
+        "hierarchy3",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hier3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 230)), "left root");
+    assert!(accent_pixel(pixel(&rgb, w, 370, 230)), "middle root");
+    assert!(accent_pixel(pixel(&rgb, w, 560, 260)), "right root");
+}
+
+#[test]
+fn smartart_linedlist_draws_rules_without_filled_bars() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-lined-src"), "sa-lined", "LinedList");
+    let (w, rgb) = export_slide_png(&deck, "sa-lined-out");
+    let page = rgb_at(0xAABBCC);
+    let rule = pixel(&rgb, w, 392, 96);
+    assert!(
+        accent_pixel(rule) || (rule[2] > rule[0] && rule[1] > rule[0]),
+        "expected a top rule, got {rule:?}"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 392, 140),
+        page,
+        "lined list body stays the page"
+    );
+}
+
+#[test]
+fn smartart_hlist9_paints_circles_beside_panels() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-hlist9-src"), "sa-hlist9", "hList9");
+    let (w, rgb) = export_slide_png(&deck, "sa-hlist9-out");
+    assert!(accent_pixel(pixel(&rgb, w, 210, 230)), "left circle");
+    assert!(accent_pixel(pixel(&rgb, w, 340, 230)), "middle circle");
+    assert!(accent_pixel(pixel(&rgb, w, 470, 230)), "right circle");
+}
+
+#[test]
+fn smartart_hlist3_paints_full_width_rows() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-hlist3-src"), "sa-hlist3", "hList3");
+    let (w, rgb) = export_slide_png(&deck, "sa-hlist3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 140)), "first table row");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 246)), "second table row");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 350)), "third table row");
+}
+
+#[test]
+fn smartart_vertical_circle_list_paints_left_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-vcircle-src"),
+        "sa-vcircle",
+        "VerticalCircleList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-vcircle-out");
+    let page = rgb_at(0xAABBCC);
+    assert!(accent_pixel(pixel(&rgb, w, 242, 146)), "first circle");
+    assert!(accent_pixel(pixel(&rgb, w, 242, 246)), "second circle");
+    assert!(accent_pixel(pixel(&rgb, w, 242, 346)), "third circle");
+    assert_eq!(pixel(&rgb, w, 500, 146), page, "text side stays the page");
+}
+
+#[test]
+fn smartart_vertical_accent_list_draws_parallelogram_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-vaccent-src"),
+        "sa-vaccent",
+        "VerticalAccentList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-vaccent-out");
+    let page = rgb_at(0xAABBCC);
+    assert!(accent_pixel(pixel(&rgb, w, 250, 215)), "first accent bar");
+    assert_eq!(pixel(&rgb, w, 250, 190), page, "text row stays the page");
+}
+
+#[test]
+fn smartart_cycle7_places_three_nodes_around_arrows() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-cycle7-src"), "sa-cycle7", "cycle7");
+    let (w, rgb) = export_slide_png(&deck, "sa-cycle7-out");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 110)), "top cycle7 node");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 330)), "left cycle7 node");
+    assert!(accent_pixel(pixel(&rgb, w, 530, 330)), "right cycle7 node");
+}
+
+#[test]
+fn smartart_square_accent_list_paints_bars_under_labels() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-sqaccent-src"),
+        "sa-sqaccent",
+        "SquareAccentList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-sqaccent-out");
+    let page = rgb_at(0xAABBCC);
+    assert!(accent_pixel(pixel(&rgb, w, 270, 132)), "left accent bar");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 132)), "middle accent bar");
+    assert!(accent_pixel(pixel(&rgb, w, 520, 132)), "right accent bar");
+    assert_eq!(
+        pixel(&rgb, w, 392, 200),
+        page,
+        "below the bars stays the page"
+    );
+}
+
+#[test]
+fn smartart_lprocess2_places_full_height_columns() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-lproc2-src"),
+        "sa-lproc2",
+        "lProcess2",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-lproc2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 240, 150)), "left column");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 150)), "middle column");
+    assert!(accent_pixel(pixel(&rgb, w, 540, 150)), "right column");
+}
+
+#[test]
+fn smartart_block_descending_list_shortens_to_the_right() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bdesc-src"),
+        "sa-bdesc",
+        "BlockDescendingList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bdesc-out");
+    let page = rgb_at(0xAABBCC);
+    assert!(accent_pixel(pixel(&rgb, w, 250, 220)), "tall left block");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 250)), "middle block");
+    assert!(accent_pixel(pixel(&rgb, w, 530, 320)), "short right block");
+    assert_eq!(
+        pixel(&rgb, w, 530, 140),
+        page,
+        "right block top stays the page"
+    );
+}
+
+#[test]
+fn smartart_reverse_list_paints_two_panels() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-reverse-src"),
+        "sa-reverse",
+        "ReverseList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-reverse-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 230)), "left reverse panel");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 430, 230)),
+        "right reverse panel"
+    );
+}
+
+#[test]
+fn smartart_cycle4_fills_three_quadrants() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-cycle4-src"), "sa-cycle4", "cycle4");
+    let (w, rgb) = export_slide_png(&deck, "sa-cycle4-out");
+    assert!(accent_pixel(pixel(&rgb, w, 320, 180)), "top-left wedge");
+    assert!(accent_pixel(pixel(&rgb, w, 460, 180)), "top-right wedge");
+    assert!(accent_pixel(pixel(&rgb, w, 460, 310)), "bottom-right wedge");
+}
+
+#[test]
+fn smartart_vertical_curved_list_paints_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-vcurved-src"),
+        "sa-vcurved",
+        "VerticalCurvedList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-vcurved-out");
+    assert!(accent_pixel(pixel(&rgb, w, 400, 150)), "first curved bar");
+    assert!(accent_pixel(pixel(&rgb, w, 430, 246)), "middle curved bar");
+    assert!(accent_pixel(pixel(&rgb, w, 400, 340)), "third curved bar");
+}
+
+#[test]
+fn smartart_vertical_action_list_paints_left_tabs() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-vaction-src"),
+        "sa-vaction",
+        "VerticalActionList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-vaction-out");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 140)), "first action tab");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 246)), "second action tab");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 350)), "third action tab");
+}
+
+#[test]
+fn smartart_hierarchy4_places_columns() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hier4-src"),
+        "sa-hier4",
+        "hierarchy4",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hier4-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 200)),
+        "left hierarchy column"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 400, 200)),
+        "middle hierarchy column"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 540, 200)),
+        "right hierarchy column"
+    );
+}
+
+#[test]
+fn smartart_process4_stacks_full_width_segments() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-process4-src"),
+        "sa-process4",
+        "process4",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-process4-out");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 120)), "top segment");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 230)), "middle segment");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 370)), "bottom segment");
+}
+
+#[test]
+fn smartart_hprocess9_places_blocks_on_an_arrow() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hprocess9-src"),
+        "sa-hprocess9",
+        "hProcess9",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hprocess9-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 200)), "left process block");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 200)),
+        "middle process block"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 540, 200)),
+        "right process block"
+    );
+}
+
+#[test]
+fn smartart_descending_process_draws_a_falling_arrow() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-descend-src"),
+        "sa-descend",
+        "DescendingProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-descend-out");
+    assert!(accent_pixel(pixel(&rgb, w, 320, 180)), "falling arrow");
+}
+
+#[test]
+fn smartart_hchevron3_places_closed_chevrons() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hchev3-src"),
+        "sa-hchev3",
+        "hChevron3",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hchev3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 246)), "first chevron");
+    assert!(accent_pixel(pixel(&rgb, w, 360, 246)), "second chevron");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 246)), "third chevron");
+}
+
+#[test]
+fn smartart_step_down_places_nodes_on_a_stair() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-stepdown-src"),
+        "sa-stepdown",
+        "StepDownProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-stepdown-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 140)), "top step");
+    assert!(accent_pixel(pixel(&rgb, w, 360, 246)), "middle step");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 350)), "bottom step");
+}
+
+#[test]
+fn smartart_bprocess4_places_a_vertical_bend() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bproc4-src"),
+        "sa-bproc4",
+        "bProcess4",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bproc4-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 160)),
+        "top-left process node"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 300)),
+        "bottom-left process node"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 500, 300)),
+        "bottom-right process node"
+    );
+}
+
+#[test]
+fn smartart_funnel_places_nodes_in_the_cone() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-funnel-src"), "sa-funnel", "funnel1");
+    let (w, rgb) = export_slide_png(&deck, "sa-funnel-out");
+    assert!(accent_pixel(pixel(&rgb, w, 350, 200)), "first funnel node");
+    assert!(accent_pixel(pixel(&rgb, w, 390, 230)), "second funnel node");
+}
+
+#[test]
+fn smartart_target1_paints_rings_beside_labels() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-target1-src"),
+        "sa-target1",
+        "target1",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-target1-out");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 280)), "outer target ring");
+}
+
+#[test]
+fn smartart_venn1_overlaps_three_circles() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-venn1-src"), "sa-venn1", "venn1");
+    let (w, rgb) = export_slide_png(&deck, "sa-venn1-out");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 150)), "top venn circle");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 300)), "left venn circle");
+    assert!(accent_pixel(pixel(&rgb, w, 480, 300)), "right venn circle");
+}
+
+#[test]
+fn smartart_hierarchy5_overlays_the_front_band() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hier5-src"),
+        "sa-hier5",
+        "hierarchy5",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hier5-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 250)),
+        "front hierarchy band"
+    );
+}
+
+#[test]
+fn smartart_horizontal_action_list_paints_header_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-haction-src"),
+        "sa-haction",
+        "HorizontalActionList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-haction-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 145)),
+        "first action header"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 145)),
+        "second action header"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 530, 145)),
+        "third action header"
+    );
+}
+
+#[test]
+fn smartart_step_up_places_corners_on_a_stair() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-stepup-src"),
+        "sa-stepup",
+        "StepUpProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-stepup-out");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 300)), "first step corner");
+    assert!(accent_pixel(pixel(&rgb, w, 358, 200)), "second step corner");
+    assert!(accent_pixel(pixel(&rgb, w, 496, 160)), "third step corner");
+}
+
+#[test]
+fn smartart_increasing_arrows_shrink_to_the_right() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-incarrow-src"),
+        "sa-incarrow",
+        "IncreasingArrowsProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-incarrow-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 220)), "first long arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 400, 240)), "second arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 260)), "third short arrow");
+}
+
+#[test]
+fn smartart_hprocess3_paints_one_long_arrow() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hproc3-src"),
+        "sa-hproc3",
+        "hProcess3",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hproc3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 246)), "arrow shaft left");
+    assert!(accent_pixel(pixel(&rgb, w, 470, 246)), "arrow shaft right");
+}
+
+#[test]
+fn smartart_gear_places_three_gears() {
+    let deck = rewrite_smartart_layout_tail(&smartart_list_deck("sa-gear-src"), "sa-gear", "gear1");
+    let (w, rgb) = export_slide_png(&deck, "sa-gear-out");
+    assert!(accent_pixel(pixel(&rgb, w, 430, 330)), "large gear");
+    assert!(accent_pixel(pixel(&rgb, w, 328, 250)), "left gear");
+    assert!(accent_pixel(pixel(&rgb, w, 398, 170)), "top gear");
+}
+
+#[test]
+fn smartart_target2_nests_rounded_layers() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-target2-src"),
+        "sa-target2",
+        "target2",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-target2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 120)), "outer target layer");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 200)),
+        "middle target layer"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 280, 300)), "inner target layer");
+}
+
+#[test]
+fn smartart_venn2_stacks_nested_ellipses() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-venn2-src"), "sa-venn2", "venn2");
+    let (w, rgb) = export_slide_png(&deck, "sa-venn2-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 340, 130)),
+        "outer stacked ellipse"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 340, 200)),
+        "middle stacked ellipse"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 350, 310)),
+        "inner stacked ellipse"
+    );
+}
+
+#[test]
+fn smartart_radial6_places_nodes_on_the_ring() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-radial6-src"),
+        "sa-radial6",
+        "radial6",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-radial6-out");
+    assert!(accent_pixel(pixel(&rgb, w, 360, 246)), "radial hub");
+    assert!(accent_pixel(pixel(&rgb, w, 370, 130)), "top radial node");
+}
+
+#[test]
+fn smartart_circle_relationship_places_satellite_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-circlerel-src"),
+        "sa-circlerel",
+        "CircleRelationship",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-circlerel-out");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 246)), "center circle");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 200)), "left satellite");
+    assert!(accent_pixel(pixel(&rgb, w, 540, 160)), "right satellite");
+}
+
+#[test]
+fn smartart_hprocess6_places_circles_on_arrows() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hproc6-src"),
+        "sa-hproc6",
+        "hProcess6",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hproc6-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 216, 230)),
+        "first process circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 348, 230)),
+        "second process circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 478, 230)),
+        "third process circle"
+    );
+}
+
+#[test]
+fn smartart_circle_arrow_process_stacks_rings() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-circlearrow-src"),
+        "sa-circlearrow",
+        "CircleArrowProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-circlearrow-out");
+    assert!(accent_pixel(pixel(&rgb, w, 430, 130)), "top circular arrow");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 350, 246)),
+        "middle circular arrow"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 430, 350)),
+        "bottom circular arrow"
+    );
+}
+
+#[test]
+fn smartart_venn3_overlaps_a_row_of_circles() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-venn3-src"), "sa-venn3", "venn3");
+    let (w, rgb) = export_slide_png(&deck, "sa-venn3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 246)), "left linear venn");
+    assert!(accent_pixel(pixel(&rgb, w, 350, 246)), "middle linear venn");
+    assert!(accent_pixel(pixel(&rgb, w, 530, 246)), "right linear venn");
+}
+
+#[test]
+fn smartart_chart3_splits_a_pie() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-chart3-src"), "sa-chart3", "chart3");
+    let (w, rgb) = export_slide_png(&deck, "sa-chart3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 450, 200)), "first pie slice");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 320)), "second pie slice");
+    assert!(accent_pixel(pixel(&rgb, w, 330, 200)), "third pie slice");
+}
+
+#[test]
+fn smartart_balance1_places_two_pans() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-balance-src"),
+        "sa-balance",
+        "balance1",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-balance-out");
+    assert!(accent_pixel(pixel(&rgb, w, 280, 120)), "left balance pan");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 120)), "right balance pan");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 340)), "balance beam");
+}
+
+#[test]
+fn smartart_plus_and_minus_paints_signs() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-plusminus-src"),
+        "sa-plusminus",
+        "PlusandMinus",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-plusminus-out");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 180)), "plus sign");
+    assert!(accent_pixel(pixel(&rgb, w, 560, 175)), "minus sign");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 280)), "plus minus panel");
+}
+
+#[test]
+fn smartart_opposing_ideas_places_side_arrows() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-opposing-src"),
+        "sa-opposing",
+        "OpposingIdeas",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-opposing-out");
+    assert!(accent_pixel(pixel(&rgb, w, 350, 246)), "opposing panel");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 214, 280)),
+        "left opposing arrow"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 566, 280)),
+        "right opposing arrow"
+    );
+}
+
+#[test]
+fn smartart_hprocess11_places_dots_on_the_arrow() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hproc11-src"),
+        "sa-hproc11",
+        "hProcess11",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hproc11-out");
+    assert!(accent_pixel(pixel(&rgb, w, 258, 246)), "first timeline dot");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 246)),
+        "second timeline dot"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 526, 246)), "third timeline dot");
+}
+
+#[test]
+fn smartart_hprocess4_alternates_labels() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hproc4-src"),
+        "sa-hproc4",
+        "hProcess4",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hproc4-out");
+    assert!(accent_pixel(pixel(&rgb, w, 220, 290)), "first lower label");
+    assert!(accent_pixel(pixel(&rgb, w, 360, 190)), "second upper label");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 290)), "third lower label");
+}
+
+#[test]
+fn smartart_hprocess7_places_detail_blocks() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hproc7-src"),
+        "sa-hproc7",
+        "hProcess7",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hproc7-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 280)), "first detail block");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 360, 280)),
+        "second detail block"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 500, 280)), "third detail block");
+}
+
+#[test]
+fn smartart_phased_process_draws_phase_arcs() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-phased-src"),
+        "sa-phased",
+        "PhasedProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-phased-out");
+    assert!(accent_pixel(pixel(&rgb, w, 318, 200)), "first phase arc");
+    assert!(accent_pixel(pixel(&rgb, w, 430, 200)), "second phase arc");
+}
+
+#[test]
+fn smartart_pie_process_grows_half_pies() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-pieproc-src"),
+        "sa-pieproc",
+        "PieProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-pieproc-out");
+    assert!(accent_pixel(pixel(&rgb, w, 248, 128)), "first pie slice");
+    assert!(accent_pixel(pixel(&rgb, w, 380, 128)), "second pie slice");
+    assert!(accent_pixel(pixel(&rgb, w, 512, 128)), "third pie slice");
+}
+
+#[test]
+fn smartart_increasing_circle_process_fills_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-inccircle-src"),
+        "sa-inccircle",
+        "IncreasingCircleProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-inccircle-out");
+    assert!(accent_pixel(pixel(&rgb, w, 214, 118)), "first fill circle");
+    assert!(accent_pixel(pixel(&rgb, w, 348, 118)), "second fill circle");
+    assert!(accent_pixel(pixel(&rgb, w, 482, 112)), "third fill circle");
+}
+
+#[test]
+fn smartart_radial3_stacks_satellite_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-radial3-src"),
+        "sa-radial3",
+        "radial3",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-radial3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 340, 220)), "radial3 hub");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 400, 140)),
+        "radial3 top satellite"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 370)),
+        "radial3 bottom satellite"
+    );
+}
+
+#[test]
+fn smartart_radial4_points_side_nodes_inward() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-radial4-src"),
+        "sa-radial4",
+        "radial4",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-radial4-out");
+    assert!(accent_pixel(pixel(&rgb, w, 370, 300)), "radial4 hub");
+    assert!(accent_pixel(pixel(&rgb, w, 240, 180)), "radial4 left node");
+    assert!(accent_pixel(pixel(&rgb, w, 540, 180)), "radial4 right node");
+}
+
+#[test]
+fn smartart_radial5_stacks_outward_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-radial5-src"),
+        "sa-radial5",
+        "radial5",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-radial5-out");
+    assert!(accent_pixel(pixel(&rgb, w, 380, 270)), "radial5 hub");
+    assert!(accent_pixel(pixel(&rgb, w, 400, 140)), "radial5 top node");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 360, 348)),
+        "radial5 bottom node"
+    );
+}
+
+#[test]
+fn smartart_bprocess2_places_circle_steps() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bproc2-src"),
+        "sa-bproc2",
+        "bProcess2",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bproc2-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 140)),
+        "bprocess2 first circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 270, 320)),
+        "bprocess2 second circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 450, 300)),
+        "bprocess2 third circle"
+    );
+}
+
+#[test]
+fn smartart_bprocess3_places_repeat_blocks() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bproc3-src"),
+        "sa-bproc3",
+        "bProcess3",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bproc3-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 230, 150)),
+        "bprocess3 first block"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 470, 150)),
+        "bprocess3 second block"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 230, 320)),
+        "bprocess3 third block"
+    );
+}
+
+#[test]
+fn smartart_vprocess5_staggers_round_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-vproc5-src"),
+        "sa-vproc5",
+        "vProcess5",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-vproc5-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 130)),
+        "vprocess5 first bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 280, 230)),
+        "vprocess5 second bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 310, 340)),
+        "vprocess5 third bar"
+    );
+}
+
+#[test]
+fn smartart_substep_process_places_row_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-substep-src"),
+        "sa-substep",
+        "SubStepProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-substep-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 240, 230)),
+        "substep first circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 370, 230)),
+        "substep second circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 510, 230)),
+        "substep third circle"
+    );
+}
+
+#[test]
+fn smartart_arrow1_forks_three_arrows() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-arrow1-src"), "sa-arrow1", "arrow1");
+    let (w, rgb) = export_slide_png(&deck, "sa-arrow1-out");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 140)), "arrow1 up arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 470, 300)), "arrow1 right arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 300)), "arrow1 left arrow");
+}
+
+#[test]
+fn smartart_arrow2_follows_rising_curve() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-arrow2-src"), "sa-arrow2", "arrow2");
+    let (w, rgb) = export_slide_png(&deck, "sa-arrow2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 330)), "arrow2 first dot");
+    assert!(accent_pixel(pixel(&rgb, w, 360, 250)), "arrow2 second dot");
+    assert!(accent_pixel(pixel(&rgb, w, 480, 170)), "arrow2 third dot");
+}
+
+#[test]
+fn smartart_alternating_hexagons_stack_labels() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hexalt-src"),
+        "sa-hexalt",
+        "AlternatingHexagons",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hexalt-out");
+    assert!(accent_pixel(pixel(&rgb, w, 400, 130)), "hexalt first label");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 250)),
+        "hexalt second label"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 400, 330)), "hexalt third label");
+}
+
+#[test]
+fn smartart_hexagon_cluster_places_filled_hexes() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hexcluster-src"),
+        "sa-hexcluster",
+        "HexagonCluster",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hexcluster-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 310)),
+        "hexcluster first hex"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 430, 250)),
+        "hexcluster second hex"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 320, 190)),
+        "hexcluster third hex"
+    );
+}
+
+#[test]
+fn smartart_arrow3_balances_two_arrows() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-arrow3-src"), "sa-arrow3", "arrow3");
+    let (w, rgb) = export_slide_png(&deck, "sa-arrow3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 150)), "arrow3 down arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 480, 330)), "arrow3 up arrow");
+}
+
+#[test]
+fn smartart_arrow4_stacks_opposing_arrows() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-arrow4-src"), "sa-arrow4", "arrow4");
+    let (w, rgb) = export_slide_png(&deck, "sa-arrow4-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 180)), "arrow4 up arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 290, 330)), "arrow4 down arrow");
+}
+
+#[test]
+fn smartart_arrow5_converges_three_arrows() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-arrow5-src"), "sa-arrow5", "arrow5");
+    let (w, rgb) = export_slide_png(&deck, "sa-arrow5-out");
+    assert!(accent_pixel(pixel(&rgb, w, 392, 140)), "arrow5 top arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 470, 300)), "arrow5 right arrow");
+    assert!(accent_pixel(pixel(&rgb, w, 300, 300)), "arrow5 left arrow");
+}
+
+#[test]
+fn smartart_arrow6_draws_opposing_ribbons() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-arrow6-src"), "sa-arrow6", "arrow6");
+    let (w, rgb) = export_slide_png(&deck, "sa-arrow6-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 246)), "arrow6 left ribbon");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 530, 246)),
+        "arrow6 right ribbon"
+    );
+}
+
+#[test]
+fn smartart_halfcircle_org_draws_arc_pairs() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-halfcircle-src"),
+        "sa-halfcircle",
+        "HalfCircleOrganizationChart",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-halfcircle-out");
+    assert_eq!(
+        pixel(&rgb, w, 258, 200),
+        [79, 129, 189],
+        "halfcircle first arc"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 392, 200),
+        [79, 129, 189],
+        "halfcircle second arc"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 526, 200),
+        [79, 129, 189],
+        "halfcircle third arc"
+    );
+}
+
+#[test]
+fn smartart_hmultilevel_stacks_vertical_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hmultilevel-src"),
+        "sa-hmultilevel",
+        "HorizontalMultiLevelHierarchy",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hmultilevel-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 376, 140)),
+        "hmultilevel first bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 376, 200)),
+        "hmultilevel second bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 376, 350)),
+        "hmultilevel third bar"
+    );
+}
+
+#[test]
+fn smartart_nameandtitle_places_title_cards() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-nameandtitle-src"),
+        "sa-nameandtitle",
+        "NameandTitleOrganizationalChart",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-nameandtitle-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 230)),
+        "nameandtitle first card"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 230)),
+        "nameandtitle second card"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 534, 230)),
+        "nameandtitle third card"
+    );
+}
+
+#[test]
+fn smartart_radial_cluster_places_sats_around_hub() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-radialcluster-src"),
+        "sa-radialcluster",
+        "RadialCluster",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-radialcluster-out");
+    assert!(accent_pixel(pixel(&rgb, w, 360, 220)), "radialcluster hub");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 120)),
+        "radialcluster top sat"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 370, 370)),
+        "radialcluster bottom sat"
+    );
+}
+
+#[test]
+fn smartart_numbered_title_list_places_numbered_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-numtitle-src"),
+        "sa-numtitle",
+        "NumberedTitleList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-numtitle-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 160)),
+        "numtitle first circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 160)),
+        "numtitle second circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 534, 160)),
+        "numtitle third circle"
+    );
+}
+
+#[test]
+fn smartart_numbered_title_card_draws_outlined_cards() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-numcard-src"),
+        "sa-numcard",
+        "NumberedTitleCardList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-numcard-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 197, 245)),
+        "numcard first stroke"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 329, 245)),
+        "numcard second stroke"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 461, 245)),
+        "numcard third stroke"
+    );
+}
+
+#[test]
+fn smartart_numbered_linear_arrow_places_dots_and_cards() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-numarrow-src"),
+        "sa-numarrow",
+        "NumberedLinearArrowProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-numarrow-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 160)), "numarrow first dot");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 160)),
+        "numarrow second dot"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 534, 160)), "numarrow third dot");
+}
+
+#[test]
+fn smartart_alternating_circle_process_overlaps_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-altcircle-src"),
+        "sa-altcircle",
+        "AlternatingCircleProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-altcircle-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 209, 237)),
+        "altcircle first ring"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 246)),
+        "altcircle second fill"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 574, 237)),
+        "altcircle third ring"
+    );
+}
+
+#[test]
+fn smartart_random_to_result_ends_in_a_circle() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-random-src"),
+        "sa-random",
+        "RandomtoResultProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-random-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 200)), "random first dots");
+    assert!(accent_pixel(pixel(&rgb, w, 530, 246)), "random last circle");
+}
+
+#[test]
+fn smartart_circle_accent_timeline_draws_donuts() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-cactime-src"),
+        "sa-cactime",
+        "CircleAccentTimeline",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-cactime-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 250)),
+        "cactime first donut"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 250)),
+        "cactime second donut"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 534, 250)),
+        "cactime third donut"
+    );
+}
+
+#[test]
+fn smartart_numbered_dots_vertical_stacks_numbered_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-numdotsv-src"),
+        "sa-numdotsv",
+        "NumberedDotsVertical",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-numdotsv-out");
+    assert!(accent_pixel(pixel(&rgb, w, 230, 140)), "numdotsv first dot");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 230, 246)),
+        "numdotsv second dot"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 230, 350)), "numdotsv third dot");
+}
+
+#[test]
+fn smartart_numbered_dots_horizontal_places_numbered_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-numdotsh-src"),
+        "sa-numdotsh",
+        "NumberedDotsHorizontal",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-numdotsh-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 246)), "numdotsh first dot");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 246)),
+        "numdotsh second dot"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 534, 246)), "numdotsh third dot");
+}
+
+#[test]
+fn smartart_small_dots_vertical_places_dots_on_a_line() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-smalldotsv-src"),
+        "sa-smalldotsv",
+        "SmallDotsVertical",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-smalldotsv-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 328, 146)),
+        "smalldotsv first dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 328, 246)),
+        "smalldotsv second dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 328, 346)),
+        "smalldotsv third dot"
+    );
+}
+
+#[test]
+fn smartart_small_dots_horizontal_places_dots_on_a_line() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-smalldotsh-src"),
+        "sa-smalldotsh",
+        "SmallDotsHorizontal",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-smalldotsh-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 259, 246)),
+        "smalldotsh first dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 246)),
+        "smalldotsh second dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 525, 246)),
+        "smalldotsh third dot"
+    );
+}
+
+#[test]
+fn smartart_bullet_timeline_alternates_labels() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bullettime-src"),
+        "sa-bullettime",
+        "BulletTimeline",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bullettime-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 272, 246)),
+        "bullettime first dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 368, 246)),
+        "bullettime second dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 464, 246)),
+        "bullettime third dot"
+    );
+}
+
+#[test]
+fn smartart_bullet_timeline_inverted_places_end_dots() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bullettimeinv-src"),
+        "sa-bullettimeinv",
+        "BulletTimelineInverted",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bullettimeinv-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 272, 150)),
+        "bullettimeinv first dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 368, 342)),
+        "bullettimeinv second dot"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 464, 150)),
+        "bullettimeinv third dot"
+    );
+}
+
+#[test]
+fn smartart_text_card_short_line_draws_short_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-tcshort-src"),
+        "sa-tcshort",
+        "TextCardShortLine",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-tcshort-out");
+    assert!(accent_pixel(pixel(&rgb, w, 204, 144)), "tcshort first bar");
+    assert!(accent_pixel(pixel(&rgb, w, 337, 144)), "tcshort second bar");
+    assert!(accent_pixel(pixel(&rgb, w, 470, 144)), "tcshort third bar");
+}
+
+#[test]
+fn smartart_text_card_short_line_number_draws_short_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-tcshortnum-src"),
+        "sa-tcshortnum",
+        "TextCardShortLineNumber",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-tcshortnum-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 204, 144)),
+        "tcshortnum first bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 337, 144)),
+        "tcshortnum second bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 470, 144)),
+        "tcshortnum third bar"
+    );
+}
+
+#[test]
+fn smartart_text_card_short_line_quote_draws_low_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-tcshortquote-src"),
+        "sa-tcshortquote",
+        "TextCardShortLineQuote",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-tcshortquote-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 204, 312)),
+        "tcshortquote first bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 337, 312)),
+        "tcshortquote second bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 470, 312)),
+        "tcshortquote third bar"
+    );
+}
+
+#[test]
+fn smartart_text_card_short_line_wide_stacks_short_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-tcshortwide-src"),
+        "sa-tcshortwide",
+        "TextCardShortLineWide",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-tcshortwide-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 204, 112)),
+        "tcshortwide first bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 204, 212)),
+        "tcshortwide second bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 204, 312)),
+        "tcshortwide third bar"
+    );
+}
+
+#[test]
+fn smartart_icon_circle_label_list_draws_rings() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-iconcircle-src"),
+        "sa-iconcircle",
+        "IconCircleLabelList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-iconcircle-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 222, 215)),
+        "iconcircle first ring"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 359, 215)),
+        "iconcircle second ring"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 496, 215)),
+        "iconcircle third ring"
+    );
+}
+
+#[test]
+fn smartart_meet_the_team_draws_pale_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-meettheteam-src"),
+        "sa-meettheteam",
+        "MeetTheTeam",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-meettheteam-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 220)),
+        "meettheteam first circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 384, 220)),
+        "meettheteam second circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 518, 220)),
+        "meettheteam third circle"
+    );
+}
+
+#[test]
+fn smartart_meet_the_team_card_stacks_cards() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-meettheteamcard-src"),
+        "sa-meettheteamcard",
+        "MeetTheTeamCard",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-meettheteamcard-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 168)),
+        "meettheteamcard first circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 246)),
+        "meettheteamcard second circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 324)),
+        "meettheteamcard third circle"
+    );
+}
+
+#[test]
+fn smartart_meet_the_team_oval_draws_capsules() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-meettheteamoval-src"),
+        "sa-meettheteamoval",
+        "MeetTheTeamOval",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-meettheteamoval-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 258, 220)),
+        "meettheteamoval first capsule"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 220)),
+        "meettheteamoval second capsule"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 526, 220)),
+        "meettheteamoval third capsule"
+    );
+}
+
+#[test]
+fn smartart_meet_the_team_card_vertical_stacks_discs() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-meettheteamcardv-src"),
+        "sa-meettheteamcardv",
+        "MeetTheTeamCardVertical",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-meettheteamcardv-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 290)),
+        "meettheteamcardv first disc"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 388, 290)),
+        "meettheteamcardv second disc"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 526, 290)),
+        "meettheteamcardv third disc"
+    );
+}
+
+#[test]
+fn smartart_text_card_side_line_icon_draws_squares() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-textcardsideicon-src"),
+        "sa-textcardsideicon",
+        "TextCardSideLineIcon",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-textcardsideicon-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 229, 176)),
+        "textcardsideicon first square"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 358, 176)),
+        "textcardsideicon second square"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 487, 176)),
+        "textcardsideicon third square"
+    );
+}
+
+#[test]
+fn smartart_text_card_side_line_quote_draws_side_lines() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-textcardsidequote-src"),
+        "sa-textcardsidequote",
+        "TextCardSideLineQuote",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-textcardsidequote-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 203, 240)),
+        "textcardsidequote first line"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 332, 240)),
+        "textcardsidequote second line"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 461, 240)),
+        "textcardsidequote third line"
+    );
+}
+
+#[test]
+fn smartart_titled_picture_blocks_draws_title_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-titledpic-src"),
+        "sa-titledpic",
+        "TitledPictureBlocks",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-titledpic-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 110)),
+        "titledpic first title"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 500, 110)),
+        "titledpic second title"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 260)),
+        "titledpic third title"
+    );
+}
+
+#[test]
+fn smartart_title_picture_lineup_draws_title_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-titlelineup-src"),
+        "sa-titlelineup",
+        "TitlePictureLineup",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-titlelineup-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 130)),
+        "titlelineup first title"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 383, 130)),
+        "titlelineup second title"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 516, 130)),
+        "titlelineup third title"
+    );
+}
+
+#[test]
+fn smartart_vlist4_draws_picture_bars() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-vlist4-src"), "sa-vlist4", "vList4");
+    let (w, rgb) = export_slide_png(&deck, "sa-vlist4-out");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 140)), "vlist4 first bar");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 246)), "vlist4 second bar");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 350)), "vlist4 third bar");
+}
+
+#[test]
+fn smartart_vlist3_draws_home_plates() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-vlist3-src"), "sa-vlist3", "vList3");
+    let (w, rgb) = export_slide_png(&deck, "sa-vlist3-out");
+    assert!(accent_pixel(pixel(&rgb, w, 420, 140)), "vlist3 first plate");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 420, 246)),
+        "vlist3 second plate"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 420, 350)), "vlist3 third plate");
+}
+
+#[test]
+fn smartart_framed_text_picture_draws_corners() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-framedpic-src"),
+        "sa-framedpic",
+        "FramedTextPicture",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-framedpic-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 268, 160)),
+        "framedpic first corner"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 468, 160)),
+        "framedpic second corner"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 368, 310)),
+        "framedpic third corner"
+    );
+}
+
+#[test]
+fn smartart_alternating_picture_blocks_draws_rows() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-altpicblocks-src"),
+        "sa-altpicblocks",
+        "AlternatingPictureBlocks",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-altpicblocks-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 500, 140)),
+        "altpicblocks first text"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 280, 246)),
+        "altpicblocks second text"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 500, 350)),
+        "altpicblocks third text"
+    );
+}
+
+#[test]
+fn smartart_alternating_picture_circles_draws_rings() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-altpiccircles-src"),
+        "sa-altpiccircles",
+        "AlternatingPictureCircles",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-altpiccircles-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 112)),
+        "altpiccircles first ring"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 212)),
+        "altpiccircles second ring"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 312)),
+        "altpiccircles third ring"
+    );
+}
+
+#[test]
+fn smartart_snapshot_picture_list_draws_frames() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-snapshot-src"),
+        "sa-snapshot",
+        "SnapshotPictureList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-snapshot-out");
+    let first = pixel(&rgb, w, 250, 160);
+    let second = pixel(&rgb, w, 250, 310);
+    let third = pixel(&rgb, w, 450, 160);
+    assert_ne!(first, [0xAA, 0xBB, 0xCC], "snapshot first placeholder");
+    assert_ne!(second, [0xAA, 0xBB, 0xCC], "snapshot second placeholder");
+    assert_ne!(third, [0xAA, 0xBB, 0xCC], "snapshot third placeholder");
+}
+
+#[test]
+fn smartart_hlist7_draws_cards_and_arrow() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-hlist7-src"), "sa-hlist7", "hList7");
+    let (w, rgb) = export_slide_png(&deck, "sa-hlist7-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 257, 160)),
+        "hList7 first pale circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 369)),
+        "hList7 bottom arrow"
+    );
+}
+
+#[test]
+fn smartart_spiral_picture_draws_large_block() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-spiral-src"),
+        "sa-spiral",
+        "SpiralPicture",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-spiral-out");
+    assert!(accent_pixel(pixel(&rgb, w, 272, 194)), "spiral left block");
+    assert!(accent_pixel(pixel(&rgb, w, 500, 160)), "spiral right block");
+}
+
+#[test]
+fn smartart_bubble_picture_list_draws_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bubblepic-src"),
+        "sa-bubblepic",
+        "BubblePictureList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bubblepic-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 280)),
+        "bubble first circle"
+    );
+}
+
+#[test]
+fn smartart_bending_picture_semi_draws_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bendsemi-src"),
+        "sa-bendsemi",
+        "BendingPictureSemiTransparentText",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bendsemi-out");
+    assert_ne!(
+        pixel(&rgb, w, 254, 130),
+        [0xAA, 0xBB, 0xCC],
+        "semi first placeholder"
+    );
+    assert_ne!(
+        pixel(&rgb, w, 392, 286),
+        [0xAA, 0xBB, 0xCC],
+        "semi last placeholder"
+    );
+}
+
+#[test]
+fn smartart_bending_picture_blocks_draws_captions() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bendblocks-src"),
+        "sa-bendblocks",
+        "BendingPictureBlocks",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bendblocks-out");
+    assert_ne!(
+        pixel(&rgb, w, 254, 130),
+        [0xAA, 0xBB, 0xCC],
+        "blocks first placeholder"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 220, 185)),
+        "blocks first caption"
+    );
+}
+
+#[test]
+fn smartart_bending_picture_caption_draws_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bendcaption-src"),
+        "sa-bendcaption",
+        "BendingPictureCaption",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bendcaption-out");
+    assert_ne!(
+        pixel(&rgb, w, 254, 130),
+        [0xAA, 0xBB, 0xCC],
+        "caption first placeholder"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 330, 188)), "caption first bar");
+}
+
+#[test]
+fn smartart_bending_picture_caption_list_draws_callouts() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-bendcaptionlist-src"),
+        "sa-bendcaptionlist",
+        "BendingPictureCaptionList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-bendcaptionlist-out");
+    assert_ne!(
+        pixel(&rgb, w, 254, 130),
+        [0xAA, 0xBB, 0xCC],
+        "caption list first placeholder"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 330, 188)),
+        "caption list first bar"
+    );
+}
+
+#[test]
+fn smartart_blist2_draws_bars_and_circles() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-blist2-src"), "sa-blist2", "bList2");
+    let (w, rgb) = export_slide_png(&deck, "sa-blist2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 200)), "blist2 first bar");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 360, 200)),
+        "blist2 first circle"
+    );
+}
+
+#[test]
+fn smartart_ascending_picture_accent_draws_steps() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-ascendpic-src"),
+        "sa-ascendpic",
+        "AscendingPictureAccentProcess",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-ascendpic-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 280, 340)),
+        "ascending first bar"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 430, 200)), "ascending last bar");
+}
+
+#[test]
+fn smartart_plist2_draws_picture_cards() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-plist2-src"), "sa-plist2", "pList2");
+    let (w, rgb) = export_slide_png(&deck, "sa-plist2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 280)), "plist2 first bar");
+    assert_ne!(
+        pixel(&rgb, w, 250, 150),
+        [0xAA, 0xBB, 0xCC],
+        "plist2 first placeholder"
+    );
+}
+
+#[test]
+fn smartart_captioned_pictures_draws_frames() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-captioned-src"),
+        "sa-captioned",
+        "CaptionedPictures",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-captioned-out");
+    assert_ne!(
+        pixel(&rgb, w, 250, 200),
+        [0xAA, 0xBB, 0xCC],
+        "captioned first placeholder"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 192, 180)),
+        "captioned first frame"
+    );
+}
+
+#[test]
+fn smartart_picture_lineup_draws_columns() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-piclineup-src"),
+        "sa-piclineup",
+        "PictureLineup",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-piclineup-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 150)),
+        "lineup first picture"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 192, 280)), "lineup first rule");
+}
+
+#[test]
+fn smartart_plist1_draws_rounded_pictures() {
+    let deck =
+        rewrite_smartart_layout_tail(&smartart_list_deck("sa-plist1-src"), "sa-plist1", "pList1");
+    let (w, rgb) = export_slide_png(&deck, "sa-plist1-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 270, 140)),
+        "plist1 first picture"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 392, 300)),
+        "plist1 last picture"
+    );
+}
+
+#[test]
+fn smartart_picture_strips_draws_rows() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-picstrips-src"),
+        "sa-picstrips",
+        "PictureStrips",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-picstrips-out");
+    assert_ne!(
+        pixel(&rgb, w, 210, 140),
+        [0xAA, 0xBB, 0xCC],
+        "strips first placeholder"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 208, 110)),
+        "strips first bar stroke"
+    );
+}
+
+#[test]
+fn smartart_picture_grid_draws_tiles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-picgrid-src"),
+        "sa-picgrid",
+        "PictureGrid",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-picgrid-out");
+    assert_ne!(
+        pixel(&rgb, w, 270, 170),
+        [0xAA, 0xBB, 0xCC],
+        "grid first tile"
+    );
+    assert_ne!(
+        pixel(&rgb, w, 392, 310),
+        [0xAA, 0xBB, 0xCC],
+        "grid last tile"
+    );
+}
+
+#[test]
+fn smartart_picture_accent_blocks_draws_squares() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-picaccent-src"),
+        "sa-picaccent",
+        "PictureAccentBlocks",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-picaccent-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 320, 300)),
+        "accent first square"
+    );
+    assert!(accent_pixel(pixel(&rgb, w, 500, 160)), "accent last square");
+}
+
+#[test]
+fn smartart_picture_accent_list_draws_bars() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-picaccentlist-src"),
+        "sa-picaccentlist",
+        "PictureAccentList",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-picaccentlist-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 250, 246)),
+        "accent list first bar"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 500, 246)),
+        "accent list last bar"
+    );
+}
+
+#[test]
+fn smartart_hprocess10_draws_picture_steps() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-hproc10-src"),
+        "sa-hproc10",
+        "hProcess10",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-hproc10-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 215, 300)),
+        "hProcess10 first caption"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 480, 300)),
+        "hProcess10 last caption"
+    );
+}
+
+#[test]
+fn smartart_circular_picture_callout_draws_hub() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-circallout-src"),
+        "sa-circallout",
+        "CircularPictureCallout",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-circallout-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 250)), "callout hub");
+    assert!(accent_pixel(pixel(&rgb, w, 450, 160)), "callout satellite");
+}
+
+#[test]
+fn smartart_circle_picture_hierarchy_draws_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-circhier-src"),
+        "sa-circhier",
+        "CirclePictureHierarchy",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-circhier-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 220, 246)),
+        "hierarchy first circle"
+    );
+    assert!(
+        accent_pixel(pixel(&rgb, w, 480, 246)),
+        "hierarchy last circle"
+    );
+}
+
+#[test]
+fn smartart_accented_picture_draws_card_and_circles() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-accentpic-src"),
+        "sa-accentpic",
+        "AccentedPicture",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-accentpic-out");
+    assert!(accent_pixel(pixel(&rgb, w, 280, 250)), "accented card");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 460, 180)),
+        "accented first circle"
+    );
+}
+
+#[test]
+fn smartart_text_card_side_line_wide_image_draws_rows() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-wideimg-src"),
+        "sa-wideimg",
+        "TextCardSideLineWideImage",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-wideimg-out");
+    assert!(
+        accent_pixel(pixel(&rgb, w, 193, 140)),
+        "wide image first rule"
+    );
+    assert_ne!(
+        pixel(&rgb, w, 520, 140),
+        [0xAA, 0xBB, 0xCC],
+        "wide image first placeholder"
+    );
+}
+
+#[test]
+fn smartart_radial2_places_nodes_beside_the_hub() {
+    let deck = rewrite_smartart_layout_tail(
+        &smartart_list_deck("sa-radial2-src"),
+        "sa-radial2",
+        "radial2",
+    );
+    let (w, rgb) = export_slide_png(&deck, "sa-radial2-out");
+    assert!(accent_pixel(pixel(&rgb, w, 250, 246)), "left hub");
+    assert!(accent_pixel(pixel(&rgb, w, 420, 246)), "middle radial node");
+}
+
 #[test]
 fn smartart_org_assistant_sits_beside_the_spine() {
     let deck = smartart_org_asst_deck("sa-org-asst");
@@ -22464,16 +26409,23 @@ fn inject_smartart_drawing_cache(mid: &std::path::Path, tag: &str) -> PathBuf {
             let name = file.name().to_string();
             let mut data = Vec::new();
             std::io::Read::read_to_end(&mut file, &mut data).expect("read entry");
+            if name == "ppt/diagrams/drawing1.xml" || name == "ppt/diagrams/_rels/data1.xml.rels" {
+                continue;
+            }
             if name == "[Content_Types].xml" {
                 let xml = String::from_utf8(data).unwrap();
-                let needle = "</Types>";
-                let insert = concat!(
-                    r#"<Override PartName="/ppt/diagrams/drawing1.xml" "#,
-                    r#"ContentType="application/vnd.ms-office.drawingml.diagramDrawing+xml"/>"#,
-                );
-                data = xml
-                    .replace(needle, &format!("{insert}{needle}"))
-                    .into_bytes();
+                if !xml.contains("/ppt/diagrams/drawing1.xml") {
+                    let needle = "</Types>";
+                    let insert = concat!(
+                        r#"<Override PartName="/ppt/diagrams/drawing1.xml" "#,
+                        r#"ContentType="application/vnd.ms-office.drawingml.diagramDrawing+xml"/>"#,
+                    );
+                    data = xml
+                        .replace(needle, &format!("{insert}{needle}"))
+                        .into_bytes();
+                } else {
+                    data = xml.into_bytes();
+                }
             }
             zout.start_file(&name, opts).unwrap();
             zout.write_all(&data).unwrap();
@@ -24418,4 +28370,178 @@ fn official_valax_fancy_dash_typo() {
     assert_ne!(lg, dash, "valAx lgDash typo should differ from dash");
     assert_ne!(sys, dash, "valAx sysDash typo should differ from dash");
     assert_ne!(dot, dash, "valAx dot typo should differ from dash");
+}
+
+fn blank_solid_deck(tag: &str, color: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let shape_id = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": color },
+            { "op": "deleteShape", "id": shape_id }
+        ]
+    }));
+    deck
+}
+
+fn export_deck(deck: &Path, dpi: Option<u32>) -> (u32, u32, Vec<u8>) {
+    let out = tmp("cover-png").with_extension("png");
+    let mut req = json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    });
+    if let Some(dpi) = dpi {
+        req["dpi"] = json!(dpi);
+    }
+    run_ok(req);
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+#[test]
+fn opaque_solid_background_keeps_request_size_and_109_last_row() {
+    let deck = blank_solid_deck("cover-bg", "AABBCC");
+    let (w96, h96, rgb96) = export_deck(&deck, None);
+    assert_eq!((w96, h96), (1280, 720));
+    assert_eq!(pixel(&rgb96, w96, 0, 719), [0xAA, 0xBB, 0xCC]);
+    let (w, h, rgb) = export_deck(&deck, Some(109));
+    assert_eq!((w, h), (1453, 818));
+    assert_eq!(pixel(&rgb, w, 0, 816), [0xAA, 0xBB, 0xCC]);
+    #[cfg(windows)]
+    assert_eq!(pixel(&rgb, w, 0, 817), [0xC0, 0xCC, 0xD9]);
+    #[cfg(not(windows))]
+    assert_eq!(pixel(&rgb, w, 0, 817), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn mixed_page_paints_cover_background_before_foreground() {
+    let src = tmp("cover-mix");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let deck = tmp("cover-mix-deck");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "fill": "000000",
+                "x": 0,
+                "y": 6400800,
+                "cx": 12192000,
+                "cy": 457200
+            }
+        ]
+    }));
+    let (w, h, rgb) = export_deck(&deck, Some(109));
+    assert_eq!((w, h), (1453, 818));
+    // 贴页底的前景盖住末行，页底不得再改成品末行。
+    assert_eq!(pixel(&rgb, w, 726, 817), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 0, 0), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn simple_unstroked_rect_uses_cover_path_on_windows() {
+    let src = tmp("cover-rect");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let shape_id = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp("cover-rect-deck");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "FFFFFF" },
+            { "op": "deleteShape", "id": shape_id },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "fill": "000000",
+                "x": 0,
+                "y": 0,
+                "cx": 12192000,
+                "cy": 6858000
+            }
+        ]
+    }));
+    let (w, h, rgb) = export_deck(&deck, Some(109));
+    assert_eq!((w, h), (1453, 818));
+    assert_eq!(pixel(&rgb, w, 10, 10), [0, 0, 0]);
+    #[cfg(windows)]
+    assert_eq!(pixel(&rgb, w, 0, 817), [0x40, 0x40, 0x40]);
+}
+
+#[test]
+fn pattern_background_with_shade_to_title_paints_white() {
+    let src = tmp("patt-shade-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "底" }] }] }
+    }));
+    let painted = tmp("patt-shade");
+    rewrite_slide(&src, &painted, |xml| {
+        swap(
+            xml,
+            "<p:cSld>",
+            concat!(
+                r#"<p:cSld><p:bg><p:bgPr shadeToTitle="1">"#,
+                r#"<a:pattFill prst="ltHorz"><a:fgClr><a:srgbClr val="FF0000"/></a:fgClr>"#,
+                r#"<a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill>"#,
+                r#"</p:bgPr></p:bg>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&painted, "patt-shade-out");
+    assert_eq!(pixel(&rgb, w, 10, 10), [255, 255, 255]);
 }

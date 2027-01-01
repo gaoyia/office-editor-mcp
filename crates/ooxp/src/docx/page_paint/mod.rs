@@ -1,5 +1,5 @@
 //! 把 docx 里没有可见内容的一页，或单节/多节、单段（可换行）的正文（拉丁或东亚文字，系统字体），画成 PNG。
-//! 宽高按节的 `w:pgSz`，按请求 DPI 将 twip×dpi/1440 四舍五入。省略或 96 时与历史 `twip×96/1440` 像素一致。
+//! PNG 画布宽高按节的 `w:pgSz`，用 Word 页图画布取整规则换成像素。绘制坐标仍按 twip×dpi/1440。
 //! 磅与 EMU 也按请求 DPI 原生换算（磅×dpi/72；嵌入图 extent 为 EMU×dpi/914400 截断，与历史 96 dpi 截断一致）。
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
 //! 单节或多节（nextPage / evenPage / oddPage / nextColumn 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进、首行/悬挂/右缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
@@ -23,6 +23,7 @@ use super::numbering;
 use super::styles;
 
 mod borders_controls;
+mod draw_host;
 /// Calibri 单倍行距倍数：本机 calibri.ttf 的 hhea / OS/2 typo / win 行框之和均为 **2500**，
 /// unitsPerEm = **2048**（字体指标，非样本拟合）。
 /// 半磅字号 sz 下行高 twip = sz * 20/2 * 2500 / 2048 = sz * 25000 / 2048。
@@ -37,6 +38,8 @@ mod wrap_indent;
 
 #[allow(unused_imports)]
 use borders_controls::*;
+#[allow(unused_imports)]
+use draw_host::*;
 #[allow(unused_imports)]
 use export_layout::*;
 #[allow(unused_imports)]

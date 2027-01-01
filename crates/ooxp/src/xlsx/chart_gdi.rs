@@ -126,6 +126,8 @@ mod win {
             mat: *const Mat2,
         ) -> u32;
         fn GetKerningPairsW(hdc: *mut c_void, n_pairs: u32, pairs: *mut KerningPair) -> u32;
+        fn GetEnhMetaFileBits(emf: *mut c_void, bytes: u32, buf: *mut u8) -> u32;
+        fn DeleteEnhMetaFile(emf: *mut c_void) -> i32;
     }
 
     fn load_kern_pairs(dc: *mut c_void) -> HashMap<(u16, u16), i32> {
@@ -1776,11 +1778,14 @@ mod win {
 
     const TEXT_ANTIALIAS_GRIDFIT: i32 = 3;
     const TEXT_ANTIALIAS: i32 = 4;
+    const UNIT_WORLD: i32 = 0;
     const UNIT_PIXEL: i32 = 2;
     const UNIT_POINT: i32 = 3;
     const FONT_STYLE_BOLD: i32 = 1;
     const FONT_STYLE_ITALIC: i32 = 2;
     const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
+    /// 预乘 32 位目标。普通透明 PNG 缩放要保留这份表示，不能再反预乘回直通色。
+    const PIXEL_FORMAT_32BPP_PARGB: i32 = 0x000E_200B;
     /// GenericTypographic 再加不换行、保留行尾空格、不裁切。
     const STRING_FORMAT_TYPO: i32 = 0x7804;
 
@@ -1836,6 +1841,38 @@ mod win {
             font: *mut *mut c_void,
         ) -> i32;
         fn GdipCreateSolidFill(color: u32, brush: *mut *mut c_void) -> i32;
+        fn GdipCreateHatchBrush(
+            style: i32,
+            foreground: u32,
+            background: u32,
+            brush: *mut *mut c_void,
+        ) -> i32;
+        fn GdipCreateTexture(image: *mut c_void, wrap_mode: i32, texture: *mut *mut c_void) -> i32;
+        fn GdipSetTextureWrapMode(texture: *mut c_void, wrap_mode: i32) -> i32;
+        fn GdipCreateLineBrushFromRect(
+            rect: *const RectF,
+            color1: u32,
+            color2: u32,
+            mode: i32,
+            wrap: i32,
+            brush: *mut *mut c_void,
+        ) -> i32;
+        fn GdipSetLineGammaCorrection(brush: *mut c_void, use_gamma: i32) -> i32;
+        fn GdipSetLineSigmaBlend(brush: *mut c_void, focus: f32, scale: f32) -> i32;
+        fn GdipSetLineWrapMode(brush: *mut c_void, wrap: i32) -> i32;
+        fn GdipSetLineTransform(brush: *mut c_void, matrix: *mut c_void) -> i32;
+        fn GdipCreatePen2(brush: *mut c_void, width: f32, unit: i32, pen: *mut *mut c_void) -> i32;
+        fn GdipCreateMatrix2(
+            m11: f32,
+            m12: f32,
+            m21: f32,
+            m22: f32,
+            dx: f32,
+            dy: f32,
+            matrix: *mut *mut c_void,
+        ) -> i32;
+        fn GdipDeleteMatrix(matrix: *mut c_void) -> i32;
+        fn GdipSetWorldTransform(graphics: *mut c_void, matrix: *mut c_void) -> i32;
         fn GdipStringFormatGetGenericTypographic(format: *mut *mut c_void) -> i32;
         fn GdipCloneStringFormat(src: *mut c_void, clone: *mut *mut c_void) -> i32;
         fn GdipSetStringFormatFlags(format: *mut c_void, flags: i32) -> i32;
@@ -1876,6 +1913,26 @@ mod win {
             height: f32,
         ) -> i32;
         fn GdipCreatePath(mode: i32, path: *mut *mut c_void) -> i32;
+        fn GdipCreatePath2(
+            points: *const PointF,
+            types: *const u8,
+            count: i32,
+            mode: i32,
+            path: *mut *mut c_void,
+        ) -> i32;
+        fn GdipStartPathFigure(path: *mut c_void) -> i32;
+        fn GdipAddPathLine(path: *mut c_void, x1: f32, y1: f32, x2: f32, y2: f32) -> i32;
+        fn GdipAddPathBezier(
+            path: *mut c_void,
+            x1: f32,
+            y1: f32,
+            x2: f32,
+            y2: f32,
+            x3: f32,
+            y3: f32,
+            x4: f32,
+            y4: f32,
+        ) -> i32;
         fn GdipAddPathArc(
             path: *mut c_void,
             x: f32,
@@ -1992,6 +2049,15 @@ mod win {
         fn GdipLoadImageFromStream(stream: *mut c_void, image: *mut *mut c_void) -> i32;
         fn GdipGetImageWidth(image: *mut c_void, width: *mut u32) -> i32;
         fn GdipGetImageHeight(image: *mut c_void, height: *mut u32) -> i32;
+        fn GdipConvertToEmfPlus(
+            graphics: *mut c_void,
+            metafile: *mut c_void,
+            conversion_success: *mut i32,
+            emf_type: i32,
+            description: *const u16,
+            out_metafile: *mut *mut c_void,
+        ) -> i32;
+        fn GdipGetHemfFromMetafile(metafile: *mut c_void, emf: *mut *mut c_void) -> i32;
     }
 
     #[link(name = "ole32")]
@@ -2024,7 +2090,9 @@ mod win {
     const INTERPOLATION_HIGH_QUALITY_BICUBIC: i32 = 7;
     const COMPOSITING_MODE_SOURCE_COPY: i32 = 1;
     const COMPOSITING_QUALITY_HIGH_QUALITY: i32 = 2;
+    const WRAP_MODE_TILE: i32 = 0;
     const WRAP_MODE_TILE_FLIP_XY: i32 = 3;
+    const LINEAR_GRADIENT_HORIZONTAL: i32 = 0;
     const SMOOTHING_NONE: i32 = 3;
     const MATRIX_ORDER_PREPEND: i32 = 0;
     const MATRIX_ORDER_APPEND: i32 = 1;
@@ -2034,6 +2102,63 @@ mod win {
     struct PointF {
         x: f32,
         y: f32,
+    }
+
+    /// 在设备原点生成不透明的 8×8 GDI＋图案纹理。
+    pub(crate) fn device_hatch_tile(
+        style: i32,
+        foreground: [u8; 3],
+        background: [u8; 3],
+    ) -> Option<[[u8; 3]; 64]> {
+        gdiplus_token()?;
+        let argb = |[r, g, b]: [u8; 3]| u32::from_be_bytes([255, r, g, b]);
+        let mut pixels = [0u32; 64];
+        // 位图只在本作用域借用像素。三种原生对象按与创建相反的顺序释放。
+        let painted = unsafe {
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                8,
+                8,
+                32,
+                PIXEL_FORMAT_32BPP_ARGB,
+                pixels.as_mut_ptr().cast(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return None;
+            }
+            let mut graphics = std::ptr::null_mut();
+            let painted = if GdipGetImageGraphicsContext(bitmap, &mut graphics) == 0
+                && !graphics.is_null()
+            {
+                let mut brush = std::ptr::null_mut();
+                let painted =
+                    if GdipCreateHatchBrush(style, argb(foreground), argb(background), &mut brush)
+                        == 0
+                        && !brush.is_null()
+                    {
+                        let ok = GdipSetPageUnit(graphics, UNIT_PIXEL) == 0
+                            && GdipFillRectangle(graphics, brush, 0.0, 0.0, 8.0, 8.0) == 0;
+                        GdipDeleteBrush(brush);
+                        ok
+                    } else {
+                        false
+                    };
+                GdipDeleteGraphics(graphics);
+                painted
+            } else {
+                false
+            };
+            GdipDisposeImage(bitmap);
+            painted
+        };
+        (painted && pixels.iter().all(|pixel| pixel >> 24 == 255)).then(|| {
+            pixels.map(|pixel| {
+                let [_, r, g, b] = pixel.to_be_bytes();
+                [r, g, b]
+            })
+        })
     }
 
     /// 用 GDI+ 抗锯齿和半像素偏移，填充设备像素矩形里的椭圆。
@@ -2580,6 +2705,667 @@ mod win {
         true
     }
 
+    /// 设备路径上的一段直线或三次贝塞尔。坐标是页面像素。
+    #[derive(Clone, Copy)]
+    pub enum DeviceFillSeg {
+        Line {
+            x1: f32,
+            y1: f32,
+            x2: f32,
+            y2: f32,
+        },
+        Cubic {
+            x1: f32,
+            y1: f32,
+            x2: f32,
+            y2: f32,
+            x3: f32,
+            y3: f32,
+            x4: f32,
+            y4: f32,
+        },
+    }
+
+    /// 连接符原生渐变画刷：两停点、伽马、TileFlipXY 和 SigmaBell(1,1)。
+    pub struct DeviceConnectorGrad {
+        pub start: [u8; 3],
+        pub end: [u8; 3],
+        pub m11: f32,
+        pub m12: f32,
+        pub m21: f32,
+        pub m22: f32,
+        pub dx: f32,
+        pub dy: f32,
+    }
+
+    pub enum DeviceConnectorBrush<'a> {
+        Solid([u8; 3]),
+        Gradient(&'a DeviceConnectorGrad),
+        TextureRows(&'a [[u8; 3]]),
+    }
+
+    fn argb_opaque([r, g, b]: [u8; 3]) -> u32 {
+        0xFF00_0000 | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+    }
+
+    /// 用整页原点承载平头、圆连接、抗锯齿及半像素偏移的折线。
+    /// 局部位图即使补回整数平移，也会改变某些渐变和边缘覆盖；只在成功后写回 RGB。
+    pub fn stroke_device_connector(
+        rgb: &mut [u8],
+        page_w: u32,
+        page_h: u32,
+        points: &[(f32, f32)],
+        width_px: f32,
+        source: DeviceConnectorBrush<'_>,
+    ) -> bool {
+        if page_w == 0
+            || page_h == 0
+            || points.len() < 2
+            || !width_px.is_finite()
+            || width_px <= 0.0
+            || rgb.len() < (page_w as usize) * (page_h as usize) * 3
+            || gdiplus_token().is_none()
+        {
+            return false;
+        }
+        if points
+            .iter()
+            .any(|&(x, y)| !x.is_finite() || !y.is_finite())
+        {
+            return false;
+        }
+        let mut pixels: Vec<u32> = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .copied()
+            .map(argb_opaque)
+            .collect();
+        // 纹理宽 1、高为周期。借用的像素保留至纹理笔、画刷和位图全部释放。
+        let mut tex_pixels: Vec<u32> = match &source {
+            DeviceConnectorBrush::TextureRows(rows) if !rows.is_empty() => {
+                rows.iter().copied().map(argb_opaque).collect()
+            }
+            DeviceConnectorBrush::TextureRows(_) => return false,
+            _ => Vec::new(),
+        };
+        let Ok(tex_height) = i32::try_from(tex_pixels.len()) else {
+            return false;
+        };
+        let gdi_pts: Vec<PointF> = points.iter().map(|&(x, y)| PointF { x, y }).collect();
+        let drawn = unsafe {
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                page_w as i32,
+                page_h as i32,
+                (page_w as i32) * 4,
+                PIXEL_FORMAT_32BPP_ARGB,
+                pixels.as_mut_ptr().cast(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return false;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipBitmapSetResolution(bitmap, 96.0, 96.0) != 0
+                || GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0
+                || graphics.is_null()
+            {
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            if GdipSetPageUnit(graphics, UNIT_PIXEL) != 0
+                || GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) != 0
+                || GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) != 0
+            {
+                GdipDeleteGraphics(graphics);
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            let mut brush = std::ptr::null_mut();
+            let mut matrix = std::ptr::null_mut();
+            let mut tex_bitmap = std::ptr::null_mut();
+            let mut pen = std::ptr::null_mut();
+            let ready = match source {
+                DeviceConnectorBrush::Gradient(grad) => {
+                    let rect = RectF {
+                        x: 0.0,
+                        y: -512.0,
+                        w: 1024.0,
+                        h: 1024.0,
+                    };
+                    GdipCreateLineBrushFromRect(
+                        &rect,
+                        argb_opaque(grad.start),
+                        argb_opaque(grad.end),
+                        LINEAR_GRADIENT_HORIZONTAL,
+                        WRAP_MODE_TILE_FLIP_XY,
+                        &mut brush,
+                    ) == 0
+                        && !brush.is_null()
+                        && GdipSetLineWrapMode(brush, WRAP_MODE_TILE_FLIP_XY) == 0
+                        && GdipSetLineGammaCorrection(brush, 1) == 0
+                        && GdipSetLineSigmaBlend(brush, 1.0, 1.0) == 0
+                        && GdipCreateMatrix2(
+                            grad.m11,
+                            grad.m12,
+                            grad.m21,
+                            grad.m22,
+                            grad.dx,
+                            grad.dy,
+                            &mut matrix,
+                        ) == 0
+                        && !matrix.is_null()
+                        && GdipSetLineTransform(brush, matrix) == 0
+                        && GdipCreatePen2(brush, width_px, UNIT_PIXEL, &mut pen) == 0
+                        && !pen.is_null()
+                }
+                DeviceConnectorBrush::Solid(color) => {
+                    GdipCreatePen1(argb_opaque(color), width_px, UNIT_PIXEL, &mut pen) == 0
+                        && !pen.is_null()
+                }
+                DeviceConnectorBrush::TextureRows(_) => {
+                    GdipCreateBitmapFromScan0(
+                        1,
+                        tex_height,
+                        4,
+                        PIXEL_FORMAT_32BPP_ARGB,
+                        tex_pixels.as_mut_ptr().cast(),
+                        &mut tex_bitmap,
+                    ) == 0
+                        && !tex_bitmap.is_null()
+                        && GdipBitmapSetResolution(tex_bitmap, 96.0, 96.0) == 0
+                        && GdipCreateTexture(tex_bitmap, WRAP_MODE_TILE, &mut brush) == 0
+                        && !brush.is_null()
+                        && GdipSetTextureWrapMode(brush, WRAP_MODE_TILE) == 0
+                        && GdipCreatePen2(brush, width_px, UNIT_PIXEL, &mut pen) == 0
+                        && !pen.is_null()
+                }
+            };
+            let stroked = ready
+                && GdipSetPenLineJoin(pen, LINE_JOIN_ROUND) == 0
+                && GdipSetPenStartCap(pen, LINE_CAP_FLAT) == 0
+                && GdipSetPenEndCap(pen, LINE_CAP_FLAT) == 0
+                && GdipDrawLines(graphics, pen, gdi_pts.as_ptr(), gdi_pts.len() as i32) == 0;
+            if !pen.is_null() {
+                GdipDeletePen(pen);
+            }
+            if !brush.is_null() {
+                GdipDeleteBrush(brush);
+            }
+            if !matrix.is_null() {
+                GdipDeleteMatrix(matrix);
+            }
+            if !tex_bitmap.is_null() {
+                GdipDisposeImage(tex_bitmap);
+            }
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(bitmap);
+            stroked
+        };
+        if !drawn {
+            return false;
+        }
+        for (dest, px) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
+            let [_, r, g, b] = px.to_be_bytes();
+            *dest = [r, g, b];
+        }
+        true
+    }
+
+    /// 在已铺好的页面 RGB 上画圆角连接的闭合多边形。
+    /// 调用方提供已经计入相位的设备顶点；原生失败不改 RGB。
+    pub fn stroke_device_closed_polygon(
+        rgb: &mut [u8],
+        page_w: u32,
+        page_h: u32,
+        points: &[(f32, f32)],
+        width_px: i32,
+        color: [u8; 3],
+    ) -> bool {
+        let Some(stride) = i32::try_from(page_w).ok().and_then(|w| w.checked_mul(4)) else {
+            return false;
+        };
+        let Ok(device_h) = i32::try_from(page_h) else {
+            return false;
+        };
+        let Some(expected_len) = (page_w as usize)
+            .checked_mul(page_h as usize)
+            .and_then(|n| n.checked_mul(3))
+        else {
+            return false;
+        };
+        let Ok(point_count) = i32::try_from(points.len()) else {
+            return false;
+        };
+        if stride == 0
+            || device_h == 0
+            || points.len() < 3
+            || (width_px != 1 && width_px != 2)
+            || rgb.len() != expected_len
+            || gdiplus_token().is_none()
+        {
+            return false;
+        }
+        if points
+            .iter()
+            .any(|&(x, y)| !x.is_finite() || !y.is_finite())
+        {
+            return false;
+        }
+        let mut pixels: Vec<u32> = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .copied()
+            .map(argb_opaque)
+            .collect();
+        let gdi_pts: Vec<PointF> = points.iter().map(|&(x, y)| PointF { x, y }).collect();
+        // 保留预设路径的重合拐点。同一闭合路径不能拆成各边分别抗锯齿。
+        let mut types = vec![1; points.len()];
+        types[0] = 0;
+        types[points.len() - 1] = 0x81;
+        let drawn = unsafe {
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                page_w as i32,
+                device_h,
+                stride,
+                PIXEL_FORMAT_32BPP_ARGB,
+                pixels.as_mut_ptr().cast(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return false;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipBitmapSetResolution(bitmap, 96.0, 96.0) != 0
+                || GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0
+                || graphics.is_null()
+            {
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            if GdipSetPageUnit(graphics, UNIT_PIXEL) != 0
+                || GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) != 0
+                || GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) != 0
+            {
+                GdipDeleteGraphics(graphics);
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            let mut pen = std::ptr::null_mut();
+            let mut path = std::ptr::null_mut();
+            let stroked = GdipCreatePen1(argb_opaque(color), width_px as f32, UNIT_PIXEL, &mut pen)
+                == 0
+                && !pen.is_null()
+                && GdipSetPenLineJoin(pen, LINE_JOIN_ROUND) == 0
+                && GdipCreatePath2(gdi_pts.as_ptr(), types.as_ptr(), point_count, 0, &mut path)
+                    == 0
+                && !path.is_null()
+                && GdipDrawPath(graphics, pen, path) == 0;
+            if !path.is_null() {
+                GdipDeletePath(path);
+            }
+            if !pen.is_null() {
+                GdipDeletePen(pen);
+            }
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(bitmap);
+            stroked
+        };
+        if !drawn {
+            return false;
+        }
+        for (dest, px) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
+            let [_, r, g, b] = px.to_be_bytes();
+            *dest = [r, g, b];
+        }
+        true
+    }
+
+    /// 在已铺好的页面 RGB 上，用逻辑坐标、世界单位笔宽和等比矩阵画不透明圆头折线。
+    /// 顶点须保留逻辑最小值；矩阵负责比例和平移。覆盖模式为 AntiAlias8x4（值 4）和半像素偏移。
+    pub fn stroke_logical_ink(
+        rgb: &mut [u8],
+        page_w: u32,
+        page_h: u32,
+        points: &[(f32, f32)],
+        width_logical: f32,
+        color: [u8; 3],
+        scale: f32,
+        tx: f32,
+        ty: f32,
+    ) -> bool {
+        if page_w == 0
+            || page_h == 0
+            || points.len() < 2
+            || !width_logical.is_finite()
+            || width_logical <= 0.0
+            || !scale.is_finite()
+            || scale <= 0.0
+            || !tx.is_finite()
+            || !ty.is_finite()
+            || rgb.len() < (page_w as usize) * (page_h as usize) * 3
+            || gdiplus_token().is_none()
+        {
+            return false;
+        }
+        if points
+            .iter()
+            .any(|&(x, y)| !x.is_finite() || !y.is_finite())
+        {
+            return false;
+        }
+        let mut pixels: Vec<u32> = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .copied()
+            .map(argb_opaque)
+            .collect();
+        let gdi_pts: Vec<PointF> = points.iter().map(|&(x, y)| PointF { x, y }).collect();
+        let drawn = unsafe {
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                page_w as i32,
+                page_h as i32,
+                (page_w as i32) * 4,
+                PIXEL_FORMAT_32BPP_ARGB,
+                pixels.as_mut_ptr().cast(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return false;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipBitmapSetResolution(bitmap, 96.0, 96.0) != 0
+                || GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0
+                || graphics.is_null()
+            {
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            let mut matrix = std::ptr::null_mut();
+            let mut pen = std::ptr::null_mut();
+            let ready = GdipSetPageUnit(graphics, UNIT_PIXEL) == 0
+                && GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) == 0
+                && GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) == 0
+                && GdipCreateMatrix2(scale, 0.0, 0.0, scale, tx * scale, ty * scale, &mut matrix)
+                    == 0
+                && !matrix.is_null()
+                && GdipSetWorldTransform(graphics, matrix) == 0
+                && GdipCreatePen1(argb_opaque(color), width_logical, UNIT_WORLD, &mut pen) == 0
+                && !pen.is_null()
+                && GdipSetPenLineJoin(pen, LINE_JOIN_ROUND) == 0
+                && GdipSetPenStartCap(pen, LINE_CAP_ROUND) == 0
+                && GdipSetPenEndCap(pen, LINE_CAP_ROUND) == 0
+                && GdipDrawLines(graphics, pen, gdi_pts.as_ptr(), gdi_pts.len() as i32) == 0;
+            if !pen.is_null() {
+                GdipDeletePen(pen);
+            }
+            if !matrix.is_null() {
+                GdipDeleteMatrix(matrix);
+            }
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(bitmap);
+            ready
+        };
+        if !drawn {
+            return false;
+        }
+        for (dest, px) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
+            let [_, r, g, b] = px.to_be_bytes();
+            *dest = [r, g, b];
+        }
+        true
+    }
+
+    /// Medium Style 4 默认网格：整页画布、像素单位、AntiAlias8x4、半像素偏移、不透明平头笔。
+    /// 每段是 `(x1, y1, x2, y2, 线宽)`，按调用方顺序逐段描，失败时不改传入的 RGB。
+    pub fn stroke_ms4_default_grid(
+        rgb: &mut [u8],
+        page_w: u32,
+        page_h: u32,
+        dpi: f32,
+        color: [u8; 3],
+        segs: &[(f32, f32, f32, f32, f32)],
+    ) -> bool {
+        let (Ok(w), Ok(h)) = (i32::try_from(page_w), i32::try_from(page_h)) else {
+            return false;
+        };
+        let Some(stride) = w.checked_mul(4) else {
+            return false;
+        };
+        let Some(count) = (page_w as usize).checked_mul(page_h as usize) else {
+            return false;
+        };
+        if w == 0
+            || h == 0
+            || !dpi.is_finite()
+            || dpi <= 0.0
+            || count.checked_mul(3) != Some(rgb.len())
+            || segs.is_empty()
+            || gdiplus_token().is_none()
+        {
+            return false;
+        }
+        if segs.iter().any(|&(x1, y1, x2, y2, w)| {
+            !x1.is_finite()
+                || !y1.is_finite()
+                || !x2.is_finite()
+                || !y2.is_finite()
+                || !w.is_finite()
+                || w <= 0.0
+        }) {
+            return false;
+        }
+        // 保留整页原点和裁剪边界；局部位图会改变分数位置的覆盖率。
+        let mut pixels = Vec::new();
+        if pixels.try_reserve_exact(count).is_err() {
+            return false;
+        }
+        pixels.extend(rgb.as_chunks::<3>().0.iter().copied().map(argb_opaque));
+        let drawn = unsafe {
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                w,
+                h,
+                stride,
+                PIXEL_FORMAT_32BPP_ARGB,
+                pixels.as_mut_ptr().cast(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return false;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipBitmapSetResolution(bitmap, dpi, dpi) != 0
+                || GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0
+                || graphics.is_null()
+            {
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            if GdipSetPageUnit(graphics, UNIT_PIXEL) != 0
+                || GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) != 0
+                || GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) != 0
+            {
+                GdipDeleteGraphics(graphics);
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            let mut ok = true;
+            let mut pens: Vec<(u32, *mut c_void)> = Vec::new();
+            for &(x1, y1, x2, y2, width) in segs {
+                let key = width.to_bits();
+                let pen = if let Some((_, pen)) = pens.iter().find(|(bits, _)| *bits == key) {
+                    *pen
+                } else {
+                    let mut pen = std::ptr::null_mut();
+                    if GdipCreatePen1(argb_opaque(color), width, UNIT_PIXEL, &mut pen) != 0
+                        || pen.is_null()
+                        || GdipSetPenStartCap(pen, LINE_CAP_FLAT) != 0
+                        || GdipSetPenEndCap(pen, LINE_CAP_FLAT) != 0
+                    {
+                        if !pen.is_null() {
+                            GdipDeletePen(pen);
+                        }
+                        ok = false;
+                        break;
+                    }
+                    pens.push((key, pen));
+                    pen
+                };
+                if GdipDrawLine(graphics, pen, x1, y1, x2, y2) != 0 {
+                    ok = false;
+                    break;
+                }
+            }
+            for (_, pen) in pens {
+                GdipDeletePen(pen);
+            }
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(bitmap);
+            ok
+        };
+        if !drawn {
+            return false;
+        }
+        for (dest, px) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
+            let [_, r, g, b] = px.to_be_bytes();
+            *dest = [r, g, b];
+        }
+        true
+    }
+
+    /// 用 GDI+ 抗锯齿和半像素偏移，把多条闭合轮廓一次按交替规则填进页面 RGB。
+    pub fn fill_device_alternate_figures(
+        rgb: &mut [u8],
+        page_w: u32,
+        page_h: u32,
+        figures: &[Vec<DeviceFillSeg>],
+        color: [u8; 3],
+    ) -> bool {
+        if page_w == 0
+            || page_h == 0
+            || figures.is_empty()
+            || rgb.len() < (page_w as usize) * (page_h as usize) * 3
+            || gdiplus_token().is_none()
+        {
+            return false;
+        }
+        let n = (page_w as usize) * (page_h as usize);
+        let mut pixels = vec![0u32; n];
+        for (i, px) in pixels.iter_mut().enumerate() {
+            let o = i * 3;
+            *px = 0xFF00_0000
+                | (u32::from(rgb[o]) << 16)
+                | (u32::from(rgb[o + 1]) << 8)
+                | u32::from(rgb[o + 2]);
+        }
+        let argb = 0xFF00_0000
+            | (u32::from(color[0]) << 16)
+            | (u32::from(color[1]) << 8)
+            | u32::from(color[2]);
+        let drawn = unsafe {
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                page_w as i32,
+                page_h as i32,
+                (page_w as i32) * 4,
+                PIXEL_FORMAT_32BPP_ARGB,
+                pixels.as_mut_ptr().cast(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return false;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipBitmapSetResolution(bitmap, 96.0, 96.0) != 0
+                || GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0
+                || graphics.is_null()
+            {
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            let mut brush = std::ptr::null_mut();
+            if GdipSetPageUnit(graphics, UNIT_PIXEL) != 0
+                || GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) != 0
+                || GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) != 0
+                || GdipCreateSolidFill(argb, &mut brush) != 0
+                || brush.is_null()
+            {
+                GdipDeleteGraphics(graphics);
+                GdipDisposeImage(bitmap);
+                return false;
+            }
+            let mut path = std::ptr::null_mut();
+            // FillModeAlternate = 0，内外轮廓一次交替填充，不把两次覆盖相减。
+            let mut ok = GdipCreatePath(0, &mut path) == 0 && !path.is_null();
+            if ok {
+                for figure in figures {
+                    if figure.is_empty() {
+                        ok = false;
+                        break;
+                    }
+                    if GdipStartPathFigure(path) != 0 {
+                        ok = false;
+                        break;
+                    }
+                    for seg in figure {
+                        let status = match *seg {
+                            DeviceFillSeg::Line { x1, y1, x2, y2 } => {
+                                GdipAddPathLine(path, x1, y1, x2, y2)
+                            }
+                            DeviceFillSeg::Cubic {
+                                x1,
+                                y1,
+                                x2,
+                                y2,
+                                x3,
+                                y3,
+                                x4,
+                                y4,
+                            } => GdipAddPathBezier(path, x1, y1, x2, y2, x3, y3, x4, y4),
+                        };
+                        if status != 0 {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if !ok || GdipClosePathFigure(path) != 0 {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            let filled = ok && GdipFillPath(graphics, brush, path) == 0;
+            if !path.is_null() {
+                GdipDeletePath(path);
+            }
+            GdipDeleteBrush(brush);
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(bitmap);
+            filled
+        };
+        if !drawn {
+            return false;
+        }
+        for (i, px) in pixels.iter().enumerate() {
+            let o = i * 3;
+            rgb[o] = ((px >> 16) & 0xff) as u8;
+            rgb[o + 1] = ((px >> 8) & 0xff) as u8;
+            rgb[o + 2] = (px & 0xff) as u8;
+        }
+        true
+    }
+
     /// 用 GDI+ 抗锯齿画不透明实线三次贝塞尔连接符。1 像素用无像素偏移，2 像素用半像素偏移，圆角接缝，平头线帽。
     /// 与 PowerPoint 16.0 的 `Slide.Export` 对齐。控制点按 EMU 整数运算后再换成分数像素。回调坐标是页面像素，覆盖率从 0 到 255。
     /// `points` 的个数必须是 4、7、10…（一段或首尾相接的多段三次贝塞尔）。
@@ -2970,6 +3756,7 @@ mod win {
     /// 按页面上的真实目标原点 `dest_x,dest_y` 进入 GDI+（公开的 `PixelOffsetMode.Half`
     /// 与 `DrawImage` 目标矩形相位在目标位图/Graphics 坐标系里）。先抽出裁剪窗口，
     /// 或画在 (0,0) 的紧位图，会对不上部分裁剪倍率。这不是针对某个 dest_y 的特判。
+    /// 返回直通 RGBA，供既有调用方继续使用。
     pub fn scale_device_rgba_window(
         src: &[u8],
         src_w: u32,
@@ -2983,133 +3770,55 @@ mod win {
         dest_w: u32,
         dest_h: u32,
     ) -> Option<Vec<u8>> {
-        if src_w == 0 || src_h == 0 || sw == 0 || sh == 0 || dest_w == 0 || dest_h == 0 {
-            return None;
-        }
-        if src_w > i32::MAX as u32
-            || src_h > i32::MAX as u32
-            || dest_w > i32::MAX as u32
-            || dest_h > i32::MAX as u32
+        if sw == 0
+            || sh == 0
             || sx.checked_add(sw).is_none_or(|end| end > src_w)
             || sy.checked_add(sh).is_none_or(|end| end > src_h)
         {
             return None;
         }
-        if src.len() != (src_w as usize) * (src_h as usize) * 4 {
+        scale_device_window_impl(
+            src, src_w, src_h, sx as f32, sy as f32, sw as f32, sh as f32, dest_x, dest_y, dest_w,
+            dest_h, false,
+        )
+    }
+
+    /// 与 [`scale_device_rgba_window`] 同一套采样，但目标位图保留预乘颜色，不做反预乘。
+    pub fn scale_device_pargb_window(
+        src: &[u8],
+        src_w: u32,
+        src_h: u32,
+        sx: u32,
+        sy: u32,
+        sw: u32,
+        sh: u32,
+        dest_x: i32,
+        dest_y: i32,
+        dest_w: u32,
+        dest_h: u32,
+    ) -> Option<Vec<u8>> {
+        if sw == 0
+            || sh == 0
+            || sx.checked_add(sw).is_none_or(|end| end > src_w)
+            || sy.checked_add(sh).is_none_or(|end| end > src_h)
+        {
             return None;
         }
-        gdiplus_token()?;
-        let origin_x = dest_x.min(0);
-        let origin_y = dest_y.min(0);
-        let draw_x = dest_x.checked_sub(origin_x)?;
-        let draw_y = dest_y.checked_sub(origin_y)?;
-        let buf_w = (draw_x as u64).checked_add(u64::from(dest_w))?;
-        let buf_h = (draw_y as u64).checked_add(u64::from(dest_h))?;
-        if buf_w > i32::MAX as u64 || buf_h > i32::MAX as u64 {
-            return None;
-        }
-        let buf_w = buf_w as u32;
-        let buf_h = buf_h as u32;
-        let img_w = src_w as i32;
-        let img_h = src_h as i32;
-        let bw = buf_w as i32;
-        let buf_hi = buf_h as i32;
-        let mut src_pixels = vec![0u32; (src_w as usize) * (src_h as usize)];
-        for (i, chunk) in src.as_chunks::<4>().0.iter().enumerate() {
-            src_pixels[i] = (u32::from(chunk[3]) << 24)
-                | (u32::from(chunk[0]) << 16)
-                | (u32::from(chunk[1]) << 8)
-                | u32::from(chunk[2]);
-        }
-        let mut dest_pixels = vec![0u32; (buf_w as usize) * (buf_h as usize)];
-        let ok = unsafe {
-            let mut src_bmp = std::ptr::null_mut();
-            if GdipCreateBitmapFromScan0(
-                img_w,
-                img_h,
-                img_w * 4,
-                PIXEL_FORMAT_32BPP_ARGB,
-                src_pixels.as_mut_ptr().cast(),
-                &mut src_bmp,
-            ) != 0
-                || src_bmp.is_null()
-            {
-                return None;
-            }
-            GdipBitmapSetResolution(src_bmp, 96.0, 96.0);
-            let mut dest_bmp = std::ptr::null_mut();
-            if GdipCreateBitmapFromScan0(
-                bw,
-                buf_hi,
-                bw * 4,
-                PIXEL_FORMAT_32BPP_ARGB,
-                dest_pixels.as_mut_ptr().cast(),
-                &mut dest_bmp,
-            ) != 0
-                || dest_bmp.is_null()
-            {
-                GdipDisposeImage(src_bmp);
-                return None;
-            }
-            GdipBitmapSetResolution(dest_bmp, 96.0, 96.0);
-            let mut graphics = std::ptr::null_mut();
-            if GdipGetImageGraphicsContext(dest_bmp, &mut graphics) != 0 || graphics.is_null() {
-                GdipDisposeImage(dest_bmp);
-                GdipDisposeImage(src_bmp);
-                return None;
-            }
-            GdipSetPageUnit(graphics, UNIT_PIXEL);
-            GdipSetSmoothingMode(graphics, SMOOTHING_NONE);
-            GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF);
-            GdipSetInterpolationMode(graphics, INTERPOLATION_HIGH_QUALITY_BICUBIC);
-            GdipSetCompositingMode(graphics, COMPOSITING_MODE_SOURCE_COPY);
-            GdipSetCompositingQuality(graphics, COMPOSITING_QUALITY_HIGH_QUALITY);
-            let mut attrs = std::ptr::null_mut();
-            if GdipCreateImageAttributes(&mut attrs) != 0 || attrs.is_null() {
-                GdipDeleteGraphics(graphics);
-                GdipDisposeImage(dest_bmp);
-                GdipDisposeImage(src_bmp);
-                return None;
-            }
-            GdipSetImageAttributesWrapMode(attrs, WRAP_MODE_TILE_FLIP_XY, 0, 0);
-            let status = GdipDrawImageRectRect(
-                graphics,
-                src_bmp,
-                draw_x as f32,
-                draw_y as f32,
-                dest_w as f32,
-                dest_h as f32,
-                sx as f32,
-                sy as f32,
-                sw as f32,
-                sh as f32,
-                UNIT_PIXEL,
-                attrs,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            );
-            GdipDisposeImageAttributes(attrs);
-            GdipDeleteGraphics(graphics);
-            GdipDisposeImage(dest_bmp);
-            GdipDisposeImage(src_bmp);
-            status == 0
-        };
-        if !ok {
-            return None;
-        }
-        let buf_w_us = buf_w as usize;
-        let dw_us = dest_w as usize;
-        let mut out = Vec::with_capacity(dw_us * (dest_h as usize) * 4);
-        for row in 0..dest_h as usize {
-            let start = (draw_y as usize + row) * buf_w_us + draw_x as usize;
-            for px in dest_pixels[start..start + dw_us].iter().copied() {
-                out.push(((px >> 16) & 0xff) as u8);
-                out.push(((px >> 8) & 0xff) as u8);
-                out.push((px & 0xff) as u8);
-                out.push(((px >> 24) & 0xff) as u8);
-            }
-        }
-        Some(out)
+        scale_device_window_impl(
+            src, src_w, src_h, sx as f32, sy as f32, sw as f32, sh as f32, dest_x, dest_y, dest_w,
+            dest_h, true,
+        )
+    }
+
+    /// 未裁整图缩放到目标尺寸，返回预乘 RGBA。
+    pub fn scale_device_pargb(
+        src: &[u8],
+        src_w: u32,
+        src_h: u32,
+        dest_w: u32,
+        dest_h: u32,
+    ) -> Option<Vec<u8>> {
+        scale_device_pargb_window(src, src_w, src_h, 0, 0, src_w, src_h, 0, 0, dest_w, dest_h)
     }
 
     /// 从源图的浮点窗口放大到 dest_w×dest_h。
@@ -3127,14 +3836,60 @@ mod win {
         dest_w: u32,
         dest_h: u32,
     ) -> Option<Vec<u8>> {
-        if src_w == 0
-            || src_h == 0
-            || dest_w == 0
-            || dest_h == 0
-            || !(sw.is_finite() && sh.is_finite() && sx.is_finite() && sy.is_finite())
+        if !(sw.is_finite() && sh.is_finite() && sx.is_finite() && sy.is_finite())
             || sw <= 0.0
             || sh <= 0.0
         {
+            return None;
+        }
+        scale_device_window_impl(
+            src, src_w, src_h, sx as f32, sy as f32, sw as f32, sh as f32, dest_x, dest_y, dest_w,
+            dest_h, false,
+        )
+    }
+
+    /// 浮点窗口缩放，目标保留预乘颜色。
+    pub fn scale_device_pargb_window_f(
+        src: &[u8],
+        src_w: u32,
+        src_h: u32,
+        sx: f64,
+        sy: f64,
+        sw: f64,
+        sh: f64,
+        dest_x: i32,
+        dest_y: i32,
+        dest_w: u32,
+        dest_h: u32,
+    ) -> Option<Vec<u8>> {
+        if !(sw.is_finite() && sh.is_finite() && sx.is_finite() && sy.is_finite())
+            || sw <= 0.0
+            || sh <= 0.0
+        {
+            return None;
+        }
+        scale_device_window_impl(
+            src, src_w, src_h, sx as f32, sy as f32, sw as f32, sh as f32, dest_x, dest_y, dest_w,
+            dest_h, true,
+        )
+    }
+
+    /// 共用 GDI+ 窗口缩放。`dest_pargb` 为真时目标用 32bppPARGB，读回预乘字节；为假时保持原来的直通 ARGB。
+    fn scale_device_window_impl(
+        src: &[u8],
+        src_w: u32,
+        src_h: u32,
+        sx: f32,
+        sy: f32,
+        sw: f32,
+        sh: f32,
+        dest_x: i32,
+        dest_y: i32,
+        dest_w: u32,
+        dest_h: u32,
+        dest_pargb: bool,
+    ) -> Option<Vec<u8>> {
+        if src_w == 0 || src_h == 0 || dest_w == 0 || dest_h == 0 {
             return None;
         }
         if src_w > i32::MAX as u32
@@ -3163,6 +3918,12 @@ mod win {
         let img_h = src_h as i32;
         let bw = buf_w as i32;
         let buf_hi = buf_h as i32;
+        let dest_format = if dest_pargb {
+            PIXEL_FORMAT_32BPP_PARGB
+        } else {
+            PIXEL_FORMAT_32BPP_ARGB
+        };
+        // 源始终按直通 ARGB 交给 GDI+，不把同一份缓存再标成预乘。
         let mut src_pixels = vec![0u32; (src_w as usize) * (src_h as usize)];
         for (i, chunk) in src.as_chunks::<4>().0.iter().enumerate() {
             src_pixels[i] = (u32::from(chunk[3]) << 24)
@@ -3191,7 +3952,7 @@ mod win {
                 bw,
                 buf_hi,
                 bw * 4,
-                PIXEL_FORMAT_32BPP_ARGB,
+                dest_format,
                 dest_pixels.as_mut_ptr().cast(),
                 &mut dest_bmp,
             ) != 0
@@ -3228,10 +3989,10 @@ mod win {
                 draw_y as f32,
                 dest_w as f32,
                 dest_h as f32,
-                sx as f32,
-                sy as f32,
-                sw as f32,
-                sh as f32,
+                sx,
+                sy,
+                sw,
+                sh,
                 UNIT_PIXEL,
                 attrs,
                 std::ptr::null_mut(),
@@ -3459,6 +4220,303 @@ mod win {
             out.push(((px >> 24) & 0xff) as u8);
         }
         Some(out)
+    }
+
+    const GMEM_MOVEABLE: u32 = 0x0002;
+    const EMF_TYPE_EMF_PLUS_ONLY: i32 = 4;
+    const MAX_METAFILE_BYTES: u32 = 16 * 1024 * 1024;
+
+    /// 把调用方字节拷进可移动全局块，再做成只读流。失败时调用方不得继续使用返回值。
+    unsafe fn stream_from_bytes(bytes: &[u8]) -> Option<*mut c_void> {
+        if bytes.is_empty() {
+            return None;
+        }
+        let handle = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+        if handle.is_null() {
+            return None;
+        }
+        let locked = GlobalLock(handle);
+        if locked.is_null() {
+            GlobalFree(handle);
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), locked.cast(), bytes.len());
+        GlobalUnlock(handle);
+        let mut stream = std::ptr::null_mut();
+        if CreateStreamOnHGlobal(handle, 1, &mut stream) != 0 || stream.is_null() {
+            GlobalFree(handle);
+            return None;
+        }
+        Some(stream)
+    }
+
+    struct StreamImage {
+        image: *mut c_void,
+        stream: *mut c_void,
+    }
+
+    impl Drop for StreamImage {
+        fn drop(&mut self) {
+            // GDI+ 可以延迟读取。必须先释放图像，再释放它的输入流。
+            unsafe {
+                GdipDisposeImage(self.image);
+                release_com(self.stream);
+            }
+        }
+    }
+
+    unsafe fn load_image_from_bytes(bytes: &[u8]) -> Option<StreamImage> {
+        let stream = stream_from_bytes(bytes)?;
+        let mut image = std::ptr::null_mut();
+        let loaded = GdipLoadImageFromStream(stream, &mut image);
+        if loaded != 0 || image.is_null() {
+            if !image.is_null() {
+                GdipDisposeImage(image);
+            }
+            release_com(stream);
+            None
+        } else {
+            Some(StreamImage { image, stream })
+        }
+    }
+
+    /// 从原始 WMF 在内存中生成 EMF+。不写中间文件，也不走 `SetWinMetaFileBits`。
+    /// 完整性标志不作为成败依据。失败返回 `None`，由调用方回原路径。
+    pub fn convert_wmf_to_emfplus(bytes: &[u8]) -> Option<Vec<u8>> {
+        if bytes.is_empty() {
+            return None;
+        }
+        gdiplus_token()?;
+        unsafe {
+            let image = load_image_from_bytes(bytes)?;
+            let mut bitmap = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                64,
+                64,
+                0,
+                PIXEL_FORMAT_32BPP_ARGB,
+                std::ptr::null_mut(),
+                &mut bitmap,
+            ) != 0
+                || bitmap.is_null()
+            {
+                return None;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0 || graphics.is_null() {
+                GdipDisposeImage(bitmap);
+                return None;
+            }
+            if GdipSetPageUnit(graphics, UNIT_PIXEL) != 0
+                || GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) != 0
+                || GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) != 0
+            {
+                GdipDeleteGraphics(graphics);
+                GdipDisposeImage(bitmap);
+                return None;
+            }
+            let mut conversion_complete = 0;
+            let mut result = std::ptr::null_mut();
+            let status = GdipConvertToEmfPlus(
+                graphics,
+                image.image,
+                &mut conversion_complete,
+                EMF_TYPE_EMF_PLUS_ONLY,
+                std::ptr::null(),
+                &mut result,
+            );
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(bitmap);
+            if status != 0 || result.is_null() {
+                if !result.is_null() {
+                    GdipDisposeImage(result);
+                }
+                return None;
+            }
+            let mut hemf = std::ptr::null_mut();
+            if GdipGetHemfFromMetafile(result, &mut hemf) != 0 || hemf.is_null() {
+                GdipDisposeImage(result);
+                return None;
+            }
+            let size = GetEnhMetaFileBits(hemf, 0, std::ptr::null_mut());
+            if size < 88 || size > MAX_METAFILE_BYTES {
+                DeleteEnhMetaFile(hemf);
+                GdipDisposeImage(result);
+                return None;
+            }
+            let mut out = Vec::new();
+            if out.try_reserve_exact(size as usize).is_err() {
+                DeleteEnhMetaFile(hemf);
+                GdipDisposeImage(result);
+                return None;
+            }
+            out.resize(size as usize, 0);
+            let written = GetEnhMetaFileBits(hemf, size, out.as_mut_ptr());
+            DeleteEnhMetaFile(hemf);
+            GdipDisposeImage(result);
+            if written != size {
+                return None;
+            }
+            Some(out)
+        }
+    }
+
+    /// 在已填好的 32 位目标上按 EMF+ 回放设置绘制。失败时调用方丢弃该缓冲。
+    unsafe fn draw_emfplus_on_argb(
+        bytes: &[u8],
+        dest_pixels: &mut [u32],
+        dest_w: u32,
+        dest_h: u32,
+    ) -> bool {
+        let Some(image) = load_image_from_bytes(bytes) else {
+            return false;
+        };
+        let mut dest_bmp = std::ptr::null_mut();
+        if GdipCreateBitmapFromScan0(
+            dest_w as i32,
+            dest_h as i32,
+            (dest_w as i32) * 4,
+            PIXEL_FORMAT_32BPP_ARGB,
+            dest_pixels.as_mut_ptr().cast(),
+            &mut dest_bmp,
+        ) != 0
+            || dest_bmp.is_null()
+        {
+            return false;
+        }
+        let mut graphics = std::ptr::null_mut();
+        if GdipGetImageGraphicsContext(dest_bmp, &mut graphics) != 0 || graphics.is_null() {
+            GdipDisposeImage(dest_bmp);
+            return false;
+        }
+        let ok = GdipSetPageUnit(graphics, UNIT_PIXEL) == 0
+            && GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS) == 0
+            && GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF) == 0
+            && GdipSetInterpolationMode(graphics, INTERPOLATION_NEAREST_NEIGHBOR) == 0
+            && GdipSetCompositingMode(graphics, 0) == 0
+            && GdipDrawImageRectI(graphics, image.image, 0, 0, dest_w as i32, dest_h as i32) == 0;
+        GdipDeleteGraphics(graphics);
+        GdipDisposeImage(dest_bmp);
+        ok
+    }
+
+    /// 把 EMF+ 画进透明目标框，返回直通 RGBA。正式出图改走页底叠放，本函数留给夹具核对。
+    #[cfg(test)]
+    pub fn render_emfplus_rgba(bytes: &[u8], dest_w: u32, dest_h: u32) -> Option<Vec<u8>> {
+        if bytes.is_empty() || dest_w == 0 || dest_h == 0 || dest_w > 4096 || dest_h > 4096 {
+            return None;
+        }
+        gdiplus_token()?;
+        let count = (dest_w as usize).checked_mul(dest_h as usize)?;
+        let mut dest_pixels = Vec::new();
+        if dest_pixels.try_reserve_exact(count).is_err() {
+            return None;
+        }
+        dest_pixels.resize(count, 0);
+        let ok = unsafe { draw_emfplus_on_argb(bytes, &mut dest_pixels, dest_w, dest_h) };
+        if !ok {
+            return None;
+        }
+        let mut out = Vec::new();
+        if out
+            .try_reserve_exact(dest_pixels.len().checked_mul(4)?)
+            .is_err()
+        {
+            return None;
+        }
+        for px in dest_pixels {
+            out.push(((px >> 16) & 0xff) as u8);
+            out.push(((px >> 8) & 0xff) as u8);
+            out.push((px & 0xff) as u8);
+            out.push(((px >> 24) & 0xff) as u8);
+        }
+        Some(out)
+    }
+
+    /// 把 EMF+ 画到幻灯片目标窗的当前像素上。先把窗内 RGB 铺成不透明底，再按回放设置绘制。
+    /// 这样抗锯齿边与已铺页底的回放一致，透明区域仍露出下方内容。失败时不改传入的 RGB。
+    pub fn paint_emfplus_on_slide_rgb(
+        bytes: &[u8],
+        rgb: &mut [u8],
+        page_w: u32,
+        page_h: u32,
+        dest_x: i32,
+        dest_y: i32,
+        dest_w: u32,
+        dest_h: u32,
+    ) -> bool {
+        if bytes.is_empty()
+            || dest_w == 0
+            || dest_h == 0
+            || dest_w > 4096
+            || dest_h > 4096
+            || page_w == 0
+            || page_h == 0
+        {
+            return false;
+        }
+        let Some(page_count) = (page_w as usize).checked_mul(page_h as usize) else {
+            return false;
+        };
+        if page_count.checked_mul(3) != Some(rgb.len()) {
+            return false;
+        }
+        let Some(count) = (dest_w as usize).checked_mul(dest_h as usize) else {
+            return false;
+        };
+        if gdiplus_token().is_none() {
+            return false;
+        }
+        let mut dest_pixels = Vec::new();
+        if dest_pixels.try_reserve_exact(count).is_err() {
+            return false;
+        }
+        for row in 0..dest_h {
+            let Some(y) = dest_y.checked_add(row as i32) else {
+                return false;
+            };
+            for col in 0..dest_w {
+                let Some(x) = dest_x.checked_add(col as i32) else {
+                    return false;
+                };
+                let px = if x >= 0 && y >= 0 && (x as u32) < page_w && (y as u32) < page_h {
+                    let i = ((y as usize) * (page_w as usize) + x as usize) * 3;
+                    0xFF00_0000
+                        | (u32::from(rgb[i]) << 16)
+                        | (u32::from(rgb[i + 1]) << 8)
+                        | u32::from(rgb[i + 2])
+                } else {
+                    0
+                };
+                dest_pixels.push(px);
+            }
+        }
+        let ok = unsafe { draw_emfplus_on_argb(bytes, &mut dest_pixels, dest_w, dest_h) };
+        if !ok {
+            return false;
+        }
+        for row in 0..dest_h {
+            let Some(y) = dest_y.checked_add(row as i32) else {
+                return false;
+            };
+            if y < 0 || (y as u32) >= page_h {
+                continue;
+            }
+            for col in 0..dest_w {
+                let Some(x) = dest_x.checked_add(col as i32) else {
+                    return false;
+                };
+                if x < 0 || (x as u32) >= page_w {
+                    continue;
+                }
+                let px = dest_pixels[(row as usize) * (dest_w as usize) + col as usize];
+                let i = ((y as usize) * (page_w as usize) + x as usize) * 3;
+                rgb[i] = ((px >> 16) & 0xff) as u8;
+                rgb[i + 1] = ((px >> 8) & 0xff) as u8;
+                rgb[i + 2] = (px & 0xff) as u8;
+            }
+        }
+        true
     }
 
     #[repr(C)]
@@ -3767,6 +4825,45 @@ mod win {
     }
 
     #[test]
+    fn scale_device_pargb_keeps_premultiplied_channels() {
+        // 半透明源缩放后，预乘通道不得超过 alpha；直通入口仍给出未预乘颜色。
+        let src = [
+            200, 40, 40, 128, 10, 20, 30, 64, 0, 0, 0, 0, 255, 255, 255, 255,
+        ];
+        let straight = scale_device_rgba(&src, 2, 2, 4, 4).expect("GDI+ should scale");
+        let premul = scale_device_pargb(&src, 2, 2, 4, 4).expect("GDI+ should keep PARGB");
+        assert_eq!(straight.len(), premul.len());
+        let mut saw_partial = false;
+        let mut saw_darker_premul = false;
+        for (s, p) in straight
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(premul.as_chunks::<4>().0.iter())
+        {
+            assert_eq!(s[3], p[3], "alpha must stay aligned");
+            if p[3] == 0 {
+                assert_eq!(&p[..3], &[0, 0, 0]);
+                continue;
+            }
+            if p[3] == 255 {
+                assert_eq!(&p[..3], &s[..3]);
+                continue;
+            }
+            saw_partial = true;
+            assert!(p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]);
+            if p[0] < s[0] || p[1] < s[1] || p[2] < s[2] {
+                saw_darker_premul = true;
+            }
+        }
+        assert!(saw_partial);
+        assert!(
+            saw_darker_premul,
+            "PARGB dest must keep premultiplied RGB, not straight color"
+        );
+    }
+
+    #[test]
     fn chart_text_antialiases() {
         let face = Face::open(13.0, false).expect("本机应有图表字体");
         let mut smooth = 0;
@@ -3839,11 +4936,20 @@ mod win {
 }
 
 #[cfg(windows)]
+pub(crate) use win::device_hatch_tile;
+#[cfg(all(windows, test))]
+pub use win::render_emfplus_rgba;
+#[cfg(windows)]
 pub use win::{
-    decode_device_raster, ensure_ms_mincho_cloud_font, fill_device_beziers, fill_device_ellipse,
-    fill_device_line, fill_device_opaque_round_rect, fill_device_polyline,
-    fill_device_rotated_rect, fill_device_round_rect, fill_device_stroked_rect,
-    render_metafile_rgba, scale_device_rgba, scale_device_rgba_window, scale_device_rgba_window_f,
+    convert_wmf_to_emfplus, decode_device_raster, ensure_ms_mincho_cloud_font,
+    fill_device_alternate_figures, fill_device_beziers, fill_device_ellipse, fill_device_line,
+    fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
+    fill_device_round_rect, fill_device_stroked_rect, paint_emfplus_on_slide_rgb,
+    render_metafile_rgba, scale_device_pargb, scale_device_pargb_window,
+    scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window,
+    scale_device_rgba_window_f, stroke_device_closed_polygon, stroke_device_connector,
+    stroke_logical_ink, stroke_ms4_default_grid, DeviceConnectorBrush, DeviceConnectorGrad,
+    DeviceFillSeg,
 };
 
 #[cfg(not(windows))]

@@ -22,6 +22,74 @@
 - 图、公式、注音、控件、注引用、上下标、文字边框、字形轮廓和着重号仍沿用专门的排版规则。
 - 表格、脚注、尾注、页眉、页脚、浮动绕排及非缺省单倍行距不适用这项对齐。
 
+### 横向合字括号
+
+`exportPageImage` 在合字启用且 `combineBrackets` 不是 `none` 时画出两侧括号。
+
+- `round`、`square`、`angle` 和 `curly` 分别绘制 `()`、`[]`、`<>` 和 `{}`。
+- 括号使用原字号；合字正文使用半磅整数向下折半的字号。
+- 左括号、合字正文和右括号依次占宽。
+- 省略 `combineBrackets`、显式 `none`，以及未启用 `combine` 时保持原行为。
+- 像素可以与 Word 16.0 有残差。不得因为对不上像素就整页报 `NotImplemented`。
+
+### 正文最小行距
+
+最小行距 `atLeast` 不缩小单倍行框。对于横向单栏普通正文的同字体、同字号拉丁文字，最小值撑大行框时，基线随新增高度下移，保留该字体普通单倍行在基线下的空间。行内显式换行同样适用。
+
+- 只调整字形的绘制位置，不改变行推进、段距和分页判断。已覆盖的 `textAlignment`、`auto` 规则、表格、浮动绕排、其它文字故事和混合字号保持原行为。
+- `exportPageImage` 保持只读，源件和领域 JSON 不变。正文位置与逐页像素一致性分别按官方 Word 参考图验收。
+
+### 正文固定行距（待实现）
+
+Word 路线图 80.4 的固定行距仍待解决绘字取整。下述是拟议出图行为，不表示当前实现已通过验收。
+
+- 固定行距 `exact` 的行推进量和框内基线分别确定。Word 16.0 的已测基线位于固定行框高度约八成处；相邻 twip 值须按官方边界核对。
+- 当固定行框矮于字形墨迹时，不按该行框裁去越界字形。已测窄行框允许墨迹越过行框上边和下边；后续行仍按固定行距布局。
+- 已覆盖的显式 `textAlignment` 作为框内对齐处理，不作为额外行距。
+
+### 正文页底与单倍行高
+
+本节规定 Word 路线图 80.5 的出图行为。适用于整节均为横向单栏普通正文的单倍行距排版。已验证的字族为常规 Calibri 和 Arial，覆盖空段、普通 ASCII 文字、折行和段内显式换行。两种字族可在不同段落交替使用，不扩大同一行混排的支持范围。
+
+- 正文可用高度由节的纸高及上、下页边距确定。累计每一行的单倍行框推进量后再比较页底；最后一行的底边等于正文下边界时，仍放在当前页。不先按默认字号截断正文高度，也不逐行将推进量取整为 twip。
+- 空段采用其段落标记的有效字体和字号；普通文字行采用该行的有效字体度量。相同度量的空段和普通行推进相同。累加排版度量时，不使用字形墨迹或 PDF 已量化的基线坐标。
+- 普通排版、`keepNext`、`keepLines` 和孤行控制在判断是否容纳内容时使用同一份累计位置和页底。控制项仍决定能否拆分或一起换页，不另设页底补偿。
+- 启用孤行控制时，可在新页完整容纳的两行或三行段不会拆分。四行段可按两行一组拆分。`keepNext` 预检使用下一段能合法留在本页的行数；下一段须整段换页且两段能一起放入新页时，前段一同换页。
+- 固定与最小行距、表格、浮动绕排、分栏、脚注及其它文字故事不在本切片内更改。新增文档默认字号支持另见 80.7。
+- `exportPageImage` 保持只读，源件和领域 JSON 不变。分页用 Word 16.0 PDF 核对；整页仍按仓库 WinRT 参考图单独验收。
+
+### 正文多个文字 run 的显式换行（待实现）
+
+Word 路线图 80.8 拟处理横向单栏普通正文中的行内 `w:br`。首批限于左对齐、不缩进、缺省单倍行距、同一字体和字号的普通 ASCII 文字。字体限于常规 Calibri 或 Arial，各 run 可使用不同颜色。
+
+- 显式换行结束当前文字行，不另建段落，不增加段前或段后距。换行在前一 run 末尾、后一 run 开头或独立 run 中，都不改变前后文字的颜色。
+- 这些行与单一 run 的等价段落使用相同的行度量和页底判断。`keepLines`、`keepNext` 和孤行控制仍按段落生效，不能因颜色或换行拆成多个段落。
+- 不扩大分页符、分栏符、制表位、混合字号、特殊文字效果及其它文字故事的支持范围。领域 JSON 和源件不变；分页、颜色及 WinRT 整页像素分别验收。
+- 当前版本仍拒绝未合并的多 run 显式换行。试作中正确分页或识别到颜色，不视为已支持整页出图。
+
+### 普通正文的字形栅格（待实现）
+
+这项工作处理 80.8 依赖的 Windows 普通正文绘字精度。现行 GDI+ 路径和既有支持范围不变；此处记录拟议的验收要求。
+
+- 先在 80.5 已覆盖的单 run 正文中核对字形。首批使用常规 Calibri 和 Arial 的 11 磅 ASCII 文字，保留原样式颜色，使用白色页面背景，覆盖页顶、页底和多个 DPI。
+- 布局生成绘字基线和字形位置，栅格化生成覆盖率，混色使用文字的颜色。用 Word PDF 坐标分开核对位置和覆盖率；正式出图不读取参考 PDF，也不调用 Office。
+- 后续仅替换已验收的正文绘字路径，不改变行高、分页判断、共享字体绘制、其它文字故事和非 Windows 路径。不得按颜色套覆盖率表、统一平移墨迹或放宽像素容差。
+- 等单 run 和同一行异色 run 都逐页匹配后，再验收 80.8 的正式出图。字形外框、页数和标记页号一致均不能替代整页比对。
+
+### 浮图绕排多边形的水平边界（拟议）
+
+Word 路线图 80.9 拟调整横向单栏普通正文的 `wrapTight` 和 `wrapThrough`。
+首批限于浮图靠左或靠右、`wrapText="bothSides"`、`behindDoc` 关闭、轮廓位于图框内，且该行与轮廓相交的情况。
+
+- 将 `wp:wrapPolygon` 的 21600 坐标映射到图框。以文字行带与多边形相交部分的水平投影作为绕排范围，再按适用的左右边距扩张。
+  水平范围可以小于图片框，不强制与整个图片框取并集。满框矩形保留与等效方框相同的水平范围。
+- 本项调整文字可排宽度与行首位置，不调整图片的锚点、边界、缩放或图层叠放。
+  先核对 Word 的行首和首行末词，再用不透明与透明的对照验证可见文字；不把 `Range.Information` 坐标当作输出像素。
+  单行的文字可排进原图框并被前景图片遮住，因此仅用不透明图片外的墨迹无法验收排版位置。
+- 缺少 `wrapPolygon` 的旧文件仍走库的既有方框回退；这不是有效的 Word 金样。
+  本切片不调整带绕排且开启 `behindDoc` 的图、图框外顶点、与轮廓不相交的行、跨页绕排、其它 `wrapText` 值或表内浮图。
+- 正式出图保持只读，不调用 Office。上述行为尚未生效，待用 Word 16.0 参考图逐页验收。
+
 ### 段距
 
 同一栏相邻的两个普通正文段，段间空白取前段 `after` 与后段 `before` 的较大值。
@@ -45,6 +113,15 @@ Windows 上导出页图时，未锁定、无日期格式和历法开关的 `DATE
 页图导出遇到 `w:rPr/w:bdr` 的 `val="dash"` 时，不绘制边线。
 `space` 按已有 `val="none"` 的规则保留文字内距，缺省或为 `0` 时不留内距。
 `val="dashed"` 仍绘制虚线边框，不使用这项规则。
+
+### 表格样式条带
+
+页图导出按 Word 16.0 的结果处理表格样式的行、列条带。
+`w:tblLook` 允许某个方向的条带，且该方向显式设置了正整数 `w:tblStyleRowBandSize` 或 `w:tblStyleColBandSize`，才应用对应的条带条件样式。
+表自身 `w:tblPr` 的值覆盖表样式的值；表样式可通过 `w:basedOn` 继承大小。
+表与样式链都没有设置大小时，不应用该方向的条带。这里遵循 Word 的实际导出行为，不采用 ECMA-376 第 17.7.6.7 节所述的缺省大小 1。
+首尾行或列只在 `w:tblLook` 打开相应条件且样式定义了该条件的格式属性时，才从条带范围中排除。
+单独打开标志，或只写一个空的条件样式节点，不改变条带起点。
 
 ## 稳定 id
 
@@ -1456,10 +1533,11 @@ xlsx / pptx 的 `scope.tables` 不是同一件事：xlsx 仍拒绝；pptx 展开
   `id` 为 `{系列 id}/errorBars:{k}`，`index` 与 `{k}` 从 1 起。`dir` 取 `c:errDir/@val`（`x` / `y`），缺省 `y`。
   `barType` 取 `c:errBarType/@val`（`both` / `plus` / `minus`），缺省 `both`。
   `valType` 取 `c:errValType/@val`（`stdErr` / `stdDev` / `fixedVal` / `percentage` / `cust` / `lCaps`），缺省 `stdErr`。
-  `name` 取系列 `c:tx` 的 cache 或字面量，缺则为 `null`。
-  `categories` / `values` 取 `c:cat` / `c:val`（散点图、气泡图为 `c:xVal` / `c:yVal`）的 cache 或字面量；没有 cache 再读 embedding 里公式指向的单元格。
+  `name` 优先取系列 `c:tx` 公式指向的嵌入簿单元格。读到空单元格时返回 `null`。读不到引用时，从 `c:tx` 取字面量或缓存；没有可用名称时为 `null`。
+  `categories` / `values` 分别取 `c:cat` / `c:val`（散点图、气泡图为 `c:xVal` / `c:yVal`）。有公式且能读取嵌入簿中的引用区域时，优先使用单元格值，其中空单元格为 `""`。没有公式或读不到引用时，使用图表缓存或字面量。
   气泡图的 `sizes` 取 `c:bubbleSize`，规则与 `values` 相同；没有则为 `[]`。非气泡系列不出现 `sizes`。全是数字则 JSON 数字，否则字符串。没有数据则为 `[]`。
-  cache 与 embedding 都有且对不上时以 embedding 为准，并标 `cacheStale`。`legend` 为 `{ "show": bool, "pos": ... }`。
+  `categories`、`values` 或 `sizes` 的图表缓存和嵌入簿均有结果且不一致时，使用嵌入簿结果，并返回 `cacheStale: true`。仅系列名称不同不触发该标记。
+  `legend` 为 `{ "show": bool, "pos": ... }`。
   没有 `c:legend` 则 `show` 为 `false`、`pos` 为 `null`；
   有则 `show` 为 `true`，`pos` 取 `c:legendPos/@val`（`b` / `t` / `l` / `r` / `tr`），缺属性则为 `null`。
   `dataLabels` 为 `{ "show": bool }`：`plotArea` 或任一系列带 `c:dLbls`，
@@ -2312,7 +2390,7 @@ pptx 母版 `theme.fonts` 同一套字段。pptx 页级 `themeOverride` 挂在�
   - 不要 `text`
   - 规则与 DrawingML `insertHyperlink` 相同
 
-| `smartArts[].layout` | 必须。`list`、`org` 或 `cycle`，与 `insertSmartArt` 相同 |
+| `smartArts[].layout` | 必须。`list`、`org`、`cycle`、`process`、`equation`、`pyramid`、`chevron` 或 `matrix`，与 `insertSmartArt` 相同 |
 | `smartArts[].points` | 可选。与 `insertSmartArt` 相同；省略则用该版式的缺省占位点 |
 | `smartArts[].kind` / `wrap` / `cx` / `cy` | 可选。与 `insertSmartArt` 相同 |
 | `smartArts[].hyperlink` | 可选。规则与 `pictures[].hyperlink` 相同 |
@@ -3736,6 +3814,7 @@ id 不是 `docPart:{n}` 报 `InvalidId`。xlsx / pptx 上发此 op 报 `InvalidF
 | `docPart` | 必须是 `docPart:{n}` |
 
 把该条目 `docPartBody` 的块级子节点复制进主文档。跳过 `sectPr` 与末尾空段。给新的 `w:p` 分配新 `w14:paraId`。
+块里若引用 glossary 的图片、OLE、墨迹或 3D 关系，把对应媒体部件拷进主文档包，并在主文档 `.rels` 里写入新关系，再改块上的 `r:embed` / `r:id`。
 `behavior` 为 `pg` 时先插一条只含 `w:br/@w:type="page"` 的段。`content` 与 `p` 都按块级兄弟插入（不把末段 run 并进点名段）。
 表格单元格内、页眉页脚、框内、注内、批注内的段落报 `InvalidId`。找不到基块报 `IdNotFound`。xlsx / pptx 上发此 op 报 `InvalidField`。
 
@@ -4874,7 +4953,7 @@ OLE op 还可以脏 `/word/embeddings/…` 与预览图媒体。`insertInkCanvas
 `insertSource` / `deleteSource` / `setBibliographyStyle` 还可以脏 `/customXml/itemN.xml`、`itemPropsN.xml`、`itemN.xml.rels`、主文档 `.rels` 与 `[Content_Types].xml`。
 `insertDocPart` / `deleteDocPart` 还可以脏 `/word/glossary/document.xml`、
 其卫星 `styles.xml` / `settings.xml` / `webSettings.xml` / `fontTable.xml`、glossary `.rels`、主文档 `.rels` 与 `[Content_Types].xml`。
-`insertDocPartContent` 只脏主文档。`insertEmbeddedFont` / `deleteEmbeddedFont` 还可以脏 `/word/fontTable.xml`、fontTable `.rels`、
+`insertDocPartContent` 脏主文档。块里若带 glossary 关系，还可以脏主文档 `.rels`、拷进来的媒体或嵌入部件，以及 `[Content_Types].xml`。`insertEmbeddedFont` / `deleteEmbeddedFont` 还可以脏 `/word/fontTable.xml`、fontTable `.rels`、
 `/word/fonts/fontN.odttf`、主文档 `.rels`、`[Content_Types].xml` 与 `settings.xml`。
 `setFontEmbed` 只脏 `settings.xml`（缺则新建）。`setPageBackground` 脏主文档与 `settings.xml`（缺则新建），图片填充还可脏 `/word/media/…` 与主文档 `.rels`。
 `setThemeColors` / `setThemeFonts` / `setThemeFmt` / `setThemeExtraSchemes` / `setThemeObjectDefaults` 只脏已有 theme 部件。

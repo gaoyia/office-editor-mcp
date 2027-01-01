@@ -80,8 +80,10 @@ fn paint_chart(
     let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
     let theme = pkg.get("/ppt/theme/theme1.xml").ok();
     let blips = load_slide_chart_blips(pkg, &part);
+    // 59.7 只把主网格线取色上下文交给图表读取器。其它图表元素仍读 theme1.xml。
+    let grid_theme = resolve_slide_chart_grid_theme(pkg, slide_part, &part, &doc.root);
     // 跳过仍不能画的图表，继续画其余页面。
-    let png = match crate::xlsx::render_chart_with_blips_at(
+    let png = match crate::xlsx::render_slide_chart_with_grid_theme(
         &doc.root,
         w as u32,
         h as u32,
@@ -89,6 +91,7 @@ fn paint_chart(
         dpi,
         &blips,
         crate::xlsx::ChartHost::Slide,
+        grid_theme.as_ref(),
     ) {
         Ok(png) => png,
         Err(_) => return Ok(()),
@@ -98,6 +101,15 @@ fn paint_chart(
     Ok(())
 }
 
+enum TableCanvas {
+    Output { x: i32, y: i32 },
+    #[cfg(windows)]
+    Ms1Intermediate(CoverGeom),
+    #[cfg(windows)]
+    TableGridIntermediate(CoverGeom),
+}
+
+#[allow(clippy::too_many_arguments)]
 fn paint_table(
     pkg: &Package,
     part: &str,
@@ -105,9 +117,10 @@ fn paint_table(
     rgb: &mut [u8],
     width: u32,
     height: u32,
-    x: i32,
-    y: i32,
+    canvas: TableCanvas,
     dpi: RenderDpi,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
 ) -> Result<(), Error> {
     let col_emus: Vec<i64> = tbl
         .child_by_local("tblGrid")
@@ -147,8 +160,17 @@ fn paint_table(
         .iter()
         .map(|tr| tr.attr("h").and_then(|raw| raw.parse().ok()).unwrap_or(0))
         .collect();
-    let xs = table_grid_edges(x, &col_emus, dpi);
-    let ys = table_grid_edges(y, &row_emus, dpi);
+    let (xs, ys) = match canvas {
+        TableCanvas::Output { x, y } => (
+            table_grid_edges(x, &col_emus, dpi),
+            table_grid_edges(y, &row_emus, dpi),
+        ),
+        #[cfg(windows)]
+        TableCanvas::Ms1Intermediate(geom) | TableCanvas::TableGridIntermediate(geom) => {
+            ms1_intermediate_table_edges(xfrm, &col_emus, &row_emus, geom)
+                .ok_or_else(unsupported)?
+        }
+    };
     // 横向合并：锚格 `gridSpan`，后续格 `hMerge`。纵向合并：锚格 `rowSpan`，后续格 `vMerge`。
     // 填色和文字铺满合并框；默认灰边在合并内部不画内线。同时有两种合并的矩形块也可以画。
     // 缺锚格、缺继续标记、或合并重叠时仍尽量画，不再因此整页失败。
@@ -159,8 +181,8 @@ fn paint_table(
     for span in &grid.spans {
         let px = xs[span.col];
         let py = ys[span.row];
-        let cw = xs[span.col + span.col_span] - px;
-        let ch = ys[span.row + span.row_span] - py;
+        let cw = xs[span.col + span.col_span].saturating_sub(px);
+        let ch = ys[span.row + span.row_span].saturating_sub(py);
         let tc = grid.cells[span.row][span.col];
         let pr = tc.child_by_local("tcPr");
         if let Some(fill) = pr.and_then(|pr| pr.child_by_local("pattFill")) {
@@ -270,6 +292,31 @@ fn paint_table(
             fill_rect(rgb, width, height, px, py, cw, ch, color);
         }
     }
+    #[cfg(windows)]
+    if let TableCanvas::Ms1Intermediate(geom) = canvas {
+        let (Some(look), Some(color)) = (style1, accent_s1) else {
+            return Err(unsupported());
+        };
+        // 中间画布只提交完整的原生结果；失败时由调用方重走输出画布。
+        return paint_medium_style1_native_grid_windows(
+            tbl, rgb, width, height, dpi, xfrm, chain, &col_emus, &row_emus, &grid, color,
+            look.last_row, geom,
+        )
+        .then_some(())
+        .ok_or_else(unsupported);
+    }
+    #[cfg(windows)]
+    if let TableCanvas::TableGridIntermediate(geom) = canvas {
+        let Some(color) = default_table_grid_native_color(pkg, part, tbl) else {
+            return Err(unsupported());
+        };
+        // 中间画布只提交完整的原生结果；失败时由调用方重走输出画布。
+        return paint_table_grid_native_windows(
+            tbl, rgb, width, height, dpi, xfrm, chain, &col_emus, &row_emus, &grid, color, geom,
+        )
+        .then_some(())
+        .ok_or_else(unsupported);
+    }
     if let Some(look) = style {
         if look.first_row {
             paint_medium_style2_header_bottom_bar(rgb, width, height, &xs, &ys, dpi, &grid);
@@ -339,26 +386,35 @@ fn paint_table(
         }
     }
     if should_paint_default_table_grid(tbl) {
-        let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
-        let horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
-        paint_default_table_grid(
-            rgb,
-            width,
-            height,
-            &xs,
-            &ys,
-            dpi,
-            &vertical_runs,
-            &horizontal_runs,
-            [0, 0, 0],
-            true,
-        );
+        // Windows 上已覆盖的无字 Table Grid 先走原生 1 磅网格；失败再回退。
+        let native = default_table_grid_native_color(pkg, part, tbl).is_some_and(|color| {
+            try_paint_table_grid_native(
+                pkg, part, tbl, rgb, width, height, dpi, xfrm, chain, &col_emus, &row_emus, &grid,
+                color,
+            )
+        });
+        if !native {
+            let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
+            let horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
+            paint_default_table_grid(
+                rgb,
+                width,
+                height,
+                &xs,
+                &ys,
+                dpi,
+                &vertical_runs,
+                &horizontal_runs,
+                [0, 0, 0],
+                true,
+            );
+        }
     } else if let Some((color, inner_verticals)) =
         medium_style_grid_stroke(pkg, tbl, style, accent_s1, accent_s4)
     {
         let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
         let mut horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
-        // Medium Style 1 lastRow 顶边是主题槽双线，不是普通 2px 50% 内横线，也不是复合线交叉。
+        // Medium Style 1 lastRow 顶边在回退路径上是主题槽双线，不是普通 2px 50% 内横线。
         let ms1_last_row_top = style1.is_some_and(|look| look.last_row) && ys.len() >= 3;
         if ms1_last_row_top {
             let edge_index = ys.len() - 2;
@@ -366,19 +422,53 @@ fn paint_table(
                 horizontal_runs[edge_index] = Vec::new();
             }
         }
-        paint_default_table_grid(
-            rgb,
-            width,
-            height,
-            &xs,
-            &ys,
-            dpi,
-            &vertical_runs,
-            &horizontal_runs,
-            color,
-            inner_verticals,
-        );
-        if ms1_last_row_top {
+        // Windows 上未组合、未旋转或翻转的 Medium Style 4 先走原生 1 磅网格；失败再回退。
+        let native_ms4 = accent_s4.is_some()
+            && try_paint_medium_style4_native_grid(
+                pkg,
+                rgb,
+                width,
+                height,
+                dpi,
+                xfrm,
+                chain,
+                &col_emus,
+                &row_emus,
+                &grid,
+                color,
+            );
+        // Windows 上未组合、未旋转、未翻转且无合并的 Medium Style 1 走原生网格；失败再回退。
+        let native_ms1 = accent_s1.is_some()
+            && try_paint_medium_style1_native_grid(
+                pkg,
+                tbl,
+                rgb,
+                width,
+                height,
+                dpi,
+                xfrm,
+                chain,
+                &col_emus,
+                &row_emus,
+                &grid,
+                color,
+                style1.is_some_and(|look| look.last_row),
+            );
+        if !native_ms4 && !native_ms1 {
+            paint_default_table_grid(
+                rgb,
+                width,
+                height,
+                &xs,
+                &ys,
+                dpi,
+                &vertical_runs,
+                &horizontal_runs,
+                color,
+                inner_verticals,
+            );
+        }
+        if ms1_last_row_top && !native_ms1 {
             if let Some(accent) = accent_s1 {
                 paint_medium_style1_last_row_top_bar(
                     rgb, width, height, &xs, &ys, dpi, &grid, accent,
@@ -708,7 +798,7 @@ const TABLE_GRID_LN: &[&str] = &["lnL", "lnR", "lnT", "lnB", "lnTlToBr", "lnBlTo
 const TABLE_ORTHO_LN: &[&str] = &["lnL", "lnR", "lnT", "lnB"];
 /// 去掉表样式且单元格没有显式边线时，PowerPoint 16.0 用 2 像素、50% 黑叠在已有像素上画网格。
 const DEFAULT_TABLE_GRID_PX: i32 = 2;
-/// MS-OE376「No Style, Table Grid」。官方与去掉 tableStyleId 的默认 2px 50% 黑网格相同。
+/// MS-OE376「No Style, Table Grid」。回退路径仍与去掉 tableStyleId 的默认 2px 50% 黑网格相同。
 const TABLE_GRID_STYLE_ID: &str = "{5940675A-B579-460E-94D1-54222C63F5DA}";
 
 fn is_builtin_table_grid_style(id: &str) -> bool {
@@ -1282,7 +1372,7 @@ fn should_paint_default_table_grid(tbl: &Element) -> bool {
             return false;
         }
         if let Some(id) = pr.child_by_local("tableStyleId") {
-            // 内置 No Style, Table Grid 仍走已有默认灰边；其它 tableStyleId 不加这套黑色网格。
+            // 内置 No Style, Table Grid 走默认网格分流；其它 tableStyleId 不加这套网格。
             if !is_builtin_table_grid_style(&id.text_content()) {
                 return false;
             }
@@ -1291,8 +1381,9 @@ fn should_paint_default_table_grid(tbl: &Element) -> bool {
     !table_has_explicit_cell_line(tbl)
 }
 
-/// Medium Style 1 / 2 / 4 官方网格与 Table Grid 同一套 2px、50% source-over 路径。
-/// Style 1 只画外框和横向内线；Style 2 用 lt1/白且画完整横竖网格；Style 4 用主题槽且画完整网格。
+/// Medium Style 1 / 2 与 Table Grid 在回退时走同一套 2px、50% source-over 路径。
+/// Style 1 只画外框和横向内线；Style 2 用 lt1/白且画完整横竖网格。
+/// Style 1 与 Style 4 优先走原生网格，失败时回退到对应的主题槽网格。
 fn medium_style_grid_stroke(
     pkg: &Package,
     tbl: &Element,
@@ -1361,11 +1452,11 @@ fn paint_default_table_grid(
     }
 }
 
-fn default_grid_vertical_runs(
+fn default_grid_vertical_runs<T: Copy + PartialEq>(
     grid: &TableGrid<'_>,
-    ys: &[i32],
+    ys: &[T],
     edges: usize,
-) -> Vec<Vec<(i32, i32)>> {
+) -> Vec<Vec<(T, T)>> {
     if edges == 0 || ys.len() < 2 {
         return Vec::new();
     }
@@ -1378,11 +1469,11 @@ fn default_grid_vertical_runs(
         .collect()
 }
 
-fn default_grid_horizontal_runs(
+fn default_grid_horizontal_runs<T: Copy + PartialEq>(
     grid: &TableGrid<'_>,
-    xs: &[i32],
+    xs: &[T],
     edges: usize,
-) -> Vec<Vec<(i32, i32)>> {
+) -> Vec<Vec<(T, T)>> {
     if edges == 0 || xs.len() < 2 {
         return Vec::new();
     }
@@ -1396,15 +1487,18 @@ fn default_grid_horizontal_runs(
         .collect()
 }
 
-fn runs_for_blocked_steps(
-    edges: &[i32],
+fn runs_for_blocked_steps<T: Copy + PartialEq>(
+    edges: &[T],
     steps: usize,
     blocked: impl Fn(usize) -> bool,
-) -> Vec<(i32, i32)> {
+) -> Vec<(T, T)> {
+    let Some(&first) = edges.first() else {
+        return Vec::new();
+    };
     let mut runs = Vec::new();
-    let mut start: Option<i32> = None;
+    let mut start = None;
     for i in 0..steps {
-        let p0 = *edges.get(i).unwrap_or(&edges[0]);
+        let p0 = edges.get(i).copied().unwrap_or(first);
         if blocked(i) {
             if let Some(s) = start.take() {
                 if s != p0 {
@@ -1433,6 +1527,791 @@ fn table_grid_edges(origin: i32, spans: &[i64], dpi: RenderDpi) -> Vec<i32> {
         edges.push(origin.saturating_add(emu_px(acc, dpi)));
     }
     edges
+}
+
+/// 行列尺寸先在 EMU 里累计，供 Medium Style 4 原生网格按实际画布分轴换算。
+#[cfg(windows)]
+fn table_grid_edges_emu(spans: &[i64]) -> Option<Vec<i64>> {
+    let mut edges = Vec::with_capacity(spans.len() + 1);
+    edges.push(0);
+    let mut acc = 0i64;
+    for &span in spans {
+        if span < 0 {
+            return None;
+        }
+        acc = acc.checked_add(span)?;
+        edges.push(acc);
+    }
+    Some(edges)
+}
+
+/// 0.5 磅对应的 EMU。默认网格每条可见线段两端都沿线伸出这么长。
+#[cfg(windows)]
+const MEDIUM_STYLE4_GRID_EXT_EMU: i64 = 6350;
+/// 1 磅对应的 EMU。
+#[cfg(windows)]
+const MEDIUM_STYLE4_GRID_PEN_EMU: f64 = 12700.0;
+
+/// 仅 Windows、未组合、未旋转且未翻转的 Medium Style 4 走原生网格。
+#[allow(clippy::too_many_arguments)]
+fn try_paint_medium_style4_native_grid(
+    pkg: &Package,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    col_emus: &[i64],
+    row_emus: &[i64],
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            pkg, rgb, width, height, dpi, xfrm, chain, col_emus, row_emus, grid, color,
+        );
+        false
+    }
+    #[cfg(windows)]
+    {
+        paint_medium_style4_native_grid_windows(
+            pkg, rgb, width, height, dpi, xfrm, chain, col_emus, row_emus, grid, color,
+        )
+    }
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn paint_medium_style4_native_grid_windows(
+    pkg: &Package,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    col_emus: &[i64],
+    row_emus: &[i64],
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+) -> bool {
+    if !chain.is_empty()
+        || crate::xml::attr_is_true(xfrm, "flipH")
+        || crate::xml::attr_is_true(xfrm, "flipV")
+        || rot_radians(xfrm.attr("rot")).ok() != Some(0.0)
+    {
+        return false;
+    }
+    let Some((page_cx, page_cy)) = slide_page_emu(pkg) else {
+        return false;
+    };
+    if page_cx <= 0 || page_cy <= 0 || width == 0 || height == 0 {
+        return false;
+    }
+    let Some(xs) = table_grid_edges_emu(col_emus) else {
+        return false;
+    };
+    let Some(ys) = table_grid_edges_emu(row_emus) else {
+        return false;
+    };
+    if xs.len() < 2 || ys.len() < 2 || xs.len() != grid.cells.first().map(|r| r.len() + 1).unwrap_or(0)
+    {
+        return false;
+    }
+    let (origin_x, origin_y, _, _) = map_box(xfrm, chain);
+    let scale_x = f64::from(width) / page_cx as f64;
+    let scale_y = f64::from(height) / page_cy as f64;
+    if !scale_x.is_finite() || !scale_y.is_finite() || scale_x <= 0.0 || scale_y <= 0.0 {
+        return false;
+    }
+    let vertical_runs = default_grid_vertical_runs(grid, &ys, xs.len());
+    let horizontal_runs = default_grid_horizontal_runs(grid, &xs, ys.len());
+    let mut inner = Vec::new();
+    let mut outer = Vec::new();
+    // 先收集内线，再收集外框；每组都是先竖后横。
+    if collect_medium_style4_grid_segs(
+        &mut inner,
+        &mut outer,
+        origin_x,
+        origin_y,
+        &xs,
+        &ys,
+        &vertical_runs,
+        &horizontal_runs,
+        scale_x,
+        scale_y,
+    )
+    .is_none()
+    {
+        return false;
+    }
+    inner.extend(outer);
+    if inner.is_empty() {
+        return false;
+    }
+    stroke_ms4_default_grid(rgb, width, height, dpi.get() as f32, color, &inner)
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn collect_medium_style4_grid_segs(
+    inner: &mut Vec<(f32, f32, f32, f32, f32)>,
+    outer: &mut Vec<(f32, f32, f32, f32, f32)>,
+    origin_x: i64,
+    origin_y: i64,
+    xs: &[i64],
+    ys: &[i64],
+    vertical_runs: &[Vec<(i64, i64)>],
+    horizontal_runs: &[Vec<(i64, i64)>],
+    scale_x: f64,
+    scale_y: f64,
+) -> Option<()> {
+    let v_width = (MEDIUM_STYLE4_GRID_PEN_EMU * scale_x) as f32;
+    let h_width = (MEDIUM_STYLE4_GRID_PEN_EMU * scale_y) as f32;
+    for (i, &x) in xs.iter().enumerate() {
+        let dest = if i == 0 || i + 1 == xs.len() {
+            &mut *outer
+        } else {
+            &mut *inner
+        };
+        let Some(runs) = vertical_runs.get(i) else {
+            continue;
+        };
+        for &(a, b) in runs {
+            if a == b {
+                continue;
+            }
+            let x = (origin_x.checked_add(x)? as f64 * scale_x) as f32;
+            let y0 = origin_y.checked_add(a.checked_sub(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            let y1 = origin_y.checked_add(b.checked_add(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            dest.push((x, (y0 as f64 * scale_y) as f32, x, (y1 as f64 * scale_y) as f32, v_width));
+        }
+    }
+    for (i, &y) in ys.iter().enumerate() {
+        let dest = if i == 0 || i + 1 == ys.len() {
+            &mut *outer
+        } else {
+            &mut *inner
+        };
+        let Some(runs) = horizontal_runs.get(i) else {
+            continue;
+        };
+        for &(a, b) in runs {
+            if a == b {
+                continue;
+            }
+            let y = (origin_y.checked_add(y)? as f64 * scale_y) as f32;
+            let x0 = origin_x.checked_add(a.checked_sub(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            let x1 = origin_x.checked_add(b.checked_add(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            dest.push(((x0 as f64 * scale_x) as f32, y, (x1 as f64 * scale_x) as f32, y, h_width));
+        }
+    }
+    Some(())
+}
+
+/// 4／3 磅对应的 EMU。Medium Style 1 的 lastRow 实条厚度。
+#[cfg(windows)]
+const MEDIUM_STYLE1_LAST_ROW_BAR_EMU: f64 = 12700.0 * 4.0 / 3.0;
+/// lastRow 两条实条中心相对格线的偏移，单位 EMU。
+#[cfg(windows)]
+const MEDIUM_STYLE1_LAST_ROW_BAR_OFF_EMU: f64 = 12700.0 * 4.0 / 3.0;
+
+/// 把 EMU 按 59.8 归一化页尺寸换到当前画布的整像素，供中间画布上的表格填色使用。
+#[cfg(windows)]
+fn ms1_canvas_px(emu: i64, canvas: u32, master: i64) -> Option<i32> {
+    if master <= 0 {
+        return None;
+    }
+    let px = round_div(
+        i128::from(emu) * i128::from(canvas) * i128::from(MASTER_UNITS),
+        i128::from(master) * i128::from(EMU_PER_INCH),
+    );
+    i32::try_from(px).ok()
+}
+
+#[cfg(windows)]
+fn ms1_intermediate_table_edges(
+    xfrm: &Element,
+    col_emus: &[i64],
+    row_emus: &[i64],
+    geom: CoverGeom,
+) -> Option<(Vec<i32>, Vec<i32>)> {
+    let (origin_x, origin_y, _, _) = map_box(xfrm, &[]);
+    let edges = |spans, origin: i64, size, master| {
+        table_grid_edges_emu(spans)?
+            .into_iter()
+            .map(|edge| ms1_canvas_px(origin.checked_add(edge)?, size, master))
+            .collect::<Option<Vec<_>>>()
+    };
+    Some((
+        edges(col_emus, origin_x, geom.iw, geom.mw)?,
+        edges(row_emus, origin_y, geom.ih, geom.mh)?,
+    ))
+}
+
+#[cfg(windows)]
+fn table_grid_has_merge(grid: &TableGrid<'_>) -> bool {
+    grid.spans
+        .iter()
+        .any(|span| span.row_span > 1 || span.col_span > 1)
+}
+
+#[cfg(windows)]
+fn table_has_diagonal_line(tbl: &Element) -> bool {
+    table_has_named_cell_line(tbl, &["lnTlToBr", "lnBlToTr"])
+}
+
+/// 仅 Windows、未组合、未旋转、未翻转、无合并且中间画布与输出同大，或正在中间画布上绘制时，Medium Style 1 走原生网格。
+#[allow(clippy::too_many_arguments)]
+fn try_paint_medium_style1_native_grid(
+    pkg: &Package,
+    tbl: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    col_emus: &[i64],
+    row_emus: &[i64],
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+    last_row: bool,
+) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            pkg, tbl, rgb, width, height, dpi, xfrm, chain, col_emus, row_emus, grid, color,
+            last_row,
+        );
+        false
+    }
+    #[cfg(windows)]
+    {
+        let Some(geom) = slide_page_emu(pkg).and_then(|(cx, cy)| cover_geom(cx, cy, width, height))
+        else {
+            return false;
+        };
+        if (geom.iw, geom.ih) != (width, height) {
+            return false;
+        }
+        paint_medium_style1_native_grid_windows(
+            tbl, rgb, width, height, dpi, xfrm, chain, col_emus, row_emus, grid, color,
+            last_row, geom,
+        )
+    }
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn paint_medium_style1_native_grid_windows(
+    tbl: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    col_emus: &[i64],
+    row_emus: &[i64],
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+    last_row: bool,
+    geom: CoverGeom,
+) -> bool {
+    if !chain.is_empty()
+        || crate::xml::attr_is_true(xfrm, "flipH")
+        || crate::xml::attr_is_true(xfrm, "flipV")
+        || rot_radians(xfrm.attr("rot")).ok() != Some(0.0)
+        || table_grid_has_merge(grid)
+        || table_has_diagonal_line(tbl)
+    {
+        return false;
+    }
+    if geom.mw <= 0 || geom.mh <= 0 || width == 0 || height == 0 {
+        return false;
+    }
+    let Some(xs) = table_grid_edges_emu(col_emus) else {
+        return false;
+    };
+    let Some(ys) = table_grid_edges_emu(row_emus) else {
+        return false;
+    };
+    if xs.len() < 2 || ys.len() < 2 || xs.len() != grid.cells.first().map(|r| r.len() + 1).unwrap_or(0)
+    {
+        return false;
+    }
+    let (origin_x, origin_y, _, _) = map_box(xfrm, chain);
+    let scale_x =
+        f64::from(width) * MASTER_UNITS as f64 / (geom.mw as f64 * EMU_PER_INCH as f64);
+    let scale_y =
+        f64::from(height) * MASTER_UNITS as f64 / (geom.mh as f64 * EMU_PER_INCH as f64);
+    if !scale_x.is_finite() || !scale_y.is_finite() || scale_x <= 0.0 || scale_y <= 0.0 {
+        return false;
+    }
+    let horizontal_runs = default_grid_horizontal_runs(grid, &xs, ys.len());
+    let vertical_runs = default_grid_vertical_runs(grid, &ys, xs.len());
+    let mut segs = Vec::new();
+    if collect_medium_style1_grid_segs(
+        &mut segs,
+        origin_x,
+        origin_y,
+        &xs,
+        &ys,
+        &vertical_runs,
+        &horizontal_runs,
+        scale_x,
+        scale_y,
+        last_row,
+    )
+    .is_none()
+    {
+        return false;
+    }
+    if segs.is_empty() {
+        return false;
+    }
+    stroke_ms4_default_grid(rgb, width, height, dpi.get() as f32, color, &segs)
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn collect_medium_style1_grid_segs(
+    segs: &mut Vec<(f32, f32, f32, f32, f32)>,
+    origin_x: i64,
+    origin_y: i64,
+    xs: &[i64],
+    ys: &[i64],
+    vertical_runs: &[Vec<(i64, i64)>],
+    horizontal_runs: &[Vec<(i64, i64)>],
+    scale_x: f64,
+    scale_y: f64,
+    last_row: bool,
+) -> Option<()> {
+    let v_width = (MEDIUM_STYLE4_GRID_PEN_EMU * scale_x) as f32;
+    let h_width = (MEDIUM_STYLE4_GRID_PEN_EMU * scale_y) as f32;
+    let bar_width = (MEDIUM_STYLE1_LAST_ROW_BAR_EMU * scale_y) as f32;
+    let last_inner = ys.len().saturating_sub(2);
+    // 先画内横线。lastRow 打开时，末行顶边改画两条 4／3 磅实条。
+    for (i, &y) in ys.iter().enumerate() {
+        if i == 0 || i + 1 == ys.len() {
+            continue;
+        }
+        let Some(runs) = horizontal_runs.get(i) else {
+            continue;
+        };
+        if last_row && i == last_inner && ys.len() >= 3 {
+            for &off in &[
+                -MEDIUM_STYLE1_LAST_ROW_BAR_OFF_EMU,
+                MEDIUM_STYLE1_LAST_ROW_BAR_OFF_EMU,
+            ] {
+                let y_bar = origin_y as f64 + y as f64 + off;
+                let y_dev = (y_bar * scale_y) as f32;
+                for &(a, b) in runs {
+                    if a == b {
+                        continue;
+                    }
+                    let x0 = origin_x.checked_add(a.checked_sub(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+                    let x1 = origin_x.checked_add(b.checked_add(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+                    segs.push((
+                        (x0 as f64 * scale_x) as f32,
+                        y_dev,
+                        (x1 as f64 * scale_x) as f32,
+                        y_dev,
+                        bar_width,
+                    ));
+                }
+            }
+            continue;
+        }
+        for &(a, b) in runs {
+            if a == b {
+                continue;
+            }
+            let y = (origin_y.checked_add(y)? as f64 * scale_y) as f32;
+            let x0 = origin_x.checked_add(a.checked_sub(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            let x1 = origin_x.checked_add(b.checked_add(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            segs.push((
+                (x0 as f64 * scale_x) as f32,
+                y,
+                (x1 as f64 * scale_x) as f32,
+                y,
+                h_width,
+            ));
+        }
+    }
+    // 再画外框竖边，最后画外框横边。不画内竖线。
+    for &i in &[0usize, xs.len() - 1] {
+        let Some(runs) = vertical_runs.get(i) else {
+            continue;
+        };
+        let x = (origin_x.checked_add(xs[i])? as f64 * scale_x) as f32;
+        for &(a, b) in runs {
+            if a == b {
+                continue;
+            }
+            let y0 = origin_y.checked_add(a.checked_sub(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            let y1 = origin_y.checked_add(b.checked_add(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            segs.push((
+                x,
+                (y0 as f64 * scale_y) as f32,
+                x,
+                (y1 as f64 * scale_y) as f32,
+                v_width,
+            ));
+        }
+    }
+    for &i in &[0usize, ys.len() - 1] {
+        let Some(runs) = horizontal_runs.get(i) else {
+            continue;
+        };
+        let y = (origin_y.checked_add(ys[i])? as f64 * scale_y) as f32;
+        for &(a, b) in runs {
+            if a == b {
+                continue;
+            }
+            let x0 = origin_x.checked_add(a.checked_sub(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            let x1 = origin_x.checked_add(b.checked_add(MEDIUM_STYLE4_GRID_EXT_EMU)?)?;
+            segs.push((
+                (x0 as f64 * scale_x) as f32,
+                y,
+                (x1 as f64 * scale_x) as f32,
+                y,
+                h_width,
+            ));
+        }
+    }
+    Some(())
+}
+
+#[cfg(windows)]
+fn table_cell_has_text(tc: &Element) -> bool {
+    tc.child_by_local("txBody").is_some_and(|tx| {
+        tx.element_children().any(|p| {
+            p.local_name() == "p" && p.text_content().chars().any(|ch| !ch.is_whitespace())
+        })
+    })
+}
+
+/// 无填充、无描边、无可见文字的空文本框不构成中间前景。
+#[cfg(windows)]
+fn invisible_empty_textbox(sp: &Element) -> bool {
+    let Some(sp_pr) = sp.child_by_local("spPr") else {
+        return false;
+    };
+    if sp_pr.child_by_local("noFill").is_none()
+        || sp_pr.child_by_local("ln").is_none()
+        || uses_bg_fill(sp)
+        || sp.child_by_local("style").is_some()
+        || sp_pr.element_children().any(|el| {
+            !matches!(el.local_name(), "xfrm" | "prstGeom" | "noFill" | "ln")
+        })
+    {
+        return false;
+    }
+    if !line_is_clear(sp_pr) {
+        return false;
+    }
+    if let Some(xfrm) = sp_pr.child_by_local("xfrm") {
+        if !xfrm_untransformed(xfrm) {
+            return false;
+        }
+    }
+    !sp.child_by_local("txBody").is_some_and(|tx| {
+        tx.element_children().any(|p| {
+            p.local_name() == "p" && p.text_content().chars().any(|ch| !ch.is_whitespace())
+        })
+    })
+}
+
+/// 纯色底、无字、单张 Medium Style 1 表，且没有其它前景时，返回该表所在的 graphicFrame。
+#[cfg(windows)]
+fn ms1_textless_single_table_frame(slide: &Element) -> Option<&Element> {
+    let tree = slide
+        .child_by_local("cSld")
+        .and_then(|c| c.child_by_local("spTree"))?;
+    let mut found = None;
+    for child in tree.element_children() {
+        if object_is_hidden(child) {
+            continue;
+        }
+        match child.local_name() {
+            "nvGrpSpPr" | "grpSpPr" | "extLst" => {}
+            "sp" => {
+                if !invisible_empty_textbox(child) {
+                    return None;
+                }
+            }
+            "graphicFrame" => {
+                if found.is_some() {
+                    return None;
+                }
+                let tbl = child
+                    .child_by_local("graphic")
+                    .and_then(|g| g.child_by_local("graphicData"))
+                    .and_then(|d| d.child_by_local("tbl"))?;
+                if medium_style1_look(tbl).is_none()
+                    || table_has_explicit_cell_line(tbl)
+                    || table_has_diagonal_line(tbl)
+                {
+                    return None;
+                }
+                if tbl
+                    .element_children()
+                    .filter(|el| el.local_name() == "tr")
+                    .flat_map(|tr| tr.element_children())
+                    .filter(|el| el.local_name() == "tc")
+                    .any(|tc| {
+                        table_cell_has_text(tc)
+                            || tc.child_by_local("tcPr").is_some_and(|pr| {
+                                pr.element_children().any(|el| {
+                                    matches!(
+                                        el.local_name(),
+                                        "solidFill" | "gradFill" | "pattFill" | "blipFill" | "grpFill"
+                                    )
+                                })
+                            })
+                    })
+                {
+                    return None;
+                }
+                let xfrm = child.child_by_local("xfrm")?;
+                if !xfrm_untransformed(xfrm) {
+                    return None;
+                }
+                found = Some(child);
+            }
+            _ => return None,
+        }
+    }
+    found
+}
+
+/// 显式 Table Grid 用幻灯片映射后的 tx1；没有样式引用时用黑色。
+fn default_table_grid_native_color(pkg: &Package, part: &str, tbl: &Element) -> Option<[u8; 3]> {
+    if !should_paint_default_table_grid(tbl) {
+        return None;
+    }
+    let styled = tbl
+        .child_by_local("tblPr")
+        .and_then(|pr| pr.child_by_local("tableStyleId"))
+        .is_some();
+    if styled {
+        scheme_rgb_val(pkg, part, "tx1")
+    } else {
+        Some([0, 0, 0])
+    }
+}
+
+#[cfg(windows)]
+fn table_grid_has_text_or_cell_fill(tbl: &Element) -> bool {
+    tbl.element_children()
+        .filter(|el| el.local_name() == "tr")
+        .flat_map(|tr| tr.element_children())
+        .filter(|el| el.local_name() == "tc")
+        .any(|tc| {
+            table_cell_has_text(tc)
+                || tc.child_by_local("tcPr").is_some_and(|pr| {
+                    pr.element_children().any(|el| {
+                        matches!(
+                            el.local_name(),
+                            "solidFill" | "gradFill" | "pattFill" | "blipFill" | "grpFill"
+                        )
+                    })
+                })
+        })
+}
+
+#[cfg(windows)]
+fn table_grid_has_merge_attr(tbl: &Element) -> bool {
+    tbl.element_children()
+        .filter(|el| el.local_name() == "tr")
+        .flat_map(|tr| tr.element_children())
+        .filter(|el| el.local_name() == "tc")
+        .any(|tc| {
+            tc.attr_local("gridSpan")
+                .and_then(|raw| raw.parse::<usize>().ok())
+                .is_some_and(|n| n > 1)
+                || tc
+                    .attr_local("rowSpan")
+                    .and_then(|raw| raw.parse::<usize>().ok())
+                    .is_some_and(|n| n > 1)
+                || matches!(tc.attr_local("hMerge"), Some("1" | "true" | "TRUE"))
+                || matches!(tc.attr_local("vMerge"), Some("1" | "true" | "TRUE"))
+        })
+}
+
+/// 纯色底、无字、单张默认 Table Grid 表，且没有其它前景时，返回该表所在的 graphicFrame。
+#[cfg(windows)]
+fn table_grid_textless_single_table_frame(slide: &Element) -> Option<&Element> {
+    let tree = slide
+        .child_by_local("cSld")
+        .and_then(|c| c.child_by_local("spTree"))?;
+    let mut found = None;
+    for child in tree.element_children() {
+        if object_is_hidden(child) {
+            continue;
+        }
+        match child.local_name() {
+            "nvGrpSpPr" | "grpSpPr" | "extLst" => {}
+            "sp" => {
+                if !invisible_empty_textbox(child) {
+                    return None;
+                }
+            }
+            "graphicFrame" => {
+                if found.is_some() {
+                    return None;
+                }
+                let tbl = child
+                    .child_by_local("graphic")
+                    .and_then(|g| g.child_by_local("graphicData"))
+                    .and_then(|d| d.child_by_local("tbl"))?;
+                if !should_paint_default_table_grid(tbl)
+                    || table_grid_has_text_or_cell_fill(tbl)
+                    || table_grid_has_merge_attr(tbl)
+                {
+                    return None;
+                }
+                let xfrm = child.child_by_local("xfrm")?;
+                if !xfrm_untransformed(xfrm) {
+                    return None;
+                }
+                found = Some(child);
+            }
+            _ => return None,
+        }
+    }
+    found
+}
+
+/// 仅 Windows、未组合、未旋转、未翻转、无合并且中间画布与输出同大，或正在中间画布上绘制时，默认 Table Grid 走原生网格。
+#[allow(clippy::too_many_arguments)]
+fn try_paint_table_grid_native(
+    pkg: &Package,
+    part: &str,
+    tbl: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    col_emus: &[i64],
+    row_emus: &[i64],
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            pkg, part, tbl, rgb, width, height, dpi, xfrm, chain, col_emus, row_emus, grid, color,
+        );
+        false
+    }
+    #[cfg(windows)]
+    {
+        let Ok(slide) = super::list_pin::parse_part(pkg, part) else {
+            return false;
+        };
+        if table_grid_textless_single_table_frame(&slide.root).is_none() {
+            return false;
+        }
+        if resolve_opaque_solid_background(pkg, part, &slide.root)
+            .ok()
+            .flatten()
+            .is_none()
+        {
+            return false;
+        }
+        if inherited_trees_are_empty(pkg, part, &slide.root).ok() != Some(true) {
+            return false;
+        }
+        let Some(geom) = slide_page_emu(pkg).and_then(|(cx, cy)| cover_geom(cx, cy, width, height))
+        else {
+            return false;
+        };
+        if (geom.iw, geom.ih) != (width, height) {
+            return false;
+        }
+        paint_table_grid_native_windows(
+            tbl, rgb, width, height, dpi, xfrm, chain, col_emus, row_emus, grid, color, geom,
+        )
+    }
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn paint_table_grid_native_windows(
+    tbl: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    col_emus: &[i64],
+    row_emus: &[i64],
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+    geom: CoverGeom,
+) -> bool {
+    if !chain.is_empty()
+        || crate::xml::attr_is_true(xfrm, "flipH")
+        || crate::xml::attr_is_true(xfrm, "flipV")
+        || rot_radians(xfrm.attr("rot")).ok() != Some(0.0)
+        || table_grid_has_merge(grid)
+        || table_has_diagonal_line(tbl)
+        || table_grid_has_text_or_cell_fill(tbl)
+    {
+        return false;
+    }
+    if geom.mw <= 0 || geom.mh <= 0 || width == 0 || height == 0 {
+        return false;
+    }
+    let Some(xs) = table_grid_edges_emu(col_emus) else {
+        return false;
+    };
+    let Some(ys) = table_grid_edges_emu(row_emus) else {
+        return false;
+    };
+    if xs.len() < 2 || ys.len() < 2 || xs.len() != grid.cells.first().map(|r| r.len() + 1).unwrap_or(0)
+    {
+        return false;
+    }
+    let (origin_x, origin_y, _, _) = map_box(xfrm, chain);
+    let scale_x = f64::from(width) * MASTER_UNITS as f64 / (geom.mw as f64 * EMU_PER_INCH as f64);
+    let scale_y = f64::from(height) * MASTER_UNITS as f64 / (geom.mh as f64 * EMU_PER_INCH as f64);
+    if !scale_x.is_finite() || !scale_y.is_finite() || scale_x <= 0.0 || scale_y <= 0.0 {
+        return false;
+    }
+    let vertical_runs = default_grid_vertical_runs(grid, &ys, xs.len());
+    let horizontal_runs = default_grid_horizontal_runs(grid, &xs, ys.len());
+    let mut inner = Vec::new();
+    let mut outer = Vec::new();
+    if collect_medium_style4_grid_segs(
+        &mut inner,
+        &mut outer,
+        origin_x,
+        origin_y,
+        &xs,
+        &ys,
+        &vertical_runs,
+        &horizontal_runs,
+        scale_x,
+        scale_y,
+    )
+    .is_none()
+    {
+        return false;
+    }
+    inner.extend(outer);
+    if inner.is_empty() {
+        return false;
+    }
+    stroke_ms4_default_grid(rgb, width, height, dpi.get() as f32, color, &inner)
 }
 
 fn paint_default_table_grid_gdi(
@@ -1600,7 +2479,7 @@ fn medium_style2_scheme(id: &str) -> Option<&'static str> {
 /// MS-OE376 Medium Style 1：底样式用 dk1，Accent 1–6 把 dk1 换成对应 accent。
 /// 官方锁定：表头等于主题槽本色；正文带是 80% 线性 sRGB tint 与白；无表头/末行白条。
 /// firstCol / lastRow / lastCol 不改填色。
-/// 无单元格显式边线时，网格复用已有 2px、50% source-over 路径，颜色为主题槽。
+/// 无单元格显式边线时，Windows 原生路径画 1 磅主题槽网格；未覆盖时回退 2px、50% 路径。
 const MEDIUM_STYLE_1_SCHEMES: &[(&str, &str)] = &[
     ("{B301B821-A1FF-4177-AEE7-76D212191A09}", "accent1"),
     ("{9DCAF9ED-07DC-4A11-8D7F-57B35C25682E}", "accent2"),
@@ -1622,7 +2501,7 @@ fn medium_style1_scheme(id: &str) -> Option<&'static str> {
 /// MS-OE376 Medium Style 4：底样式用 dk1，Accent 1–6 把 dk1 换成对应 accent。
 /// 官方锁定（firstRow+bandRow）：表头是 80% tint，正文带是 60% / 80%；无白条。
 /// firstCol / lastRow / lastCol 不改填色。未导出的 firstRow=0 或 bandRow=0 不发明。
-/// 无单元格显式边线时，网格同样复用已有 2px、50% source-over 路径，颜色为主题槽。
+/// 无单元格显式边线时，Windows 未组合且未旋转翻转走原生 1 磅网格；否则回退 2px、50% 路径。
 const MEDIUM_STYLE_4_SCHEMES: &[(&str, &str)] = &[
     ("{69CF1AB2-1976-4502-BF36-3FF5EA218861}", "accent1"),
     ("{8A107856-5554-42FB-B03E-39F5DBC370BA}", "accent2"),
@@ -1717,7 +2596,10 @@ fn minor_fonts(pkg: &Package) -> MinorFonts {
         latin: "Calibri".to_string(),
         ea: "微软雅黑".to_string(),
     };
-    let Ok(bytes) = pkg.get("/ppt/theme/theme1.xml") else {
+    let Ok(bytes) = pkg
+        .get("/ppt/theme/theme1.xml")
+        .or_else(|_| pkg.get("/word/theme/theme1.xml"))
+    else {
         return fonts;
     };
     let Ok(doc) = crate::xml::parse(bytes) else {

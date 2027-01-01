@@ -60,6 +60,163 @@ pub(crate) fn official_preset_layers(
     Some(eval_geom(def, w, h, geom))
 }
 
+/// 漏斗原生填充用的一段路径。坐标是量化后的局部设备像素。
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FunnelSeg {
+    Line {
+        from: (f64, f64),
+        to: (f64, f64),
+    },
+    Cubic {
+        p0: (f64, f64),
+        p1: (f64, f64),
+        p2: (f64, f64),
+        p3: (f64, f64),
+    },
+}
+
+/// 按官方漏斗导引，在量化后的宽高上生成内外轮廓的三次曲线。
+/// 不改 `append_arc` 的折线路径，也不改其它预设。
+#[cfg(any(windows, test))]
+pub(crate) fn funnel_curve_figures(
+    w: f64,
+    h: f64,
+    geom: Option<&Element>,
+) -> Option<Vec<Vec<FunnelSeg>>> {
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let def = official_def("funnel")?;
+    let mut guides = builtin_guides(w, h);
+    apply_gd_list(&mut guides, def.child_by_local("avLst")).ok()?;
+    if let Some(file) = geom {
+        apply_gd_list(&mut guides, file.child_by_local("avLst")).ok()?;
+    }
+    apply_gd_list(&mut guides, def.child_by_local("gdLst")).ok()?;
+    let list = def.child_by_local("pathLst")?;
+    let path = list.child_by_local("path")?;
+    eval_funnel_curve_path(path, &guides).ok()
+}
+
+/// 把 DrawingML 极角换成椭圆参数角。`rx`、`ry` 是当前弧的半径。
+#[cfg(any(windows, test))]
+fn polar_to_param(rx: f64, ry: f64, polar: f64) -> f64 {
+    (rx * polar.sin()).atan2(ry * polar.cos())
+}
+
+/// 从参数角起点沿扫掠方向每 90° 切一段三次贝塞尔，末段保留剩余角度。
+#[cfg(any(windows, test))]
+fn arc_cubics(cx: f64, cy: f64, rx: f64, ry: f64, st: f64, sw: f64) -> Option<Vec<FunnelSeg>> {
+    if rx.abs() < 1e-9 || ry.abs() < 1e-9 {
+        return None;
+    }
+    let start = emu_rad(st);
+    let sweep = emu_rad(sw);
+    if !start.is_finite() || !sweep.is_finite() || sweep.abs() < 1e-12 {
+        return None;
+    }
+    let a = polar_to_param(rx, ry, start);
+    let mut b = polar_to_param(rx, ry, start + sweep);
+    if sweep > 0.0 && b <= a {
+        b += std::f64::consts::TAU;
+    } else if sweep < 0.0 && b >= a {
+        b -= std::f64::consts::TAU;
+    }
+    if sweep.abs() > std::f64::consts::TAU - 1e-8 {
+        b = a + sweep.signum() * std::f64::consts::TAU;
+    }
+    let span = b - a;
+    let step = (std::f64::consts::FRAC_PI_2).copysign(span);
+    let n = ((span.abs() / std::f64::consts::FRAC_PI_2) - 1e-9)
+        .ceil()
+        .max(1.0) as usize;
+    let mut cuts = Vec::with_capacity(n + 1);
+    cuts.push(a);
+    for i in 1..n {
+        cuts.push(a + step * (i as f64));
+    }
+    cuts.push(b);
+    let mut out = Vec::with_capacity(cuts.len().saturating_sub(1));
+    for pair in cuts.windows(2) {
+        let l = pair[0];
+        let r = pair[1];
+        let k = 4.0 / 3.0 * ((r - l) / 4.0).tan();
+        let v = (cx + rx * l.cos(), cy + ry * l.sin());
+        let w = (cx + rx * r.cos(), cy + ry * r.sin());
+        let c = (v.0 - k * rx * l.sin(), v.1 + k * ry * l.cos());
+        let d = (w.0 + k * rx * r.sin(), w.1 - k * ry * r.cos());
+        if ![v.0, v.1, c.0, c.1, d.0, d.1, w.0, w.1]
+            .into_iter()
+            .all(f64::is_finite)
+        {
+            return None;
+        }
+        out.push(FunnelSeg::Cubic {
+            p0: v,
+            p1: c,
+            p2: d,
+            p3: w,
+        });
+    }
+    Some(out)
+}
+
+#[cfg(any(windows, test))]
+fn eval_funnel_curve_path(
+    path: &Element,
+    guides: &HashMap<String, f64>,
+) -> Result<Vec<Vec<FunnelSeg>>, Error> {
+    let mut figures = Vec::new();
+    let mut cur: Vec<FunnelSeg> = Vec::new();
+    let mut pen: Option<(f64, f64)> = None;
+    for child in path.element_children() {
+        match child.local_name() {
+            "moveTo" => {
+                if !cur.is_empty() {
+                    figures.push(std::mem::take(&mut cur));
+                }
+                let p = pt(child, guides, 1.0, 1.0, false, false)?;
+                pen = Some(p);
+            }
+            "lnTo" => {
+                let to = pt(child, guides, 1.0, 1.0, false, false)?;
+                let from = pen.ok_or_else(unsupported)?;
+                cur.push(FunnelSeg::Line { from, to });
+                pen = Some(to);
+            }
+            "arcTo" => {
+                let wr = coord_scaled(child.attr("wR"), guides, 1.0, false)?;
+                let hr = coord_scaled(child.attr("hR"), guides, 1.0, false)?;
+                let st = coord_scaled(child.attr("stAng"), guides, 1.0, false)?;
+                let sw = coord_scaled(child.attr("swAng"), guides, 1.0, false)?;
+                let (sx, sy) = pen.ok_or_else(unsupported)?;
+                let (dx, dy) = ellipse_offset(wr, hr, st);
+                let cubics =
+                    arc_cubics(sx - dx, sy - dy, wr, hr, st, sw).ok_or_else(unsupported)?;
+                if let Some(FunnelSeg::Cubic { p3, .. }) = cubics.last() {
+                    pen = Some(*p3);
+                }
+                cur.extend(cubics);
+            }
+            "close" => {
+                if !cur.is_empty() {
+                    figures.push(std::mem::take(&mut cur));
+                }
+                pen = None;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if !cur.is_empty() {
+        figures.push(cur);
+    }
+    if figures.len() < 2 {
+        return Err(unsupported());
+    }
+    Ok(figures)
+}
+
 /// 解析 `spPr` 上的 `custGeom`。没有自定义路径时返回 `Ok(None)`。
 pub(crate) fn cust_geom_layers(
     sp_pr: &Element,
@@ -671,6 +828,45 @@ mod tests {
         assert!(official_preset_names().contains(&"squareTabs"));
         assert!(official_preset_names().contains(&"funnel"));
         assert!(official_preset_names().contains(&"chartPlus"));
+    }
+
+    #[test]
+    fn funnel_quarter_cuts_keep_remainder() {
+        // 扫角 180°+16° 应从起点切两段整 90°，再留一段余角，不能按绝对象限切开。
+        let cubics = arc_cubics(
+            40.0,
+            20.0,
+            40.0,
+            20.0,
+            10_800_000.0,
+            10_800_000.0 + 960_000.0,
+        )
+        .expect("弧应能切成三次曲线");
+        assert_eq!(cubics.len(), 3, "两段整四分之一圈加一段余角");
+        let FunnelSeg::Cubic { p0, .. } = cubics[0] else {
+            panic!("首段应是三次曲线");
+        };
+        let FunnelSeg::Cubic { p3, .. } = cubics[2] else {
+            panic!("末段应是三次曲线");
+        };
+        assert!((p0.0 - 0.0).abs() < 1e-6);
+        assert!(p3.0 > 40.0);
+    }
+
+    #[test]
+    fn funnel_curve_figures_keep_outer_and_inner() {
+        let figures = funnel_curve_figures(80.0, 80.0, None).expect("官方漏斗应能生成曲线");
+        assert_eq!(figures.len(), 2);
+        assert!(figures[0]
+            .iter()
+            .any(|seg| matches!(seg, FunnelSeg::Cubic { .. })));
+        assert!(figures[0]
+            .iter()
+            .any(|seg| matches!(seg, FunnelSeg::Line { .. })));
+        assert!(figures[1]
+            .iter()
+            .all(|seg| matches!(seg, FunnelSeg::Cubic { .. })));
+        assert_eq!(figures[1].len(), 4, "内环整圈应从起点切成四段 90°");
     }
 
     #[test]

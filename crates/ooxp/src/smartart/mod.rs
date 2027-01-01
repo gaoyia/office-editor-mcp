@@ -1,6 +1,7 @@
 //! 图示数据模型与四件套部件。不含 Word 绕排、段落 id，也不含幻灯片 graphicFrame。
 
 mod data;
+mod drawing;
 mod paint;
 mod parts;
 
@@ -44,7 +45,8 @@ pub use data::{
     ensure_doc_pt, find_visible_pt, find_visible_pt_mut, next_model_ids, points_json,
     set_point_text, sync_drawing_text, unique_id_of, visible_model_ids, RelIds,
 };
-pub use paint::{paint_family_of, PaintFamily};
+pub use drawing::{colors_accent_of, rewrite_drawing_cache};
+pub use paint::{layout_tail, paint_family_of, PaintFamily};
 pub use parts::{
     collect_drawing_caches, drop_drawing_caches, drop_replaced_satellite, drop_unused, family_of,
     find_local, find_local_mut, rel_ids, retarget_satellite, write_four_parts,
@@ -77,16 +79,31 @@ pub const DEFAULT_CY: i64 = 3_200_400;
 const UID_LIST: &str = "urn:microsoft.com/office/officeart/2005/8/layout/default";
 const UID_ORG: &str = "urn:microsoft.com/office/officeart/2005/8/layout/orgChart1";
 const UID_CYCLE: &str = "urn:microsoft.com/office/officeart/2005/8/layout/cycle2";
+const UID_PROCESS: &str = "urn:microsoft.com/office/officeart/2005/8/layout/process1";
+const UID_EQUATION: &str = "urn:microsoft.com/office/officeart/2005/8/layout/equation1";
+const UID_PYRAMID: &str = "urn:microsoft.com/office/officeart/2005/8/layout/pyramid1";
+const UID_CHEVRON: &str = "urn:microsoft.com/office/officeart/2005/8/layout/chevron1";
+const UID_MATRIX: &str = "urn:microsoft.com/office/officeart/2005/8/layout/matrix1";
 
 const LAYOUT_LIST: &str = include_str!("../../templates/smartart/layout-list.xml");
 const LAYOUT_ORG: &str = include_str!("../../templates/smartart/layout-org.xml");
 const LAYOUT_CYCLE: &str = include_str!("../../templates/smartart/layout-cycle.xml");
+const LAYOUT_PROCESS: &str = include_str!("../../templates/smartart/layout-process.xml");
+const LAYOUT_EQUATION: &str = include_str!("../../templates/smartart/layout-equation.xml");
+const LAYOUT_PYRAMID: &str = include_str!("../../templates/smartart/layout-pyramid.xml");
+const LAYOUT_CHEVRON: &str = include_str!("../../templates/smartart/layout-chevron.xml");
+const LAYOUT_MATRIX: &str = include_str!("../../templates/smartart/layout-matrix.xml");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutKind {
     List,
     Org,
     Cycle,
+    Process,
+    Equation,
+    Pyramid,
+    Chevron,
+    Matrix,
 }
 
 impl LayoutKind {
@@ -95,6 +112,11 @@ impl LayoutKind {
             "list" => Some(Self::List),
             "org" => Some(Self::Org),
             "cycle" => Some(Self::Cycle),
+            "process" => Some(Self::Process),
+            "equation" => Some(Self::Equation),
+            "pyramid" => Some(Self::Pyramid),
+            "chevron" => Some(Self::Chevron),
+            "matrix" => Some(Self::Matrix),
             _ => None,
         }
     }
@@ -104,6 +126,11 @@ impl LayoutKind {
             Self::List => UID_LIST,
             Self::Org => UID_ORG,
             Self::Cycle => UID_CYCLE,
+            Self::Process => UID_PROCESS,
+            Self::Equation => UID_EQUATION,
+            Self::Pyramid => UID_PYRAMID,
+            Self::Chevron => UID_CHEVRON,
+            Self::Matrix => UID_MATRIX,
         }
     }
 
@@ -112,12 +139,26 @@ impl LayoutKind {
             Self::List => LAYOUT_LIST,
             Self::Org => LAYOUT_ORG,
             Self::Cycle => LAYOUT_CYCLE,
+            Self::Process => LAYOUT_PROCESS,
+            Self::Equation => LAYOUT_EQUATION,
+            Self::Pyramid => LAYOUT_PYRAMID,
+            Self::Chevron => LAYOUT_CHEVRON,
+            Self::Matrix => LAYOUT_MATRIX,
         }
     }
 
     /// 列表与循环都是一层子点，不要 asst，也不要更深的 parent。
     pub fn is_flat(self) -> bool {
-        matches!(self, Self::List | Self::Cycle)
+        matches!(
+            self,
+            Self::List
+                | Self::Cycle
+                | Self::Process
+                | Self::Equation
+                | Self::Pyramid
+                | Self::Chevron
+                | Self::Matrix
+        )
     }
 }
 

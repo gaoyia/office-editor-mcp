@@ -650,6 +650,7 @@ pub(super) fn paint_stashed_frames(
             dpi,
             true,
             true,
+            false,
         )?;
     }
     Ok(())
@@ -749,6 +750,19 @@ fn face_word_line_ratio(sz: u32, name: &str, bold: bool, italic: bool) -> Option
         .and_then(|face| face.word_line_em_ratio());
     CACHE.with(|c| c.borrow_mut().insert(key, ratio));
     ratio
+}
+
+// 正文分页用 1/2048 twip 为单位，保留已验证字族的设计行高。
+pub(super) fn body_single_line_units(sz: u32, name: &str, bold: bool, italic: bool) -> Option<i64> {
+    if bold || italic || !matches!(name, "Calibri" | "Arial") {
+        return None;
+    }
+    let ratio = face_word_line_ratio(sz, name, bold, italic)?;
+    let design = ratio * LINE_DEN as f64;
+    if design.fract() != 0.0 {
+        return None;
+    }
+    Some(i64::from(sz) * 10 * design as i64)
 }
 
 /// Single-line advance from the fonts of the characters actually on the line.
@@ -1908,6 +1922,67 @@ pub(super) fn first_section_text(text: &str) -> &str {
         .unwrap_or(text)
 }
 
+fn body_plain_latin_row(row: &str) -> bool {
+    let mut saw_ink = false;
+    for ch in row.chars() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if !ch.is_ascii() || is_east_asia_char(ch) {
+            return false;
+        }
+        saw_ink = true;
+    }
+    saw_ink
+}
+
+fn body_plain_undecorated(line: &PendingText) -> bool {
+    line.frame.is_none()
+        && line.pbdr.is_none()
+        && line.run_bdr.is_none()
+        && line.highlight.is_none()
+        && line.shd_fill.is_none()
+        && line.underline == UnderlineKind::None
+        && line.strike == StrikeKind::None
+        && line.em == EmKind::None
+        && !line.outline
+        && !line.emboss
+        && !line.imprint
+        && !line.shadow
+        && !line.ea_combine
+        && !line.ea_vert
+        && !line.bidi
+        && !line.super_script
+        && line.vert_align == VertAlign::Baseline
+        && line.list_marker.is_none()
+}
+
+/// 最小行距撑大行框时，按该行有效字体的普通单倍行高下移绘制顶。
+/// 行推进仍由 `line_advance_spaced_for_text` 决定。`atLeast` 不大于 0、未撑大、或缺字体度量时保持原行顶。
+fn at_least_plain_latin_paint_top(
+    plain_body_baseline: bool,
+    line: &PendingText,
+    row: &str,
+    line_top: i64,
+) -> Result<Option<i64>, Error> {
+    let LineSpacing::AtLeast(height) = line.line else {
+        return Ok(None);
+    };
+    if !plain_body_baseline
+        || height <= 0
+        || !body_plain_undecorated(line)
+        || !body_plain_latin_row(row)
+        || face_word_line_ratio(line.sz, &line.fonts.ascii, line.bold, line.italic).is_none()
+    {
+        return Ok(None);
+    }
+    let single = line_advance_twip_for_text(line.sz, row, &line.fonts, line.bold, line.italic)?;
+    if height <= single {
+        return Ok(None);
+    }
+    Ok(Some(line_top.saturating_add(height.saturating_sub(single))))
+}
+
 /// Official typo on default 11 pt Calibri exact line: baseline shift vs
 /// omitted textAlignment is constant across exact 240/480/720.
 /// top +10.44 pt, center +3.84 pt, bottom -1.44 pt, stored as twips.
@@ -2120,6 +2195,7 @@ fn place_ea_combine_row(
     origin_left: i64,
     content_right: i64,
     y: i64,
+    dpi: RenderDpi,
     first_typo: bool,
     last_typo: bool,
 ) -> Result<(), Error> {
@@ -2137,21 +2213,85 @@ fn place_ea_combine_row(
         || line.shadow
         || line.bidi
         || !matches!(line.jc.unwrap_or(AlignPara::Left), AlignPara::Left)
-        || row.chars().count() > 8
         || line.sz < 2
     {
         return Err(unsupported());
     }
-    let paint_sz = line.sz / 2;
+    let paint_sz = (line.sz / 2).max(1);
     // Vertically center half-size glyphs in the body line box (official PDF).
     let body_adv = text_line_advance_twip(line)?;
     let half_adv = line_advance_spaced(paint_sz, line.line)?;
     let dy = ((body_adv.saturating_sub(half_adv)) / 2).max(0);
     let _ = (first_typo, last_typo, origin_left, content_right);
+    let mut left = typo_left;
+    let brackets = match line.ea_combine_brackets {
+        1 => Some(("(", ")")),
+        2 => Some(("[", "]")),
+        3 => Some(("<", ">")),
+        4 => Some(("{", "}")),
+        _ => None,
+    };
+    if let Some((open, _)) = brackets {
+        let open_w = typo_width_run(
+            open,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+            100,
+            0,
+        )?;
+        page.texts.push(TextLine {
+            text: open.to_string(),
+            sz: line.sz,
+            left_twip: left,
+            paint_origin_x: -1.0,
+            top_twip: y,
+            body_w_twip: content_w,
+            fonts: line.fonts.clone(),
+            color: line.color,
+            bold: line.bold,
+            italic: line.italic,
+            super_script: false,
+            vert_align: VertAlign::Baseline,
+            body_sz: line.sz,
+            char_spacing_twip: 0,
+            pair_kern: false,
+            w_scale_pct: 100,
+            underline: UnderlineKind::None,
+            underline_color: None,
+            strike: StrikeKind::None,
+            outline: false,
+            outline_width_pt: 0.14,
+            outline_color: [0, 0, 0],
+            outline_fill_under: false,
+            outline_algn_inset: false,
+            outline_cmpd_dbl: false,
+            emboss: false,
+            imprint: false,
+            shadow: false,
+            justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
+            auto_space: line.auto_space,
+        });
+        left = left.saturating_add(open_w);
+    }
+    let combine_w = typo_width_run(
+        row,
+        paint_sz,
+        &line.fonts,
+        dpi,
+        line.bold,
+        line.italic,
+        100,
+        0,
+    )?;
     page.texts.push(TextLine {
         text: row.to_string(),
         sz: paint_sz,
-        left_twip: typo_left,
+        left_twip: left,
         paint_origin_x: -1.0,
         top_twip: y.saturating_add(dy),
         body_w_twip: content_w,
@@ -2182,6 +2322,43 @@ fn place_ea_combine_row(
         justify_rem: 0,
         auto_space: line.auto_space,
     });
+    if let Some((_, close)) = brackets {
+        left = left.saturating_add(combine_w);
+        page.texts.push(TextLine {
+            text: close.to_string(),
+            sz: line.sz,
+            left_twip: left,
+            paint_origin_x: -1.0,
+            top_twip: y,
+            body_w_twip: content_w,
+            fonts: line.fonts.clone(),
+            color: line.color,
+            bold: line.bold,
+            italic: line.italic,
+            super_script: false,
+            vert_align: VertAlign::Baseline,
+            body_sz: line.sz,
+            char_spacing_twip: 0,
+            pair_kern: false,
+            w_scale_pct: 100,
+            underline: UnderlineKind::None,
+            underline_color: None,
+            strike: StrikeKind::None,
+            outline: false,
+            outline_width_pt: 0.14,
+            outline_color: [0, 0, 0],
+            outline_fill_under: false,
+            outline_algn_inset: false,
+            outline_cmpd_dbl: false,
+            emboss: false,
+            imprint: false,
+            shadow: false,
+            justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
+            auto_space: line.auto_space,
+        });
+    }
     Ok(())
 }
 
@@ -2197,8 +2374,12 @@ pub(super) fn place_text_row(
     dpi: RenderDpi,
     first_typo: bool,
     last_typo: bool,
+    plain_body_baseline: bool,
 ) -> Result<(), Error> {
-    let y = y.saturating_add(text_align_dy_twip(line)?);
+    // 先保留行框顶。普通正文的最小行距可下移绘制顶，再叠加已覆盖的 textAlignment 相对位移。
+    let line_top = y;
+    let align_dy = text_align_dy_twip(line)?;
+    let y = line_top.saturating_add(align_dy);
     // Official (t580/t601): combine=1 + vert=1 → half-sz upright stacked (not rotated).
     if line.ea_vert && line.ea_combine {
         return place_ea_combine_vert_row(page, line, row, typo_left, content_w, y, dpi);
@@ -2218,6 +2399,7 @@ pub(super) fn place_text_row(
             origin_left,
             content_right,
             y,
+            dpi,
             first_typo,
             last_typo,
         );
@@ -2621,10 +2803,16 @@ pub(super) fn place_text_row(
     )?
     .saturating_add(bdr_shadow_shift)
     .saturating_add(bdr_content_inset);
+    let paint_line_top =
+        match at_least_plain_latin_paint_top(plain_body_baseline, line, row, line_top)? {
+            Some(top) => top.saturating_add(align_dy),
+            None => y,
+        };
     let (paint_sz, top_twip) = if line.vert_align == VertAlign::Baseline {
         (
             line.sz,
-            y.saturating_add(bdr_shadow_shift)
+            paint_line_top
+                .saturating_add(bdr_shadow_shift)
                 .saturating_add(bdr_content_inset),
         )
     } else {
@@ -2770,6 +2958,7 @@ fn open_script_comma_mark_face(mark_sz: u32, dpi: RenderDpi) -> Result<(Face, Ru
         east_asia: name.into(),
         cs: String::new(),
         cs_on: false,
+        sz: DEFAULT_SZ,
     };
     let is_mincho = |actual: &str| {
         actual.eq_ignore_ascii_case("MS Mincho")
@@ -2900,6 +3089,7 @@ pub(super) fn place_em_marks_on_run(
         east_asia: font.into(),
         cs: String::new(),
         cs_on: false,
+        sz: DEFAULT_SZ,
     };
     let mark_face = open_run_face(body_sz, dpi, &mark_fonts.east_asia, false, false)?;
     let Some(ink_cx_px) = mark_face.typo_ink_center_x(glyph) else {
@@ -3092,6 +3282,7 @@ pub(super) fn place_em_marks(
         east_asia: font.into(),
         cs: String::new(),
         cs_on: false,
+        sz: DEFAULT_SZ,
     };
     let mark_face = open_run_face(line.sz, dpi, &mark_fonts.east_asia, false, false)?;
     let Some(ink_cx_px) = mark_face.typo_ink_center_x(glyph) else {
@@ -3218,6 +3409,7 @@ pub(super) fn layout_leading_page_break_text(
         dpi,
         true,
         true,
+        false,
     )?;
     *y = y.saturating_add(adv);
     *at_page_top = false;
@@ -3387,6 +3579,7 @@ pub(super) fn layout_page_break_text(
                 dpi,
                 si == 0 && i == 0,
                 false,
+                false,
             )?;
             *y = y.saturating_add(adv);
             *at_page_top = false;
@@ -3481,6 +3674,7 @@ pub(super) fn layout_trailing_column_break_text(
         *y,
         dpi,
         true,
+        false,
         false,
     )?;
     *y = y.saturating_add(adv);
@@ -3616,6 +3810,7 @@ pub(super) fn layout_column_break_text(
             *y,
             dpi,
             si == 0,
+            false,
             false,
         )?;
         *y = y.saturating_add(adv);
@@ -4295,7 +4490,19 @@ pub(super) fn wrap_mixed_lines(
                 ..
             } => {
                 let mut rest = text.clone();
+                let mut after_break: Option<String> = None;
                 while !rest.is_empty() {
+                    if after_break.is_none() {
+                        if let Some(idx) = rest.find(['\n', '\u{0c}', '\u{0e}']) {
+                            after_break = Some(rest[idx + 1..].to_string());
+                            rest.truncate(idx);
+                            if rest.is_empty() {
+                                flush(&mut lines, &mut segs, &mut x, &mut x_px, &mut height);
+                                rest = after_break.take().unwrap_or_default();
+                                continue;
+                            }
+                        }
+                    }
                     let avail = content_w.saturating_sub(x);
                     // A later script run on the same typo line (mixed x+2) is official.
                     // Wrapping a vertAlign run onto a later typo line was not official-exported.
@@ -4384,7 +4591,12 @@ pub(super) fn wrap_mixed_lines(
                             x_px += chunk_px;
                             height = height.max(adv);
                             rest = next;
-                            if !rest.is_empty() {
+                            if rest.is_empty() {
+                                if let Some(tail) = after_break.take() {
+                                    flush(&mut lines, &mut segs, &mut x, &mut x_px, &mut height);
+                                    rest = tail;
+                                }
+                            } else if !rest.is_empty() {
                                 flush(&mut lines, &mut segs, &mut x, &mut x_px, &mut height);
                             }
                         }
@@ -5072,6 +5284,7 @@ mod mixed_baseline_tests {
             east_asia: east.into(),
             cs: String::new(),
             cs_on: false,
+            sz: DEFAULT_SZ,
         }
     }
 

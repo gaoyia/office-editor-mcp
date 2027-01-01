@@ -10456,15 +10456,9 @@ fn percent_decode(text: &str) -> String {
 }
 
 fn read_ext_file(path: &Path) -> Option<Vec<u8>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::fs::read(path).ok()
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = path;
-        None
-    }
+    // 外部工作簿走 host_files，不在求值里直接读盘。
+    let key = path.to_string_lossy();
+    crate::host_files::read_user_file(key.as_ref()).ok()
 }
 
 fn write_external_caches(

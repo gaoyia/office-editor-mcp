@@ -528,7 +528,9 @@ fn hints_cover_z_order_anim_id_and_slide_preview_limits() {
     assert!(limits.contains("不透明"));
     assert!(limits.contains("blipFill"));
     assert!(limits.contains("a:br"));
-    assert!(limits.contains("不再静默跳过"));
+    assert!(limits.contains("未知的 spTree 子节点和无法解码的图片会跳过"));
+    assert!(limits.contains("其它绘制错误仍会使整页失败"));
+    assert!(limits.contains("也可按受支持的 a:tile 平铺"));
     assert!(limits.contains("圆角矩形和椭圆"));
     assert!(limits.contains("圆环图"));
     assert!(limits.contains("带标记雷达图"));
@@ -536,10 +538,85 @@ fn hints_cover_z_order_anim_id_and_slide_preview_limits() {
     assert!(limits.contains("纵向合并"));
     assert!(limits.contains("合并框"));
 
+    let export =
+        help(serde_json::json!({"name": "exportSlideImageRequest", "locale": "en"})).unwrap();
+    let limits = export["limits"].as_str().unwrap();
+    assert!(limits.contains("Unknown spTree children and undecodable pictures are skipped"));
+    assert!(limits.contains("still fail the slide"));
+    assert!(limits.contains("use supported a:tile settings"));
+
     let set_props = help(serde_json::json!({"op": "setProps"})).unwrap();
     let desc = set_props["description"].as_str().unwrap();
     assert!(desc.contains("creator"));
     assert!(desc.contains("不要写 author"));
+}
+
+#[test]
+fn power_point_help_agrees_on_fills_and_skips() {
+    for name in ["helpRequest", "exportSlideImageRequest"] {
+        let zh = help(serde_json::json!({"name": name})).unwrap();
+        let limits = zh["limits"].as_str().unwrap();
+        assert!(limits.contains("渐变或图片填充可带简单实线描边"), "{name}");
+        assert!(limits.contains("旋转或翻转后仍可绘制"), "{name}");
+        assert!(
+            limits.contains("未知的 spTree 子节点和无法解码的图片会跳过"),
+            "{name}"
+        );
+        assert!(limits.contains("使整页失败"), "{name}");
+        assert!(limits.contains("出图成功不代表画出了每个对象"), "{name}");
+        assert!(limits.contains("不算逐像素验收通过"), "{name}");
+        assert!(!limits.contains("矩形上的渐变仍不能带描边"), "{name}");
+
+        let en = help(serde_json::json!({"name": name, "locale": "en"})).unwrap();
+        let limits = en["limits"].as_str().unwrap();
+        assert!(
+            limits.contains("gradient or picture fill can have a simple solid outline"),
+            "{name}"
+        );
+        assert!(
+            limits.contains("including when rotated or flipped"),
+            "{name}"
+        );
+        assert!(
+            limits.contains("Unknown spTree children and undecodable pictures are skipped"),
+            "{name}"
+        );
+        assert!(limits.contains("fail the slide"), "{name}");
+        let success_limit = if name == "helpRequest" {
+            "does not mean every object was drawn"
+        } else {
+            "does not guarantee that all objects are drawn"
+        };
+        assert!(limits.contains(success_limit), "{name}");
+        assert!(limits.contains("do not count as pixel-exact"), "{name}");
+        assert!(
+            !limits.contains("An object that cannot be drawn fails the slide"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn export_sheet_image_help_lists_nullable_tile_px() {
+    let value = help(serde_json::json!({"name": "exportSheetImageRequest"})).unwrap();
+    let tile = &value["fields"]["properties"]["tilePx"];
+    assert!(
+        tile.is_object(),
+        "help 打开 exportSheetImageRequest 应列出 tilePx"
+    );
+    let types = tile["type"].as_array().expect("tilePx type 应为数组");
+    assert!(types.iter().any(|item| item == "integer"));
+    assert!(types.iter().any(|item| item == "null"));
+    assert_eq!(tile["minimum"], 1);
+    assert_eq!(tile["maximum"], 4096);
+    let desc = tile["description"].as_str().unwrap();
+    assert!(desc.contains("null"));
+    assert!(desc.contains("paths"));
+    let en = tile["descriptionEn"].as_str().unwrap();
+    assert!(en.to_lowercase().contains("null"));
+    assert!(en.contains("paths"));
+    let chart = help(serde_json::json!({"name": "exportChartImageRequest"})).unwrap();
+    assert!(chart["fields"]["properties"].get("tilePx").is_none());
 }
 
 #[test]

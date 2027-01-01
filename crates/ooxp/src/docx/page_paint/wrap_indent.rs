@@ -541,6 +541,7 @@ pub(super) fn apply_list_pack(
             east_asia: body_fonts.east_asia.clone(),
             cs: String::new(),
             cs_on: false,
+            sz: body_fonts.sz,
         }
     } else if let Some(name) = level.marker_ascii_font {
         RunFonts {
@@ -548,6 +549,7 @@ pub(super) fn apply_list_pack(
             east_asia: body_fonts.east_asia.clone(),
             cs: String::new(),
             cs_on: false,
+            sz: body_fonts.sz,
         }
     } else {
         body_fonts.clone()
@@ -851,6 +853,8 @@ pub(super) struct PendingText {
     pub(super) ea_vert: bool,
     /// Official eastAsianLayout combine=1: paint at sz/2 (t601).
     pub(super) ea_combine: bool,
+    /// 合字括号：0 无，1 round，2 square，3 angle，4 curly。
+    pub(super) ea_combine_brackets: u8,
     /// Official in-run permStart/permEnd: light gray brackets (t496).
     pub(super) perm_brackets: bool,
 }
@@ -876,6 +880,7 @@ pub(super) struct ParaFlow {
     pub(super) before: i64,
     pub(super) after: i64,
     pub(super) line: LineSpacing,
+    pub(super) empty_line_units: Option<i64>,
     pub(super) page_break_before: bool,
     pub(super) keep_next: bool,
     pub(super) keep_lines: bool,
@@ -923,6 +928,7 @@ impl Default for ParaFlow {
             before: 0,
             after: 0,
             line: LineSpacing::default(),
+            empty_line_units: None,
             page_break_before: false,
             keep_next: false,
             keep_lines: false,
@@ -1135,6 +1141,7 @@ pub(super) enum InlinePart {
         run_bdr: Option<RunBorder>,
         ea_vert: bool,
         ea_combine: bool,
+        ea_combine_brackets: u8,
         /// Official in-run permStart/permEnd: light gray brackets (t496).
         perm_brackets: bool,
     },
@@ -1442,6 +1449,33 @@ pub(super) fn apply_trailing_column_pending(
     Ok(())
 }
 
+fn empty_body_line_units(
+    para: &Element,
+    defaults: &RunFonts,
+    style: &StyleRunDefaults,
+) -> Option<i64> {
+    let mut fonts = style.fonts.as_ref().unwrap_or(defaults).clone();
+    let mut sz = style.sz.unwrap_or(defaults.sz);
+    if let Some(mark) = para
+        .child_by_local("pPr")
+        .and_then(|ppr| ppr.child_by_local("rPr"))
+    {
+        for child in mark.element_children() {
+            match child.local_name() {
+                "sz" => sz = parse_sz(child).ok()?,
+                "rFonts" => parse_plain_rpr_fonts_only(child, &mut fonts).ok()?,
+                _ => return None,
+            }
+        }
+    }
+    body_single_line_units(
+        sz,
+        &fonts.ascii,
+        style.bold.unwrap_or(false),
+        style.italic.unwrap_or(false),
+    )
+}
+
 pub(super) fn paragraph_kind(
     pkg: &Package,
     doc_part: &str,
@@ -1561,6 +1595,7 @@ pub(super) fn paragraph_kind(
             // Official empty framed paragraphs were not measured.
             return Err(unsupported());
         }
+        flow.empty_line_units = empty_body_line_units(p, defaults, &style_run);
         return attach_para_bookmarks(
             StoryItem {
                 para: StoryPara::Empty(flow),
@@ -1647,12 +1682,11 @@ pub(super) fn paragraph_kind(
             matches!(
                 part,
                 InlinePart::Text { text, .. }
-                    if text.contains('\n') || text.contains('\t') || text.contains('\u{0c}') || text.contains('\u{0e}')
+                    if text.contains('\t')
             )
         })
     {
-        // Mixed-run packing around a manual break, tab, or page break
-        // was not official-exported.
+        // 混排里的制表位仍不排。显式换行交给 wrap_mixed_lines 切开。
         return Err(unsupported());
     }
     parts.retain(|part| match part {
@@ -1676,6 +1710,7 @@ pub(super) fn paragraph_kind(
         if flow.frame.is_some() {
             return Err(unsupported());
         }
+        flow.empty_line_units = empty_body_line_units(p, defaults, &style_run);
         return attach_para_bookmarks(
             StoryItem {
                 para: StoryPara::Empty(flow),
@@ -1821,6 +1856,7 @@ pub(super) fn paragraph_kind(
                 run_bdr,
                 ea_vert,
                 ea_combine,
+                ea_combine_brackets,
                 perm_brackets,
                 ..
             } => {
@@ -1941,6 +1977,7 @@ pub(super) fn paragraph_kind(
                     trailing_column_empty_adv,
                     ea_vert,
                     ea_combine,
+                    ea_combine_brackets,
                     perm_brackets,
                 })
             }
@@ -2496,6 +2533,8 @@ pub(super) fn small_caps_reduced_sz(run_sz: u32) -> Result<u32, Error> {
 pub(super) struct EaLayout {
     pub(super) vert: bool,
     pub(super) combine: bool,
+    /// 0 无括号，1 round，2 square，3 angle，4 curly。
+    pub(super) combine_brackets: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2991,9 +3030,6 @@ pub(super) fn load_note_defs(
                     let mut item =
                         paragraph_kind(pkg, part.as_str(), child, dpi, defaults, None, None)?;
                     bind_self_note_refs(&mut item.para, kind, &id);
-                    if !item.floats.is_empty() {
-                        return Err(unsupported());
-                    }
                     paras.push(item);
                 }
                 "tbl" => {
@@ -3174,6 +3210,9 @@ pub(super) fn note_block_height(
     for item in &def.paras {
         let para = resolve_notes_para(&item.para, plan)?;
         h = h.saturating_add(para_block_height(&para, body_w, dpi)?);
+        for img in &item.floats {
+            h = h.saturating_add(emu_twip(img.cy_emu)?);
+        }
     }
     if h <= 0 {
         return Err(unsupported());
@@ -3216,6 +3255,19 @@ pub(super) fn place_note_def(
 ) -> Result<(), Error> {
     for item in &def.paras {
         let para = resolve_notes_para(&item.para, plan)?;
+        for img in &item.floats {
+            let h = emu_twip(img.cy_emu)?;
+            page.images.push(ImageBlit {
+                left_twip: margin_left,
+                top_twip: *y,
+                width_px: img.width_px,
+                height_px: img.height_px,
+                rgba: img.rgba.clone(),
+                front: false,
+                watermark: false,
+            });
+            *y = y.saturating_add(h);
+        }
         match &para {
             StoryPara::Empty(flow) => {
                 let adv = line_advance_spaced(NOTE_BODY_SZ, flow.line)?;

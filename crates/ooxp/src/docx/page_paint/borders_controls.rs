@@ -573,6 +573,7 @@ pub(super) fn parse_plain_table(
                                 return Err(unsupported());
                             }
                         }
+                        // 读取样式链后再以表上的条带大小覆盖。
                         "tblStyleRowBandSize" | "tblStyleColBandSize" => {}
                         "tblPrChange" => ignore_pr_change(p, "tblPr")?,
                         "bidiVisual" => {
@@ -628,14 +629,19 @@ pub(super) fn parse_plain_table(
                 table_fill = parse_style_fill(pkg, doc_part, shd)?;
             }
         }
-        if let Some(sz) = pr.child_by_local("tblStyleRowBandSize") {
-            let _ = sz;
-        }
     }
 
     let mut style_def = TableStyleDef::default();
     if let Some(sid) = style_id.as_deref() {
         style_def = load_table_style(pkg, doc_part, sid)?;
+        if let Some(pr) = tbl.child_by_local("tblPr") {
+            if let Some(size) = pr.child_by_local("tblStyleRowBandSize") {
+                style_def.row_band_size = Some(parse_table_band_size(size)?);
+            }
+            if let Some(size) = pr.child_by_local("tblStyleColBandSize") {
+                style_def.col_band_size = Some(parse_table_band_size(size)?);
+            }
+        }
         if !saw_look {
             look = TableLook::word_default();
         }
@@ -6256,6 +6262,7 @@ pub(super) fn typo_width_control(
             east_asia: name.into(),
             cs: String::new(),
             cs_on: false,
+            sz: DEFAULT_SZ,
         };
         if let Ok(w) = typo_width_twip(text, sz, &fallback, dpi, bold, italic) {
             return Ok((w, fallback));
@@ -6290,7 +6297,7 @@ pub(super) fn first_sdt_run_style(
     content: &Element,
     defaults: &RunFonts,
 ) -> Result<(u32, RunFonts, [u8; 3], bool), Error> {
-    let mut sz = DEFAULT_SZ;
+    let mut sz = defaults.sz;
     let mut fonts = defaults.clone();
     let mut color = [0u8, 0, 0];
     let mut color_set = false;
@@ -6427,6 +6434,7 @@ pub(super) fn push_inline_picture_sdt(
                                 east_asia: String::new(),
                                 cs: String::new(),
                                 cs_on: false,
+                                sz: DEFAULT_SZ,
                             };
                             let mut color = [0u8, 0, 0];
                             let mut color_set = false;

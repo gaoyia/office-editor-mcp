@@ -51,7 +51,59 @@ struct Manual {
     /// `layoutTarget=inner` keeps chart-space manual coordinates but does
     /// not apply the automatic pos reservation to the plot. Not an outer no-op.
     inner: bool,
+    /// 饼图里只有省略 `layoutTarget` 才预留自动带；显式 inner/outer 都不预留。
+    /// 柱形图仍只看 `inner`，不读这个字段。
+    target_explicit: bool,
 }
+
+impl Manual {
+    fn frame(self, auto: &Rect, w: f64, h: f64) -> Result<Rect, Error> {
+        // 手动框使用图表坐标；edge 宽高是右缘和下缘。退化的框不绘制图例。
+        let factor_w = self.w.map(|v| v * w).unwrap_or(auto.w);
+        let factor_h = self.h.map(|v| v * h).unwrap_or(auto.h);
+        let x = if self.x.edge {
+            self.x.value * w
+        } else {
+            auto.x + auto.w / 2.0 - factor_w / 2.0 + self.x.value * w
+        };
+        let y = if self.y.edge {
+            self.y.value * h
+        } else {
+            auto.y + auto.h / 2.0 - factor_h / 2.0 + self.y.value * h
+        };
+        let mut frame = Rect {
+            x,
+            y,
+            w: if self.w_edge {
+                self.w.map(|v| v * w - x).unwrap_or(auto.w)
+            } else {
+                factor_w
+            },
+            h: if self.h_edge {
+                self.h.map(|v| v * h - y).unwrap_or(auto.h)
+            } else {
+                factor_h
+            },
+        };
+        if frame.w <= 0.0 || frame.h <= 0.0 {
+            frame.w = 0.0;
+            frame.h = 0.0;
+            return Ok(frame);
+        }
+        if !self.w_edge && !self.h_edge && (frame.w > w || frame.h > h) {
+            return Err(unsupported());
+        }
+        // edge 允许超出边缘；factor 仍受图幅限制。
+        if !self.x.edge {
+            frame.x = frame.x.min(w - frame.w);
+        }
+        if !self.y.edge {
+            frame.y = frame.y.min(h - frame.h);
+        }
+        Ok(frame)
+    }
+}
+
 pub(super) struct Spec {
     pub(super) legacy: bool,
     pos: Option<LegendPos>,
@@ -112,8 +164,17 @@ impl Spec {
     /// Right stays on the existing path; l/t/b/tr are the F39 close-enough
     /// positions. Not a unique official-matrix lock of every layout.
     pub(super) fn official_like_pie_auto_legend(&self) -> bool {
-        !self.overlay
-            && self.style == TextStyle::default()
+        !self.overlay && self.official_like_pie_auto_legend_base()
+    }
+
+    /// Excel 普通饼图叠加：省略、空元素或真值都不预留绘图区。
+    /// 字体、手动布局和图例框仍走原来的拒绝路径。
+    pub(super) fn official_like_pie_overlay_legend(&self) -> bool {
+        self.overlay && self.official_like_pie_auto_legend_base()
+    }
+
+    fn official_like_pie_auto_legend_base(&self) -> bool {
+        self.style == TextStyle::default()
             && self.manual.is_none()
             && self.deleted.is_empty()
             && self.entries.is_empty()
@@ -131,6 +192,52 @@ impl Spec {
                 )
             )
     }
+
+    /// 工作簿普通饼图手动图例的已取证子集。图例框走图表分数坐标；
+    /// 预留规则与柱形图不同，不能复用 `inner` 判断。
+    pub(super) fn official_like_pie_manual_legend(&self) -> bool {
+        let Some(manual) = self.manual.as_ref() else {
+            return false;
+        };
+        !self.overlay
+            && self.style == TextStyle::default()
+            && self.deleted.is_empty()
+            && self.entries.is_empty()
+            && self.background == FrameFill::NoFill
+            && self.border.is_none()
+            && self.shadow.is_none()
+            && self.pos == Some(LegendPos::Right)
+            && manual.x.edge
+            && manual.y.edge
+            && (0.0..=1.0).contains(&manual.x.value)
+            && (0.0..=1.0).contains(&manual.y.value)
+            && manual.w.is_some_and(|v| v <= 1.0)
+            && manual.h.is_some_and(|v| v <= 1.0)
+    }
+
+    /// 省略 `layoutTarget` 的饼图手动框仍预留自动右侧带。
+    pub(super) fn pie_manual_reserves_auto_band(&self) -> bool {
+        self.manual
+            .as_ref()
+            .is_some_and(|manual| !manual.target_explicit)
+    }
+
+    pub(super) fn pie_manual_frame(&self, canvas: &Canvas) -> Result<Rect, Error> {
+        let (w, h) = (f64::from(canvas.w), f64::from(canvas.h));
+        let manual = self.manual.ok_or_else(unsupported)?;
+        // 窄范围要求 edge 坐标和明确尺寸，不依赖自动框或柱形图系列名。
+        manual.frame(
+            &Rect {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h,
+            },
+            w,
+            h,
+        )
+    }
+
     // Entry-only paint changes do not change the inherited font metrics.
     // Controlled Excel exports confirm that the existing default-right geometry
     // stays fixed. Keep default_right_ink strict for the separate pie boundary.
@@ -156,6 +263,14 @@ impl Spec {
             .unwrap_or(self.style.color)
     }
     pub(super) fn read(root: &Element, accents: [[u8; 3]; 6]) -> Result<Self, Error> {
+        Self::read_with_fill(root, accents, false)
+    }
+
+    pub(super) fn read_with_fill(
+        root: &Element,
+        accents: [[u8; 3]; 6],
+        allow_theme_solid: bool,
+    ) -> Result<Self, Error> {
         let chart = root.child_by_local("chart").ok_or_else(unsupported)?;
         let pos = legend_pos(chart);
         let mut result = Self {
@@ -221,6 +336,7 @@ impl Spec {
                 w_edge: mode_edge("wMode")?,
                 h_edge: mode_edge("hMode")?,
                 inner: target == Some("inner"),
+                target_explicit: target.is_some(),
             });
         }
         for entry in legend.children_by_local("legendEntry") {
@@ -255,7 +371,7 @@ impl Spec {
                         result.background = if child.local_name() == "noFill" {
                             FrameFill::NoFill
                         } else {
-                            legend_solid(child, accents)?
+                            legend_solid(child, accents, allow_theme_solid)?
                         };
                     }
                     "gradFill" if !saw_fill => {
@@ -298,7 +414,8 @@ impl Spec {
                         for part in child.element_children() {
                             match part.local_name() {
                                 "solidFill" if color.is_none() => {
-                                    let FrameFill::Solid(rgb) = legend_solid(part, accents)? else {
+                                    let FrameFill::Solid(rgb) = legend_solid(part, accents, false)?
+                                    else {
                                         return Err(unsupported());
                                     };
                                     color = Some(rgb);
@@ -321,19 +438,44 @@ impl Spec {
 // Reuse the already tested sRGB/straight-alpha conversion for legend solid
 // fills. Official-like linear gradFill and outerShdw use the shared frame
 // helpers. Other fills and effects remain NI.
-fn legend_solid(solid: &Element, accents: [[u8; 3]; 6]) -> Result<FrameFill, Error> {
+fn legend_solid(
+    solid: &Element,
+    accents: [[u8; 3]; 6],
+    allow_theme_solid: bool,
+) -> Result<FrameFill, Error> {
     let colors: Vec<_> = solid.element_children().collect();
     if colors.len() != 1 {
         return Err(unsupported());
     }
     let color = colors[0];
-    if color.local_name() != "srgbClr"
-        || unhandled_attrs(color, &["val"])
-        || color.element_children().any(|n| n.local_name() != "alpha")
+    if color.local_name() == "srgbClr"
+        && !unhandled_attrs(color, &["val"])
+        && color.element_children().all(|n| n.local_name() == "alpha")
     {
-        return Err(unsupported());
+        return resolve_frame_solid(color, &theme_scheme(None, accents));
     }
-    resolve_frame_solid(color, &theme_scheme(None, accents))
+    // 窄范围只读主题强调色及已复验的亮度变换，不改变边框和其他填充。
+    if allow_theme_solid
+        && color.local_name() == "schemeClr"
+        && matches!(
+            color.attr_local("val"),
+            Some("accent1" | "accent2" | "accent3" | "accent4" | "accent5" | "accent6")
+        )
+        && !unhandled_attrs(color, &["val"])
+    {
+        let transforms: Vec<_> = color.element_children().map(Element::local_name).collect();
+        if !matches!(
+            transforms.as_slice(),
+            [] | ["lumMod"] | ["lumOff"] | ["lumMod", "lumOff"]
+        ) {
+            return Err(unsupported());
+        }
+        return match resolve_frame_solid(color, &theme_scheme(None, accents))? {
+            fill @ FrameFill::Solid(_) => Ok(fill),
+            _ => Err(unsupported()),
+        };
+    }
+    Err(unsupported())
 }
 
 impl TextStyle {
@@ -882,58 +1024,16 @@ impl<'a> Layout<'a> {
                 _ => (),
             }
         }
-        let mut frame = Rect {
-            x: auto.x,
-            y: auto.y,
-            w: auto.w,
-            h: auto.h,
+        let frame = if let Some(manual) = spec.manual {
+            manual.frame(&auto, w, h)?
+        } else {
+            Rect {
+                x: auto.x,
+                y: auto.y,
+                w: auto.w,
+                h: auto.h,
+            }
         };
-        if let Some(m) = spec.manual {
-            // Chart-space coordinates for outer and inner. inner does not
-            // re-originate into the plot rectangle. wMode/hMode=edge are the
-            // right/bottom edge in that same space, applied after left/top.
-            // Degenerate edge sizes (right<=left or bottom<=top) stay
-            // exportable with no painted legend; they are not a factor fallback
-            // and not a guessed minimum box.
-            let factor_w = m.w.map(|v| v * w).unwrap_or(auto.w);
-            let factor_h = m.h.map(|v| v * h).unwrap_or(auto.h);
-            frame.x = if m.x.edge {
-                m.x.value * w
-            } else {
-                auto.x + auto.w / 2.0 - factor_w / 2.0 + m.x.value * w
-            };
-            frame.y = if m.y.edge {
-                m.y.value * h
-            } else {
-                auto.y + auto.h / 2.0 - factor_h / 2.0 + m.y.value * h
-            };
-            frame.w = if m.w_edge {
-                m.w.map(|v| v * w - frame.x).unwrap_or(auto.w)
-            } else {
-                factor_w
-            };
-            frame.h = if m.h_edge {
-                m.h.map(|v| v * h - frame.y).unwrap_or(auto.h)
-            } else {
-                factor_h
-            };
-            let degenerate = frame.w <= 0.0 || frame.h <= 0.0;
-            if degenerate {
-                frame.w = 0.0;
-                frame.h = 0.0;
-            } else if !m.w_edge && !m.h_edge && (frame.w > w || frame.h > h) {
-                return Err(unsupported());
-            }
-            // Manual frame uses chart-space coordinates, not the COM
-            // Legend.Left/Top rectangle (whose public bounds omit 4pt padding).
-            // Edge can deliberately clip outside; factor is automatically bounded.
-            if !degenerate && !m.x.edge {
-                frame.x = frame.x.min(w - frame.w);
-            }
-            if !degenerate && !m.y.edge {
-                frame.y = frame.y.min(h - frame.h);
-            }
-        }
         let mut result = Self {
             spec,
             items,
@@ -1304,6 +1404,19 @@ mod tests {
         .unwrap();
         let m = inner.manual.unwrap();
         assert!(m.inner && m.x.edge && m.y.edge && !m.w_edge && !m.h_edge);
+        assert!(m.target_explicit);
+        let omitted = spec(
+            "<legend><legendPos val='r'/><overlay val='0'/><layout><manualLayout><xMode val='edge'/><yMode val='edge'/><x val='.1'/><y val='.2'/><w val='.3'/><h val='.3'/></manualLayout></layout></legend>",
+        )
+        .unwrap();
+        assert!(omitted.official_like_pie_manual_legend());
+        assert!(omitted.pie_manual_reserves_auto_band());
+        let outer = spec(
+            "<legend><legendPos val='r'/><overlay val='0'/><layout><manualLayout><layoutTarget val='outer'/><xMode val='edge'/><yMode val='edge'/><x val='.1'/><y val='.2'/><w val='.3'/><h val='.3'/></manualLayout></layout></legend>",
+        )
+        .unwrap();
+        assert!(outer.official_like_pie_manual_legend());
+        assert!(!outer.pie_manual_reserves_auto_band());
         assert!(spec(
             "<legend><layout><manualLayout><layoutTarget val='other'/><w val='.4'/></manualLayout></layout></legend>"
         )

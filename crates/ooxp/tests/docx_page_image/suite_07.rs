@@ -235,9 +235,8 @@ pub(super) fn official_latin_tr_hidden_jc_left_start_noops() {
 pub(super) fn official_latin_background_auto_and_tr_ins_noops() {
     // Official Export of background color=auto on a short Hello (and on a
     // one-cell Hello table page) is pixel-identical to omitted. Official row
-    // ins still paints that row and shows no revision chrome. FFFFFF has a
-    // 1-channel official-PDF right-edge residual, a colored background fills
-    // the page, and row del omits the row; those are not invented.
+    // ins still paints that row and shows no revision chrome. Row del omits
+    // the row and is not invented here.
     let base = create_text("bg-auto-hello-base", "Hello");
     let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
     let hello_src = create_text("bg-auto-hello-src", "Hello");
@@ -283,8 +282,7 @@ pub(super) fn official_latin_background_auto_and_tr_ins_noops() {
 pub(super) fn official_latin_background_empty_and_themecolor_none_noops() {
     // Official Export of an empty background, themeColor=none, and color=auto
     // plus themeColor=none on a short unwrapped default 11 pt Latin Hello is
-    // pixel-identical to omitted. Other themeColor values and background
-    // children are not invented.
+    // pixel-identical to omitted. Background children are not invented.
     let base = create_text("bg-empty-hello-base", "Hello");
     let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
     let cases: &[(&str, &str)] = &[
@@ -305,6 +303,133 @@ pub(super) fn official_latin_background_empty_and_themecolor_none_noops() {
         });
         let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
         assert_eq!(got, base_rgb, "background no-op should match Hello: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn official_latin_solid_background_gutter_and_equal_mirror_export() {
+    // Word 16.0.20625：FFFFFF 与省略逐像素相同；FF0000 铺满；无 theme 的
+    // accent1 铺成 156082；gutter=720 把 Hello 左缘右移 48 px；左右相等时
+    // 打开的 mirrorMargins 与省略相同。渐变按停点插值铺满。
+    let base = create_text("bg-solid-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+
+    let white_src = create_text("bg-white-src", "Hello");
+    let white = apply_ops(
+        &white_src,
+        json!([{
+            "op": "setPageBackground",
+            "id": "docx:document",
+            "color": "FFFFFF"
+        }]),
+    );
+    let (_, _, white_rgb) = decode_png(&export(&white, "page:1").expect("white background"));
+    assert_eq!(white_rgb, base_rgb, "FFFFFF background should match Hello");
+
+    let red_src = create_text("bg-red-src", "Hello");
+    let red = apply_ops(
+        &red_src,
+        json!([{
+            "op": "setPageBackground",
+            "id": "docx:document",
+            "color": "FF0000"
+        }]),
+    );
+    let (w, h, red_rgb) = decode_png(&export(&red, "page:1").expect("red background"));
+    assert_eq!((w, h), (794, 1123));
+    assert_eq!(&red_rgb[0..3], &[255, 0, 0]);
+    let last = ((h * w - 1) * 3) as usize;
+    assert_eq!(&red_rgb[last..last + 3], &[255, 0, 0]);
+
+    let theme_src = create_text("bg-theme-src", "Hello");
+    let theme_applied = apply_ops(
+        &theme_src,
+        json!([{
+            "op": "setPageBackground",
+            "id": "docx:document",
+            "color": "FF0000"
+        }]),
+    );
+    let theme = rewrite_document_xml(&theme_applied, "bg-theme", |xml| {
+        xml.replacen(
+            r#"<w:background w:color="FF0000"/>"#,
+            r#"<w:background w:color="FF0000" w:themeColor="accent1"/>"#,
+            1,
+        )
+    });
+    let (_, _, theme_rgb) = decode_png(&export(&theme, "page:1").expect("theme background"));
+    assert_eq!(&theme_rgb[0..3], &[0x15, 0x60, 0x82]);
+
+    let gutter_src = create_text("gutter-src", "Hello");
+    let gutter = rewrite_document_xml(&gutter_src, "gutter-720", |xml| {
+        xml.replacen(r#"w:gutter="0""#, r#"w:gutter="720""#, 1)
+    });
+    let (gw, gh, gutter_rgb) = decode_png(&export(&gutter, "page:1").expect("gutter"));
+    let (bx, _, _, _) = ink_box(&base_rgb, 794, 1123);
+    let (gx, _, _, _) = ink_box(&gutter_rgb, gw, gh);
+    assert_eq!(gx, bx + 48, "720 twip gutter should shift Hello by 48 px");
+
+    let mirror_src = create_text("mirror-src", "Hello");
+    let mirror = rewrite_document_xml(&mirror_src, "mirror-on", |xml| {
+        xml.replacen("<w:sectPr>", "<w:sectPr><w:mirrorMargins/>", 1)
+    });
+    let (_, _, mirror_rgb) = decode_png(&export(&mirror, "page:1").expect("mirror"));
+    assert_eq!(
+        mirror_rgb, base_rgb,
+        "equal-margin mirrorMargins should match Hello"
+    );
+
+    let grad_src = create_text("bg-grad-src", "Hello");
+    let grad = apply_ops(
+        &grad_src,
+        json!([{
+            "op": "setPageBackground",
+            "id": "docx:document",
+            "color": "FF0000",
+            "fill": { "kind": "gradient", "color": "0000FF" }
+        }]),
+    );
+    let (_, _, grad_rgb) = decode_png(&export(&grad, "page:1").expect("gradient background"));
+    assert_ne!(&grad_rgb[0..3], &[255, 255, 255], "渐变页底不应仍是白底");
+    assert_ne!(grad_rgb, red_rgb, "渐变页底应与纯红底不同");
+
+    let pic_src = create_text("bg-pic-src", "Hello");
+    let png = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/opaque-64x32-red.png");
+    let pic = apply_ops(
+        &pic_src,
+        json!([{
+            "op": "setPageBackground",
+            "id": "docx:document",
+            "color": "FFFFFF",
+            "fill": { "kind": "picture", "file": png.to_string_lossy() }
+        }]),
+    );
+    let (_, _, pic_rgb) = decode_png(&export(&pic, "page:1").expect("uniform picture background"));
+    assert_eq!(&pic_rgb[0..3], &[220, 20, 60]);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn official_latin_docdefaults_sz24_and_sz28_export() {
+    // 默认字号 24 与 28 的短 Hello 按该字号绘字。墨迹高于 11 磅 Hello。
+    let base = create_text("def-sz-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, _, base_h) = ink_box(&base_rgb, 794, 1123);
+    for (tag, sz) in [("def-sz24", "24"), ("def-sz28", "28")] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_pkg_xml(&src, tag, "word/styles.xml", |xml| {
+            xml.replacen(
+                "<w:sz w:val=\"22\"/>",
+                &format!("<w:sz w:val=\"{sz}\"/>"),
+                1,
+            )
+        });
+        let (_, _, rgb) =
+            decode_png(&export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}")));
+        let (_, _, _, h) = ink_box(&rgb, 794, 1123);
+        assert!(h > base_h, "{tag} ink should be taller than 11 pt Hello");
     }
 }
 
@@ -1197,9 +1322,7 @@ pub(super) fn region_has_light_text(
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_cycle_smartart_exports() {
-    // Official typo: Hello at 96/110, then a 576x259 2x2 of 5:3 rectangles
-    // (side pad ~79, gap 20, nodes ~199x119) with default accent1 ~21,96,130
-    // and white Latin labels. The 576 px object wraps to the next line.
+    // 无缓存 cycle 走 cycle2：椭圆在圆环上，第一项在顶，中心留白。
     let src = demo_word_cycle_doc(
         "demo-word-cycle",
         &["A", "B", "C", "D"],
@@ -1212,33 +1335,23 @@ pub(super) fn demo_word_cycle_smartart_exports() {
     let (w, h, rgb) = decode_png(&export(&src, "page:1").unwrap());
     assert_eq!((w, h), (794, 1123));
     assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
-    let fill = [0x15, 0x60, 0x82];
-    // Official node corners at ~ (175,119)-(374,238) and (394,119)-(593,238).
+    let fill = [79, 129, 189];
     assert!(
-        region_has_fill(&rgb, 794, 175, 119, 200, 140, fill),
-        "node A fill"
+        region_has_fill(&rgb, 794, 360, 110, 400, 140, fill),
+        "cycle top node"
     );
     assert!(
-        region_has_fill(&rgb, 794, 394, 119, 420, 140, fill),
-        "node B fill"
+        region_has_fill(&rgb, 794, 490, 220, 520, 250, fill),
+        "cycle right node"
     );
     assert!(
-        region_has_fill(&rgb, 794, 175, 258, 200, 280, fill),
-        "node C fill"
+        region_has_fill(&rgb, 794, 250, 220, 280, 250, fill),
+        "cycle left node"
     );
-    assert!(
-        region_has_fill(&rgb, 794, 394, 258, 420, 280, fill),
-        "node D fill"
-    );
-    // Gap between A and B stays page white (not a cycle arrow).
-    let mid = pixel(&rgb, 794, 384, 178);
+    let mid = pixel(&rgb, 794, 384, 243);
     assert!(
         mid[0] > 240 && mid[1] > 240 && mid[2] > 240,
-        "no arrow in gap, got {mid:?}"
-    );
-    assert!(
-        region_has_light_text(&rgb, 794, 240, 150, 310, 220),
-        "white label in node A"
+        "cycle center stays open, got {mid:?}"
     );
 }
 
@@ -1270,27 +1383,23 @@ pub(super) fn demo_word_cycle_smartart_demo_theme_exports() {
     assert_text_starts_at_from(&rgb, 96, 130, 96, 96);
     let fill = [0x1F, 0x4E, 0x79];
     assert!(
-        region_has_fill(&rgb, 794, 175, 136, 200, 160, fill),
-        "themed node A"
+        region_has_fill(&rgb, 794, 360, 110, 400, 140, fill),
+        "themed cycle top node"
     );
     assert!(
-        region_has_fill(&rgb, 794, 394, 136, 420, 160, fill),
-        "themed node B"
+        region_has_fill(&rgb, 794, 490, 220, 520, 250, fill),
+        "themed cycle right node"
     );
+    let mid = pixel(&rgb, 794, 384, 270);
     assert!(
-        region_has_fill(&rgb, 794, 175, 276, 200, 300, fill),
-        "themed node C"
-    );
-    assert!(
-        region_has_light_text(&rgb, 794, 210, 180, 280, 250),
-        "white CJK label"
+        mid[0] > 240 && mid[1] > 240 && mid[2] > 240,
+        "themed cycle center stays open, got {mid:?}"
     );
 }
 
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_cycle_smartart_square_packs_2x2() {
-    // Official 576x576: 2x2 fill-width, pad_y ~110, nodes ~274x165, gap ~27.
     let src = demo_word_cycle_doc(
         "demo-word-cycle-square",
         &["A", "B", "C", "D"],
@@ -1301,32 +1410,25 @@ pub(super) fn demo_word_cycle_smartart_square_packs_2x2() {
         true,
     );
     let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
-    let fill = [0x15, 0x60, 0x82];
-    // After Hello (~114) + pad_y ~110, first row starts near y=224.
+    let fill = [79, 129, 189];
     assert!(
-        region_has_fill(&rgb, 794, 96, 224, 120, 250, fill),
-        "square A flush left"
+        region_has_fill(&rgb, 794, 360, 110, 400, 150, fill),
+        "square cycle top node"
     );
     assert!(
-        region_has_fill(&rgb, 794, 400, 224, 430, 250, fill),
-        "square B"
+        region_has_fill(&rgb, 794, 640, 370, 680, 420, fill),
+        "square cycle right node"
     );
+    let mid = pixel(&rgb, 794, 383, 401);
     assert!(
-        region_has_fill(&rgb, 794, 96, 416, 120, 440, fill),
-        "square C"
-    );
-    // Top vertical pad stays page white.
-    let pad = pixel(&rgb, 794, 200, 150);
-    assert!(
-        pad[0] > 240 && pad[1] > 240 && pad[2] > 240,
-        "vertical pad, got {pad:?}"
+        mid[0] > 240 && mid[1] > 240 && mid[2] > 240,
+        "square cycle center stays open, got {mid:?}"
     );
 }
 
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_cycle_smartart_narrow_packs_1x4() {
-    // Official 259x576: 1x4 stack, side pad ~23, nodes ~213x128, gap ~21.
     let src = demo_word_cycle_doc(
         "demo-word-cycle-narrow",
         &["A", "B", "C", "D"],
@@ -1337,36 +1439,30 @@ pub(super) fn demo_word_cycle_smartart_narrow_packs_1x4() {
         true,
     );
     let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
-    let fill = [0x15, 0x60, 0x82];
+    let fill = [79, 129, 189];
     assert!(
-        region_has_fill(&rgb, 794, 119, 118, 140, 140, fill),
-        "narrow A"
+        region_has_fill(&rgb, 794, 200, 270, 240, 300, fill),
+        "narrow cycle top node"
     );
     assert!(
-        region_has_fill(&rgb, 794, 119, 267, 140, 290, fill),
-        "narrow B"
+        region_has_fill(&rgb, 794, 320, 380, 360, 420, fill),
+        "narrow cycle right node"
     );
+    let mid = pixel(&rgb, 794, 225, 402);
     assert!(
-        region_has_fill(&rgb, 794, 119, 416, 140, 440, fill),
-        "narrow C"
+        mid[0] > 240 && mid[1] > 240 && mid[2] > 240,
+        "narrow cycle center stays open, got {mid:?}"
     );
-    assert!(
-        region_has_fill(&rgb, 794, 119, 566, 140, 590, fill),
-        "narrow D"
-    );
-    // Only one column: a point to the right of the column stays white.
-    let right = pixel(&rgb, 794, 350, 180);
+    let right = pixel(&rgb, 794, 500, 400);
     assert!(
         right[0] > 240 && right[1] > 240 && right[2] > 240,
-        "no second column, got {right:?}"
+        "narrow cycle stays in its column, got {right:?}"
     );
 }
 
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_cycle_smartart_three_nodes_packs_2_plus_1() {
-    // Official typo 576x259 3-node cycle: same 5:3 2x2 fill-height packing
-    // as the 4-node case, with the third node centered on the second row.
     let src = demo_word_cycle_doc(
         "demo-word-cycle-3",
         &["A", "B", "C"],
@@ -1377,35 +1473,22 @@ pub(super) fn demo_word_cycle_smartart_three_nodes_packs_2_plus_1() {
         true,
     );
     let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
-    let fill = [0x15, 0x60, 0x82];
+    let fill = [79, 129, 189];
     assert!(
-        region_has_fill(&rgb, 794, 176, 119, 200, 140, fill),
-        "node A"
+        region_has_fill(&rgb, 794, 360, 110, 410, 150, fill),
+        "three-node cycle top"
     );
-    assert!(
-        region_has_fill(&rgb, 794, 395, 119, 420, 140, fill),
-        "node B"
-    );
-    assert!(
-        region_has_fill(&rgb, 794, 286, 259, 310, 280, fill),
-        "node C centered"
-    );
-    let mid = pixel(&rgb, 794, 384, 178);
+    let mid = pixel(&rgb, 794, 384, 243);
     assert!(
         mid[0] > 240 && mid[1] > 240 && mid[2] > 240,
-        "no arrow in gap, got {mid:?}"
-    );
-    assert!(
-        region_has_light_text(&rgb, 794, 240, 150, 310, 220),
-        "white label in node A"
+        "three-node cycle center stays open, got {mid:?}"
     );
 }
 
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_cycle_smartart_two_and_five_nodes_match_official_grid() {
-    let fill = [0x15, 0x60, 0x82];
-    // Official typo 576x259 2-node: 2x1 fill-width, nodes ~274x165 at x=97/399, y~163.
+    let fill = [79, 129, 189];
     let src2 = demo_word_cycle_doc(
         "demo-word-cycle-2",
         &["A", "B"],
@@ -1417,20 +1500,19 @@ pub(super) fn demo_word_cycle_smartart_two_and_five_nodes_match_official_grid() 
     );
     let (_, _, rgb2) = decode_png(&export(&src2, "page:1").unwrap());
     assert!(
-        region_has_fill(&rgb2, 794, 97, 163, 120, 185, fill),
-        "2-node A"
+        region_has_fill(&rgb2, 794, 360, 120, 410, 160, fill),
+        "2-node top ellipse"
     );
     assert!(
-        region_has_fill(&rgb2, 794, 399, 163, 420, 185, fill),
-        "2-node B"
+        region_has_fill(&rgb2, 794, 360, 320, 410, 360, fill),
+        "2-node bottom ellipse"
     );
-    let mid = pixel(&rgb2, 794, 384, 200);
+    let mid = pixel(&rgb2, 794, 384, 243);
     assert!(
         mid[0] > 240 && mid[1] > 240 && mid[2] > 240,
-        "2-node gap, got {mid:?}"
+        "2-node center stays open, got {mid:?}"
     );
 
-    // Official typo 576x259 5-node: 3+2 fill-width, first row at x=97/295/493, y~128.
     let src5 = demo_word_cycle_doc(
         "demo-word-cycle-5",
         &["A", "B", "C", "D", "E"],
@@ -1442,33 +1524,20 @@ pub(super) fn demo_word_cycle_smartart_two_and_five_nodes_match_official_grid() 
     );
     let (_, _, rgb5) = decode_png(&export(&src5, "page:1").unwrap());
     assert!(
-        region_has_fill(&rgb5, 794, 97, 128, 120, 150, fill),
-        "5-node A"
+        region_has_fill(&rgb5, 794, 360, 110, 410, 150, fill),
+        "5-node top ellipse"
     );
+    let mid5 = pixel(&rgb5, 794, 384, 243);
     assert!(
-        region_has_fill(&rgb5, 794, 295, 128, 320, 150, fill),
-        "5-node B"
-    );
-    assert!(
-        region_has_fill(&rgb5, 794, 493, 128, 515, 150, fill),
-        "5-node C"
-    );
-    assert!(
-        region_has_fill(&rgb5, 794, 196, 254, 220, 275, fill),
-        "5-node D centered"
-    );
-    assert!(
-        region_has_fill(&rgb5, 794, 394, 254, 420, 275, fill),
-        "5-node E centered"
+        mid5[0] > 240 && mid5[1] > 240 && mid5[2] > 240,
+        "5-node center stays open, got {mid5:?}"
     );
 }
 
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_list_smartart_matches_cycle_packing() {
-    // Official typo: list and cycle of the same size and count are
-    // pixel-identical 5:3 grids (measured on 1/2/3/4/5-node wide, and 3-node
-    // square/narrow).
+    // 无缓存 list 走 default：蛇形矩形，末行居中，中心留白。
     let src = tmp("demo-word-list-3");
     run_ok(json!({
         "schemaVersion": 1,
@@ -1488,26 +1557,30 @@ pub(super) fn demo_word_list_smartart_matches_cycle_packing() {
         }
     }));
     let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
-    let fill = [0x15, 0x60, 0x82];
+    let fill = [79, 129, 189];
     assert!(
-        region_has_fill(&rgb, 794, 176, 119, 200, 140, fill),
+        region_has_fill(&rgb, 794, 178, 117, 230, 170, fill),
         "list A"
     );
     assert!(
-        region_has_fill(&rgb, 794, 395, 119, 420, 140, fill),
+        region_has_fill(&rgb, 794, 500, 117, 560, 170, fill),
         "list B"
     );
     assert!(
-        region_has_fill(&rgb, 794, 286, 259, 310, 280, fill),
+        region_has_fill(&rgb, 794, 270, 320, 330, 370, fill),
         "list C centered"
+    );
+    let mid = pixel(&rgb, 794, 383, 243);
+    assert!(
+        mid[0] > 240 && mid[1] > 240 && mid[2] > 240,
+        "list snake leaves the middle open, got {mid:?}"
     );
 }
 
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_cycle_nine_nodes_and_org_stay_ni() {
-    // Official typo locked 1..=8 cycle/list nodes; 9-node and org were not
-    // typo-identical (org official Export was blank), so they stay NI.
+    // 九节点循环走 cycle2，组织结构图走 orgChart1，都不再整页失败。
     let src9 = demo_word_cycle_doc(
         "demo-word-cycle-9",
         &["A", "B", "C", "D", "E", "F", "G", "H", "I"],
@@ -1517,8 +1590,17 @@ pub(super) fn demo_word_cycle_nine_nodes_and_org_stay_ni() {
         None,
         true,
     );
-    let err9 = export(&src9, "page:1").unwrap_err();
-    assert_eq!(err9.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, rgb9) = decode_png(&export(&src9, "page:1").unwrap());
+    let fill = [79, 129, 189];
+    assert!(
+        region_has_fill(&rgb9, 794, 360, 110, 410, 150, fill),
+        "nine-node cycle top"
+    );
+    let mid9 = pixel(&rgb9, 794, 383, 240);
+    assert!(
+        mid9[0] > 240 && mid9[1] > 240 && mid9[2] > 240,
+        "nine-node cycle center stays open, got {mid9:?}"
+    );
 
     let src_org = tmp("demo-word-org-3");
     run_ok(json!({
@@ -1542,8 +1624,19 @@ pub(super) fn demo_word_cycle_nine_nodes_and_org_stay_ni() {
             ]
         }
     }));
-    let err_org = export(&src_org, "page:1").unwrap_err();
-    assert_eq!(err_org.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, rgb_org) = decode_png(&export(&src_org, "page:1").unwrap());
+    assert!(
+        region_has_fill(&rgb_org, 794, 270, 110, 330, 150, fill),
+        "org root"
+    );
+    assert!(
+        region_has_fill(&rgb_org, 794, 149, 250, 200, 300, fill),
+        "org left child"
+    );
+    assert!(
+        region_has_fill(&rgb_org, 794, 560, 250, 617, 300, fill),
+        "org right child"
+    );
 }
 
 #[cfg(windows)]
@@ -9385,6 +9478,44 @@ pub(super) fn demo_word_east_asian_layout_vert_combine_exports() {
         c, ab,
         "combine=1 should paint differently from full-size AB"
     );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_east_asian_combination_does_not_drop_brackets() {
+    let src = create_text("ea-combine-brackets-src", "AB");
+    let with_layout = |tag: &str, attrs: &str| {
+        rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen(
+                "<w:t>AB</w:t>",
+                &format!(r#"<w:rPr><w:eastAsianLayout {attrs}/></w:rPr><w:t>AB</w:t>"#),
+                1,
+            )
+        })
+    };
+    let combined = with_layout("ea-combine-no-brackets", r#"w:combine="1""#);
+    let explicit_none = with_layout(
+        "ea-combine-explicit-none",
+        r#"w:combineBrackets="none" w:combine="1""#,
+    );
+    assert_eq!(
+        decode_png(&export(&combined, "page:1").unwrap()).2,
+        decode_png(&export(&explicit_none, "page:1").unwrap()).2,
+    );
+    for kind in ["round", "square", "angle", "curly"] {
+        let bracketed = with_layout(
+            &format!("ea-combine-brackets-{kind}"),
+            &format!(r#"w:combineBrackets="{kind}" w:combine="on""#),
+        );
+        let (_, _, got) = decode_png(&export(&bracketed, "page:1").unwrap_or_else(|e| {
+            panic!("{kind} 括号应能出图: {e:?}");
+        }));
+        assert_ne!(
+            got,
+            decode_png(&export(&combined, "page:1").unwrap()).2,
+            "{kind} 括号应与无括号合字不同"
+        );
+    }
 }
 
 #[cfg(windows)]

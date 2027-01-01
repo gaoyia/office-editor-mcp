@@ -66,6 +66,7 @@ fn real_main(cli: &Cli) -> Result<(), (Error, Option<Lang>)> {
         cli.lang.as_deref(),
         std::env::var("OOXP_LANG").ok().as_deref(),
     );
+    let json_text = inject_locale(&json_text, lang);
     let out = run(&json_text).map_err(|e| (e, Some(lang)))?;
     match out {
         RunOutput::Inspect(tree) | RunOutput::Help(tree) => {
@@ -98,6 +99,24 @@ fn real_main(cli: &Cli) -> Result<(), (Error, Option<Lang>)> {
         }
     }
     Ok(())
+}
+
+fn inject_locale(json_text: &str, lang: Lang) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(json_text) else {
+        return json_text.to_string();
+    };
+    let Some(obj) = value.as_object_mut() else {
+        return json_text.to_string();
+    };
+    if obj.contains_key("locale") {
+        return json_text.to_string();
+    }
+    let tag = match lang {
+        Lang::ZhCn => "zh-CN",
+        Lang::En => "en",
+    };
+    obj.insert("locale".to_string(), serde_json::Value::String(tag.into()));
+    serde_json::to_string(&value).unwrap_or_else(|_| json_text.to_string())
 }
 
 fn read_input(input: Option<&str>) -> Result<String, Error> {

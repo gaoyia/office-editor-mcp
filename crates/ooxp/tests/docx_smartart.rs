@@ -271,6 +271,11 @@ fn insert_list_and_delete() {
     assert_eq!(added["kind"], "anchor");
     assert_eq!(added["wrap"], "square");
     assert_eq!(added["layout"], UID_LIST);
+    let names = zip_names(&ins);
+    assert!(
+        names.iter().any(|n| n.contains("diagrams/drawing")),
+        "插入后应写出 drawing 缓存"
+    );
 
     let del = tmp_dir().join("del-out.docx");
     apply_ops(
@@ -385,7 +390,7 @@ fn set_layout_cross_family_and_reject_unknown() {
 
     let unknown = write_layout(
         "unk",
-        "urn:microsoft.com/office/officeart/2005/8/layout/pyramid1",
+        "urn:microsoft.com/office/officeart/2005/8/layout/venn1",
     );
     let err = apply_err(
         &unknown,
@@ -422,6 +427,15 @@ fn set_colors_style_size() {
         .contains("intense"));
     assert_eq!(tree["smartArts"][0]["cx"], 2000000);
     assert_eq!(tree["smartArts"][0]["cy"], 1000000);
+    let names = zip_names(&out);
+    let drawing = names
+        .iter()
+        .find(|n| n.contains("diagrams/drawing"))
+        .expect("改尺寸后应重写 drawing 缓存");
+    let xml = part_text(&out, drawing);
+    assert!(xml.contains(r#"cx="2000000""#), "{xml}");
+    assert!(xml.contains(r#"cy="1000000""#), "{xml}");
+    assert!(xml.contains(r#"schemeClr val="accent3""#), "{xml}");
 }
 
 #[test]

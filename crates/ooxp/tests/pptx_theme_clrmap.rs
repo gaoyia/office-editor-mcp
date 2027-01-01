@@ -3,6 +3,7 @@
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::OnceLock;
 
 use ooxp::{run, ErrorCode, RunOutput};
 use serde_json::{json, Value};
@@ -10,10 +11,24 @@ use zip::ZipArchive;
 
 static SEQ: AtomicU32 = AtomicU32::new(0);
 
+/// 每个测试进程单独占用一个临时根目录，同进程内复用。
+/// 序号在进程启动时从 0 重计，固定目录会读到上次运行留下的输出。
 fn tmp_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join("ooxp-pptx-theme-clrmap");
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        // 进程号可能被系统复用，再拼启动时刻，避免读到旧进程留下的同名输出。
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("系统时钟早于 Unix 纪元")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "ooxp-pptx-theme-clrmap-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    })
+    .clone()
 }
 
 fn tmp(tag: &str) -> PathBuf {

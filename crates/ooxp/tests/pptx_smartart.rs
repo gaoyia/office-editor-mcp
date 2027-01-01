@@ -223,7 +223,7 @@ fn insert_inspect_id_is_smartdiagram_3() {
     let names = part_names(&out);
     assert!(names.iter().any(|n| n == "ppt/diagrams/data1.xml"));
     assert!(names.iter().any(|n| n == "ppt/diagrams/layout1.xml"));
-    assert!(!names.iter().any(|n| n.contains("diagrams/drawing")));
+    assert!(names.iter().any(|n| n.contains("diagrams/drawing")));
 }
 
 #[test]
@@ -296,6 +296,14 @@ fn set_text_add_delete_point_size_pos_layout() {
     let slide = part_text(&sized, "ppt/slides/slide1.xml");
     assert!(slide.contains(r#"cx="2000000""#));
     assert!(slide.contains(r#"x="100000""#));
+    let names = part_names(&sized);
+    let drawing = names
+        .iter()
+        .find(|n| n.contains("diagrams/drawing"))
+        .expect("改尺寸后应重写 drawing 缓存");
+    let cache = part_text(&sized, drawing);
+    assert!(cache.contains(r#"cx="2000000""#), "{cache}");
+    assert!(cache.contains(r#"cy="1000000""#), "{cache}");
 
     let same = tmp("lay-same").with_extension("pptx");
     apply(
@@ -357,7 +365,7 @@ fn set_layout_rejects_unknown_family() {
             .unwrap()
             .replace(
                 UID_LIST,
-                "urn:microsoft.com/office/officeart/2005/8/layout/pyramid1",
+                "urn:microsoft.com/office/officeart/2005/8/layout/venn1",
             )
             .into_bytes()
     });

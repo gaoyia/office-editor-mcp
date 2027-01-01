@@ -1,6 +1,8 @@
 //! layoutCheck：pptx 只读几何检查。规则见 docs/json-contract.md 的 `## layoutCheck`。
 //! 不写文件、不生成图片、不调用 Office，也不进 opc 的写回路径。
 
+use num_bigint::{BigInt, Sign};
+use num_rational::BigRational;
 use serde_json::{json, Map, Value};
 
 use crate::error::Error;
@@ -249,154 +251,103 @@ pub(crate) fn map_emu(
     cy: i64,
     chain: &[GroupXfrm],
 ) -> (i64, i64, i64, i64) {
+    if chain.is_empty() {
+        return (x, y, cx, cy);
+    }
     if chain.iter().any(|g| g.quarter != 0 || g.flip_h || g.flip_v) {
         return map_turned(x, y, cx, cy, chain);
     }
-    let (mut ax, mut bx) = (Rat::one(), Rat::zero());
-    let (mut ay, mut by) = (Rat::one(), Rat::zero());
+    let (mut x, mut y, mut cx, mut cy) = (integer(x), integer(y), integer(cx), integer(cy));
     for g in chain.iter().rev() {
         if g.ccx == 0 || g.ccy == 0 {
             continue;
         }
-        let sx = Rat::new(g.gcx as i128, g.ccx as i128);
-        let tx = Rat::new(
-            g.gx as i128 * g.ccx as i128 - g.cx0 as i128 * g.gcx as i128,
-            g.ccx as i128,
-        );
-        ax = ax.mul(sx);
-        bx = bx.mul(sx).add(tx);
-
-        let sy = Rat::new(g.gcy as i128, g.ccy as i128);
-        let ty = Rat::new(
-            g.gy as i128 * g.ccy as i128 - g.cy0 as i128 * g.gcy as i128,
-            g.ccy as i128,
-        );
-        ay = ay.mul(sy);
-        by = by.mul(sy).add(ty);
+        // 单层坐标在正常范围内，嵌套后分子和分母仍可能超出固定整数范围。
+        let sx = BigRational::new(g.gcx.into(), g.ccx.into());
+        let sy = BigRational::new(g.gcy.into(), g.ccy.into());
+        x = (x - integer(g.cx0)) * &sx + integer(g.gx);
+        y = (y - integer(g.cy0)) * &sy + integer(g.gy);
+        cx *= sx;
+        cy *= sy;
     }
     (
-        ax.mul_int(x).add(bx).round(),
-        ay.mul_int(y).add(by).round(),
-        ax.mul_int(cx).round(),
-        ay.mul_int(cy).round(),
+        nearest_emu(x),
+        nearest_emu(y),
+        nearest_emu(cx),
+        nearest_emu(cy),
     )
 }
 
 /// 先按整数比例放进组的外框，再翻转，再绕中心顺时针转 90 度的倍数。
 /// 链从内到外。返回转完之后的外接矩形。
 fn map_turned(x: i64, y: i64, cx: i64, cy: i64, chain: &[GroupXfrm]) -> (i64, i64, i64, i64) {
-    let mut corners = [(x, y), (x + cx, y), (x + cx, y + cy), (x, y + cy)];
+    let (x, y) = (i128::from(x), i128::from(y));
+    let (right, bottom) = (x + i128::from(cx), y + i128::from(cy));
+    let mut corners = [(x, y), (right, y), (right, bottom), (x, bottom)];
     for g in chain.iter().rev() {
         if g.ccx == 0 || g.ccy == 0 {
             continue;
         }
         for corner in &mut corners {
-            *corner = place_in_group(g, corner.0, corner.1);
+            let (x, y) = place_in_group(g, corner.0, corner.1);
+            *corner = (i128::from(x), i128::from(y));
         }
     }
     let min_x = corners.iter().map(|p| p.0).min().unwrap_or(0);
     let min_y = corners.iter().map(|p| p.1).min().unwrap_or(0);
     let max_x = corners.iter().map(|p| p.0).max().unwrap_or(0);
     let max_y = corners.iter().map(|p| p.1).max().unwrap_or(0);
-    (min_x, min_y, max_x - min_x, max_y - min_y)
-}
-
-fn place_in_group(g: &GroupXfrm, x: i64, y: i64) -> (i64, i64) {
-    let mut sx = Rat::new((x as i128 - g.cx0 as i128) * g.gcx as i128, g.ccx as i128);
-    let mut sy = Rat::new((y as i128 - g.cy0 as i128) * g.gcy as i128, g.ccy as i128);
-    if g.flip_h {
-        sx = Rat::new(g.gcx as i128, 1).add(sx.neg());
-    }
-    if g.flip_v {
-        sy = Rat::new(g.gcy as i128, 1).add(sy.neg());
-    }
-    let half_x = Rat::new(g.gcx as i128, 2);
-    let half_y = Rat::new(g.gcy as i128, 2);
-    let dx = sx.add(half_x.neg());
-    let dy = sy.add(half_y.neg());
-    let (dx, dy) = match g.quarter {
-        1 => (dy.neg(), dx),
-        2 => (dx.neg(), dy.neg()),
-        3 => (dy, dx.neg()),
-        _ => (dx, dy),
-    };
     (
-        Rat::new(g.gx as i128, 1).add(half_x).add(dx).round(),
-        Rat::new(g.gy as i128, 1).add(half_y).add(dy).round(),
+        clamp_emu(min_x),
+        clamp_emu(min_y),
+        clamp_emu(max_x - min_x),
+        clamp_emu(max_y - min_y),
     )
 }
 
-/// 分母恒正的既约有理数。
-#[derive(Clone, Copy)]
-struct Rat {
-    num: i128,
-    den: i128,
+fn place_in_group(g: &GroupXfrm, x: i128, y: i128) -> (i64, i64) {
+    let mut sx = BigRational::new(BigInt::from(x - i128::from(g.cx0)) * g.gcx, g.ccx.into());
+    let mut sy = BigRational::new(BigInt::from(y - i128::from(g.cy0)) * g.gcy, g.ccy.into());
+    if g.flip_h {
+        sx = integer(g.gcx) - sx;
+    }
+    if g.flip_v {
+        sy = integer(g.gcy) - sy;
+    }
+    let half_x = BigRational::new(g.gcx.into(), 2.into());
+    let half_y = BigRational::new(g.gcy.into(), 2.into());
+    let dx = sx - &half_x;
+    let dy = sy - &half_y;
+    let (dx, dy) = match g.quarter {
+        1 => (-dy, dx),
+        2 => (-dx, -dy),
+        3 => (dy, -dx),
+        _ => (dx, dy),
+    };
+    (
+        nearest_emu(integer(g.gx) + half_x + dx),
+        nearest_emu(integer(g.gy) + half_y + dy),
+    )
 }
 
-fn gcd(mut a: u128, mut b: u128) -> u128 {
-    while b != 0 {
-        let t = a % b;
-        a = b;
-        b = t;
-    }
-    a
+fn integer(emu: i64) -> BigRational {
+    BigRational::from_integer(emu.into())
 }
 
-impl Rat {
-    fn new(num: i128, den: i128) -> Self {
-        if den == 0 {
-            return Self { num: 0, den: 1 };
-        }
-        let (n, d) = if den < 0 { (-num, -den) } else { (num, den) };
-        let g = gcd(n.unsigned_abs(), d as u128);
-        if g <= 1 {
-            Self { num: n, den: d }
+fn clamp_emu(emu: i128) -> i64 {
+    emu.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+}
+
+/// 四舍五入到最近整数，半值远离零：-1.5 -> -2，1.5 -> 2。
+fn nearest_emu(emu: BigRational) -> i64 {
+    let rounded = emu.round().into_raw().0;
+    i64::try_from(&rounded).unwrap_or_else(|_| {
+        if rounded.sign() == Sign::Minus {
+            i64::MIN
         } else {
-            Self {
-                num: n / g as i128,
-                den: d / g as i128,
-            }
+            i64::MAX
         }
-    }
-
-    fn one() -> Self {
-        Self { num: 1, den: 1 }
-    }
-
-    fn zero() -> Self {
-        Self { num: 0, den: 1 }
-    }
-
-    fn add(self, other: Self) -> Self {
-        Self::new(
-            self.num * other.den + other.num * self.den,
-            self.den * other.den,
-        )
-    }
-
-    fn mul(self, other: Self) -> Self {
-        Self::new(self.num * other.num, self.den * other.den)
-    }
-
-    fn mul_int(self, v: i64) -> Self {
-        Self::new(self.num * v as i128, self.den)
-    }
-
-    fn neg(self) -> Self {
-        Self::new(-self.num, self.den)
-    }
-
-    /// 四舍五入到最近整数，半值远离零：-1.5 -> -2，1.5 -> 2。
-    fn round(self) -> i64 {
-        let q = self.num / self.den;
-        let r = self.num % self.den;
-        let adjusted = if r.unsigned_abs() * 2 >= self.den as u128 {
-            q + if self.num < 0 { -1 } else { 1 }
-        } else {
-            q
-        };
-        adjusted.clamp(i64::MIN as i128, i64::MAX as i128) as i64
-    }
+    })
 }
 
 /// 四条严格不等式，相等不算。
@@ -657,6 +608,34 @@ mod tests {
         // 内层 x' = 100 + 2x，外层 x'' = 1000 + 3x'，合计 x'' = 1300 + 6x。
         let b = shape_box(&sp_with("10", "0", "2", "2", None), &[outer, inner]).unwrap();
         assert_eq!((b.x, b.y, b.cx, b.cy), (1_360, 2_600, 12, 12));
+    }
+
+    #[test]
+    fn nested_fractional_scales_round_only_the_final_result() {
+        let group = GroupXfrm {
+            gx: 1,
+            gy: -1,
+            gcx: 10_000_001,
+            gcy: 10_000_001,
+            ccx: 10_000_000,
+            ccy: 10_000_000,
+            ..GroupXfrm::identity()
+        };
+        // 每层只略微放大；叠加后的分母远大于单层，不能在组内提早取整。
+        assert_eq!(
+            map_emu(1_000_000, -1_000_000, 1_000_000, 10_000, &[group; 8]),
+            (1_000_009, -1_000_009, 1_000_001, 10_000)
+        );
+    }
+
+    #[test]
+    fn nearest_emu_rounds_ties_away_from_zero() {
+        for (num, den, expected) in [(1, 2, 1), (-1, 2, -1), (3, 2, 2), (-3, 2, -2)] {
+            assert_eq!(
+                nearest_emu(BigRational::new(num.into(), den.into())),
+                expected
+            );
+        }
     }
 
     #[test]

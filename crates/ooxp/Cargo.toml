@@ -21,6 +21,8 @@ base64 = { workspace = true }
 png = { workspace = true }
 image = { workspace = true, features = ["jpeg", "gif", "bmp", "tiff", "webp"] }
 fontdue = { workspace = true }
+num-bigint = "0.4"
+num-rational = "0.4"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 getrandom = { workspace = true }

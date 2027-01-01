@@ -11,7 +11,7 @@
 //! `customHeight` 为真时，空行和常规字体的行用写下的磅值。
 //! 没有描边、没有字的纯色矩形画在边框上面。锚点 EMU 除以 9525 后四舍五入。
 //! 上边和左边的外框盖住矩形。
-//! 画不了的图片和形状在锚点框里画报错占位，不让整表失败。
+//! 画不了的图片、形状和 SmartArt 在锚点框里画报错占位，不让整表失败。
 
 use std::collections::{HashMap, HashSet};
 
@@ -53,8 +53,12 @@ pub(crate) fn export_sheet_image_at(
 ) -> Result<ExportedMedia, Error> {
     let name = parse_sheet_id(id)?;
     let pkg = Package::open_bytes(bytes.to_vec())?;
-    if sheet_kind_of(&pkg, &name)? == "chartsheet" {
+    let kind = sheet_kind_of(&pkg, &name)?;
+    if kind == "chartsheet" {
         return super::chart::export_chartsheet_image_at(bytes, &name, dpi);
+    }
+    if kind == "dialogsheet" || kind == "macrosheet" {
+        return Err(unsupported());
     }
     let sheet_part = picture::lookup_sheet_part(&pkg, &name, "id")?;
     let sheet_doc = super::list_pin::parse_part(&pkg, &sheet_part)?;
@@ -137,7 +141,8 @@ pub(crate) fn export_sheet_image_tiles_at(
     }
     let name = parse_sheet_id(id)?;
     let pkg = Package::open_bytes(bytes.to_vec())?;
-    if sheet_kind_of(&pkg, &name)? == "chartsheet" {
+    let kind = sheet_kind_of(&pkg, &name)?;
+    if kind == "chartsheet" {
         let media = super::chart::export_chartsheet_image_at(bytes, &name, dpi)?;
         let (w, h) = png_size(&media.bytes).ok_or_else(unsupported)?;
         if w > tile_px as u32 || h > tile_px as u32 {
@@ -148,6 +153,9 @@ pub(crate) fn export_sheet_image_tiles_at(
             col: 0,
             bytes: media.bytes,
         }]);
+    }
+    if kind == "dialogsheet" || kind == "macrosheet" {
+        return Err(unsupported());
     }
     let sheet_part = picture::lookup_sheet_part(&pkg, &name, "id")?;
     let sheet_doc = super::list_pin::parse_part(&pkg, &sheet_part)?;
@@ -825,7 +833,27 @@ fn plain_rects(
                     }
                     Err(err) => return Err(err),
                 }
-            } else if let Some(frame) = super::chart::direct_chart_frame(anchor) {
+            } else if let Some(frame) = anchor.child_by_local("graphicFrame") {
+                if super::smartart::is_diagram_frame(frame) {
+                    let Some(w) = (x1 - x0).try_into().ok().filter(|w: &u32| *w > 0) else {
+                        out.push(Overlay::Hold(hold_box(x0, y0, x1, y1, "SmartArt".into())));
+                        return Ok(());
+                    };
+                    let Some(h) = (y1 - y0).try_into().ok().filter(|h: &u32| *h > 0) else {
+                        out.push(Overlay::Hold(hold_box(x0, y0, x1, y1, "SmartArt".into())));
+                        return Ok(());
+                    };
+                    match sheet_smartart_png(pkg, &part, frame, w, h, dpi) {
+                        Some(rgba) => out.push(Overlay::Png(SheetPng { x0, y0, w, h, rgba })),
+                        None => {
+                            out.push(Overlay::Hold(hold_box(x0, y0, x1, y1, "SmartArt".into())))
+                        }
+                    }
+                    return Ok(());
+                }
+                let Some(chart) = super::chart::direct_chart_frame(anchor) else {
+                    return Err(unsupported());
+                };
                 let Some(w) = (x1 - x0).try_into().ok().filter(|w: &u32| *w > 0) else {
                     return Err(unsupported());
                 };
@@ -833,7 +861,7 @@ fn plain_rects(
                     return Err(unsupported());
                 };
                 let png = super::chart::render_anchored_chart_png(
-                    pkg, &part, frame, w, h, dpi, sheet_name,
+                    pkg, &part, chart, w, h, dpi, sheet_name,
                 )?;
                 // 圆角框外是透明像素。按图片同一套 SourceOver 贴上，不要求整张不透明。
                 let Some((image_w, image_h, rgba)) = crate::raster::decode_portable_rgba(&png)
@@ -851,6 +879,39 @@ fn plain_rects(
         })?;
     }
     Ok(out)
+}
+
+/// 把工作表上的 SmartArt 画成不透明 RGBA。画不出返回 None，由调用方改占位。
+fn sheet_smartart_png(
+    pkg: &Package,
+    drawing_part: &str,
+    frame: &Element,
+    w: u32,
+    h: u32,
+    dpi: RenderDpi,
+) -> Option<Vec<u8>> {
+    let mut rgb = vec![255u8; w as usize * h as usize * 3];
+    if !crate::pptx::paint_host_smartart(
+        pkg,
+        drawing_part,
+        frame,
+        &mut rgb,
+        w,
+        h,
+        dpi,
+        w as i32,
+        h as i32,
+    ) {
+        return None;
+    }
+    let mut rgba = vec![0u8; w as usize * h as usize * 4];
+    for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
+        dst[3] = 255;
+    }
+    Some(rgba)
 }
 
 fn walk_anchors_forward(

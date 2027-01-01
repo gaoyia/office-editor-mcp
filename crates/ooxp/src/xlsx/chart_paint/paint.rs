@@ -1621,9 +1621,19 @@ pub(super) fn paint_pie(
     }
     let standard_pie =
         chart.hole_size.is_none() && chart.other.is_none() && chart.chart3d.is_none();
+    let excel_overlay = chart.excel_workbook
+        && matches!(host, ChartHost::Excel)
+        && standard_pie
+        && chart.legend_spec.official_like_pie_overlay_legend();
+    let pie_manual = chart.excel_workbook
+        && matches!(host, ChartHost::Excel)
+        && standard_pie
+        && chart.legend_spec.official_like_pie_manual_legend();
     if chart.legend.is_some()
         && !(chart.legend_spec.default_right_ink()
-            || (standard_pie && chart.legend_spec.official_like_pie_auto_legend()))
+            || (standard_pie && chart.legend_spec.official_like_pie_auto_legend())
+            || excel_overlay
+            || pie_manual)
     {
         return Err(unsupported());
     }
@@ -1657,10 +1667,12 @@ pub(super) fn paint_pie(
         label_px,
         title_lines.len(),
     );
-    let side_legend = matches!(
-        chart.legend,
-        Some(LegendPos::Right | LegendPos::Left | LegendPos::TopRight)
-    );
+    // 显式手动布局目标不预留右侧带，省略目标仍保留。
+    let side_legend = (!pie_manual || chart.legend_spec.pie_manual_reserves_auto_band())
+        && matches!(
+            chart.legend,
+            Some(LegendPos::Right | LegendPos::Left | LegendPos::TopRight)
+        );
     let legend_band = if side_legend {
         let line = gdi
             .as_ref()
@@ -1712,7 +1724,8 @@ pub(super) fn paint_pie(
     } else {
         0.0
     };
-    let plot = pie_plot_bounds_reserved(
+    // 叠加时饼框不预留图例边带；色块仍按 overlay=0 的预留框定位。
+    let reserved_plot = pie_plot_bounds_reserved(
         f64::from(canvas.w),
         f64::from(canvas.h),
         title_band,
@@ -1723,21 +1736,41 @@ pub(super) fn paint_pie(
         canvas.dpi,
     )
     .ok_or_else(unsupported)?;
+    let overlay_plot = if excel_overlay {
+        Some(
+            pie_plot_bounds_reserved(
+                f64::from(canvas.w),
+                f64::from(canvas.h),
+                title_band,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                canvas.dpi,
+            )
+            .ok_or_else(unsupported)?,
+        )
+    } else {
+        None
+    };
+    let plot = overlay_plot.as_ref().unwrap_or(&reserved_plot);
     let inset_right = if matches!(chart.legend, Some(LegendPos::Right | LegendPos::TopRight)) {
         pie_legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi)
     } else {
         canvas.dpi.scale_px(INSET_TOP)
     };
     if let Some(fill) = canvas.plot_fill.clone() {
-        canvas.paint_fractional_plot(&plot, fill)?;
+        canvas.paint_fractional_plot(plot, fill)?;
     }
-    draw_pie_slices(canvas, chart, &plot);
-    draw_pie_value_labels(canvas, chart, &plot, font, gdi.as_ref(), label_px)?;
+    draw_pie_slices(canvas, chart, plot);
+    draw_pie_value_labels(canvas, chart, plot, font, gdi.as_ref(), label_px, host)?;
     if !title_lines.is_empty() {
         let face = title_face.as_ref().or(gdi.as_ref());
         draw_chart_title(canvas, font, face, &title_lines, title_px, title_top);
     }
-    if chart.legend == Some(LegendPos::Right) {
+    if pie_manual {
+        draw_pie_manual_legend(canvas, chart, font, gdi.as_ref(), label_px)?;
+    } else if chart.legend == Some(LegendPos::Right) {
         let legend_plot_r = canvas.w as i32 - inset_right;
         draw_pie_legend(canvas, chart, font, gdi.as_ref(), label_px, legend_plot_r);
     } else if let Some(pos) = chart.legend {
@@ -1748,14 +1781,14 @@ pub(super) fn paint_pie(
             gdi.as_ref(),
             label_px,
             pos,
-            &plot,
+            &reserved_plot,
             canvas.w as i32 - inset_right,
         );
     }
     if matches!(host, ChartHost::Excel) {
-        canvas.finish_excel_frame(Some(&plot));
+        canvas.finish_excel_frame(Some(plot));
     } else {
-        canvas.finish_slide_frame_lines(Some(&plot));
+        canvas.finish_slide_frame_lines(Some(plot));
     }
     Ok(())
 }
@@ -2068,6 +2101,85 @@ pub(super) fn draw_pie_legend_pos(
         }
         LegendPos::Right => {}
     }
+}
+
+/// 把饼图类目项排进已经算好的手动图例框。框坐标复用柱形图同一套
+/// 图表分数公式，但不走柱形图的系列图例绘制。
+fn draw_pie_manual_legend(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    px: f32,
+) -> Result<(), Error> {
+    let frame = chart.legend_spec.pie_manual_frame(canvas)?;
+    if frame.w <= 0.0 || frame.h <= 0.0 {
+        return Ok(());
+    }
+    let items = pie_legend_items(chart);
+    if items.is_empty() {
+        return Ok(());
+    }
+    let swatch = canvas.dpi.scale_px(LEGEND_SWATCH);
+    let pitch = canvas.dpi.scale_px(24);
+    let gap = canvas.filled_key_gap();
+    let widths: Vec<f64> = items
+        .iter()
+        .map(|(name, _)| {
+            let text = match gdi {
+                Some(face) => face.typo_width(name),
+                None => text_width(font, None, name, px),
+            };
+            f64::from(swatch + gap) + text
+        })
+        .collect();
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut row = Vec::new();
+    let mut used = 0.0;
+    let max_w = frame.w.max(1.0);
+    for (idx, width) in widths.iter().enumerate() {
+        let need = if row.is_empty() {
+            *width
+        } else {
+            used + f64::from(gap) + *width
+        };
+        if !row.is_empty() && need > max_w {
+            rows.push(std::mem::take(&mut row));
+            used = 0.0;
+        }
+        if !row.is_empty() {
+            used += f64::from(gap);
+        }
+        row.push(idx);
+        used += *width;
+    }
+    if !row.is_empty() {
+        rows.push(row);
+    }
+    let block_h = pitch as f64 * rows.len() as f64;
+    let mut y = frame.y + (frame.h - block_h) / 2.0;
+    for row in rows {
+        let row_w = row.iter().map(|idx| widths[*idx]).sum::<f64>()
+            + f64::from(gap) * row.len().saturating_sub(1) as f64;
+        let mut x = frame.x + (frame.w - row_w) / 2.0;
+        let key_y = y + (pitch as f64 - f64::from(swatch)) / 2.0;
+        for idx in row {
+            let (name, fill) = &items[idx];
+            paint_pie_legend_entry(
+                canvas,
+                font,
+                gdi,
+                px,
+                x.round() as i32,
+                key_y.round() as i32,
+                name,
+                fill,
+            );
+            x += widths[idx] + f64::from(gap);
+        }
+        y += pitch as f64;
+    }
+    Ok(())
 }
 
 pub(super) fn draw_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, plot: &Rect) {
@@ -4258,6 +4370,7 @@ fn draw_pie_value_labels(
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
     px: f32,
+    host: ChartHost,
 ) -> Result<(), Error> {
     let Some(ser) = chart.series.first() else {
         return Ok(());
@@ -4281,6 +4394,13 @@ fn draw_pie_value_labels(
     if radius <= 0.5 {
         return Ok(());
     }
+    let slide_out = matches!(host, ChartHost::Slide)
+        && matches!(ser.value_label, Some(ValueLabel::PieOutEnd))
+        && chart.hole_size.is_none()
+        && chart.other.is_none()
+        && chart.chart3d.is_none();
+    let mut labels = Vec::new();
+    let mut leaders = Vec::new();
     let mut start = chart.first_slice_ang.rem_euclid(360.0);
     for (ci, value) in ser.values.iter().enumerate() {
         let Some(value) = *value else {
@@ -4296,27 +4416,222 @@ fn draw_pie_value_labels(
         }
         let mid = (start + end) / 2.0;
         let mid_rad = mid.to_radians();
-        let Some(text) = point_label_text(chart, ser, ci, value, Some(sum)) else {
+        let points = &chart.slide_pie_point_labels;
+        let point = points
+            .binary_search_by_key(&ci, |point| point.index)
+            .ok()
+            .map(|index| &points[index]);
+        if point.is_some_and(|point| point.deleted) {
+            start = end;
+            continue;
+        }
+        let offset = point.and_then(|point| point.offset);
+        let (show_val, show_cat, show_percent, show_ser, show_key) = if let Some(point) = point {
+            (
+                point.show_val,
+                point.show_cat,
+                point.show_percent,
+                point.show_ser,
+                point.show_legend_key,
+            )
+        } else {
+            (
+                ser.label_show_val,
+                ser.label_show_cat,
+                ser.label_show_percent,
+                ser.label_show_ser,
+                ser.label_show_legend_key,
+            )
+        };
+        let Some(text) = pie_point_caption(
+            chart,
+            ser,
+            ci,
+            value,
+            sum,
+            show_val,
+            show_cat,
+            show_percent,
+            show_ser,
+        ) else {
             start = end;
             continue;
         };
-        let key = ser
-            .label_show_legend_key
-            .then_some(series_label_color(chart, ser, ci));
+        let key = show_key.then_some(series_label_color(chart, ser, ci));
         let w = label_block_width(canvas, font, gdi, &text, px, key.is_some());
         let h = value_label_height(font, gdi, px);
-        // Doughnut labels sit in the ring, not in the hole. Mid-ring is
-        // close-enough; a plain pie keeps the existing mid-slice 0.55.
-        let mid_frac = chart
-            .hole_size
-            .map(|hole| ((hole / 100.0).clamp(0.05, 0.95) + 1.0) * 0.5)
-            .unwrap_or(0.55);
-        let x = cx + mid_rad.sin() * radius * mid_frac;
-        let y = cy - mid_rad.cos() * radius * mid_frac;
-        draw_label_block(canvas, font, gdi, &text, x - w / 2.0, y - h / 2.0, px, key);
+        let dir_x = mid_rad.sin();
+        let dir_y = -mid_rad.cos();
+        let (x, y) = if slide_out {
+            // 外侧标签按朝向贴边：右侧左对齐，左侧右对齐，上下居中。
+            // 宽标签若仍按中心对齐，会伸进扇区，这与官方图不符。
+            let gap = canvas.dpi.pt_to_px_font(8.0);
+            let mut ax = cx + dir_x * (radius + gap);
+            let mut ay = cy + dir_y * (radius + gap);
+            if let Some((x, y)) = offset {
+                ax += x * f64::from(canvas.w);
+                ay += y * f64::from(canvas.h);
+            }
+            let left = if dir_x > 0.25 {
+                ax
+            } else if dir_x < -0.25 {
+                ax - w
+            } else {
+                ax - w / 2.0
+            };
+            let top = if dir_y > 0.25 {
+                ay
+            } else if dir_y < -0.25 {
+                ay - h
+            } else {
+                ay - h / 2.0
+            };
+            (left, top)
+        } else {
+            // 圆环标签落在环带中部。普通饼图的旧路径仍用扇区中部 0.55。
+            let mid_frac = chart
+                .hole_size
+                .map(|hole| ((hole / 100.0).clamp(0.05, 0.95) + 1.0) * 0.5)
+                .unwrap_or(0.55);
+            (
+                cx + dir_x * radius * mid_frac,
+                cy + dir_y * radius * mid_frac,
+            )
+        };
+        if let Some((dx, dy)) = offset.filter(|_| slide_out && chart.slide_pie_leaders) {
+            let ascent = gdi.map_or_else(
+                || {
+                    font.and_then(|font| font.horizontal_line_metrics(px))
+                        .map_or(f64::from(px), |metrics| f64::from(metrics.ascent))
+                },
+                |face| face.line_height(),
+            );
+            let shift_along_radius =
+                dx * f64::from(canvas.w) * dir_x + dy * f64::from(canvas.h) * dir_y;
+            leaders.push((dir_x, dir_y, x, y, w, h, ascent, shift_along_radius));
+        }
+        labels.push((
+            text,
+            x - if slide_out { 0.0 } else { w / 2.0 },
+            y - if slide_out { 0.0 } else { h / 2.0 },
+            key,
+        ));
         start = end;
     }
+    let leader_gap = canvas.dpi.pt_to_px_font(1.5);
+    let leader_shoulder = canvas.dpi.pt_to_px_font(4.5);
+    let leader_width = canvas.dpi.pt_to_px_font(0.75);
+    for (dir_x, dir_y, left, top, w, h, ascent, shift_along_radius) in leaders {
+        let ex = cx + dir_x * radius;
+        let ey = cy + dir_y * radius;
+        let label_box = Rect {
+            x: left,
+            y: top,
+            w,
+            h,
+        };
+        if !(left..=left + w).contains(&ex) && shift_along_radius < 0.0 {
+            continue;
+        }
+        let path = pie_leader_path(
+            ex,
+            ey,
+            &label_box,
+            top + ascent - 0.5,
+            leader_gap,
+            leader_shoulder,
+        );
+        // 折线先进入饼图内部时不描线。用非零的第一段判断出射方向。
+        let draws_out = path
+            .iter()
+            .skip(1)
+            .find(|&&(x, y)| x != ex || y != ey)
+            .is_some_and(|&(x, y)| (x - ex) * dir_x + (y - ey) * dir_y >= 0.0);
+        if let Some(style) =
+            stroke::Style::new(leader_width, stroke::Cap::Flat).filter(|_| draws_out)
+        {
+            stroke_run_style(canvas, &path, style, INK);
+        }
+    }
+    for (text, x, y, key) in labels {
+        draw_label_block(canvas, font, gdi, &text, x, y, px, key);
+    }
     Ok(())
+}
+
+/// 竖线接到标签近边；带横段的折线落在标签的字形基线。
+fn pie_leader_path(
+    ex: f64,
+    ey: f64,
+    label: &Rect,
+    baseline: f64,
+    gap: f64,
+    shoulder: f64,
+) -> Vec<(f64, f64)> {
+    let left = label.x;
+    let right = left + label.w;
+    if left <= ex && ex <= right {
+        let ty = ey.clamp(label.y, label.y + label.h);
+        return vec![(ex, ey), (ex, ty)];
+    }
+    if left > ex {
+        let end_x = left - gap;
+        if end_x <= ex {
+            // 标签离外缘很近时，折点不得越过起点，否则线段会折回扇区。
+            let near_x = (left - 1.0).max(ex);
+            return vec![(ex, ey), (ex, baseline), (near_x, baseline)];
+        }
+        let elbow_x = (end_x - shoulder).max(ex);
+        vec![(ex, ey), (elbow_x, baseline), (end_x, baseline)]
+    } else {
+        let end_x = right + gap;
+        if end_x >= ex {
+            let near_x = (right + 1.0).min(ex);
+            return vec![(ex, ey), (ex, baseline), (near_x, baseline)];
+        }
+        let elbow_x = (end_x + shoulder).min(ex);
+        vec![(ex, ey), (elbow_x, baseline), (end_x, baseline)]
+    }
+}
+
+fn pie_point_caption(
+    chart: &ColumnChart,
+    ser: &Series,
+    index: usize,
+    value: f64,
+    sum: f64,
+    show_val: bool,
+    show_cat: bool,
+    show_percent: bool,
+    show_ser: bool,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    if show_ser && !ser.name.is_empty() {
+        parts.push(ser.name.clone());
+    }
+    if show_cat {
+        if let Some(cat) = chart.categories.get(index) {
+            if !cat.is_empty() {
+                parts.push(cat.clone());
+            }
+        }
+    }
+    if show_val {
+        if let Some(text) = value_label_text_formatted(value, ser.label_num_format) {
+            parts.push(text);
+        }
+    }
+    if show_percent && sum > 0.0 && value.is_finite() {
+        let pct = (value.abs() / sum * 100.0).round();
+        if pct.is_finite() {
+            parts.push(format!("{pct:.0}%"));
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(", "))
+    }
 }
 
 fn draw_scatter_value_labels(
@@ -6625,7 +6940,7 @@ pub(super) fn draw_value_labels(
                         },
                     y - h / 2.0,
                 ),
-                ValueLabel::Center => {
+                ValueLabel::PieOutEnd | ValueLabel::Center => {
                     if matches!(
                         ser.plot_kind,
                         PlotKind::ClusteredColumn | PlotKind::ClusteredBar

@@ -20,6 +20,7 @@ ooxp mcp [--lang <标签>]
 - **`--lang`**
   - 错误 `message` 的语言
   - 请求里写了 `locale` 时以请求为准
+  - 请求没写 `locale` 时，普通命令行把 `--lang` 写进交给库的请求。`help` 的说明因此跟着 `--lang`
 - **`--pretty`**
   - stdout 的 JSON 带缩进
   - 默认紧凑一行
@@ -29,8 +30,16 @@ ooxp mcp [--lang <标签>]
   - `ooxp mcp` 不接受这个参数
 
 请求没有 `locale`、命令行也没给 `--lang` 时，读环境变量 `OOXP_LANG`。再没有就用英文。标签匹配规则见 [errors.md](errors.md)。`--help` 本身不翻译。
+`help` 在请求和 `--lang`、`OOXP_LANG` 都没给语言时，说明仍是中文。给了 `--lang` 又没写 `locale` 时，普通命令行和 MCP 的 `help` 说明都跟着 `--lang`。
 
 除 `mcp` 外不提供子命令。`mcp` 不能带 `--input` 或 `--pretty`。它可以带 `--lang`，作为没写 `locale` 时的默认语言。不带 `mcp` 时，动作完全由 JSON 的 `action` 决定。落盘路径只写在领域 JSON 里。
+
+出图请求上的 `dpi`、`tilePx`、`includeSupported` 也只写在领域 JSON 里。命令行没有单独的 `--dpi` 参数。`ooxp --input` 和 `ooxp mcp` 把请求里的这些字段原样交给库，不按格式删掉。
+
+- 五种出图动作都可以写可选整数 `dpi`，合法范围是 24 到 600。省略时库按 96 处理。
+- `exportSheetImage` 的 `tilePx` 接受 1 到 4096 的整数。省略该字段或填写 `null` 时不切块。
+- `exportPageImage` 还可以写可选布尔 `includeSupported`。为 `true` 时，不支持该页出图的错误消息会附上支持清单。其它错误消息不受影响。
+- 浏览器演示页由界面决定是否传这些字段，详见 [演示页说明](wasm-demo.md)。
 
 stdin 与 `--input` 同时有数据时，以 `--input` 为准；`--input` 指向普通文件时不要再读 stdin。
 

@@ -1267,7 +1267,7 @@ pub(super) fn parse_plain_rpr(
                     let mut seen_vert = false;
                     let mut seen_combine = false;
                     let mut seen_vert_compress = false;
-                    let mut saw_combine_brackets = false;
+                    let mut combine_brackets = None;
                     let mut saw_id = false;
                     for (name, value) in child.attrs.iter() {
                         match local_of(name) {
@@ -1279,7 +1279,7 @@ pub(super) fn parse_plain_rpr(
                             // Official (t512/t513): combineBrackets=none|round|square|angle|curly
                             // with vert/combine=0 ≡ omitted on short Latin Hello.
                             "combineBrackets" => {
-                                if saw_combine_brackets
+                                if combine_brackets.is_some()
                                     || !matches!(
                                         value.as_str(),
                                         "none" | "round" | "square" | "angle" | "curly"
@@ -1287,7 +1287,7 @@ pub(super) fn parse_plain_rpr(
                                 {
                                     return Err(unsupported());
                                 }
-                                saw_combine_brackets = true;
+                                combine_brackets = Some(value != "none");
                             }
                             "vertCompress" => {
                                 // Official (t580): on or off ≡ omitted on short CJK.
@@ -1325,13 +1325,22 @@ pub(super) fn parse_plain_rpr(
                             _ => return Err(unsupported()),
                         }
                     }
+                    // 合字启用且括号不是 none 时，记下括号种类，绘制时画出。
+                    if seen_combine && ea_layout.combine && combine_brackets == Some(true) {
+                        ea_layout.combine_brackets = match child.attr_local("combineBrackets") {
+                            Some("square") => 2,
+                            Some("angle") => 3,
+                            Some("curly") => 4,
+                            _ => 1,
+                        };
+                    }
                     // Official (t514): combineBrackets alone (no vert/combine) ≡ omitted.
                     // Official (t580): vertCompress alone ≡ omitted.
                     if !(seen_vert
                         || seen_combine
                         || seen_vert_compress
                         || saw_id
-                        || saw_combine_brackets)
+                        || combine_brackets.is_some())
                     {
                         return Err(unsupported());
                     }
@@ -3006,15 +3015,13 @@ pub(super) fn sect_is_plain(
         .all(|child| match child.local_name() {
             "pgSz" | "pgMar" | "type" | "formProt" | "paperSrc" | "textDirection" | "bidi"
             | "rtlGutter" | "pgNumType" | "titlePg" => true,
-            // Official (t502): mirrorMargins / evenAndOddHeaders val=0
-            // ≡ omitted on short Hello (on packing is not invented).
-            "mirrorMargins" | "evenAndOddHeaders" => {
-                // Official (t502/t503): val=0 ≡ omitted on short Hello.
-                match parse_on_off(child, true) {
-                    Ok(v) => !v,
-                    Err(_) => false,
-                }
-            }
+            // 打开的镜像边距由 parse_sect_geom 按页对调左右边距。
+            "mirrorMargins" => parse_on_off(child, true).is_ok(),
+            // Official (t502): evenAndOddHeaders val=0 ≡ omitted on short Hello.
+            "evenAndOddHeaders" => match parse_on_off(child, true) {
+                Ok(v) => !v,
+                Err(_) => false,
+            },
             // Official (t580): noEndnote on|off|bare ≡ omitted on short Hello
             // with no endnotes (0-px).
             "noEndnote" => parse_on_off(child, true).is_ok(),
@@ -3136,12 +3143,15 @@ pub(super) fn parse_plain_defaults(pkg: &Package, doc_part: &str) -> Result<RunF
     else {
         return Err(unsupported());
     };
-    // Official (t604): docDefaults sz 22|24 on short Hello tables (Calibri/Times).
-    let sz = rpr.child_by_local("sz").and_then(|el| el.attr_local("val"));
-    if !matches!(sz, Some("22") | Some("24")) {
-        return Err(unsupported());
-    }
-    let mut fonts = RunFonts::default();
+    // 文档默认字号按 w:sz 传到正文。缺省仍是 22。
+    let default_sz = match rpr.child_by_local("sz") {
+        Some(sz_el) => parse_sz(sz_el)?,
+        None => 22,
+    };
+    let mut fonts = RunFonts {
+        sz: default_sz,
+        ..RunFonts::default()
+    };
     if let Some(rfonts) = rpr.child_by_local("rFonts") {
         // 只读属性，复用 run 解析；缺省值已在 fonts 里。
         parse_plain_rpr_fonts_only(rfonts, &mut fonts)?;
@@ -3268,13 +3278,114 @@ pub(super) fn margin(sect: &Element, local: &str) -> Result<i64, Error> {
     }
 }
 
+/// Word PNG 画布：把节边长 twip 换成像素。只用于画布分配和 1..=4096 校验。
+/// 不把结果传回分页、绘制坐标或嵌入图片尺寸。
 pub(super) fn twip_px(twip: i64, dpi: RenderDpi) -> Result<u32, Error> {
-    let px = dpi.twip_to_px_round(twip);
+    let px = word_canvas_px(twip, dpi.get())?;
     let px = u64::try_from(px).map_err(|_| unsupported())?;
     if !(1..=MAX_PX).contains(&px) {
         return Err(unsupported());
     }
     Ok(px as u32)
+}
+
+/// 0.12 磅网格序号。`t mod 60` 为 18 或 54 时半格向下。
+fn word_canvas_grid(twip: i64) -> i64 {
+    // 扩宽中间运算，超出画布上限的节边长也必须正常返回错误。
+    let mut grid = ((5 * i128::from(twip) + 6) / 12) as i64;
+    if matches!(twip % 60, 18 | 54) {
+        grid -= 1;
+    }
+    grid
+}
+
+/// 最近整数；恰好居中时取偶数。
+fn round_ties_even(value: f64) -> i64 {
+    let floor = value.floor();
+    let frac = value - floor;
+    let n = floor as i64;
+    if frac > 0.5 {
+        n + 1
+    } else if frac < 0.5 {
+        n
+    } else if n % 2 == 0 {
+        n
+    } else {
+        n + 1
+    }
+}
+
+fn word_canvas_px(twip: i64, dpi: f64) -> Result<i64, Error> {
+    if twip <= 0 {
+        return Err(unsupported());
+    }
+    let grid = word_canvas_grid(twip);
+    // 契约：g×0.12 磅转为单精度，再乘单精度 4/3，DIP 保持单精度。
+    let pt = ((grid as f64) * 0.12) as f32;
+    let dip = pt * (4.0f32 / 3.0f32);
+    Ok(round_ties_even(f64::from(dip) * dpi / 96.0))
+}
+
+#[cfg(test)]
+mod canvas_tests {
+    use super::*;
+    use crate::render_dpi::RenderDpi;
+
+    fn dpi(value: i64) -> RenderDpi {
+        RenderDpi::from_request(&{
+            let mut obj = serde_json::Map::new();
+            obj.insert("dpi".into(), serde_json::json!(value));
+            obj
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a4_letter_and_default_dpi() {
+        assert_eq!(twip_px(11906, RenderDpi::DEFAULT).unwrap(), 794);
+        assert_eq!(twip_px(16838, RenderDpi::DEFAULT).unwrap(), 1123);
+        assert_eq!(twip_px(11906, dpi(192)).unwrap(), 1588);
+        assert_eq!(twip_px(16838, dpi(192)).unwrap(), 2245);
+        assert_eq!(twip_px(11906, dpi(300)).unwrap(), 2481);
+        assert_eq!(twip_px(16838, dpi(300)).unwrap(), 3508);
+        assert_eq!(twip_px(12240, dpi(192)).unwrap(), 1632);
+        assert_eq!(twip_px(15840, dpi(192)).unwrap(), 2112);
+    }
+
+    #[test]
+    fn half_grid_both_directions_and_neighbors() {
+        // 9978、14178、15918 半格向下；10002、11910 半格向上。
+        assert_eq!(word_canvas_grid(9978), 4157);
+        assert_eq!(word_canvas_grid(10002), 4168);
+        assert_eq!(word_canvas_grid(11910), 4963);
+        assert_eq!(word_canvas_grid(14178), 5907);
+        assert_eq!(word_canvas_grid(15918), 6632);
+        // 边长相邻的非半格。
+        assert_eq!(word_canvas_grid(9977), 4157);
+        assert_eq!(word_canvas_grid(9979), 4158);
+        assert_eq!(word_canvas_grid(10001), 4167);
+        assert_eq!(word_canvas_grid(10003), 4168);
+        assert_eq!(twip_px(9978, dpi(300)).unwrap(), 2078);
+        assert_eq!(twip_px(10002, dpi(300)).unwrap(), 2084);
+    }
+
+    #[test]
+    fn swapped_axes_are_independent() {
+        assert_eq!(twip_px(16838, dpi(192)).unwrap(), 2245);
+        assert_eq!(twip_px(11906, dpi(192)).unwrap(), 1588);
+    }
+
+    #[test]
+    fn ties_to_even_and_limits() {
+        assert_eq!(round_ties_even(1.5), 2);
+        assert_eq!(round_ties_even(2.5), 2);
+        assert_eq!(round_ties_even(3.5), 4);
+        assert_eq!(twip_px(59, dpi(36)).unwrap(), 2);
+        assert_eq!(twip_px(119, dpi(30)).unwrap(), 2);
+        assert!(twip_px(24246, dpi(300)).is_err());
+        assert!(twip_px(i64::MAX, dpi(24)).is_err());
+        assert!(twip_px(1, dpi(24)).is_err());
+    }
 }
 
 pub(super) fn place_comment_balloons(
@@ -3511,6 +3622,7 @@ pub(super) fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
         .copied()
         .ok_or_else(unsupported)?;
     let mut rgb = vec![255u8; (width as usize) * (height as usize) * 3];
+    paint_page_background(&mut rgb, width, height, layout.page_bg.as_ref())?;
     if let Some(page_items) = layout.pages.get(idx) {
         let header = layout.headers.get(idx);
         let footer = layout.footers.get(idx);
@@ -3883,9 +3995,7 @@ pub(super) fn paint_image(
     let y0 = twip_px_unclamped(img.top_twip, dpi)? as i32;
     let w = img.width_px as i32;
     let h = img.height_px as i32;
-    if !img.watermark && (x0 < 0 || y0 < 0 || x0 + w > page_w as i32 || y0 + h > page_h as i32) {
-        return Err(unsupported());
-    }
+    let _ = (w, h);
     let src_stride = (img.width_px as usize) * 4;
     let expect = src_stride
         .checked_mul(img.height_px as usize)
@@ -3895,34 +4005,32 @@ pub(super) fn paint_image(
     }
     let opaque = img.rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255);
     for row in 0..img.height_px {
+        let dst_y = y0.saturating_add(row as i32);
+        if dst_y < 0 || dst_y >= page_h as i32 {
+            continue;
+        }
         let src_off = (row as usize) * src_stride;
-        let dst_y = (y0 as u32).saturating_add(row);
-        let dst_off = (dst_y as usize * page_w as usize + x0 as usize) * 3;
-        if opaque {
-            for col in 0..img.width_px as usize {
-                let s = src_off + col * 4;
-                let d = dst_off + col * 3;
-                rgb[d..d + 3].copy_from_slice(&img.rgba[s..s + 3]);
+        for col in 0..img.width_px as usize {
+            let dst_x = x0.saturating_add(col as i32);
+            if dst_x < 0 || dst_x >= page_w as i32 {
+                continue;
             }
-        } else {
-            for col in 0..img.width_px as usize {
-                let s = src_off + col * 4;
-                let a = img.rgba[s + 3];
-                if a == 0 {
-                    continue;
-                }
-                let d = dst_off + col * 3;
-                if a == 255 {
-                    rgb[d..d + 3].copy_from_slice(&img.rgba[s..s + 3]);
-                    continue;
-                }
-                let c = u16::from(a);
-                let inv = 255 - c;
-                for k in 0..3 {
-                    let src = u16::from(img.rgba[s + k]);
-                    let dst = u16::from(rgb[d + k]);
-                    rgb[d + k] = ((src * c + 127) / 255 + (dst * inv + 127) / 255) as u8;
-                }
+            let s = src_off + col * 4;
+            let d = (dst_y as usize * page_w as usize + dst_x as usize) * 3;
+            if opaque || img.rgba[s + 3] == 255 {
+                rgb[d..d + 3].copy_from_slice(&img.rgba[s..s + 3]);
+                continue;
+            }
+            let a = img.rgba[s + 3];
+            if a == 0 {
+                continue;
+            }
+            let c = u16::from(a);
+            let inv = 255 - c;
+            for k in 0..3 {
+                let src = u16::from(img.rgba[s + k]);
+                let dst = u16::from(rgb[d + k]);
+                rgb[d + k] = ((src * c + 127) / 255 + (dst * inv + 127) / 255) as u8;
             }
         }
     }

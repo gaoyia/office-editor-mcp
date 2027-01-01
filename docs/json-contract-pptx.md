@@ -1511,7 +1511,7 @@ pptx 认 23 个键：`slide`、`maxShapes`，以及下列 21 个开关。
   - 字段与 `pictures[].hyperlink` 相同
 - **`smartArts[].layout`**
   - 必须
-  - `list`、`org` 或 `cycle`，与 pptx `insertSmartArt` 相同
+  - `list`、`org`、`cycle`、`process`、`equation`、`pyramid`、`chevron` 或 `matrix`，与 pptx `insertSmartArt` 相同
 - **`smartArts[].points`**
   - 可选
   - 与 `insertSmartArt` 相同

@@ -74,6 +74,8 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
   - apply 遇到第一期不认识的 `op`
 - **`InvalidField`**（退出码 2）
   - 字段类型不对、互斥字段同时出现、sheet 名非法、对不上格式的 op 或 scope 键
+  - 出图请求的 `dpi` 不是整数，或 `includeSupported` 不是布尔
+  - 不接受该字段的动作写了 `dpi`、`tilePx` 或 `includeSupported`
   - docx create 只给 `password`、不给限制编辑种类
   - 字符串含有 XML 不允许的字符。`path` 指向该字段，例如 `ops[2].text`、`workbook.sheets[0].cells[3].value`。文案带码位，例如 `U+000B`
   - `run_bytes` 做 inspect、apply、exportMedia、exportChartData、exportChartImage、exportSparklineImage、exportSheetImage、exportSlideImage、exportPageImage 时没带上包字节。不带 `path`。英文是 `Package bytes are required`，中文是 `缺少文件字节`
@@ -134,6 +136,7 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - **`TruncatedLimit`**（退出码 2）
   - `maxCells`、`maxParas`、`maxShapes` 超出允许范围，例如设成 `0`
   - `setShapeFormat` 的 `sz` 大于 400000
+  - 出图请求的整数 `dpi` 小于 24 或大于 600。中文文案是「dpi 允许范围是 24 到 600」
 - **`OpcOpen`**（退出码 3）
   - 不是 ZIP，或缺少 `[Content_Types].xml` / 根关系
   - 条目声明的未压缩大小达到压缩后大小的 4096 倍，或压缩后为 0 且声明大于 0
@@ -1246,7 +1249,8 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - docx 与 pptx 上发 `exportSparklineImage` 报 `InvalidField`
 - `exportSheetImage` 找不到工作表报 `IdNotFound`
 - `exportSheetImage` 的 id 不是 `sheet:{name}` 报 `InvalidId`
-- 画不了已用区域，或宽高不在 1 到 4096 像素之间，`exportSheetImage` 报 `NotImplemented`。压到出图范围上、这一刀画不了的图片和形状改画报错占位，不因此整表失败。图表和编组里画不了的对象仍报 `NotImplemented`
+- 画不了已用区域，或宽高不在 1 到 4096 像素之间，`exportSheetImage` 报 `NotImplemented`。压到出图范围上、这一刀画不了的图片和形状改画报错占位，不因此整表失败。工作表上的 SmartArt 按缓存、专用回退和家族方块画；画不出时同样改占位。图表和编组里画不了的对象仍报 `NotImplemented`
+- `exportSheetImage` 的 `tilePx` 不是整数、小于 1 或大于 4096，报 `NotImplemented`
 - 数字格式只有分号、分成两段到四段且每段都空时，数字不画。四段时文字和布尔也不画。其它带分号或方括号的格式报 `NotImplemented`
 - `timePeriod` 用规则里的公式，按 `expression` 同一套求值。纯色差分可以铺。没有公式、求不了，或带差分边框，报 `NotImplemented`
 - 两种纯色的图案可以画。虚线、点线、发丝、双线、点划线和斜点划线也可以画。斜线边框、渐变填充、半透明图案色、认不出的图案，以及条件格式里的图案，仍报 `NotImplemented`
@@ -1270,6 +1274,7 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - xlsx 与 docx 上发 `exportSlideImage` 报 `InvalidField`
 - `exportPageImage` 的 id 不是 `page:N` 报 `InvalidId`。页不存在报 `IdNotFound`
 - 画不了的页，`exportPageImage` 报 `NotImplemented`。有字页在 Windows 和非 Windows 上都会画。范围见 [json-contract.md](json-contract.md) 的 `exportPageImage`
+- `includeSupported` 省略或为 `false` 时，上述失败只返回短句「这一页还不能画出 PNG。」。为 `true` 时错误文案附上已支持与还不画的清单。这个字段不改出图结果
 - xlsx 与 pptx 上发 `exportPageImage` 报 `InvalidField`
 - `id` 不是图表 id 报 `InvalidId`
 - 没有 embedding 报 `OpcPartMissing`

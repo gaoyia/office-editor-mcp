@@ -9,11 +9,12 @@ fn paint_sp(
     width: u32,
     height: u32,
     dpi: RenderDpi,
+    hatch_scale: Option<u32>,
 ) -> Result<(), Error> {
     if shape_ph(sp).is_some() && slide_part_is_slide(part) && !PH_RESOLVED.with(|c| c.get()) {
         if let Some(resolved) = resolve_slide_placeholder(pkg, part, sp)? {
             PH_RESOLVED.with(|c| c.set(true));
-            let painted = paint_sp(pkg, part, &resolved, chain, rgb, bg, width, height, dpi);
+            let painted = paint_sp(pkg, part, &resolved, chain, rgb, bg, width, height, dpi, None);
             PH_RESOLVED.with(|c| c.set(false));
             return painted;
         }
@@ -26,7 +27,7 @@ fn paint_sp(
         .and_then(|geom| geom.attr("prst"))
         .unwrap_or("");
     match prst {
-        "rect" => paint_rect(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi),
+        "rect" => paint_rect(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi, hatch_scale),
         "ellipse" => paint_ellipse(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi),
         "roundRect" => paint_round(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi),
         "line" | "lineInv" | "straightConnector1" => {
@@ -74,6 +75,22 @@ fn paint_preset_geom(
         return Ok(());
     }
     let geom = sp_pr.child_by_local("prstGeom");
+    if try_paint_native_funnel(
+        pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi, &effects, geom, x, y, cx, cy,
+    ) || try_paint_native_snip_stroke(
+        pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi, &effects, geom, x, y, cx, cy,
+    ) {
+        let (tx, ty, tw, th) = (
+            emu_px(x, dpi),
+            emu_px(y, dpi),
+            emu_px(cx, dpi),
+            emu_px(cy, dpi),
+        );
+        if tw > 0 && th > 0 {
+            paint_tx(pkg, part, sp, tx, ty, tw, th, rgb, width, height, dpi);
+        }
+        return Ok(());
+    }
     let layers = if prst.is_empty() {
         super::geom_path::cust_geom_layers(sp_pr, wf, hf)?.ok_or_else(unsupported)?
     } else if let Some(shape) = preset_shape(prst, wf, hf, geom) {
@@ -129,6 +146,153 @@ fn paint_preset_geom(
         paint_tx(pkg, part, sp, tx, ty, tw, th, rgb, width, height, dpi);
     }
     Ok(())
+}
+
+/// Windows 上，本页未编组、未变换的不透明纯色漏斗走原生曲线填充。
+/// 条件不满足或 GDI+ 失败时返回 false，调用方继续走原来的折线路径。
+#[allow(clippy::too_many_arguments)]
+fn try_paint_native_funnel(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+    prst: &str,
+    chain: &[super::layout_check::GroupXfrm],
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+    geom: Option<&Element>,
+    x: i64,
+    y: i64,
+    cx: i64,
+    cy: i64,
+) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi, effects, geom, x, y, cx, cy,
+        );
+        false
+    }
+    #[cfg(windows)]
+    {
+        if prst != "funnel"
+            || !slide_part_is_slide(part)
+            || !chain.is_empty()
+            || shape_ph(sp).is_some()
+            || uses_bg_fill(sp)
+            || sp_pr.child_by_local("custGeom").is_some()
+            || !effects.is_empty()
+            || sp_pr.child_by_local("scene3d").is_some()
+            || sp_pr.child_by_local("sp3d").is_some()
+        {
+            return false;
+        }
+        let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
+            return false;
+        };
+        if crate::xml::attr_is_true(xfrm, "flipH") || crate::xml::attr_is_true(xfrm, "flipV") {
+            return false;
+        }
+        if rot_radians(xfrm.attr("rot")).ok() != Some(0.0) {
+            return false;
+        }
+        if x < 0 || y < 0 || cx <= 0 || cy <= 0 {
+            return false;
+        }
+        let style = sp.child_by_local("style");
+        let no_ref = |name| {
+            style.and_then(|s| s.child_by_local(name)).is_none_or(|r| r.attr("idx") == Some("0"))
+        };
+        if !line_is_clear(sp_pr)
+            || (sp_pr.child_by_local("ln").is_none() && !no_ref("lnRef"))
+            || !no_ref("effectRef")
+        {
+            return false;
+        }
+        let Some(fill) = sp_pr.child_by_local("solidFill") else {
+            return false;
+        };
+        if sp_pr.element_children().any(|el| {
+            matches!(
+                el.local_name(),
+                "noFill" | "gradFill" | "blipFill" | "pattFill" | "grpFill"
+            )
+        }) {
+            return false;
+        }
+        let Some(color) = opaque_rgb(fill) else {
+            return false;
+        };
+        let Some((page_cx, page_cy)) = slide_page_emu(pkg) else {
+            return false;
+        };
+        if !emu_axis_exact_px(page_cx, dpi, width) || !emu_axis_exact_px(page_cy, dpi, height) {
+            return false;
+        }
+        let Some(left) = emu_edge_floor_half(x, dpi) else {
+            return false;
+        };
+        let Some(top) = emu_edge_floor_half(y, dpi) else {
+            return false;
+        };
+        let Some(right) = x.checked_add(cx).and_then(|v| emu_edge_floor_half(v, dpi)) else {
+            return false;
+        };
+        let Some(bottom) = y.checked_add(cy).and_then(|v| emu_edge_floor_half(v, dpi)) else {
+            return false;
+        };
+        let box_w = right - left;
+        let box_h = bottom - top;
+        if box_w <= 0 || box_h <= 0 {
+            return false;
+        }
+        let Some(figures) =
+            super::geom_path::funnel_curve_figures(f64::from(box_w), f64::from(box_h), geom)
+        else {
+            return false;
+        };
+        let ox = f64::from(left);
+        let oy = f64::from(top);
+        let device: Vec<Vec<DeviceFillSeg>> = figures
+            .into_iter()
+            .map(|figure| {
+                figure
+                    .into_iter()
+                    .map(|seg| match seg {
+                        super::geom_path::FunnelSeg::Line { from, to } => DeviceFillSeg::Line {
+                            x1: (from.0 + ox) as f32,
+                            y1: (from.1 + oy) as f32,
+                            x2: (to.0 + ox) as f32,
+                            y2: (to.1 + oy) as f32,
+                        },
+                        super::geom_path::FunnelSeg::Cubic { p0, p1, p2, p3 } => {
+                            DeviceFillSeg::Cubic {
+                                x1: (p0.0 + ox) as f32,
+                                y1: (p0.1 + oy) as f32,
+                                x2: (p1.0 + ox) as f32,
+                                y2: (p1.1 + oy) as f32,
+                                x3: (p2.0 + ox) as f32,
+                                y3: (p2.1 + oy) as f32,
+                                x4: (p3.0 + ox) as f32,
+                                y4: (p3.1 + oy) as f32,
+                            }
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        fill_device_alternate_figures(rgb, width, height, &device, color)
+    }
+}
+
+#[cfg(windows)]
+fn slide_page_emu(pkg: &Package) -> Option<(i64, i64)> {
+    let pres_part = opc::office_document_part(pkg).ok()?;
+    let pres = super::list_pin::parse_part(pkg, &pres_part).ok()?;
+    Some(super::picture::canvas_size(&pres.root))
 }
 
 fn preset_fill_color(
@@ -890,6 +1054,68 @@ fn rings_pixel_bounds(parts: &[&[(f64, f64)]]) -> Option<(i32, i32, i32, i32)> {
     ))
 }
 
+fn page_hatch_scale(emu: [i64; 2], pixels: [u32; 2], dpi: RenderDpi) -> Option<u32> {
+    let d = dpi.get() as u32;
+    (cfg!(windows)
+        && matches!(d, 96 | 192 | 288 | 384 | 480 | 576)
+        && pixels.into_iter().all(|px| (1..=4096).contains(&px))
+        && emu.into_iter().zip(pixels).all(|(size, px)| {
+            i128::from(size) * i128::from(d) == i128::from(px) * 914_400
+        }))
+    .then_some(d / 96)
+}
+
+#[cfg(windows)]
+fn paint_page_hatch(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    [x0, y0, x1, y1]: [i64; 4],
+    fill: &Element,
+    patt: super::pattern_fill::PatternFill,
+    scale: Option<u32>,
+) -> bool {
+    let Some(scale) = scale else { return false };
+    if !["fgClr", "bgClr"].into_iter().all(|slot| {
+        fill.child_by_local(slot).and_then(only_child).is_some_and(|clr| {
+            clr.local_name() == "srgbClr" && clr.element_children().next().is_none()
+        })
+    }) {
+        return false;
+    }
+    let Some(tile) = patt.prst.hatch_style().and_then(|style| {
+        crate::xlsx::device_hatch_tile(style, patt.fg, patt.bg)
+    }) else {
+        return false;
+    };
+    let range = |a: i64, b: i64, limit: u32| {
+        a.clamp(0, i64::from(limit)) as usize..b.clamp(0, i64::from(limit)) as usize
+    };
+    let xs = range(x0, x1, width);
+    let scale = scale as usize;
+    for y in range(y0, y1, height) {
+        let row = &tile[y / scale % 8 * 8..][..8];
+        for x in xs.clone() {
+            let i = (y * width as usize + x) * 3;
+            rgb[i..i + 3].copy_from_slice(&row[x / scale % 8]);
+        }
+    }
+    true
+}
+
+#[cfg(not(windows))]
+fn paint_page_hatch(
+    _: &mut [u8],
+    _: u32,
+    _: u32,
+    _: [i64; 4],
+    _: &Element,
+    _: super::pattern_fill::PatternFill,
+    _: Option<u32>,
+) -> bool {
+    false
+}
+
 fn parse_patt_fill(
     pkg: &Package,
     part: &str,
@@ -1227,13 +1453,14 @@ fn star_poly(n: u32, w: f64, h: f64, adj: i64) -> Vec<(f64, f64)> {
 }
 
 fn plus_poly(w: f64, h: f64, ss: f64, adj: i64) -> Vec<(f64, f64)> {
-    // adj 是从中心到臂缘的一半厚度，相对 ss 的十万分之一；缺省 25000 时臂宽为 ss/4。
+    // adj 是从边到臂缘的内缩距离，相对 ss 的十万分之一；臂宽 = 边长 - 2 × 内缩。
+    // 缺省 25000 时内缩为 ss/4，方形的臂宽为 ss/2。
     let a = pin(adj, 0, 50_000) as f64 / 100_000.0;
-    let half = (ss * a).min(w / 2.0).min(h / 2.0);
-    let x1 = w / 2.0 - half;
-    let x2 = w / 2.0 + half;
-    let y1 = h / 2.0 - half;
-    let y2 = h / 2.0 + half;
+    let inset = (ss * a).min(w / 2.0).min(h / 2.0);
+    let x1 = inset;
+    let x2 = w - inset;
+    let y1 = inset;
+    let y2 = h - inset;
     vec![
         (x1, 0.0),
         (x2, 0.0),
@@ -1322,37 +1549,53 @@ fn left_right_arrow_poly(w: f64, h: f64, ss: f64, geom: Option<&Element>) -> Vec
 }
 
 fn quad_arrow_poly(w: f64, h: f64, ss: f64, geom: Option<&Element>) -> Vec<(f64, f64)> {
-    let a1 = pin(av_val(geom, "adj1", 22_500), 0, 50_000) as f64 / 100_000.0;
-    let a2 = pin(av_val(geom, "adj2", 22_500), 0, 50_000) as f64 / 100_000.0;
-    let a3 = pin(av_val(geom, "adj3", 22_500), 0, 50_000) as f64 / 100_000.0;
-    let hl = (ss * a2).min(w / 2.0).min(h / 2.0);
-    let hw = (ss * a1).min(w / 2.0).min(h / 2.0);
-    let sh = (ss * a3 / 2.0).min(hw).min(w / 2.0).min(h / 2.0);
+    // Preset guides: adj1 shaft thickness, adj2 arrowhead width, adj3 arrowhead
+    // length (each as a fraction of ss). Pins follow the preset maxAdj chain.
+    // Path must include the four inner corners; skipping them draws diagonal
+    // chords across the empty quadrants and fills a blunt thick cross.
+    let raw2 = av_val(geom, "adj2", 22_500);
+    let a2 = pin(raw2, 0, 50_000) as f64 / 100_000.0;
+    let max_adj1 = (raw2 * 2).clamp(0, 100_000);
+    let raw1 = av_val(geom, "adj1", 22_500);
+    let a1 = pin(raw1, 0, max_adj1) as f64 / 100_000.0;
+    let max_adj3 = ((100_000 - max_adj1) / 2).max(0);
+    let raw3 = av_val(geom, "adj3", 22_500);
+    let a3 = pin(raw3, 0, max_adj3) as f64 / 100_000.0;
+    // x1=ss*a3/100000, dx2=ss*a2/100000, dx3=ss*a1/200000
+    let hl = (ss * a3).min(w / 2.0).min(h / 2.0);
+    let hw = (ss * a2).min(w / 2.0).min(h / 2.0);
+    let sh = (ss * a1 / 2.0).min(hw).min(w / 2.0).min(h / 2.0);
     let cx = w / 2.0;
     let cy = h / 2.0;
     vec![
         (cx, 0.0),
         (cx + hw, hl),
         (cx + sh, hl),
+        (cx + sh, cy - sh),
         (w - hl, cy - sh),
         (w - hl, cy - hw),
         (w, cy),
         (w - hl, cy + hw),
         (w - hl, cy + sh),
+        (cx + sh, cy + sh),
         (cx + sh, h - hl),
         (cx + hw, h - hl),
         (cx, h),
         (cx - hw, h - hl),
         (cx - sh, h - hl),
+        (cx - sh, cy + sh),
         (hl, cy + sh),
         (hl, cy + hw),
         (0.0, cy),
         (hl, cy - hw),
         (hl, cy - sh),
+        (cx - sh, cy - sh),
         (cx - sh, hl),
         (cx - hw, hl),
     ]
 }
+
+
 
 fn lightning_poly(w: f64, h: f64) -> Vec<(f64, f64)> {
     const UNIT: [(f64, f64); 11] = [

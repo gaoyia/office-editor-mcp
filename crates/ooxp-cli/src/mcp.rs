@@ -497,13 +497,13 @@ fn field_schema(action: &str, field: &str, lang: Lang) -> Value {
             )
         }),
         "tilePx" => json!({
-            "type": "integer",
+            "type": ["integer", "null"],
             "minimum": 1,
             "maximum": 4096,
             "description": say(
                 lang,
-                "可选。把工作表出图切成不超过此边长的 PNG 块。",
-                "Optional. Split the sheet export into PNG tiles no larger than this edge length."
+                "可选。切块边长，整数 1 到 4096。省略或 null 时不切块，写出一张 PNG。未超限时仍一张 PNG。超限时写出多张，响应 paths 列出全部路径。",
+                "Optional. Tile edge length, an integer from 1 to 4096. Omitted or null does not tile and writes one PNG. When the picture stays within the limit, one PNG is still written. When it exceeds the limit, multiple files are written and paths lists every path."
             )
         }),
         "includeSupported" => json!({
@@ -1318,6 +1318,38 @@ mod tests {
                 "help"
             ]
         );
+    }
+
+    #[test]
+    fn export_sheet_image_tile_px_allows_null() {
+        let response = reply(r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#).unwrap();
+        let parsed: Value = serde_json::from_str(&response).unwrap();
+        let tools = parsed["result"]["tools"].as_array().unwrap();
+        let sheet = tools
+            .iter()
+            .find(|tool| tool["name"] == "exportSheetImage")
+            .unwrap();
+        let tile = &sheet["inputSchema"]["properties"]["tilePx"];
+        let types = tile["type"].as_array().expect("tilePx type 应为数组");
+        assert!(types.iter().any(|item| item == "integer"));
+        assert!(types.iter().any(|item| item == "null"));
+        assert_eq!(tile["minimum"], 1);
+        assert_eq!(tile["maximum"], 4096);
+        let desc = tile["description"].as_str().unwrap();
+        assert!(desc.contains("null"));
+        assert!(desc.contains("paths"));
+        for name in [
+            "exportChartImage",
+            "exportSparklineImage",
+            "exportSlideImage",
+            "exportPageImage",
+        ] {
+            let tool = tools.iter().find(|item| item["name"] == name).unwrap();
+            assert!(
+                tool["inputSchema"]["properties"].get("tilePx").is_none(),
+                "{name} 不得列出 tilePx"
+            );
+        }
     }
 
     #[test]

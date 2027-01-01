@@ -1,6 +1,18 @@
     use super::*;
 
     #[test]
+    fn premul_overlay_rounds_remaining_destination() {
+        // 直通 200@128 预乘后为 100；白底贡献 round(255*127/255)=127，合计 227。
+        assert_eq!(premul_channel(200, 128), 100);
+        assert_eq!(
+            over_premul([255, 255, 255], [100, 20, 20, 128]),
+            [227, 147, 147]
+        );
+        assert_eq!(over_premul([10, 20, 30], [0, 0, 0, 0]), [10, 20, 30]);
+        assert_eq!(over_premul([10, 20, 30], [40, 50, 60, 255]), [40, 50, 60]);
+    }
+
+    #[test]
     fn transparent_resize_uses_alpha_weighted_color_and_keeps_source_edges() {
         let image = Rgba {
             w: 2,
@@ -2550,6 +2562,64 @@
         RenderDpi::from_request(body.as_object().unwrap()).unwrap()
     }
 
+    #[test]
+    fn page_hatch_requires_two_exact_canvas_axes() {
+        let emu = [914_400, 1_828_800];
+        assert_eq!(
+            page_hatch_scale(emu, [96, 192], dpi_at(96)),
+            cfg!(windows).then_some(1)
+        );
+        assert_eq!(
+            page_hatch_scale(emu, [192, 384], dpi_at(192)),
+            cfg!(windows).then_some(2)
+        );
+        assert_eq!(
+            page_hatch_scale(emu, [288, 576], dpi_at(288)),
+            cfg!(windows).then_some(3)
+        );
+        assert_eq!(
+            page_hatch_scale(emu, [384, 768], dpi_at(384)),
+            cfg!(windows).then_some(4)
+        );
+        assert_eq!(
+            page_hatch_scale(emu, [480, 960], dpi_at(480)),
+            cfg!(windows).then_some(5)
+        );
+        assert_eq!(
+            page_hatch_scale(emu, [576, 1152], dpi_at(576)),
+            cfg!(windows).then_some(6)
+        );
+        assert_eq!(
+            page_hatch_scale([emu[0] + 1, emu[1]], [96, 192], dpi_at(96)),
+            None
+        );
+        assert_eq!(
+            page_hatch_scale([emu[0], emu[1] + 1], [192, 384], dpi_at(192)),
+            None
+        );
+        assert_eq!(
+            page_hatch_scale([emu[0] + 1, emu[1]], [288, 576], dpi_at(288)),
+            None
+        );
+        assert_eq!(
+            page_hatch_scale([emu[0], emu[1] + 1], [384, 768], dpi_at(384)),
+            None
+        );
+        assert_eq!(page_hatch_scale(emu, [144, 288], dpi_at(144)), None);
+        assert_eq!(page_hatch_scale(emu, [240, 480], dpi_at(240)), None);
+        // 4096 仍允许；再大一档即使等式成立也回退。
+        let wide = [39_014_400, 9_144_000];
+        assert_eq!(
+            page_hatch_scale(wide, [4096, 960], dpi_at(96)),
+            cfg!(windows).then_some(1)
+        );
+        assert_eq!(
+            page_hatch_scale([39_023_925, 9_144_000], [4097, 960], dpi_at(96)),
+            None
+        );
+        assert_eq!(page_hatch_scale(emu, [0, 192], dpi_at(96)), None);
+    }
+
     fn rect_stroke_pr(width: &str, fill: &str, x: i64, extra: &str) -> crate::xml::Document {
         let xml = format!(
             r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><a:xfrm><a:off x="{x}" y="914400"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{fill}<a:ln w="{width}"{extra}><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></p:spPr>"#
@@ -2757,6 +2827,7 @@
                 400,
                 300,
                 dpi96,
+                None,
             )
             .unwrap();
             rgb
@@ -3003,3 +3074,218 @@
             }
         }
     }
+    #[test]
+    fn quad_arrow_reads_av_and_keeps_inner_corners() {
+        let xml = concat!(
+            r#"<a:prstGeom xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" prst="quadArrow">"#,
+            r#"<a:avLst>"#,
+            r#"<a:gd name="adj1" fmla="val 2000"/>"#,
+            r#"<a:gd name="adj2" fmla="val 4000"/>"#,
+            r#"<a:gd name="adj3" fmla="val 5000"/>"#,
+            r#"</a:avLst></a:prstGeom>"#,
+        );
+        let doc = crate::xml::parse(xml.as_bytes()).expect("xml");
+        let geom = &doc.root;
+        assert_eq!(av_val(Some(geom), "adj1", -1), 2000);
+        let ss = 1000.0;
+        let pts = quad_arrow_poly(ss, ss, ss, Some(geom));
+        assert_eq!(pts.len(), 24);
+        // Inner NE corner must exist so the shaft stays thin.
+        assert!(
+            pts.iter().any(|&(x, y)| (x - 510.0).abs() < 1e-6 && (y - 490.0).abs() < 1e-6),
+            "missing inner corner {:?}",
+            pts
+        );
+        let w = 400u32;
+        let h = 400u32;
+        let mut rgb = vec![255u8; (w * h * 3) as usize];
+        assert!(smartart_paint_preset_fill(
+            &mut rgb, w, h, 0, 0, 400, 400, "quadArrow", Some(geom),
+            [120, 120, 120], 255, None, [0, 0, 0], 0,
+        ));
+        let mut best = 0i32;
+        let mut run = 0i32;
+        for y in 0..h {
+            let i = ((y * w + 300) * 3) as usize;
+            if rgb[i] < 250 {
+                run += 1;
+                best = best.max(run);
+            } else {
+                run = 0;
+            }
+        }
+        assert!(best <= 12, "shaft thickness at x=300 want ~8 got {}", best);
+    }
+
+    #[test]
+    fn ink_native_ceil_himetric_rounds_up() {
+        assert_eq!(ink_ceil_himetric(0), Some(0.0));
+        assert_eq!(ink_ceil_himetric(1), Some(1.0));
+        assert_eq!(ink_ceil_himetric(360), Some(1.0));
+        assert_eq!(ink_ceil_himetric(361), Some(2.0));
+        assert_eq!(ink_ceil_himetric(1_828_800), Some(5080.0));
+        assert_eq!(ink_ceil_himetric(1_828_800 + 4763), Some(5094.0));
+        assert_eq!(ink_ceil_himetric(-1), None);
+        assert_eq!(
+            ink_ceil_himetric(i64::MAX),
+            Some((i64::MAX / 360 + 1) as f64)
+        );
+    }
+
+    #[test]
+    fn ink_native_logical_axis_uses_span_plus_one() {
+        // 向零取整后 lo=1000、hi=10000，框长 ceil(3810000/360)=10584 himetric。
+        let len = ink_ceil_himetric(3_810_000).unwrap();
+        assert_eq!(len, 10584.0);
+        assert!((ink_logical_axis(1000, 1000, 10000, len) - 1000.0).abs() < 1e-12);
+        let end = ink_logical_axis(10000, 1000, 10000, len);
+        assert!((end - (1000.0 + 9000.0 * 10584.0 / 9001.0)).abs() < 1e-9);
+        // 退化单轴：hi−lo+1 = 1，全部落到最小值。
+        assert_eq!(ink_logical_axis(1500, 1500, 1500, 5292.0), 1500.0);
+        assert!(ink_logical_axis(0, i64::MIN, i64::MAX, len).is_finite());
+    }
+
+    #[test]
+    fn ink_native_trace_truncates_toward_zero() {
+        let xml = r#"<trace xmlns="http://www.w3.org/2003/InkML">1.9 -1.9, 0.15 0.20, -0.8 2.1</trace>"#;
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let pts = ink_trace_trunc(&doc.root).unwrap();
+        assert_eq!(pts, vec![(1, -1), (0, 0), (0, 2)]);
+    }
+
+    #[test]
+    fn ink_native_trace_requires_absolute_xy_pairs() {
+        for trace in ["1 2 3, 4 5 6", "0 0, '5 5", "0 0, 9223372036854775808 1"] {
+            let xml = format!("<trace>{trace}</trace>");
+            let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+            assert!(ink_trace_trunc(&doc.root).is_none());
+        }
+    }
+
+    #[test]
+    fn ink_native_coincident_and_axis_aligned() {
+        assert!(ink_points_coincide(&[(0, 0), (0, 0), (0, 0)]));
+        assert!(!ink_points_coincide(&[(0, 0), (10, 0)]));
+        assert!(!ink_points_coincide(&[(3, 1), (3, 8)]));
+    }
+
+    #[test]
+    fn ink_native_width_units_are_explicit() {
+        assert_eq!(ink_width_himetric(200.0, "himetric"), Some(200.0));
+        assert_eq!(ink_width_himetric(0.08, "in"), Some(0.08 * 2540.0));
+        assert_eq!(ink_width_himetric(400.0, "dev"), None);
+        assert_eq!(ink_width_himetric(1.0, "cm"), None);
+        assert_eq!(ink_width_himetric(1.0, "unknown"), None);
+        assert_eq!(ink_width_himetric(0.0, "himetric"), None);
+    }
+
+    #[test]
+    fn ink_native_canvas_scale_matches_standard_slide() {
+        let s96 = ink_canvas_scale(12_192_000, 1280).unwrap();
+        assert!((s96 - 96.0 / 2540.0).abs() < 1e-12);
+        let s144 = ink_canvas_scale(12_192_000, 1920).unwrap();
+        assert!((s144 - 144.0 / 2540.0).abs() < 1e-12);
+        let s192 = ink_canvas_scale(12_192_000, 2560).unwrap();
+        assert!((s192 - 192.0 / 2540.0).abs() < 1e-12);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cover_geom_uses_576_unit_page_and_max_axis_dpi() {
+        // 宽屏 109 DPI 的请求画布是 1453×818，中间画布与它同大。
+        let geom = cover_geom(12_192_000, 6_858_000, 1453, 818).unwrap();
+        assert_eq!((geom.mw, geom.mh, geom.dpi, geom.iw, geom.ih), (7680, 4320, 109, 1453, 818));
+        let same = cover_geom(12_192_000, 6_858_000, 1280, 720).unwrap();
+        assert_eq!((same.dpi, same.iw, same.ih), (96, 1280, 720));
+        // 页高 6857206 与 6857207 跨过 576 单位半格，末行覆盖随之换档。
+        let before = cover_geom(12_192_000, 6_857_206, 1453, 818).unwrap();
+        let after = cover_geom(12_192_000, 6_857_207, 1453, 818).unwrap();
+        assert_ne!(page_bottom_q(before), page_bottom_q(after));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cover_background_last_row_matches_three_quarter_white_mix() {
+        let geom = cover_geom(12_192_000, 6_858_000, 1453, 818).unwrap();
+        let rgb = paint_cover_background(geom, [0xAA, 0xBB, 0xCC]);
+        let last = ((geom.ih as usize - 1) * geom.iw as usize) * 3;
+        assert_eq!(&rgb[last..last + 3], &[0xC0, 0xCC, 0xD9]);
+        let prev = ((geom.ih as usize - 2) * geom.iw as usize) * 3;
+        assert_eq!(&rgb[prev..prev + 3], &[0xAA, 0xBB, 0xCC]);
+        let full = cover_geom(12_192_000, 6_858_000, 1280, 720).unwrap();
+        let filled = paint_cover_background(full, [0xAA, 0xBB, 0xCC]);
+        assert!(filled.chunks(3).all(|px| px == [0xAA, 0xBB, 0xCC]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cover_resample_keeps_identity_and_rounds_after_both_axes() {
+        let src = vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120];
+        assert_eq!(resample_cover(src.clone(), 2, 2, 2, 2), src);
+        let up = resample_cover(src, 2, 2, 3, 3);
+        assert_eq!(up.len(), 27);
+        assert_eq!(&up[0..3], &[10, 20, 30]);
+        assert_eq!(&up[12..15], &[85, 95, 105]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cover_rect_clips_before_converting_to_pixel_indices() {
+        let geom = cover_geom(12_192_000, 6_858_000, 1280, 720).unwrap();
+        let bg = [255; 3];
+        let off_page = CoverRect {
+            x: -40_000,
+            y: 0,
+            cx: 9_525,
+            cy: 9_525,
+            color: [0; 3],
+        };
+        let far_right = CoverRect {
+            x: i64::MAX - 1,
+            cx: i64::MAX,
+            ..off_page
+        };
+        let rgb = paint_cover_scene(geom, bg, &[off_page, far_right]);
+        assert!(rgb.iter().all(|&channel| channel == 255));
+
+        let clipped = CoverRect { x: -9_525, cx: 19_050, ..off_page };
+        let rgb = paint_cover_scene(geom, bg, &[clipped]);
+        assert_eq!(&rgb[..6], &[0, 0, 0, 255, 255, 255]);
+    }
+
+    #[cfg(windows)]
+    fn dpi_of(value: i64) -> RenderDpi {
+        let mut obj = serde_json::Map::new();
+        obj.insert("dpi".into(), serde_json::json!(value));
+        RenderDpi::from_request(&obj).unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_connector_half_width_keeps_scale_order() {
+        // 19050 EMU 在 120 DPI 是精确 2.5 像素。名义宽度进成 3，纯色笔宽因单精度比例落成 2。
+        let dpi120 = dpi_of(120);
+        assert!(native_connector_width_is_half(19_050, dpi120));
+        assert_eq!(native_connector_half_nominal(19_050, dpi120), Some(3));
+        assert_eq!(native_connector_half_solid_pen(19_050, dpi120), Some(2));
+        assert_eq!(native_connector_raw_px(19_050, dpi120), 2.5);
+        // 同一线宽在 168 DPI 是精确 3.5 像素。名义宽度仍是 3，纯色笔宽进成 4。
+        let dpi168 = dpi_of(168);
+        assert!(native_connector_width_is_half(19_050, dpi168));
+        assert_eq!(native_connector_half_nominal(19_050, dpi168), Some(3));
+        assert_eq!(native_connector_half_solid_pen(19_050, dpi168), Some(4));
+        // 144 DPI 的 15875 EMU 也是精确 2.5，名义宽度和纯色笔宽都是 3。
+        let dpi144 = dpi_of(144);
+        assert!(native_connector_width_is_half(15_875, dpi144));
+        assert_eq!(native_connector_half_nominal(15_875, dpi144), Some(3));
+        assert_eq!(native_connector_half_solid_pen(15_875, dpi144), Some(3));
+        // 非半整数不得误判。未取整线宽必须先算 `dpi / 914400`，再乘源 EMU。
+        assert!(!native_connector_width_is_half(19_050, dpi_of(96)));
+        assert!(!native_connector_width_is_half(19_050, dpi144));
+        assert_eq!(
+            native_connector_raw_px(19_050, dpi120),
+            19_050.0 * (120.0 / 914_400.0)
+        );
+    }
+
+

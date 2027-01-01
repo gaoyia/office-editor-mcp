@@ -2353,58 +2353,130 @@ pub(super) fn table_style_first_row_fill_is_applied() {
 
 #[cfg(windows)]
 #[test]
-pub(super) fn table_style_band1_horz_fill_is_applied() {
-    let src = create_empty_table("style-band", 3, 2);
-    let styled = add_table_style(
-        &src,
-        "style",
-        concat!(
-            r#"<w:style w:type="table" w:styleId="BandH">"#,
-            r#"<w:name w:val="BandH"/>"#,
-            r#"<w:tblStylePr w:type="band1Horz">"#,
-            r#"<w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="00AAFF"/></w:tcPr>"#,
-            r#"</w:tblStylePr></w:style>"#,
+pub(super) fn table_style_bands_follow_word() {
+    let white = [255, 255, 255];
+    let blue = [0, 170, 255];
+    let size1 = r#"<w:tblStyleRowBandSize w:val="1"/>"#;
+    let size2 = r#"<w:tblStyleRowBandSize w:val="2"/>"#;
+    let col_size1 = r#"<w:tblStyleColBandSize w:val="1"/>"#;
+    let empty_edge = r#"<w:tblStylePr w:type="firstRow"/>"#;
+    let bold_edge = r#"<w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr>"#;
+    // Word 16.0 以表内设置为先，其次看样式链，未指定时不启用条带。
+    let cases = [
+        ("implicit", "", "", "", true, false, [[white; 2]; 3]),
+        (
+            "row1",
+            size1,
+            "",
+            "",
+            true,
+            false,
+            [[blue; 2], [white; 2], [blue; 2]],
         ),
-    );
-    let doc = apply_ops(
-        &styled,
-        json!([{
-            "op": "setTableStyle",
-            "id": "table:1",
-            "style": "style:BandH",
-            "look": {
-                "firstRow": false,
-                "lastRow": false,
-                "firstColumn": false,
-                "lastColumn": false,
-                "bandedRows": true,
-                "bandedColumns": false
+        (
+            "row2",
+            size2,
+            "",
+            "",
+            true,
+            false,
+            [[blue; 2], [blue; 2], [white; 2]],
+        ),
+        (
+            "direct",
+            "",
+            size1,
+            "",
+            true,
+            false,
+            [[blue; 2], [white; 2], [blue; 2]],
+        ),
+        (
+            "override",
+            size2,
+            size1,
+            "",
+            true,
+            false,
+            [[blue; 2], [white; 2], [blue; 2]],
+        ),
+        (
+            "empty-edge",
+            size1,
+            "",
+            empty_edge,
+            true,
+            true,
+            [[blue; 2], [white; 2], [blue; 2]],
+        ),
+        (
+            "bold-edge",
+            size1,
+            "",
+            bold_edge,
+            true,
+            true,
+            [[white; 2], [blue; 2], [white; 2]],
+        ),
+        ("col-implicit", "", "", "", false, false, [[white; 2]; 3]),
+        ("col1", col_size1, "", "", false, false, [[blue, white]; 3]),
+        (
+            "col-direct",
+            "",
+            col_size1,
+            "",
+            false,
+            false,
+            [[blue, white]; 3],
+        ),
+    ];
+    for (tag, style_size, direct_size, edge, rows, first_row, expected) in cases {
+        let src = create_empty_table(&format!("style-band-{tag}"), 3, 2);
+        let band = if rows { "band1Horz" } else { "band1Vert" };
+        let styled = add_table_style(
+            &src,
+            "style",
+            &format!(
+                r#"<w:style w:type="table" w:styleId="BaseBand"><w:name w:val="BaseBand"/>
+                <w:tblPr>{style_size}</w:tblPr></w:style>
+                <w:style w:type="table" w:styleId="Band"><w:name w:val="Band"/>
+                <w:basedOn w:val="BaseBand"/>{edge}
+                <w:tblStylePr w:type="{band}">
+                <w:tcPr><w:shd w:val="clear" w:fill="00AAFF"/></w:tcPr>
+                </w:tblStylePr></w:style>"#,
+            ),
+        );
+        let mut doc = apply_ops(
+            &styled,
+            json!([{
+                "op": "setTableStyle",
+                "id": "table:1",
+                "style": "style:Band",
+                "look": {
+                    "firstRow": first_row,
+                    "lastRow": false,
+                    "firstColumn": false,
+                    "lastColumn": false,
+                    "bandedRows": rows,
+                    "bandedColumns": !rows
+                }
+            }]),
+        );
+        if !direct_size.is_empty() {
+            doc = rewrite_document_xml(&doc, "direct", |xml| {
+                xml.replacen("</w:tblPr>", &format!("{direct_size}</w:tblPr>"), 1)
+            });
+        }
+        let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+        let ys = table_line_ys(&rgb, 794, 144, 100, 220);
+        assert_eq!(ys.len(), 4, "{tag}：应有四条横线，实际为 {ys:?}");
+        for (row, cells) in expected.iter().enumerate() {
+            let y = (ys[row] + ys[row + 1]) / 2;
+            for (col, x) in [144, 240].into_iter().enumerate() {
+                assert_eq!(pixel(&rgb, 794, x, y), cells[col], "{tag}，格 {row}:{col}");
             }
-        }]),
-    );
-    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
-    let ys = table_line_ys(&rgb, 794, 144, 100, 220);
-    assert!(ys.len() >= 4, "expected 4 grid lines, got {ys:?}");
-    let mid = |i: usize| (ys[i] + ys[i + 1]) / 2;
-    let fill = [0u8, 170, 255];
-    assert_eq!(
-        pixel(&rgb, 794, 144, mid(0)),
-        fill,
-        "row0 band1 y={}",
-        mid(0)
-    );
-    assert_eq!(
-        pixel(&rgb, 794, 144, mid(1)),
-        [255, 255, 255],
-        "row1 band2 y={}",
-        mid(1)
-    );
-    assert_eq!(
-        pixel(&rgb, 794, 144, mid(2)),
-        fill,
-        "row2 band1 y={}",
-        mid(2)
-    );
+        }
+    }
 }
 
 #[cfg(windows)]

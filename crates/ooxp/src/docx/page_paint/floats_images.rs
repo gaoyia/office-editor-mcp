@@ -1109,29 +1109,71 @@ pub(super) fn try_decode_hosted_smartart(
     let ids = crate::smartart::rel_ids(frame);
     let dm = ids.dm.filter(|s| !s.is_empty()).ok_or_else(unsupported)?;
     let data_part = opc::resolve_id(pkg, doc_part, &dm).map_err(|_| unsupported())?;
+    // Word stores a drawing cache for SmartArt. Paint that cache with the same
+    // cache renderer used for slides, instead of the no-cache grid.
+    if width_px > 0 && height_px > 0 {
+        let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
+        if crate::pptx::paint_host_smartart_cache(
+            pkg,
+            doc_part,
+            &data_part,
+            &mut rgb,
+            width_px,
+            height_px,
+            dpi,
+            0,
+            0,
+            width_px as i32,
+            height_px as i32,
+        ) {
+            let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
+            for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
+                dst[0] = src[0];
+                dst[1] = src[1];
+                dst[2] = src[2];
+                dst[3] = 255;
+            }
+            return Ok(Some(rgba));
+        }
+    }
     let bytes = pkg.get(&data_part).map_err(|_| unsupported())?;
     let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
     let texts = diagram_visible_texts(&doc.root);
     if texts.is_empty() {
         return Err(unsupported());
     }
-    let layout = ids
-        .lo
-        .as_deref()
-        .and_then(|lo| crate::smartart::unique_id_of(pkg, doc_part, lo))
-        .as_deref()
-        .and_then(crate::smartart::family_of);
-    if !matches!(
-        layout,
-        Some(crate::smartart::LayoutKind::Cycle) | Some(crate::smartart::LayoutKind::List)
-    ) || !(1..=8).contains(&texts.len())
-    {
-        return Err(unsupported());
-    }
     if width_px == 0 || height_px == 0 {
         return Err(unsupported());
     }
     if u64::from(width_px).saturating_mul(u64::from(height_px)) > MAX_PX.saturating_mul(MAX_PX) {
+        return Err(unsupported());
+    }
+    // 没有绘图缓存时，专用回退与幻灯片相同。
+    {
+        let mut rgb = vec![255u8; width_px as usize * height_px as usize * 3];
+        if crate::pptx::paint_host_smartart_dedicated(
+            pkg,
+            doc_part,
+            &data_part,
+            ids.lo.as_deref(),
+            &mut rgb,
+            width_px,
+            height_px,
+            dpi,
+            width_px as i32,
+            height_px as i32,
+        ) {
+            let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
+            for (src, dst) in rgb.chunks_exact(3).zip(rgba.chunks_exact_mut(4)) {
+                dst[0] = src[0];
+                dst[1] = src[1];
+                dst[2] = src[2];
+                dst[3] = 255;
+            }
+            return Ok(Some(rgba));
+        }
+    }
+    if !(1..=8).contains(&texts.len()) {
         return Err(unsupported());
     }
     let boxes =
@@ -1572,7 +1614,19 @@ pub(super) fn decode_pic_frame(
     {
         return Ok((cx, cy, width_px, height_px, rgba));
     }
-    let pic = find_local_desc(frame, "pic").ok_or_else(unsupported)?;
+    if let Some(rgba) = try_decode_host_drawing(pkg, doc_part, frame, width_px, height_px, dpi)? {
+        return Ok((cx, cy, width_px, height_px, rgba));
+    }
+    let Some(pic) = find_local_desc(frame, "pic") else {
+        // 认不出的 graphic 仍铺浅灰框，避免整页失败。
+        return Ok((
+            cx,
+            cy,
+            width_px,
+            height_px,
+            solid_rgba(width_px, height_px, [0xd9, 0xd9, 0xd9], 255),
+        ));
+    };
     let blip_fill = pic.child_by_local("blipFill").ok_or_else(unsupported)?;
     if blip_fill.child_by_local("tile").is_some() || fill_rect_moves(blip_fill) {
         return Err(unsupported());

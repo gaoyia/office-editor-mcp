@@ -1144,11 +1144,9 @@ pub(super) fn page_break_before_sends_second_paragraph_to_page_two() {
 #[cfg(windows)]
 #[test]
 pub(super) fn keep_next_moves_pair_to_page_two_when_only_one_line_remains() {
-    // 当前行距下 50 个空段会占满第 1 页。49 个空段才给正文留出页底一行。
-    // 49 空 + A 占满第一页（A 在页底），B 落到第 2 页。
-    // A 带 keepNext 时，A+B 应一起到第 2 页。
+    // Word 16.0：50 个空段后只剩一行。A 带 keepNext 时，两段一起移到第 2 页。
     let src = tmp("keep-next-src");
-    let mut paras = paragraphs(49);
+    let mut paras = paragraphs(50);
     paras.push(json!({ "text": "A" }));
     paras.push(json!({ "text": "B" }));
     run_ok(json!({
@@ -1173,7 +1171,7 @@ pub(super) fn keep_next_moves_pair_to_page_two_when_only_one_line_remains() {
     assert_eq!((by, bh), (101, 9));
     assert!(bx <= 97 && bw <= 9, "B ink ({bx},{by},{bw},{bh})");
 
-    let doc = inject_ppr_child_at(&src, 49, "keep-next", "<w:keepNext/>");
+    let doc = inject_ppr_child_at(&src, 50, "keep-next", "<w:keepNext/>");
     let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
     let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
     assert!(
@@ -1189,11 +1187,68 @@ pub(super) fn keep_next_moves_pair_to_page_two_when_only_one_line_remains() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn keep_next_respects_next_paragraph_page_split() {
+    // Word 16.0：两行或三行的下一段不能为了 keepNext 单独留一行在页底。
+    // 四行可以拆成两组；关闭孤行控制后，单独使用 keepLines 仍须整段保留。
+    let split = r#"<w:widowControl w:val="0"/>"#;
+    let keep_lines = r#"<w:keepLines/><w:widowControl w:val="0"/>"#;
+    for (count, text, keep_next, properties, expected) in [
+        (49, "B\nC", false, "", [1, 2]),
+        (49, "B\nC", true, "", [0, 3]),
+        (49, "B\nC", true, split, [2, 1]),
+        (49, "B\nC", true, keep_lines, [0, 3]),
+        (48, "B\nC\nD", false, "", [1, 3]),
+        (48, "B\nC\nD", true, "", [0, 4]),
+        (48, "B\nC\nD", true, split, [3, 1]),
+        (48, "B\nC\nD\nE", true, "", [3, 2]),
+    ] {
+        let src = tmp("keep-next-page-split");
+        let mut paras = paragraphs(count);
+        paras.push(json!({ "text": "A" }));
+        paras.push(json!({ "text": text }));
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "create",
+            "path": src.to_string_lossy(),
+            "document": { "paragraphs": paras }
+        }));
+        let mut fixture = src;
+        if keep_next {
+            fixture = inject_ppr_child_at(&fixture, count, "keep-next", "<w:keepNext/>");
+        }
+        if !properties.is_empty() {
+            fixture = inject_ppr_child_at(&fixture, count + 1, "next-properties", properties);
+        }
+        let count_ink_rows = |id| {
+            let (width, _, rgb) = decode_png(&export(&fixture, id).unwrap());
+            let mut in_line = false;
+            let mut lines = 0;
+            for row in rgb.chunks_exact(width as usize * 3) {
+                let ink = row.iter().any(|b| *b < 255);
+                lines += usize::from(ink && !in_line);
+                in_line = ink;
+            }
+            lines
+        };
+        assert_eq!(
+            [count_ink_rows("page:1"), count_ink_rows("page:2")],
+            expected,
+            "{count} empty paragraphs, {text:?}, keepNext={keep_next}, {properties}"
+        );
+        assert_eq!(
+            export(&fixture, "page:3").unwrap_err().code(),
+            ErrorCode::IdNotFound
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn keep_lines_keeps_wrapped_paragraph_together_when_widow_is_off() {
-    // wrap11 文本在 A4 上折成两行。49 个空段只剩一行空位。
+    // A4 上折成两行；在 Word 中，50 个空段后只剩一行空位。
     // 关闭 widowControl 时第一行会留在页 1；keepLines 则两行一起到页 2。
     let wrap = "This line is intentionally long enough that it should not fit on one A4 content width at Calibri eleven point without wrapping in Word.";
-    let mut paras = paragraphs(49);
+    let mut paras = paragraphs(50);
     paras.push(json!({ "text": wrap }));
     let src = tmp("keep-lines-src");
     run_ok(json!({
@@ -1202,7 +1257,7 @@ pub(super) fn keep_lines_keeps_wrapped_paragraph_together_when_widow_is_off() {
         "path": src.to_string_lossy(),
         "document": { "paragraphs": paras }
     }));
-    let split = inject_ppr_child_at(&src, 49, "widow-off", r#"<w:widowControl w:val="0"/>"#);
+    let split = inject_ppr_child_at(&src, 50, "widow-off", r#"<w:widowControl w:val="0"/>"#);
     let (_, _, s1) = decode_png(&export(&split, "page:1").unwrap());
     let (_, _, s2) = decode_png(&export(&split, "page:2").unwrap());
     let (_, _, _, h1) = ink_box(&s1, 794, 1123);
@@ -1218,7 +1273,7 @@ pub(super) fn keep_lines_keeps_wrapped_paragraph_together_when_widow_is_off() {
 
     let kept = inject_ppr_child_at(
         &src,
-        49,
+        50,
         "keep-lines",
         r#"<w:widowControl w:val="0"/><w:keepLines/>"#,
     );
@@ -1234,6 +1289,104 @@ pub(super) fn keep_lines_keeps_wrapped_paragraph_together_when_widow_is_off() {
         "kept wrapped para should start near the page-2 body top, ky={ky}"
     );
     assert!(kh >= 20, "page 2 should show both wrapped lines, kh={kh}");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn body_explicit_line_page_split_respects_widow_control() {
+    let src = tmp("page-line-split");
+    let mut paras = paragraphs(50);
+    paras.push(json!({ "text": "A\nB" }));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": paras }
+    }));
+
+    let (w, h, first) = decode_png(&export(&src, "page:1").unwrap());
+    assert!(first.iter().all(|&b| b == 255));
+    let (_, _, second) = decode_png(&export(&src, "page:2").unwrap());
+    assert!(ink_box(&second, w, h).3 >= 20);
+
+    let allow = inject_ppr_child_at(&src, 50, "page-split", r#"<w:widowControl w:val="0"/>"#);
+    let (_, _, first) = decode_png(&export(&allow, "page:1").unwrap());
+    let (_, _, second) = decode_png(&export(&allow, "page:2").unwrap());
+    assert!(ink_box(&first, w, h).1 >= 970);
+    assert_eq!(ink_box(&first, w, h).3, 9);
+    assert_eq!(ink_box(&second, w, h).3, 9);
+    assert_eq!(
+        export(&allow, "page:3").unwrap_err().code(),
+        ErrorCode::IdNotFound
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn body_single_line_page_thresholds_match_word() {
+    let src = create_text("page-threshold-template", "A");
+    // 每组为正文可容纳 A、B 的 Word 临界值。
+    let cases = [
+        (49, "Calibri", "Calibri", 22, 13697),
+        (50, "Calibri", "Calibri", 22, 13965),
+        (39, "Calibri", "Calibri", 28, 14014),
+        (50, "Arial", "Arial", 22, 13155),
+        (50, "Arial", "Calibri", 22, 13576),
+        (30, "Calibri", "Calibri", 32, 12500),
+    ];
+    let rpr =
+        |font, sz| format!(r#"<w:rFonts w:ascii="{font}" w:hAnsi="{font}"/><w:sz w:val="{sz}"/>"#);
+    for (count, odd, even, sz, limit) in cases {
+        for (height, filler) in [(limit - 1, false), (limit, false), (limit, true)] {
+            let mut paras = String::new();
+            for idx in 0..count {
+                let format = rpr(if idx % 2 == 0 { odd } else { even }, sz);
+                let run = if filler {
+                    format!("<w:r><w:rPr>{format}</w:rPr><w:t>I</w:t></w:r>")
+                } else {
+                    String::new()
+                };
+                paras.push_str(&format!(
+                    "<w:p><w:pPr><w:rPr>{format}</w:rPr></w:pPr>{run}</w:p>"
+                ));
+            }
+            for (letter, color) in [("A", "B00000"), ("B", "0000B0")] {
+                let format = rpr(even, sz);
+                paras.push_str(&format!(r#"<w:p><w:r><w:rPr>{format}<w:color w:val="{color}"/></w:rPr><w:t>{letter}</w:t></w:r></w:p>"#));
+            }
+            let doc = rewrite_document_xml(&src, "page-threshold", |xml| {
+                let start = xml.find("<w:body>").unwrap() + "<w:body>".len();
+                let end = xml.find("<w:sectPr").unwrap();
+                format!("{}{paras}{}", &xml[..start], &xml[end..]).replace(
+                    r#"w:bottom="1440""#,
+                    &format!(r#"w:bottom="{}""#, 16838 - 1440 - height),
+                )
+            });
+            let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
+            assert!(
+                p1.chunks_exact(3).any(|p| p[0] > p[2]),
+                "{count} {sz} {height}"
+            );
+            assert_eq!(
+                p1.chunks_exact(3).any(|p| p[2] > p[0]),
+                height == limit,
+                "{count} {odd}/{even} {sz} {height} 可见填充={filler}"
+            );
+            if height == limit {
+                assert_eq!(
+                    export(&doc, "page:2").unwrap_err().code(),
+                    ErrorCode::IdNotFound
+                );
+            } else {
+                let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
+                assert!(p2.chunks_exact(3).any(|p| p[2] > p[0]));
+                assert_eq!(
+                    export(&doc, "page:3").unwrap_err().code(),
+                    ErrorCode::IdNotFound
+                );
+            }
+        }
+    }
 }
 
 #[cfg(windows)]

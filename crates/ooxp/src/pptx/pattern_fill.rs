@@ -115,6 +115,59 @@ impl PatternPreset {
         })
     }
 
+    /// DrawingML 预设对应的公开 GDI＋ HatchStyle 编号。
+    #[cfg(windows)]
+    pub(super) fn hatch_style(self) -> Option<i32> {
+        Some(match self {
+            Self::Horz => 0,
+            Self::Vert => 1,
+            Self::DnDiag => 2,
+            Self::UpDiag => 3,
+            Self::Cross | Self::LgGrid => 4,
+            Self::DiagCross => 5,
+            Self::Pct(p) => {
+                6 + [5, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90]
+                    .iter()
+                    .position(|&n| n == p)? as i32
+            }
+            Self::LtDnDiag => 18,
+            Self::LtUpDiag => 19,
+            Self::DkDnDiag => 20,
+            Self::DkUpDiag => 21,
+            Self::WdDnDiag => 22,
+            Self::WdUpDiag => 23,
+            Self::LtVert => 24,
+            Self::LtHorz => 25,
+            Self::NarVert => 26,
+            Self::NarHorz => 27,
+            Self::DkVert => 28,
+            Self::DkHorz => 29,
+            Self::DashDnDiag => 30,
+            Self::DashUpDiag => 31,
+            Self::DashHorz => 32,
+            Self::DashVert => 33,
+            Self::SmConfetti => 34,
+            Self::LgConfetti => 35,
+            Self::ZigZag => 36,
+            Self::Wave => 37,
+            Self::DiagBrick => 38,
+            Self::HorzBrick => 39,
+            Self::Weave => 40,
+            Self::Plaid => 41,
+            Self::Divot => 42,
+            Self::DotGrid => 43,
+            Self::DotDmnd => 44,
+            Self::Shingle => 45,
+            Self::Trellis => 46,
+            Self::Sphere => 47,
+            Self::SmGrid => 48,
+            Self::SmCheck => 49,
+            Self::LgCheck => 50,
+            Self::OpenDmnd => 51,
+            Self::SolidDmnd => 52,
+        })
+    }
+
     fn bits(self) -> [u8; 8] {
         match self {
             Self::LtHorz => from_pred(|_x, y| y == 0 || y == 4),

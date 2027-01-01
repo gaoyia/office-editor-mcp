@@ -66,13 +66,20 @@ already locking these five pie positions.
   Keys use the same right x as right and are top-aligned to the pie
   square (`plot.y`). No invented corner shrink and no full top band.
 
+## 2027-01-01：Excel 普通饼图叠加
+
+- Excel 16.0 的五种叠加位置使用同一个绘图区，图例框与显式不叠加的同位置对照相同。
+- 五种位置的空 `overlay` 与显式真值导出像素一致。左图例另核对省略 `overlay` 的真实文件。
+- 库让饼图使用未预留图例空间的绘图区，图例仍按该位置原有的预留框排布。
+- 五个显式不叠加的对照图与改前库图逐字节相同。官方与库的画布及排印残差仍未解决。
+
 ## Leftover NI
 
 These stay NotImplemented until a later official-matrix lock (or until
 Office itself cannot Chart.Export them, in which case they are skipped):
 
-- overlay=1 on pie l/t/b/tr (absence of overlay equals overlay 1)
-- pie legend `manualLayout` (F40)
+- 饼图手动图例的未纳入组合见
+  [F40 饼图手动图例记录](f40-close-enough-pie-manual-legend-t246.md)。
 - typography, deleted-entry, entry-override, and legend frame/border
   variants
 - doughnut / ofPie / pie3D non-right automatic legends

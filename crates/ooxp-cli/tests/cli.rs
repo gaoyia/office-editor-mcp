@@ -268,6 +268,36 @@ fn apply_without_output_overwrites_path() {
 }
 
 #[test]
+fn help_follows_lang_flag_when_locale_omitted() {
+    let bin = env!("CARGO_BIN_EXE_ooxp");
+    let mut child = Command::new(bin)
+        .args(["--input", "-", "--lang", "en"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(br#"{"schemaVersion":1,"action":"help"}"#)
+        .unwrap();
+    drop(child.stdin.take());
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.to_lowercase().contains("does not preview"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn unknown_locale_falls_back_to_english() {
     let (code, json) = run_fail(
         &["--input", "-"],

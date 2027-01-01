@@ -60,13 +60,14 @@ mod theme;
 mod validation;
 mod view;
 
-pub(crate) use apply::apply_in;
+#[allow(unused_imports)]
 pub use apply::{apply, dry_run};
+pub(crate) use apply::{apply_in, dry_run_in};
 #[allow(unused_imports)]
 pub use chart::export_chart_image;
 pub(crate) use chart::export_chart_image_at;
 pub use create::create;
-pub(crate) use create::create_in;
+pub use create::create_in;
 #[allow(unused_imports)]
 pub use create::create_with_workbook_ct;
 pub use inspect::inspect;
@@ -86,8 +87,16 @@ pub(crate) use chart_gdi::{
     scale_device_rgba_window, Face,
 };
 // 这两个只被幻灯片的 Windows 缩放路径引用。非 Windows 上再导出就会变成未使用导入。
+#[cfg(all(windows, test))]
+pub(crate) use chart_gdi::render_emfplus_rgba;
 #[cfg(windows)]
-pub(crate) use chart_gdi::{scale_device_rgba, scale_device_rgba_window_f};
+pub(crate) use chart_gdi::{
+    convert_wmf_to_emfplus, device_hatch_tile, fill_device_alternate_figures,
+    paint_emfplus_on_slide_rgb, scale_device_pargb, scale_device_pargb_window,
+    scale_device_pargb_window_f, scale_device_rgba, scale_device_rgba_window_f,
+    stroke_device_closed_polygon, stroke_device_connector, stroke_logical_ink,
+    stroke_ms4_default_grid, DeviceConnectorBrush, DeviceConnectorGrad, DeviceFillSeg,
+};
 
 #[allow(dead_code)]
 pub(crate) fn render_clustered_chart(
@@ -127,7 +136,9 @@ pub(crate) fn render_clustered_chart_at(
     )
 }
 
-pub(crate) use chart_paint::ChartHost;
+pub(crate) use chart_paint::{
+    slide_chart_grid_theme, ChartHost, SlideChartColorMap, SlideChartGridTheme,
+};
 
 pub(crate) fn render_chart_with_blips_at(
     root: &crate::xml::Element,
@@ -138,9 +149,24 @@ pub(crate) fn render_chart_with_blips_at(
     blips: &std::collections::BTreeMap<String, Vec<u8>>,
     host: ChartHost,
 ) -> Result<Vec<u8>, crate::error::Error> {
+    render_slide_chart_with_grid_theme(root, width, height, theme_xml, dpi, blips, host, None)
+}
+
+/// 幻灯片图表出图。`grid_theme` 只给 59.7 主网格线取色，其它元素仍走原主题字节。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_slide_chart_with_grid_theme(
+    root: &crate::xml::Element,
+    width: u32,
+    height: u32,
+    theme_xml: Option<&[u8]>,
+    dpi: RenderDpi,
+    blips: &std::collections::BTreeMap<String, Vec<u8>>,
+    host: ChartHost,
+    grid_theme: Option<&SlideChartGridTheme>,
+) -> Result<Vec<u8>, crate::error::Error> {
     // 页面渲染保留各自的图表规则，不走 Excel 工作表的主轴多簇柱入口。
     let accents = chart_paint::theme_accents(theme_xml);
-    chart_paint::render_chart_with_media(
+    chart_paint::render_chart_with_media_grid(
         root,
         width,
         height,
@@ -154,6 +180,7 @@ pub(crate) fn render_chart_with_blips_at(
         None,
         Some(blips),
         false,
+        grid_theme,
     )
 }
 

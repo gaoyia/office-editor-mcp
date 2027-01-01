@@ -6,7 +6,7 @@
 
 页面在 `demo/web`。绑定在 `crates/ooxp-wasm`。推到 `main` 后，`.github/workflows/pages.yml` 编出 wasm 并发布到 GitHub Pages。
 
-页面标题是 Office Open XML Patch。页头的描述和关键词包含 `office-edit`、`xlsx-edit`、`docx-edit`、`pptx-edit`，以及 `office-edit-mcp`、`xlsx-edit-mcp`、`docx-edit-mcp`、`pptx-edit-mcp`。标题下面写明这是 ooxp 的 WebAssembly 示例。页面可以在中文和 English 之间切换，示例请求里的可见文字跟着切换。介绍页说明支持的格式。演示文稿那一卡顺带写了一句：支持写入动画。页面也说明文件如何写入目录、MCP 接入，以及按最新 GitHub Release 拼出的下载地址。下载里有 TypeScript 包 `ooxp-v<版本>-wasm.tar.gz`。许可证仍是 Business Source License 1.0。每种格式两份请求：一份创建，一份就地修改。请求可以改。当前标签会换成对应的按钮颜色。每种格式还可以导出 PNG，并立刻在页面上预览。
+页面标题是 Office Open XML Patch。页头的描述和关键词包含 `office-edit`、`xlsx-edit`、`docx-edit`、`pptx-edit`，以及 `office-edit-mcp`、`xlsx-edit-mcp`、`docx-edit-mcp`、`pptx-edit-mcp`。标题下面写明这是 ooxp 的 WebAssembly 示例。页面可以在中文和 English 之间切换，示例请求里的可见文字跟着切换。请求框提交时，若 JSON 没写 `locale`，页面按当前界面语言写入 `zh` 或 `en`。介绍页说明支持的格式。演示文稿那一卡顺带写了一句：支持写入动画。页面也说明文件如何写入目录、MCP 接入，以及按最新 GitHub Release 拼出的下载地址。下载里有 TypeScript 包 `ooxp-v<版本>-wasm.tar.gz`。许可证仍是 Business Source License 1.0。每种格式两份请求：一份创建，一份就地修改。请求可以改。当前标签会换成对应的按钮颜色。每种格式还可以导出 PNG，并立刻在页面上预览。
 
 示例写这些文件：
 
@@ -37,7 +37,7 @@
 
 ## 导出预览
 
-每种格式都可以在页面上导出 PNG，并立刻显示。不必先授权目录。可以预览刚才在会话里用 create 或 apply 得到的包，也可以用文件选择器打开本地的 .docx、.xlsx、.pptx。工作表导出可以填写可选的 `dpi`（24 到 600；省略或 96 时不把该字段写入请求，沿用库的缺省 96）。幻灯片和文档页按契约不接受 `dpi`。
+每种格式都可以在页面上导出 PNG，并立刻显示。不必先授权目录。可以预览刚才在会话里用 create 或 apply 得到的包，也可以用文件选择器打开本地的 .docx、.xlsx、.pptx。库和 WASM 的 `run_bytes` 接受五种出图的可选 `dpi`（24 到 600；省略按 96）。演示页只给工作表预览提供 `dpi` 输入，并且只在格式是 xlsx、且填写值不是 96 时把 `dpi` 写进请求。幻灯片和文档页预览不提供该输入，请求里也不写 `dpi`，因此走库的缺省 96。页面也不写 `tilePx` 或 `includeSupported`。
 
 预览的是会话里刚创建或修改得到的文件，也可以选择本地文件。库尚未实现的绘制会按错误显示出来，这是后续要补齐的部分。浏览器里的 wasm 没有 Windows GDI+，带文字的页面也可能受影响。这是库的近似预览，不是和 Office 逐像素相同。若已授权目录，也可以把当前这张 PNG 写进去。
 
@@ -49,10 +49,13 @@
 ## 本地目录
 
 必须先授权一个目录。页面不下载。运行结果只按 `path` 或 `output` 写进这个目录，旁边列出目录里的文件，并标出这次新增或改过的名字。
+inspect、help、`layoutCheck` 和 apply 的 `dryRun` 返回 JSON。页面把这份 JSON 显示在状态区，不写文件。
 
 - 只能读写这一个目录，路径相对该目录，不能带盘符，也不能含 `..`
 - 文件正被 Word、Excel 或 PowerPoint 打开时，浏览器会报缓存状态已变。页面改写成「文件被占用」，请先关掉那个程序再写入
 - 库不按路径读磁盘。页面读出字节交给 `run_bytes`，再把结果写回去。create 示例里的 `file` 若以 `samples/media/` 开头，页面会先 fetch 这些随站发布的图片并 put_file，再调用 run_bytes
+- 绑定在缺包时不自己拼错误，交给 `run_bytes`。同一失败与库门口一样，码是 `InvalidField`，文案是「缺少文件字节」
+- 绑定在请求省略 `locale` 时，错误文案默认英文，与 [errors.md](errors.md) 相同
 - 浏览器要有目录选择接口。没有时，页面提示换新版 Chrome 或 Edge，并用 `https` 或 `localhost` 打开
 - 授权句柄存在这个站点的 IndexedDB 里。刷新后权限还在就接着用，掉了要点「恢复授权」
 - 目录已经打开时，「取消授权」会忘掉这次保存的句柄。浏览器自己记住的站点权限还在，下次选同一目录可能不再询问

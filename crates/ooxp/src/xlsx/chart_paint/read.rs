@@ -575,6 +575,20 @@ pub(super) fn read_chart_hosted(
     host: ChartHost,
     excel_workbook: bool,
 ) -> Result<ColumnChart, Error> {
+    read_chart_hosted_with_grid(root, accents, cells, sheet, dpi, host, excel_workbook, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn read_chart_hosted_with_grid(
+    root: &Element,
+    accents: [[u8; 3]; 6],
+    cells: Option<&super::super::sparkline::CellCache>,
+    sheet: &str,
+    dpi: RenderDpi,
+    host: ChartHost,
+    excel_workbook: bool,
+    grid_theme: Option<&SlideChartGridTheme>,
+) -> Result<ColumnChart, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let slide = matches!(host, ChartHost::Slide);
     let chart = root.child_by_local("chart").ok_or_else(unsupported)?;
@@ -2615,7 +2629,14 @@ pub(super) fn read_chart_hosted(
         if legend_pos(chart).is_some() {
             let spec = legend::Spec::read(root, accents)?;
             let standard_pie = wrapper.local_name() == "pieChart" && chart3d.is_none();
-            if !(spec.default_right_ink() || (standard_pie && spec.official_like_pie_auto_legend()))
+            let excel_overlay =
+                excel_workbook && !slide && standard_pie && spec.official_like_pie_overlay_legend();
+            let excel_manual =
+                excel_workbook && !slide && standard_pie && spec.official_like_pie_manual_legend();
+            if !(spec.default_right_ink()
+                || (standard_pie && spec.official_like_pie_auto_legend())
+                || excel_overlay
+                || excel_manual)
             {
                 return Err(unsupported());
             }
@@ -2867,6 +2888,9 @@ pub(super) fn read_chart_hosted(
             }
         }
     }
+    // 堆积柱和组合图共用 PlotKind；不能仅凭该枚举启用 59.7。
+    let grid_theme =
+        grid_theme.filter(|_| wrappers.len() == 1 && matches!(stacking, Stacking::Clustered));
     let (
         hide_cat_tick_labels,
         cat_tick_lbl_high,
@@ -2880,7 +2904,7 @@ pub(super) fn read_chart_hosted(
         cat_grid_line,
         cat_reversed,
         cat_ax_deleted,
-    ) = read_slide_axis_view(plot, slide, kind);
+    ) = read_slide_axis_view(plot, slide, kind, grid_theme);
     // Official evidence for valAx crosses=max is a column (vertical value
     // axis). A horizontal bar keeps that encoding NI for now.
     if matches!(kind, PlotKind::ClusteredBar) && matches!(val_ax_crosses, axis::CatCrosses::Max) {
@@ -2953,6 +2977,38 @@ pub(super) fn read_chart_hosted(
         series_name(source, sheet, cells)
     });
     let title_typo = title_typography(chart, title.is_some())?;
+    let plain_slide_pie = slide
+        && kind == PlotKind::Pie
+        && hole_size.is_none()
+        && other.is_none()
+        && chart3d.is_none();
+    let slide_pie_point_labels = if plain_slide_pie {
+        let mut points = Vec::new();
+        if let Some(labels) = wrappers[0].child_by_local("dLbls") {
+            points.extend(read_slide_pie_point_labels(labels, n)?);
+        }
+        if let Some(labels) =
+            pie_painted_series(wrappers[0]).and_then(|(ser, _)| ser.child_by_local("dLbls"))
+        {
+            points.extend(read_slide_pie_point_labels(labels, n)?);
+        }
+        points.sort_by_key(|point| point.index);
+        if points.windows(2).any(|pair| pair[0].index == pair[1].index) {
+            return Err(unsupported());
+        }
+        points
+    } else {
+        Vec::new()
+    };
+    let plot_leaders = wrappers[0]
+        .child_by_local("dLbls")
+        .and_then(|labels| flag(labels, "showLeaderLines"))
+        .unwrap_or(false);
+    let series_leaders = pie_painted_series(wrappers[0])
+        .and_then(|(ser, _)| ser.child_by_local("dLbls"))
+        .and_then(|labels| flag(labels, "showLeaderLines"))
+        .unwrap_or(false);
+    let slide_pie_leaders = plain_slide_pie && (plot_leaders || series_leaders);
     Ok(ColumnChart {
         excel_workbook,
         categories,
@@ -2964,7 +3020,16 @@ pub(super) fn read_chart_hosted(
         grid,
         grid_x,
         legend: legend_pos(chart),
-        legend_spec: legend::Spec::read(root, accents)?,
+        legend_spec: legend::Spec::read_with_fill(
+            root,
+            accents,
+            excel_workbook
+                && matches!(host, ChartHost::Excel)
+                && wrappers.len() == 1
+                && wrapper.local_name() == "barChart"
+                && kind == PlotKind::ClusteredColumn
+                && stacking == Stacking::Clustered,
+        )?,
         axis,
         axis_x,
         axis_secondary,
@@ -3024,6 +3089,8 @@ pub(super) fn read_chart_hosted(
         cat_ax_deleted,
         col_midcat,
         bar_midcat,
+        slide_pie_point_labels,
+        slide_pie_leaders,
     })
 }
 
@@ -3098,6 +3165,7 @@ fn read_slide_axis_view(
     plot: &Element,
     slide: bool,
     kind: PlotKind,
+    grid_theme: Option<&SlideChartGridTheme>,
 ) -> (
     bool,
     bool,
@@ -3154,9 +3222,16 @@ fn read_slide_axis_view(
         Some("max") => axis::CatCrosses::Max,
         _ => axis::CatCrosses::AutoZero,
     };
-    let val_grid_line = val
-        .and_then(|e| e.child_by_local("majorGridlines"))
-        .and_then(read_slide_explicit_frame_line);
+    let val_grid_el = val.and_then(|e| e.child_by_local("majorGridlines"));
+    // 59.7 只给普通簇状柱的数值轴主网格线单独取色。其它图仍走原实线读取。
+    let val_grid_line = if slide && matches!(kind, PlotKind::ClusteredColumn) {
+        val_grid_el.and_then(|grid| {
+            read_slide_clustered_column_val_grid_line(grid, grid_theme)
+                .or_else(|| read_slide_explicit_frame_line(grid))
+        })
+    } else {
+        val_grid_el.and_then(read_slide_explicit_frame_line)
+    };
     // Official PowerPoint 16 evidence for catAx orientation=maxMin and
     // catAx delete=1 covers clustered columns, standard lines, and
     // standard areas. Clustered bars already reverse via cats_from_bottom;
@@ -5834,6 +5909,97 @@ fn read_slide_axis_line(node: &Element) -> Option<FrameLine> {
     })
 }
 
+/// 59.7：普通簇状柱数值轴主网格线的不透明实线。接受原样本的平头和圆接缝。
+/// 主题色按传入的有效色板和色表求值，再按 XML 顺序对每个通道应用 `lumMod`、`lumOff`。
+pub(super) fn read_slide_clustered_column_val_grid_line(
+    node: &Element,
+    theme: Option<&SlideChartGridTheme>,
+) -> Option<FrameLine> {
+    let theme = theme?;
+    let sp = node.child_by_local("spPr")?;
+    let ln = sp.child_by_local("ln")?;
+    if let Some(cap) = ln.attr_local("cap") {
+        if cap != "rnd" && cap != "flat" {
+            return None;
+        }
+    }
+    if let Some(cmpd) = ln.attr_local("cmpd") {
+        if cmpd != "sng" {
+            return None;
+        }
+    }
+    if let Some(algn) = ln.attr_local("algn") {
+        if algn != "ctr" {
+            return None;
+        }
+    }
+    let width_emu: f64 = ln
+        .attr_local("w")?
+        .parse()
+        .ok()
+        .filter(|v: &f64| v.is_finite() && *v > 0.0)?;
+    let mut color = None;
+    for child in ln.element_children() {
+        match child.local_name() {
+            "solidFill" if color.is_none() => {
+                if color_has_non_opaque_alpha(child) {
+                    return None;
+                }
+                color = Some(slide_grid_solid_rgb(child, theme)?);
+            }
+            "prstDash" => {
+                let val = child.attr_local("val").unwrap_or("solid");
+                if val != "solid" {
+                    return None;
+                }
+            }
+            "round" | "extLst" => {}
+            _ => return None,
+        }
+    }
+    Some(FrameLine {
+        color: color?,
+        alpha: 255,
+        width_emu,
+        dash_preset: None,
+    })
+}
+
+fn slide_grid_solid_rgb(fill: &Element, theme: &SlideChartGridTheme) -> Option<[u8; 3]> {
+    let node = pie_color_node(fill)?;
+    match node.local_name() {
+        "srgbClr" => {
+            if node.element_children().next().is_some() {
+                return None;
+            }
+            parse_hex(node.attr_local("val")?)
+        }
+        "schemeClr" => {
+            let rgb = resolve_slide_grid_scheme_rgb(theme, node.attr_local("val")?)?;
+            let mut ch = rgb.map(f64::from);
+            for child in node.element_children() {
+                let raw = child.attr_local("val")?;
+                let frac = f64::from(raw.parse::<i32>().ok()?) / 100_000.0;
+                match child.local_name() {
+                    "lumMod" => {
+                        for c in &mut ch {
+                            *c *= frac;
+                        }
+                    }
+                    "lumOff" => {
+                        for c in &mut ch {
+                            *c += 255.0 * frac;
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            Some(ch.map(|c| c.round().clamp(0.0, 255.0) as u8))
+        }
+        _ => None,
+    }
+}
+
 fn read_slide_official_like_bar_outline(sp: &Element, accents: [[u8; 3]; 6]) -> Option<FrameLine> {
     let ln = sp.child_by_local("ln")?;
     if let Some(cap) = ln.attr_local("cap") {
@@ -6510,7 +6676,12 @@ pub(super) fn read_value_label_spec(
             }
             // Shape is checked here even for this parser's direct callers;
             // read_chart additionally checks indices against real values.
-            read_deleted_label_points(Some(labels), usize::MAX)?;
+            if slide && wrapper.local_name() == "pieChart" {
+                // 只有普通饼图接受单标签布局。圆环仍走原来的删点门限。
+                read_slide_pie_point_labels(labels, usize::MAX)?;
+            } else {
+                read_deleted_label_points(Some(labels), usize::MAX)?;
+            }
         }
         if let Some(v) = flag(labels, "showSerName") {
             if v && !slide && !matches!(kind, PlotKind::Pie) {
@@ -6661,6 +6832,7 @@ pub(super) fn read_value_label_spec(
         (PlotKind::Scatter { .. }, "b") if slide => ValueLabel::Bottom,
         (PlotKind::Scatter { .. }, "ctr") if slide => ValueLabel::Center,
         (PlotKind::StandardArea, "ctr" | "t" | "outEnd") => ValueLabel::Center,
+        (PlotKind::Pie, "outEnd") if slide => ValueLabel::PieOutEnd,
         (PlotKind::Pie, "ctr" | "inEnd" | "bestFit" | "outEnd") => ValueLabel::Center,
         (PlotKind::Scatter { .. }, "r") => ValueLabel::Right,
         _ => return Err(unsupported()),
@@ -6708,6 +6880,172 @@ pub(super) fn series_error_points(
         }
     }
     (errors, unavailable)
+}
+
+/// 幻灯片普通饼图的单标签布局。Excel 仍走 `read_deleted_label_points`。
+fn read_slide_pie_point_labels(
+    labels: &Element,
+    len: usize,
+) -> Result<Vec<SlidePiePointLabel>, Error> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    let scalar = |e: &Element| {
+        e.element_children().next().is_none()
+            && e.attrs
+                .iter()
+                .filter(|(k, _)| !k.starts_with("xmlns"))
+                .all(|(k, _)| k == "val")
+            && e.attrs.iter().filter(|(k, _)| k == "val").count() <= 1
+    };
+    let mut points = Vec::new();
+    for point in labels
+        .element_children()
+        .filter(|e| e.local_name() == "dLbl")
+    {
+        if point.attrs.iter().any(|(k, _)| !k.starts_with("xmlns")) {
+            return Err(unsupported());
+        }
+        let mut idx = None;
+        let mut x = None;
+        let mut y = None;
+        let mut saw_layout = false;
+        let mut delete = None;
+        let mut show_val = None;
+        let mut show_cat = None;
+        let mut show_percent = None;
+        let mut show_ser = None;
+        let mut show_key = None;
+        let mut ext_seen = false;
+        for child in point.element_children() {
+            match child.local_name() {
+                "idx" if idx.is_none() && scalar(child) => {
+                    let raw = child.attr_local("val").ok_or_else(unsupported)?;
+                    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err(unsupported());
+                    }
+                    idx = Some(raw.parse::<usize>().map_err(|_| unsupported())?);
+                }
+                "delete" if delete.is_none() && scalar(child) => {
+                    delete = Some(parse_onoff_attr(child).ok_or_else(unsupported)?);
+                }
+                "layout" if !saw_layout => {
+                    saw_layout = true;
+                    let manual = child
+                        .child_by_local("manualLayout")
+                        .ok_or_else(unsupported)?;
+                    if child
+                        .element_children()
+                        .any(|e| e.local_name() != "manualLayout")
+                    {
+                        return Err(unsupported());
+                    }
+                    for item in manual.element_children() {
+                        match item.local_name() {
+                            "x" if x.is_none() && scalar(item) => {
+                                x = Some(
+                                    item.attr_local("val")
+                                        .ok_or_else(unsupported)?
+                                        .parse::<f64>()
+                                        .ok()
+                                        .filter(|v| v.is_finite())
+                                        .ok_or_else(unsupported)?,
+                                );
+                            }
+                            "y" if y.is_none() && scalar(item) => {
+                                y = Some(
+                                    item.attr_local("val")
+                                        .ok_or_else(unsupported)?
+                                        .parse::<f64>()
+                                        .ok()
+                                        .filter(|v| v.is_finite())
+                                        .ok_or_else(unsupported)?,
+                                );
+                            }
+                            "xMode" | "yMode"
+                                if scalar(item)
+                                    && matches!(item.attr_local("val"), Some("factor") | None) => {}
+                            _ => return Err(unsupported()),
+                        }
+                    }
+                }
+                "dLblPos"
+                    if scalar(child)
+                        && matches!(child.attr_local("val"), Some("bestFit" | "outEnd")) => {}
+                "showVal" if show_val.is_none() && scalar(child) => {
+                    show_val = Some(parse_onoff_attr(child).ok_or_else(unsupported)?);
+                }
+                "showCatName" if show_cat.is_none() && scalar(child) => {
+                    show_cat = Some(parse_onoff_attr(child).ok_or_else(unsupported)?);
+                }
+                "showPercent" if show_percent.is_none() && scalar(child) => {
+                    show_percent = Some(parse_onoff_attr(child).ok_or_else(unsupported)?);
+                }
+                "showSerName" if show_ser.is_none() && scalar(child) => {
+                    show_ser = Some(parse_onoff_attr(child).ok_or_else(unsupported)?);
+                }
+                "showLegendKey" if show_key.is_none() && scalar(child) => {
+                    show_key = Some(parse_onoff_attr(child).ok_or_else(unsupported)?);
+                }
+                "showBubbleSize" if scalar(child) => {
+                    parse_onoff_attr(child).ok_or_else(unsupported)?;
+                }
+                "extLst" if !ext_seen => {
+                    ext_seen = true;
+                    for ext in child.element_children() {
+                        if ext.local_name() != "ext" {
+                            return Err(unsupported());
+                        }
+                        let mut settings = ext.element_children();
+                        let inert = match ext.attr_local("uri") {
+                            Some("{CE6537A1-D6FC-4f65-9D91-7224C49458BB}") => {
+                                settings.next().is_none()
+                            }
+                            Some("{C3380CC4-5D6E-409C-BE32-E72D297353CC}") => {
+                                settings.next().is_some_and(|e| {
+                                    e.local_name() == "uniqueId"
+                                        && scalar(e)
+                                        && e.attr_local("val").is_some()
+                                }) && settings.next().is_none()
+                            }
+                            _ => false,
+                        };
+                        if !inert {
+                            return Err(unsupported());
+                        }
+                    }
+                }
+                _ => return Err(unsupported()),
+            }
+        }
+        let idx = idx.ok_or_else(unsupported)?;
+        if idx >= len {
+            return Err(unsupported());
+        }
+        let omitted = show_val.is_none()
+            && show_cat.is_none()
+            && show_percent.is_none()
+            && show_ser.is_none()
+            && show_key.is_none();
+        if !saw_layout && delete.is_none() && omitted {
+            return Err(unsupported());
+        }
+        points.push(SlidePiePointLabel {
+            index: idx,
+            offset: saw_layout.then(|| (x.unwrap_or(0.0), y.unwrap_or(0.0))),
+            // PowerPoint 16.0 将只含 delete 的点视为空标签，即使 val 为 0。
+            deleted: delete == Some(true) || (delete.is_some() && !saw_layout && omitted),
+            // 点级配置一旦出现，省略的开关默认打开，不继承系列开关。
+            show_val: show_val.unwrap_or(true),
+            show_cat: show_cat.unwrap_or(true),
+            show_percent: show_percent.unwrap_or(true),
+            show_ser: show_ser.unwrap_or(true),
+            show_legend_key: show_key.unwrap_or(true),
+        });
+    }
+    points.sort_by_key(|point| point.index);
+    if points.windows(2).any(|pair| pair[0].index == pair[1].index) {
+        return Err(unsupported());
+    }
+    Ok(points)
 }
 
 pub(super) fn data_labels_hidden(dlbls: Option<&Element>) -> Result<(), Error> {

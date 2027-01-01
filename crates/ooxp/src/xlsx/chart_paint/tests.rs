@@ -10541,7 +10541,7 @@ fn centroid_y(
             }
         }
     }
-    (n > 0).then(|| sum as f64 / n as f64)
+    (n > 0).then_some(sum as f64 / n as f64)
 }
 
 #[test]
@@ -10780,31 +10780,68 @@ fn clustered_bar_legend_follows_visual_series_order() {
     );
 }
 
+fn without_chart_border(xml: &str) -> String {
+    // 移除夹具的外框，避免把边框和圆角当作刻度文字。
+    xml.replace("<c:chart>", r#"<c:roundedCorners val="0"/><c:chart>"#)
+        .replace(
+            "</c:chart>",
+            r#"</c:chart><c:spPr><a:ln xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:noFill/></a:ln></c:spPr>"#,
+        )
+}
+
+fn has_tick_text_band(
+    rgb: &[u8],
+    w: u32,
+    columns: std::ops::Range<u32>,
+    rows: std::ops::Range<u32>,
+) -> bool {
+    let mut run = 0;
+    rows.into_iter().any(|y| {
+        // 灰色字形会跨多行；单行杂点和字形的近黑像素数都不能证明存在刻度文字。
+        let has_ink = columns
+            .clone()
+            .any(|x| pixel_at(rgb, w, x, y).into_iter().all(|c| c < 190));
+        run = if has_ink { run + 1 } else { 0 };
+        run >= 3
+    })
+}
+
 #[test]
 fn clustered_bar_value_axis_follows_category_orientation() {
     let series = line_ser(0, "S1", &[Some(8.0), Some(1.0)], "");
-    let (w, h) = (576u32, 336u32);
-    let band = 36u32;
-    let x0 = w / 5;
-    let x1 = w * 3 / 4;
-
-    let (_, _, top_rgb) =
-        png_rgb(&render_bar(&bar_xml(&series, "", "maxMin", Some("bar"))).unwrap());
-    let top = bar_dark_band(&top_rgb, w, x0, x1, 0, band);
-    let bot = bar_dark_band(&top_rgb, w, x0, x1, h - band, h);
-    assert!(
-        top > bot * 3 && top > 80,
-        "maxMin should put the value axis and tick labels at the top; top={top} bottom={bot}"
-    );
-
-    let (_, _, bot_rgb) =
-        png_rgb(&render_bar(&bar_xml(&series, "", "minMax", Some("bar"))).unwrap());
-    let top = bar_dark_band(&bot_rgb, w, x0, x1, 0, band);
-    let bot = bar_dark_band(&bot_rgb, w, x0, x1, h - band, h);
-    assert!(
-        bot > top * 3 && bot > 80,
-        "minMax should keep the value axis and tick labels at the bottom; top={top} bottom={bot}"
-    );
+    for (orient, want_top) in [("maxMin", true), ("minMax", false)] {
+        let control = without_chart_border(&bar_xml(&series, "", orient, Some("bar")));
+        let hidden = with_val_tick_lbl_pos(&control, "none");
+        for (xml, show_labels) in [(&control, true), (&hidden, false)] {
+            let (w, h, rgb) = png_rgb(&render_bar(xml).unwrap());
+            // 水平数值轴线连续跨过半幅图；垂直网格线不可能满足这个条件。
+            let (y, x0, x1) = (0..h)
+                .flat_map(|y| {
+                    row_ink_runs(&rgb, w, y as i32)
+                        .into_iter()
+                        .map(move |(x0, x1)| (y, x0 as u32, x1 as u32))
+                })
+                .max_by_key(|&(_, x0, x1)| x1 - x0)
+                .expect("expected a horizontal value axis");
+            assert!(x1 - x0 + 1 > w / 2, "{orient}: short axis {x0}..={x1}");
+            assert!(
+                if want_top { y < h / 2 } else { y > h / 2 },
+                "{orient}: value axis is on the wrong side at y={y}"
+            );
+            let tick_gap = TICK_OUT as u32 + 1;
+            let rows = if want_top {
+                0..y.saturating_sub(tick_gap)
+            } else {
+                y + tick_gap + 1..h
+            };
+            // 轴线外侧没有网格，列范围避开两端与类别轴或图例相接的区域。
+            assert_eq!(
+                has_tick_text_band(&rgb, w, x0 + tick_gap..x1.saturating_sub(tick_gap), rows),
+                show_labels,
+                "{orient}: unexpected tick labels outside the value axis at y={y}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -13333,9 +13370,9 @@ fn official_like_f39_automatic_legend_positions_export_and_place() {
 #[test]
 fn leftover_f39_variants_without_official_gold_stay_not_implemented() {
     let left = official_like_f39_pie_xml("l");
-    let overlay_l = official_like_f38_pie_xml("").replace(
+    let overlay_font = official_like_f38_pie_xml("").replace(
         r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
-        r#"<c:legend><c:legendPos val="l"/><c:overlay val="1"/></c:legend>"#,
+        r#"<c:legend><c:legendPos val="l"/><c:overlay val="1"/><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1800"/></a:pPr></a:p></c:txPr></c:legend>"#,
     );
     let manual = official_like_f38_pie_xml("").replace(
             r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
@@ -13343,7 +13380,11 @@ fn leftover_f39_variants_without_official_gold_stay_not_implemented() {
         );
     let doughnut = official_like_doughnut_xml()
         .replace(r#"<c:legendPos val="r"/>"#, r#"<c:legendPos val="l"/>"#);
-    let cases = [overlay_l, manual, doughnut];
+    let doughnut_overlay = official_like_doughnut_xml().replace(
+        r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+        r#"<c:legend><c:legendPos val="l"/><c:overlay val="1"/></c:legend>"#,
+    );
+    let cases = [overlay_font, manual, doughnut, doughnut_overlay];
     for (i, xml) in cases.iter().enumerate() {
         let err = render_pie(xml)
             .expect_err(&format!("F39 leftover case {i} should stay NotImplemented"));
@@ -13354,6 +13395,71 @@ fn leftover_f39_variants_without_official_gold_stay_not_implemented() {
         );
     }
     render_pie(&left).unwrap();
+}
+
+fn official_like_f39_pie_overlay_xml(pos: &str, overlay: &str) -> String {
+    official_like_f38_pie_xml("").replace(
+        r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+        &format!(r#"<c:legend><c:legendPos val="{pos}"/>{overlay}</c:legend>"#),
+    )
+}
+
+fn render_pie_host(xml: &str, host: ChartHost) -> Result<Vec<u8>, Error> {
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    render_rgb_chart(&doc.root, 576, 336, FALLBACK_ACCENTS, None, host, None, "")
+}
+
+#[test]
+fn official_like_f39_excel_pie_overlay_does_not_reserve_plot() {
+    for pos in ["r", "l", "t", "b", "tr"] {
+        let reserved = official_like_f39_pie_xml(pos);
+        let explicit = official_like_f39_pie_overlay_xml(pos, r#"<c:overlay val="1"/>"#);
+        let omitted = official_like_f39_pie_overlay_xml(pos, "");
+        let empty = official_like_f39_pie_overlay_xml(pos, "<c:overlay/>");
+        let reserved_png = render_pie(&reserved).expect("overlay=0 pie must still export");
+        let explicit_png = render_pie(&explicit).expect("overlay=1 pie must export");
+        let omitted_png = render_pie(&omitted).expect("omitted overlay pie must export");
+        let empty_png = render_pie(&empty).expect("empty overlay pie must export");
+        assert_eq!(
+            omitted_png, explicit_png,
+            "{pos}: omitted overlay must follow Excel default true"
+        );
+        assert_eq!(
+            empty_png, explicit_png,
+            "{pos}: empty overlay element must follow Excel default true"
+        );
+        assert_ne!(
+            reserved_png, explicit_png,
+            "{pos}: overlay=0 must still reserve plot space"
+        );
+        let (w, h, rgb_overlay) = png_rgb(&explicit_png);
+        let (_, _, rgb_reserved) = png_rgb(&reserved_png);
+        let overlay_box = f39_colorful_bbox(&rgb_overlay, w, h);
+        let reserved_box = f39_colorful_bbox(&rgb_reserved, w, h);
+        let overlay_d = (overlay_box.2 - overlay_box.0).max(overlay_box.3 - overlay_box.1);
+        let reserved_d = (reserved_box.2 - reserved_box.0).max(reserved_box.3 - reserved_box.1);
+        if matches!(pos, "t" | "b") {
+            assert!(
+                overlay_d > reserved_d + 8,
+                "{pos}: overlay pie must grow after dropping the reserve, overlay={overlay_d} reserved={reserved_d}"
+            );
+        }
+        if pos == "l" {
+            assert!(
+                overlay_box.4 + 8.0 < reserved_box.4,
+                "left overlay pie must sit left of the reserved left pie, overlay cx={} reserved cx={}",
+                overlay_box.4,
+                reserved_box.4
+            );
+        }
+        let slide = render_pie_host(&explicit, ChartHost::Slide);
+        if pos == "r" {
+            slide.expect("PowerPoint right pie overlay stays on the existing right path");
+        } else {
+            let err = slide.expect_err("PowerPoint non-right pie overlay must stay NotImplemented");
+            assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+        }
+    }
 }
 
 fn official_like_f40_legend(extra: &str) -> String {
@@ -13564,7 +13670,36 @@ fn leftover_f40_variants_without_official_gold_stay_not_implemented() {
             r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
             r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.2"/><c:w val="0.3"/><c:h val="0.3"/></c:manualLayout></c:layout></c:legend>"#,
         );
-    let err = render_pie(&pie_manual).expect_err("pie manual inner should stay NotImplemented");
+    render_pie(&pie_manual).expect("已取证的普通饼图手动 inner 图例必须出图");
+    let overlay = official_like_f38_pie_xml("").replace(
+            r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+            r#"<c:legend><c:legendPos val="r"/><c:overlay val="1"/><c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.2"/><c:w val="0.3"/><c:h val="0.3"/></c:manualLayout></c:layout></c:legend>"#,
+        );
+    let err = render_pie(&overlay).expect_err("饼图手动图例叠加仍应未实现");
+    assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+    let factor_xy = official_like_f38_pie_xml("").replace(
+            r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+            r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:layout><c:manualLayout><c:xMode val="factor"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.2"/><c:w val="0.3"/><c:h val="0.3"/></c:manualLayout></c:layout></c:legend>"#,
+        );
+    let err = render_pie(&factor_xy).expect_err("非 edge 的 xMode 仍应未实现");
+    assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+    let bad_pie = official_like_f38_pie_xml("").replace(
+            r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+            r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:layout><c:manualLayout><c:layoutTarget val="other"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.2"/><c:w val="0.3"/><c:h val="0.3"/></c:manualLayout></c:layout></c:legend>"#,
+        );
+    let err = render_pie(&bad_pie).expect_err("未知 layoutTarget 仍应未实现");
+    assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+    let overlay_omitted = official_like_f38_pie_xml("").replace(
+            r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+            r#"<c:legend><c:legendPos val="r"/><c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.2"/><c:w val="0.3"/><c:h val="0.3"/></c:manualLayout></c:layout></c:legend>"#,
+        );
+    let err = render_pie(&overlay_omitted).expect_err("省略 overlay 的饼图手动图例仍应未实现");
+    assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+    let left_pos = official_like_f38_pie_xml("").replace(
+            r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+            r#"<c:legend><c:legendPos val="l"/><c:overlay val="0"/><c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.2"/><c:w val="0.3"/><c:h val="0.3"/></c:manualLayout></c:layout></c:legend>"#,
+        );
+    let err = render_pie(&left_pos).expect_err("非右侧饼图手动图例仍应未实现");
     assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
     let bad = official_like_f40_col_xml(
         r#"<c:legend><c:legendPos val="r"/><c:layout><c:manualLayout><c:layoutTarget val="other"/><c:x val="0.1"/><c:w val="0.3"/></c:manualLayout></c:layout><c:overlay val="0"/></c:legend>"#,
@@ -13572,6 +13707,261 @@ fn leftover_f40_variants_without_official_gold_stay_not_implemented() {
     );
     let err = render_bar(&bad).expect_err("unknown layoutTarget should stay NotImplemented");
     assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+}
+
+fn pie_manual_legend_xml(
+    target: &str,
+    extra_mode: &str,
+    x: &str,
+    y: &str,
+    w: &str,
+    h: &str,
+) -> String {
+    official_like_f38_pie_xml("").replace(
+        r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+        &format!(
+            r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:layout><c:manualLayout>{target}{extra_mode}<c:xMode val="edge"/><c:yMode val="edge"/><c:x val="{x}"/><c:y val="{y}"/><c:w val="{w}"/><c:h val="{h}"/></c:manualLayout></c:layout></c:legend>"#
+        ),
+    )
+}
+
+fn pie_disk_left(rgb: &[u8], w: u32, h: u32) -> i32 {
+    // 取最大高彩度连通域作为饼图，避免把图例色块当成绘图区左缘。
+    let n_pix = (w * h) as usize;
+    let mut seen = vec![false; n_pix];
+    let idx = |x: i32, y: i32| y as usize * w as usize + x as usize;
+    let colorful = |px: [u8; 3]| {
+        let chroma = px
+            .iter()
+            .max()
+            .unwrap()
+            .saturating_sub(*px.iter().min().unwrap());
+        chroma >= 20 && !(px[0] < 50 && px[1] < 50 && px[2] < 50)
+    };
+    let mut best: Option<(usize, i32)> = None;
+    for y0 in 0..h as i32 {
+        for x0 in 0..w as i32 {
+            let start = idx(x0, y0);
+            if seen[start] {
+                continue;
+            }
+            let i0 = start * 3;
+            if !colorful([rgb[i0], rgb[i0 + 1], rgb[i0 + 2]]) {
+                seen[start] = true;
+                continue;
+            }
+            let mut stack = vec![(x0, y0)];
+            seen[start] = true;
+            let mut min_x = x0;
+            let mut n = 0usize;
+            while let Some((x, y)) = stack.pop() {
+                n += 1;
+                min_x = min_x.min(x);
+                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                        continue;
+                    }
+                    let ni = idx(nx, ny);
+                    if seen[ni] {
+                        continue;
+                    }
+                    seen[ni] = true;
+                    let i = ni * 3;
+                    if colorful([rgb[i], rgb[i + 1], rgb[i + 2]]) {
+                        stack.push((nx, ny));
+                    }
+                }
+            }
+            if best.is_none_or(|prev| n > prev.0) {
+                best = Some((n, min_x));
+            }
+        }
+    }
+    best.map(|item| item.1).unwrap_or(w as i32)
+}
+
+#[test]
+fn official_like_pie_manual_legend_exports_and_separates_reserve() {
+    let omitted = pie_manual_legend_xml("", "", "0.125", "0.25", "0.375", "0.3125");
+    let inner = pie_manual_legend_xml(
+        r#"<c:layoutTarget val="inner"/>"#,
+        "",
+        "0.125",
+        "0.25",
+        "0.375",
+        "0.3125",
+    );
+    let outer = pie_manual_legend_xml(
+        r#"<c:layoutTarget val="outer"/>"#,
+        "",
+        "0.125",
+        "0.25",
+        "0.375",
+        "0.3125",
+    );
+    let edge = pie_manual_legend_xml(
+        r#"<c:layoutTarget val="inner"/>"#,
+        r#"<c:wMode val="edge"/><c:hMode val="edge"/>"#,
+        "0.125",
+        "0.25",
+        "0.5",
+        "0.5625",
+    );
+    let omitted_png = render_pie(&omitted).expect("省略 layoutTarget 的饼图手动图例必须出图");
+    let inner_png = render_pie(&inner).expect("显式 inner 的饼图手动图例必须出图");
+    let outer_png = render_pie(&outer).expect("显式 outer 的饼图手动图例必须出图");
+    let edge_png = render_pie(&edge).expect("edge 宽高的饼图手动图例必须出图");
+    assert_eq!(inner_png, outer_png, "显式 inner 与 outer 应画出同一张图");
+    assert_eq!(
+        inner_png, edge_png,
+        "等效的 factor 与 edge 框应画出同一张图"
+    );
+    assert_ne!(omitted_png, inner_png, "省略目标仍应预留饼图空间");
+    let (w, h, rgb_o) = png_rgb(&omitted_png);
+    let (_, _, rgb_i) = png_rgb(&inner_png);
+    assert!(
+        pie_disk_left(&rgb_o, w, h) + 4 < pie_disk_left(&rgb_i, w, h),
+        "省略目标应把饼图留在更靠左的预留位置"
+    );
+    for outside in [
+        pie_manual_legend_xml("", "", "-0.1", "0.22", "0.33", "0.31"),
+        pie_manual_legend_xml("", "", "0.11", "0.22", "1.1", "0.31"),
+    ] {
+        assert!(
+            matches!(render_pie(&outside), Err(err) if err.code() == crate::error::ErrorCode::NotImplemented)
+        );
+    }
+    assert!(
+        matches!(render_pie_host(&inner, ChartHost::Slide), Err(err) if err.code() == crate::error::ErrorCode::NotImplemented)
+    );
+    let embedded = crate::xml::parse(inner.as_bytes()).unwrap();
+    assert!(matches!(
+        read_chart_hosted(&embedded.root, FALLBACK_ACCENTS, None, "", RenderDpi::default(), ChartHost::Excel, false),
+        Err(err) if err.code() == crate::error::ErrorCode::NotImplemented
+    ));
+}
+
+fn count_rgb(rgb: &[u8], target: [u8; 3]) -> usize {
+    rgb.chunks_exact(3)
+        .filter(|px| px[0] == target[0] && px[1] == target[1] && px[2] == target[2])
+        .count()
+}
+
+#[test]
+fn official_like_f42_excel_column_opaque_theme_fill_exports() {
+    let theme = official_like_f40_col_xml(
+        r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></c:spPr></c:legend>"#,
+        "S1",
+    );
+    let lum = official_like_f40_col_xml(
+        r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:schemeClr val="accent1"><a:lumMod val="60000"/><a:lumOff val="40000"/></a:schemeClr></a:solidFill></c:spPr></c:legend>"#,
+        "S1",
+    );
+    let direct = official_like_f40_col_xml(
+        &format!(
+            r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:srgbClr val="{:02X}{:02X}{:02X}"/></a:solidFill></c:spPr></c:legend>"#,
+            FALLBACK_ACCENTS[0][0], FALLBACK_ACCENTS[0][1], FALLBACK_ACCENTS[0][2]
+        ),
+        "S1",
+    );
+    let lum_rgb = frame_lum(FALLBACK_ACCENTS[0], Some(60_000), Some(40_000));
+    let lum_direct = official_like_f40_col_xml(
+        &format!(
+            r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:srgbClr val="{:02X}{:02X}{:02X}"/></a:solidFill></c:spPr></c:legend>"#,
+            lum_rgb[0], lum_rgb[1], lum_rgb[2]
+        ),
+        "S1",
+    );
+    let theme_png = render_line(&theme).expect("Excel column theme fill must export");
+    let lum_png = render_line(&lum).expect("Excel column transformed theme fill must export");
+    let direct_png = render_line(&direct).expect("direct sRGB equivalent must export");
+    let lum_direct_png = render_line(&lum_direct).expect("direct transformed sRGB must export");
+    assert_eq!(
+        theme_png, direct_png,
+        "theme accent1 fill must match the resolved sRGB equivalent"
+    );
+    assert_eq!(
+        lum_png, lum_direct_png,
+        "theme lumMod/lumOff fill must match the existing frame quantization"
+    );
+    let (_, _, theme_rgb) = png_rgb(&theme_png);
+    let (_, _, lum_px) = png_rgb(&lum_png);
+    assert!(
+        count_rgb(&theme_rgb, FALLBACK_ACCENTS[0]) > 200,
+        "resolved accent1 must be visible on the legend frame"
+    );
+    assert!(
+        count_rgb(&lum_px, lum_rgb) > 200,
+        "resolved transformed theme color must be visible on the legend frame"
+    );
+
+    let invalid = official_like_f40_col_xml(
+        r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:schemeClr val="notASlot"/></a:solidFill></c:spPr></c:legend>"#,
+        "badSlot",
+    );
+    let translucent = official_like_f40_col_xml(
+        r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:schemeClr val="accent1"><a:alpha val="50000"/></a:schemeClr></a:solidFill></c:spPr></c:legend>"#,
+        "themeAlpha",
+    );
+    let bar = official_like_f40_col_xml(
+        r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></c:spPr></c:legend>"#,
+        "barTheme",
+    )
+    .replace(r#"barDir val="col""#, r#"barDir val="bar""#);
+    let pie = official_like_f38_pie_xml("").replace(
+        r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+        r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></c:spPr></c:legend>"#,
+    );
+    let non_accent = theme.replace(r#"val="accent1""#, r#"val="dk1""#);
+    let unsupported_transform = theme.replace(
+        r#"val="accent1"/>"#,
+        r#"val="accent1"><a:tint val="50000"/></a:schemeClr>"#,
+    );
+    let stacked = theme.replace(r#"grouping val="clustered""#, r#"grouping val="stacked""#);
+    for (name, xml) in [
+        ("invalid", invalid.as_str()),
+        ("non-accent", non_accent.as_str()),
+        ("tint", unsupported_transform.as_str()),
+        ("translucent", translucent.as_str()),
+        ("bar", bar.as_str()),
+        ("stacked", stacked.as_str()),
+    ] {
+        assert_ne!(xml, theme);
+        let err =
+            render_line(xml).expect_err(&format!("{name} theme fill must stay NotImplemented"));
+        assert_eq!(
+            err.code(),
+            crate::error::ErrorCode::NotImplemented,
+            "{name}"
+        );
+    }
+    let err = render_pie(&pie).expect_err("pie theme fill must stay NotImplemented");
+    assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+    let slide_doc = crate::xml::parse(theme.as_bytes()).unwrap();
+    let err = render_rgb_chart(
+        &slide_doc.root,
+        576,
+        336,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Slide,
+        None,
+        "",
+    )
+    .expect_err("PowerPoint column theme fill must stay NotImplemented");
+    assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+    let embedded = read_chart_hosted(
+        &slide_doc.root,
+        FALLBACK_ACCENTS,
+        None,
+        "",
+        RenderDpi::default(),
+        ChartHost::Excel,
+        false,
+    );
+    assert!(matches!(embedded, Err(err) if err.code() == crate::error::ErrorCode::NotImplemented));
 }
 
 #[test]
@@ -15139,7 +15529,7 @@ fn with_val_tick_lbl_pos(xml: &str, pos: &str) -> String {
 #[test]
 fn val_axis_tick_lbl_pos_none_keeps_axis_line_and_releases_gutter() {
     let values = [-4.0, -1.0, 3.0, 6.0];
-    let mixed = mixed_column_explicit_pm8(&values).replacen(
+    let mixed = without_chart_border(&mixed_column_explicit_pm8(&values)).replacen(
         "<c:ser>",
         r#"<c:ser><c:invertIfNegative val="0"/>"#,
         1,
@@ -15206,9 +15596,7 @@ fn val_axis_tick_lbl_pos_none_keeps_axis_line_and_releases_gutter() {
         (none_x as i32 - del_x as i32).abs() <= 2,
         "tickLblPos=none and delete=true release the same gutter; none={none_x} delete={del_x}"
     );
-    // The leftover value axis is the tallest vertical ink in the left
-    // quarter (first_accent_x is the first column, not the axis).
-    // Labels would sit left of that axis, beyond TICK_OUT=3.
+    // 在左侧四分之一的中央高度内找数值轴线，以免把两端的文字当作轴线。
     let y0 = h / 6;
     let y1 = (h * 5) / 6;
     let tallest_vline = |rgb: &[u8]| {
@@ -15235,26 +15623,20 @@ fn val_axis_tick_lbl_pos_none_keeps_axis_line_and_releases_gutter() {
             none_axis > delete_axis + 20,
             "official tickLblPos=none keeps the value axis line; none={none_axis}@{none_axis_x} delete={delete_axis}"
         );
-    let left_of_ticks = |rgb: &[u8], axis_x: u32| {
-        let mut n = 0u32;
-        let lim = axis_x.saturating_sub(4);
-        for y in y0..y1 {
-            for x in 0..lim {
-                let i = (y as usize * w as usize + x as usize) * 3;
-                if rgb[i] < 40 && rgb[i + 1] < 40 && rgb[i + 2] < 40 {
-                    n += 1;
-                }
-            }
-        }
-        n
+    // 文字检查覆盖完整高度，以免漏掉两端标签；横向只检查短刻度线以外。
+    let value_label_band = |rgb: &[u8], axis_x: u32| {
+        let x1 = axis_x.saturating_sub(TICK_OUT as u32 + 1);
+        has_tick_text_band(rgb, w, 0..x1, 0..h)
     };
-    let none_outside = left_of_ticks(&nrgb, none_axis_x);
     let control_axis_x = tallest_vline(&crgb).0;
-    let control_outside = left_of_ticks(&crgb, control_axis_x);
     assert!(
-            control_outside > 20 && none_outside < 5,
-            "official tickLblPos=none omits value tick labels left of the axis; control_outside={control_outside} none_outside={none_outside} axis={none_axis_x}"
-        );
+        value_label_band(&crgb, control_axis_x),
+        "expected control tick labels left of the value axis at x={control_axis_x}"
+    );
+    assert!(
+        !value_label_band(&nrgb, none_axis_x),
+        "tickLblPos=none should omit labels left of the value axis at x={none_axis_x}"
+    );
 
     render_line(&with_val_tick_lbl_pos(
         &standard_line_xml(
@@ -20889,4 +21271,99 @@ fn hlc_explicit_dates_stay_level_until_category_size_forces_a_slant() {
             "{dpi} top ink value={value_top} both={both_top}"
         );
     }
+}
+
+fn slide_pie_label_xml(point: &str, leaders: bool) -> String {
+    standard_pie_xml(
+        &line_ser(0, "S1", &[Some(2.0), Some(4.0), Some(3.0)], ""),
+        "",
+        &format!(
+            r#"<c:dLbls>{point}<c:dLblPos val="outEnd"/><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showLeaderLines val="{leaders}"/></c:dLbls>"#,
+            leaders = if leaders { 1 } else { 0 }
+        ),
+    )
+}
+
+fn render_slide_pie(xml: &str) -> Result<Vec<u8>, Error> {
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    render_rgb_chart(
+        &doc.root,
+        576,
+        360,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Slide,
+        None,
+        "",
+    )
+}
+
+#[test]
+fn slide_pie_manual_layout_is_accepted_and_excel_still_rejects_it() {
+    let layout = r#"<c:dLbl><c:idx val="0"/><c:layout><c:manualLayout><c:x val="0"/><c:y val="0"/></c:manualLayout></c:layout></c:dLbl>"#;
+    let xml = slide_pie_label_xml(layout, false);
+    assert!(render_slide_pie(&xml).is_ok());
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    assert!(render_rgb_chart(
+        &doc.root,
+        576,
+        360,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Excel,
+        None,
+        "",
+    )
+    .is_err());
+}
+
+#[test]
+fn slide_pie_omitted_layout_ignores_leader_toggle_but_zero_layout_does_not() {
+    let auto_off = render_slide_pie(&slide_pie_label_xml("", false)).unwrap();
+    let auto_on = render_slide_pie(&slide_pie_label_xml("", true)).unwrap();
+    assert_eq!(png_rgb(&auto_off), png_rgb(&auto_on));
+    let zero = r#"<c:dLbl><c:idx val="0"/><c:layout><c:manualLayout><c:x val="0"/><c:y val="0"/></c:manualLayout></c:layout></c:dLbl>"#;
+    let zero_off = render_slide_pie(&slide_pie_label_xml(zero, false)).unwrap();
+    assert_ne!(png_rgb(&auto_off), png_rgb(&zero_off));
+    let zero_on = render_slide_pie(&slide_pie_label_xml(zero, true)).unwrap();
+    assert_ne!(png_rgb(&zero_off), png_rgb(&zero_on));
+}
+
+#[test]
+fn slide_pie_point_visibility_without_layout_preserves_the_chart() {
+    let hide = r#"<c:dLbl><c:idx val="0"/><c:showVal val="0"/></c:dLbl>"#;
+    let delete = r#"<c:dLbl><c:idx val="0"/><c:delete val="1"/></c:dLbl>"#;
+    let hide_all = r#"<c:dLbl><c:idx val="0"/><c:showVal val="0"/><c:showCatName val="0"/><c:showPercent val="0"/><c:showSerName val="0"/><c:showLegendKey val="0"/></c:dLbl>"#;
+    let show_others = r#"<c:dLbl><c:idx val="0"/><c:showVal val="0"/><c:showCatName val="1"/><c:showPercent val="1"/><c:showSerName val="1"/><c:showLegendKey val="1"/></c:dLbl>"#;
+    let normal = render_slide_pie(&slide_pie_label_xml("", false)).unwrap();
+    let hidden = render_slide_pie(&slide_pie_label_xml(hide, false)).unwrap();
+    let deleted = render_slide_pie(&slide_pie_label_xml(delete, false)).unwrap();
+    let hidden_all = render_slide_pie(&slide_pie_label_xml(hide_all, false)).unwrap();
+    let shown_others = render_slide_pie(&slide_pie_label_xml(show_others, false)).unwrap();
+    let leaders = render_slide_pie(&slide_pie_label_xml(hide, true)).unwrap();
+    assert_ne!(png_rgb(&normal), png_rgb(&deleted));
+    assert_ne!(png_rgb(&hidden), png_rgb(&deleted));
+    assert_eq!(png_rgb(&hidden_all), png_rgb(&deleted));
+    assert_eq!(png_rgb(&hidden), png_rgb(&shown_others));
+    assert_eq!(png_rgb(&hidden), png_rgb(&leaders));
+}
+
+#[test]
+fn slide_doughnut_manual_layout_stays_rejected() {
+    let xml = official_like_doughnut_xml().replace(
+        hidden_dlbls(),
+        r#"<c:dLbls><c:dLbl><c:idx val="0"/><c:layout><c:manualLayout><c:x val="0"/><c:y val="0"/></c:manualLayout></c:layout></c:dLbl><c:dLblPos val="outEnd"/><c:showVal val="1"/></c:dLbls>"#,
+    );
+    let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+    assert!(render_rgb_chart(
+        &doc.root,
+        576,
+        360,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Slide,
+        None,
+        "",
+    )
+    .is_err());
 }

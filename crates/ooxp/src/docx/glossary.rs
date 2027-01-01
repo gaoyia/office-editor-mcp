@@ -214,7 +214,7 @@ pub fn delete_part(
 }
 
 pub fn insert_content(
-    pkg: &Package,
+    pkg: &mut Package,
     docs: &mut HashMap<String, Document>,
     dirty: &mut HashMap<String, ()>,
     doc_part: &str,
@@ -250,6 +250,7 @@ pub fn insert_content(
         let blocks = body.map(body_blocks).unwrap_or_default();
         (blocks, behavior)
     };
+    copy_glossary_refs(pkg, &g_part, doc_part, &mut blocks)?;
     let main = docs.get_mut(doc_part).expect("主文档已载入");
     let hex = para::next_para_hex(&main.root);
     let mut next = u32::from_str_radix(&hex, 16).unwrap_or(1);
@@ -659,6 +660,170 @@ fn walk_t(el: &Element, out: &mut String) {
     });
 }
 
+fn copy_glossary_refs(
+    pkg: &mut Package,
+    g_part: &str,
+    doc_part: &str,
+    blocks: &mut [Element],
+) -> Result<(), Error> {
+    let g_rels = Relationships::from_package(pkg, g_part)?;
+    if g_rels.rels.is_empty() {
+        return Ok(());
+    }
+    let mut used = HashSet::new();
+    for block in blocks.iter() {
+        collect_attr_values(block, &mut used);
+    }
+    let mut rid_map = HashMap::new();
+    let mut copied = HashMap::new();
+    let mut doc_rels = Relationships::from_package(pkg, doc_part)?;
+    let mut cts = ContentTypes::from_package(pkg)?;
+    let mut cts_dirty = false;
+    for rel in &g_rels.rels {
+        if !used.contains(&rel.id) {
+            continue;
+        }
+        let new_rid = doc_rels.next_rid();
+        if rel.is_external() {
+            doc_rels.push(Relationship {
+                id: new_rid.clone(),
+                rel_type: rel.rel_type.clone(),
+                target: rel.target.clone(),
+                target_mode: rel.target_mode.clone(),
+                extra: rel.extra.clone(),
+            });
+            rid_map.insert(rel.id.clone(), new_rid);
+            continue;
+        }
+        let Ok(src) = opc::resolve_rel_target(g_part, &rel.target) else {
+            continue;
+        };
+        if !pkg.contains(&src) {
+            continue;
+        }
+        let dest = copy_part_tree(pkg, &src, &mut copied, &mut cts, &mut cts_dirty)?;
+        doc_rels.push(Relationship {
+            id: new_rid.clone(),
+            rel_type: rel.rel_type.clone(),
+            target: opc::rel_target(doc_part, &dest, true),
+            target_mode: None,
+            extra: rel.extra.clone(),
+        });
+        rid_map.insert(rel.id.clone(), new_rid);
+    }
+    if rid_map.is_empty() {
+        return Ok(());
+    }
+    for block in blocks.iter_mut() {
+        rewrite_rel_attrs(block, &rid_map);
+    }
+    doc_rels.write_to(pkg, doc_part)?;
+    if cts_dirty {
+        cts.write_to(pkg)?;
+    }
+    Ok(())
+}
+
+fn copy_part_tree(
+    pkg: &mut Package,
+    src: &str,
+    copied: &mut HashMap<String, String>,
+    cts: &mut ContentTypes,
+    cts_dirty: &mut bool,
+) -> Result<String, Error> {
+    if let Some(dest) = copied.get(src) {
+        return Ok(dest.clone());
+    }
+    let dest = unique_copy_name(pkg, src);
+    let bytes = pkg.get(src)?.to_vec();
+    pkg.set(&dest, bytes)?;
+    copied.insert(src.to_string(), dest.clone());
+    if let Some(ct) = cts.content_type_of(src).map(str::to_string) {
+        if src.rsplit('.').next() != dest.rsplit('.').next() || cts.content_type_of(&dest).is_none()
+        {
+            cts.set_override(&dest, &ct)?;
+            *cts_dirty = true;
+        } else if cts
+            .overrides
+            .iter()
+            .any(|(p, _)| p.eq_ignore_ascii_case(src))
+        {
+            cts.set_override(&dest, &ct)?;
+            *cts_dirty = true;
+        }
+    }
+    let src_rels = Relationships::from_package(pkg, src)?;
+    if src_rels.rels.is_empty() {
+        return Ok(dest);
+    }
+    let mut dest_rels = Relationships { rels: Vec::new() };
+    for rel in src_rels.rels {
+        if rel.is_external() {
+            dest_rels.push(rel);
+            continue;
+        }
+        let Ok(child) = opc::resolve_rel_target(src, &rel.target) else {
+            dest_rels.push(rel);
+            continue;
+        };
+        if !pkg.contains(&child) {
+            dest_rels.push(rel);
+            continue;
+        }
+        let child_dest = copy_part_tree(pkg, &child, copied, cts, cts_dirty)?;
+        dest_rels.push(Relationship {
+            id: rel.id,
+            rel_type: rel.rel_type,
+            target: opc::rel_target(&dest, &child_dest, true),
+            target_mode: None,
+            extra: rel.extra,
+        });
+    }
+    dest_rels.write_to(pkg, &dest)?;
+    Ok(dest)
+}
+
+fn unique_copy_name(pkg: &Package, src: &str) -> String {
+    let file = src.rsplit('/').next().unwrap_or("part.bin");
+    let ext = file.rsplit('.').next().unwrap_or("bin");
+    let dir = if src.contains("/media/")
+        || matches!(
+            ext,
+            "png" | "jpeg" | "jpg" | "gif" | "bmp" | "emf" | "wmf" | "tif" | "tiff"
+        ) {
+        "/word/media"
+    } else if src.contains("/embeddings/") {
+        "/word/embeddings"
+    } else {
+        "/word"
+    };
+    let preferred = format!("{dir}/{file}");
+    if !pkg.contains(&preferred) {
+        return preferred;
+    }
+    pkg.first_free(|n| format!("{dir}/glossary{n}.{ext}"))
+}
+
+fn collect_attr_values(el: &Element, out: &mut HashSet<String>) {
+    for (_, value) in &el.attrs {
+        out.insert(value.clone());
+    }
+    for child in el.element_children() {
+        collect_attr_values(child, out);
+    }
+}
+
+fn rewrite_rel_attrs(el: &mut Element, map: &HashMap<String, String>) {
+    for (_, value) in &mut el.attrs {
+        if let Some(new) = map.get(value) {
+            *value = new.clone();
+        }
+    }
+    for child in el.element_children_mut() {
+        rewrite_rel_attrs(child, map);
+    }
+}
+
 fn body_blocks(body: &Element) -> Vec<Element> {
     let mut blocks: Vec<Element> = body
         .element_children()
@@ -819,7 +984,7 @@ pub(crate) fn apply_delete_doc_part(
     super::glossary::delete_part(pkg, docs, dirty, removed, doc_part, op.n, &op.id, i)
 }
 pub(crate) fn apply_insert_doc_part_content(
-    pkg: &Package,
+    pkg: &mut Package,
     docs: &mut HashMap<String, Document>,
     dirty: &mut HashMap<String, ()>,
     doc_part: &str,

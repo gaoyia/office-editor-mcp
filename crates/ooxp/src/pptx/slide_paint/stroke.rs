@@ -433,6 +433,34 @@ fn apply_patt_stroke_mask(
     }
 }
 
+/// 只跳过 `p:cxnSp` 的显式无描边，以及线条上唯一的非法 `a:blipFill`。
+/// 不画箭头和派生效果，也不回退主题。缺少 `a:ln` 仍查主题；
+/// 同一线条同时写入其它填充时保留原来的容错。普通 `p:sp` 不走这条路径。
+fn connector_ln_skips_stroke(sp: &Element, sp_pr: &Element) -> bool {
+    if sp.local_name() != "cxnSp" {
+        return false;
+    }
+    let Some(ln) = sp_pr.child_by_local("ln") else {
+        return false;
+    };
+    line_is_clear(sp_pr) || connector_ln_unique_blip_fill(ln)
+}
+
+/// 线条下只有一个 `a:blipFill` 填充节点。
+fn connector_ln_unique_blip_fill(ln: &Element) -> bool {
+    let mut saw_blip = false;
+    for child in ln.element_children() {
+        match child.local_name() {
+            "blipFill" if !saw_blip => saw_blip = true,
+            "blipFill" | "noFill" | "solidFill" | "gradFill" | "pattFill" | "grpFill" => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    saw_blip
+}
+
 fn paint_cxn(
     pkg: &Package,
     part: &str,
@@ -465,7 +493,7 @@ fn paint_cxn(
 }
 
 /// 水平、垂直或角到角的直线 / 直连接线。直角折线见 `paint_elbow`。弯曲连接符见 `paint_curve`。
-/// 1 / 2 像素不透明平头实线仍走原来的对齐路径；虚线、箭头、圆头或方头、复合线和其它宽度走近似路径。
+/// 原生设备描边不适用时，保留原来的实线对齐和带样式描边路径。
 fn paint_line(
     pkg: &Package,
     part: &str,
@@ -477,6 +505,9 @@ fn paint_line(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if connector_ln_skips_stroke(sp, sp_pr) {
+        return Ok(());
+    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
@@ -506,6 +537,15 @@ fn paint_line(
         return Err(unsupported());
     }
     let style = parse_line_style(sp_pr, stroke_f)?;
+    let prst = sp_pr
+        .child_by_local("prstGeom")
+        .and_then(|geom| geom.attr("prst"))
+        .unwrap_or("");
+    if try_paint_native_connector(
+        pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi, &effects,
+    ) {
+        return Ok(());
+    }
     let sw = stroke_f.round().max(0.0) as i32;
     let ang = if mapped.is_some() { 0.0 } else { ang };
     if style.exact_solid() && (sw == 1 || sw == 2) && mapped.is_some() {
@@ -2532,6 +2572,9 @@ fn paint_elbow(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if connector_ln_skips_stroke(sp, sp_pr) {
+        return Ok(());
+    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
@@ -2554,6 +2597,11 @@ fn paint_elbow(
         return Err(unsupported());
     }
     let style = parse_line_style(sp_pr, stroke_f)?;
+    if try_paint_native_connector(
+        pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi, &effects,
+    ) {
+        return Ok(());
+    }
     let sw = stroke_f.round().max(0.0) as i32;
     let pts = elbow_points(
         prst,
@@ -2702,6 +2750,9 @@ fn paint_curve(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if connector_ln_skips_stroke(sp, sp_pr) {
+        return Ok(());
+    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
