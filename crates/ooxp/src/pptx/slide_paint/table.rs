@@ -102,6 +102,8 @@ enum TableCanvas {
     Output { x: i32, y: i32 },
     #[cfg(windows)]
     Ms1Intermediate(CoverGeom),
+    #[cfg(windows)]
+    TableGridIntermediate(CoverGeom),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -161,7 +163,7 @@ fn paint_table(
             table_grid_edges(y, &row_emus, dpi),
         ),
         #[cfg(windows)]
-        TableCanvas::Ms1Intermediate(geom) => {
+        TableCanvas::Ms1Intermediate(geom) | TableCanvas::TableGridIntermediate(geom) => {
             ms1_intermediate_table_edges(xfrm, &col_emus, &row_emus, geom)
                 .ok_or_else(unsupported)?
         }
@@ -300,6 +302,18 @@ fn paint_table(
         .then_some(())
         .ok_or_else(unsupported);
     }
+    #[cfg(windows)]
+    if let TableCanvas::TableGridIntermediate(geom) = canvas {
+        let Some(color) = default_table_grid_native_color(pkg, part, tbl) else {
+            return Err(unsupported());
+        };
+        // 中间画布只提交完整的原生结果；失败时由调用方重走输出画布。
+        return paint_table_grid_native_windows(
+            tbl, rgb, width, height, dpi, xfrm, chain, &col_emus, &row_emus, &grid, color, geom,
+        )
+        .then_some(())
+        .ok_or_else(unsupported);
+    }
     if let Some(look) = style {
         if look.first_row {
             paint_medium_style2_header_bottom_bar(rgb, width, height, &xs, &ys, dpi, &grid);
@@ -369,20 +383,29 @@ fn paint_table(
         }
     }
     if should_paint_default_table_grid(tbl) {
-        let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
-        let horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
-        paint_default_table_grid(
-            rgb,
-            width,
-            height,
-            &xs,
-            &ys,
-            dpi,
-            &vertical_runs,
-            &horizontal_runs,
-            [0, 0, 0],
-            true,
-        );
+        // Windows 上已覆盖的无字 Table Grid 先走原生 1 磅网格；失败再回退。
+        let native = default_table_grid_native_color(pkg, part, tbl).is_some_and(|color| {
+            try_paint_table_grid_native(
+                pkg, part, tbl, rgb, width, height, dpi, xfrm, chain, &col_emus, &row_emus, &grid,
+                color,
+            )
+        });
+        if !native {
+            let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
+            let horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
+            paint_default_table_grid(
+                rgb,
+                width,
+                height,
+                &xs,
+                &ys,
+                dpi,
+                &vertical_runs,
+                &horizontal_runs,
+                [0, 0, 0],
+                true,
+            );
+        }
     } else if let Some((color, inner_verticals)) =
         medium_style_grid_stroke(pkg, tbl, style, accent_s1, accent_s4)
     {
@@ -772,7 +795,7 @@ const TABLE_GRID_LN: &[&str] = &["lnL", "lnR", "lnT", "lnB", "lnTlToBr", "lnBlTo
 const TABLE_ORTHO_LN: &[&str] = &["lnL", "lnR", "lnT", "lnB"];
 /// 去掉表样式且单元格没有显式边线时，PowerPoint 16.0 用 2 像素、50% 黑叠在已有像素上画网格。
 const DEFAULT_TABLE_GRID_PX: i32 = 2;
-/// MS-OE376「No Style, Table Grid」。官方与去掉 tableStyleId 的默认 2px 50% 黑网格相同。
+/// MS-OE376「No Style, Table Grid」。回退路径仍与去掉 tableStyleId 的默认 2px 50% 黑网格相同。
 const TABLE_GRID_STYLE_ID: &str = "{5940675A-B579-460E-94D1-54222C63F5DA}";
 
 fn is_builtin_table_grid_style(id: &str) -> bool {
@@ -1346,7 +1369,7 @@ fn should_paint_default_table_grid(tbl: &Element) -> bool {
             return false;
         }
         if let Some(id) = pr.child_by_local("tableStyleId") {
-            // 内置 No Style, Table Grid 仍走已有默认灰边；其它 tableStyleId 不加这套黑色网格。
+            // 内置 No Style, Table Grid 走默认网格分流；其它 tableStyleId 不加这套网格。
             if !is_builtin_table_grid_style(&id.text_content()) {
                 return false;
             }
@@ -2061,6 +2084,231 @@ fn ms1_textless_single_table_frame(slide: &Element) -> Option<&Element> {
         }
     }
     found
+}
+
+/// 显式 Table Grid 用幻灯片映射后的 tx1；没有样式引用时用黑色。
+fn default_table_grid_native_color(pkg: &Package, part: &str, tbl: &Element) -> Option<[u8; 3]> {
+    if !should_paint_default_table_grid(tbl) {
+        return None;
+    }
+    let styled = tbl
+        .child_by_local("tblPr")
+        .and_then(|pr| pr.child_by_local("tableStyleId"))
+        .is_some();
+    if styled {
+        scheme_rgb_val(pkg, part, "tx1")
+    } else {
+        Some([0, 0, 0])
+    }
+}
+
+#[cfg(windows)]
+fn table_grid_has_text_or_cell_fill(tbl: &Element) -> bool {
+    tbl.element_children()
+        .filter(|el| el.local_name() == "tr")
+        .flat_map(|tr| tr.element_children())
+        .filter(|el| el.local_name() == "tc")
+        .any(|tc| {
+            table_cell_has_text(tc)
+                || tc.child_by_local("tcPr").is_some_and(|pr| {
+                    pr.element_children().any(|el| {
+                        matches!(
+                            el.local_name(),
+                            "solidFill" | "gradFill" | "pattFill" | "blipFill" | "grpFill"
+                        )
+                    })
+                })
+        })
+}
+
+#[cfg(windows)]
+fn table_grid_has_merge_attr(tbl: &Element) -> bool {
+    tbl.element_children()
+        .filter(|el| el.local_name() == "tr")
+        .flat_map(|tr| tr.element_children())
+        .filter(|el| el.local_name() == "tc")
+        .any(|tc| {
+            tc.attr_local("gridSpan")
+                .and_then(|raw| raw.parse::<usize>().ok())
+                .is_some_and(|n| n > 1)
+                || tc
+                    .attr_local("rowSpan")
+                    .and_then(|raw| raw.parse::<usize>().ok())
+                    .is_some_and(|n| n > 1)
+                || matches!(tc.attr_local("hMerge"), Some("1" | "true" | "TRUE"))
+                || matches!(tc.attr_local("vMerge"), Some("1" | "true" | "TRUE"))
+        })
+}
+
+/// 纯色底、无字、单张默认 Table Grid 表，且没有其它前景时，返回该表所在的 graphicFrame。
+#[cfg(windows)]
+fn table_grid_textless_single_table_frame(slide: &Element) -> Option<&Element> {
+    let tree = slide
+        .child_by_local("cSld")
+        .and_then(|c| c.child_by_local("spTree"))?;
+    let mut found = None;
+    for child in tree.element_children() {
+        if object_is_hidden(child) {
+            continue;
+        }
+        match child.local_name() {
+            "nvGrpSpPr" | "grpSpPr" | "extLst" => {}
+            "sp" => {
+                if !invisible_empty_textbox(child) {
+                    return None;
+                }
+            }
+            "graphicFrame" => {
+                if found.is_some() {
+                    return None;
+                }
+                let tbl = child
+                    .child_by_local("graphic")
+                    .and_then(|g| g.child_by_local("graphicData"))
+                    .and_then(|d| d.child_by_local("tbl"))?;
+                if !should_paint_default_table_grid(tbl)
+                    || table_grid_has_text_or_cell_fill(tbl)
+                    || table_grid_has_merge_attr(tbl)
+                {
+                    return None;
+                }
+                let xfrm = child.child_by_local("xfrm")?;
+                if !xfrm_untransformed(xfrm) {
+                    return None;
+                }
+                found = Some(child);
+            }
+            _ => return None,
+        }
+    }
+    found
+}
+
+/// 仅 Windows、未组合、未旋转、未翻转、无合并且中间画布与输出同大，或正在中间画布上绘制时，默认 Table Grid 走原生网格。
+#[allow(clippy::too_many_arguments)]
+fn try_paint_table_grid_native(
+    pkg: &Package,
+    part: &str,
+    tbl: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    col_emus: &[i64],
+    row_emus: &[i64],
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+) -> bool {
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            pkg, part, tbl, rgb, width, height, dpi, xfrm, chain, col_emus, row_emus, grid, color,
+        );
+        false
+    }
+    #[cfg(windows)]
+    {
+        let Ok(slide) = super::list_pin::parse_part(pkg, part) else {
+            return false;
+        };
+        if table_grid_textless_single_table_frame(&slide.root).is_none() {
+            return false;
+        }
+        if resolve_opaque_solid_background(pkg, part, &slide.root)
+            .ok()
+            .flatten()
+            .is_none()
+        {
+            return false;
+        }
+        if inherited_trees_are_empty(pkg, part, &slide.root).ok() != Some(true) {
+            return false;
+        }
+        let Some(geom) = slide_page_emu(pkg).and_then(|(cx, cy)| cover_geom(cx, cy, width, height))
+        else {
+            return false;
+        };
+        if (geom.iw, geom.ih) != (width, height) {
+            return false;
+        }
+        paint_table_grid_native_windows(
+            tbl, rgb, width, height, dpi, xfrm, chain, col_emus, row_emus, grid, color, geom,
+        )
+    }
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn paint_table_grid_native_windows(
+    tbl: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    xfrm: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    col_emus: &[i64],
+    row_emus: &[i64],
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+    geom: CoverGeom,
+) -> bool {
+    if !chain.is_empty()
+        || crate::xml::attr_is_true(xfrm, "flipH")
+        || crate::xml::attr_is_true(xfrm, "flipV")
+        || rot_radians(xfrm.attr("rot")).ok() != Some(0.0)
+        || table_grid_has_merge(grid)
+        || table_has_diagonal_line(tbl)
+        || table_grid_has_text_or_cell_fill(tbl)
+    {
+        return false;
+    }
+    if geom.mw <= 0 || geom.mh <= 0 || width == 0 || height == 0 {
+        return false;
+    }
+    let Some(xs) = table_grid_edges_emu(col_emus) else {
+        return false;
+    };
+    let Some(ys) = table_grid_edges_emu(row_emus) else {
+        return false;
+    };
+    if xs.len() < 2 || ys.len() < 2 || xs.len() != grid.cells.first().map(|r| r.len() + 1).unwrap_or(0)
+    {
+        return false;
+    }
+    let (origin_x, origin_y, _, _) = map_box(xfrm, chain);
+    let scale_x = f64::from(width) * MASTER_UNITS as f64 / (geom.mw as f64 * EMU_PER_INCH as f64);
+    let scale_y = f64::from(height) * MASTER_UNITS as f64 / (geom.mh as f64 * EMU_PER_INCH as f64);
+    if !scale_x.is_finite() || !scale_y.is_finite() || scale_x <= 0.0 || scale_y <= 0.0 {
+        return false;
+    }
+    let vertical_runs = default_grid_vertical_runs(grid, &ys, xs.len());
+    let horizontal_runs = default_grid_horizontal_runs(grid, &xs, ys.len());
+    let mut inner = Vec::new();
+    let mut outer = Vec::new();
+    if collect_medium_style4_grid_segs(
+        &mut inner,
+        &mut outer,
+        origin_x,
+        origin_y,
+        &xs,
+        &ys,
+        &vertical_runs,
+        &horizontal_runs,
+        scale_x,
+        scale_y,
+    )
+    .is_none()
+    {
+        return false;
+    }
+    inner.extend(outer);
+    if inner.is_empty() {
+        return false;
+    }
+    stroke_ms4_default_grid(rgb, width, height, dpi.get() as f32, color, &inner)
 }
 
 fn paint_default_table_grid_gdi(

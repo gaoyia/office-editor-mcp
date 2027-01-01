@@ -7124,6 +7124,80 @@ fn table_no_style_table_grid_reuses_default_grid() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn table_grid_native_grid_matches_opaque_black_at_144dpi() {
+    let deck = tmp("style-table-grid-144");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 3,
+                    "cols": 3,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 2743200,
+                    "cy": 1828800,
+                    "cells": empty_table_cells(3, 3)
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("style-table-grid-144-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        inject_table_style_id(xml, "{5940675A-B579-460E-94D1-54222C63F5DA}")
+    });
+    let (w, _, rgb) = export_slide_png_dpi(&painted, "style-table-grid-144-out", 144);
+    // 144 DPI 下 1 磅约 2 像素，内横线中段应出现不透明黑，而不是 50% 叠色。
+    let y = 144 + 96;
+    let found = (0..3).any(|dy| pixel(&rgb, w, 288 + 40, y - 1 + dy) == [0, 0, 0]);
+    assert!(
+        found,
+        "144dpi Table Grid inner horizontal should reach opaque black"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn table_grid_merge_keeps_fallback_grid() {
+    let deck = tmp("style-table-grid-merge");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 3,
+                    "cols": 3,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 2743200,
+                    "cy": 1828800,
+                    "cells": empty_table_cells(3, 3)
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("style-table-grid-merge-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        let xml = inject_table_style_id(xml, "{5940675A-B579-460E-94D1-54222C63F5DA}");
+        let mut out = xml;
+        let first = out.find("<a:tc>").expect("first tc");
+        out.insert_str(first + 5, " gridSpan=\"2\"");
+        let second = out[first + 10..].find("<a:tc>").expect("second tc") + first + 10;
+        out.insert_str(second + 5, " hMerge=\"1\"");
+        out
+    });
+    let (w, _, rgb) = export_slide_png_dpi(&painted, "style-table-grid-merge-out", 144);
+    let y = 144 + 96;
+    let opaque = (0..3).any(|dy| pixel(&rgb, w, 288 + 40, y - 1 + dy) == [0, 0, 0]);
+    assert!(!opaque, "merged Table Grid should keep 50% fallback grid");
+}
+
 const DARK_STYLE_1_BASE: &str = "{E8034E78-7F5D-4C2E-B375-FC64B27BC917}";
 const DARK_STYLE_1_ACCENT1: &str = "{125E5076-3810-47DD-B79F-674D7AD40C01}";
 const DARK_STYLE_1_ACCENT2: &str = "{37CE84F3-28C3-443E-9E96-99CF82512B78}";

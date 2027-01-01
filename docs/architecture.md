@@ -65,6 +65,9 @@ pptx 另有 `exportSlideImage`：按幻灯片 id 把页底、PNG（可按 xfrm �
 
 docx 另有 `exportPageImage`：按页 id 把单节或多节空页、拉丁或东亚文字多段、显式行距与分页控制、按 extent 缩放的 inline PNG（整像素 srcRect 裁剪与 8 位透明）、wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）、段内 inline 文图混排、表（含表内拉丁或东亚文字、表内 inline 文图混排、水平/垂直合并与可落地的表样式、最多 8 层的嵌套表）和 default / first / even 页眉/页脚拉丁或东亚文字、页眉页脚内图/表、以及正文与页眉页脚内常见简单域、页眉 DrawingML 文字与图片水印（页面对齐、可按 xfrm 旋转；VML 水印除外），以及十进制脚注（页底、含默认分隔线）和文末尾注，以及常见公式（上下标、分式、根式、求和/积分），以及正文与表单元格内常见注音（基础字上注音、注音字号与位置），以及正文与表单元格内常见批注（引用标记与页边气泡）和常见内容控件（边框与已填或占位文本、复选框、简单下拉显示值），以及多节 nextPage 出图（各节尺寸、边距、页眉页脚与页码起始）（`pgMar/@header` 顶距、`@footer` 底距到内容底，正文原点不位移；`titlePg` 首页用 first，`evenAndOddHeaders` 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）写成 PNG。不改包，像素不进 inspect。画不了的内容报 `NotImplemented`。xlsx 与 pptx 报 `InvalidField`。
 
+PowerPoint 59.17 另有一条 Windows 原生网格路径：纯色页底上的合规无字单表使用 1 磅平头笔；需要中间画布时，先画页底和网格，再整页取样。
+上文所述 Table Grid 的默认灰边是这条路径未覆盖时的回退。具体边界和主题取色见 [PowerPoint 出图契约](json-contract.md)。
+
 这五种出图都可以写可选整数 `dpi`（24 到 600）。省略时按 96。`exportSheetImage` 还可以写可选整数 `tilePx`（1 到 4096）。`exportPageImage` 还可以写可选布尔 `includeSupported`。
 
 ## 只读检查与试运行
