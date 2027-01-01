@@ -530,6 +530,13 @@ fn try_paint_cover_page(
                 return Ok(Some(resample_cover(mid, geom.iw, geom.ih, width, height)));
             }
         }
+        if let Some(frame) = table_grid_textless_single_table_frame(slide) {
+            if let Some(mid) =
+                try_paint_table_grid_intermediate_table(pkg, slide_part, frame, geom, bg, dpi)
+            {
+                return Ok(Some(resample_cover(mid, geom.iw, geom.ih, width, height)));
+            }
+        }
     }
     let mut rgb = cover_background_on_canvas(geom, bg, width, height);
     let snapshot = rgb.clone();
@@ -573,6 +580,37 @@ fn try_paint_ms1_intermediate_table(
         geom.iw,
         geom.ih,
         TableCanvas::Ms1Intermediate(geom),
+        dpi,
+        xfrm,
+        &[],
+    )
+    .ok()?;
+    Some(mid)
+}
+
+/// 在 59.8 中间画布上绘制纯色底和无字默认 Table Grid 表。失败时返回 `None`，由调用方走原路径。
+fn try_paint_table_grid_intermediate_table(
+    pkg: &Package,
+    slide_part: &str,
+    frame: &Element,
+    geom: CoverGeom,
+    bg: [u8; 3],
+    dpi: RenderDpi,
+) -> Option<Vec<u8>> {
+    let tbl = frame
+        .child_by_local("graphic")
+        .and_then(|g| g.child_by_local("graphicData"))
+        .and_then(|d| d.child_by_local("tbl"))?;
+    let xfrm = frame.child_by_local("xfrm")?;
+    let mut mid = paint_cover_background(geom, bg);
+    paint_table(
+        pkg,
+        slide_part,
+        tbl,
+        &mut mid,
+        geom.iw,
+        geom.ih,
+        TableCanvas::TableGridIntermediate(geom),
         dpi,
         xfrm,
         &[],

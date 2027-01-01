@@ -1,6 +1,6 @@
 # PowerPoint 59.17：Table Grid 默认网格
 
-对应 `roadmap/pptx.md` 的 59.17。拟议契约已写入 `docs/json-contract.md`，待确认后实施。独立探针不等同于正式导出验收。
+对应 `roadmap/pptx.md` 的 59.17。正式契约已写入 `docs/json-contract.md`，Windows 原生网格已接入现行 `exportSlideImage`。带字、合并、显式边线及其它前景仍走回退；混合包因 Medium Style 1 文字残差保持原位。
 
 ## 范围
 
@@ -13,7 +13,7 @@
 - [x] PowerPoint 16.0 只读重导三批共 140 张 PNG，含 70 张显式关闭网格的底图。逐页核对现行 CLI，70 张底图全部一致。
 - [x] 核对 16 份官方 PDF 的线色、线宽、线段顺序和端点。单改主题 `dk1` 或幻灯片 `tx1` 映射时，显式内置样式换色；无样式默认网格保持黑色。
 - [x] 从 PPTX 独立重绘 70 张整页，均逐像素一致。其中 4 张需要中间画布；直接在目标画布画网格分别差 3192、6937、6937、6592 个像素。
-- [ ] 契约确认后接入正式 `exportSlideImage`。重导原件五档、全部独立留出及去网格控制组，核对整页；另核对合并、显式线、带字及其它样式仍走原路径。
-- [ ] 正式 CLI 通过后复验混合包全部原件。两份 Medium Style 1 带字原件仍有独立残差；整包未通过时保持原位。
+- [x] 契约确认后接入正式 `exportSlideImage`。已保存的 70 张官方图、原件五档、全部独立留出及 70 张去网格控制组均整页差 0。四张中间画布整页一致。合并、显式线、带字、自定义填充及其它样式仍走原路径。
+- [x] 正式 CLI 通过后复验混合包全部原件。`tblgrid` 与无字 Medium Style 1、Medium Style 4 的 96 DPI 官方图整页差 0。两份 Medium Style 1 带字原件仍有独立残差；整包未通过，保持原位。
 
-证据见 [桌面历史审核后续](../docs/ni-audit/desktop-office-followups-20261223.md#powerpoint-幻灯片出图序号-59)。
+证据见 [桌面历史审核后续](../docs/ni-audit/desktop-office-followups-20261223.md#powerpoint-幻灯片出图序号-59)。正式对照使用已保存官方图，本轮未启动 Office。
