@@ -380,11 +380,20 @@ fn external_workbook_caches_cell_and_sheet_data_set() {
 #[test]
 fn relative_external_ref_uses_source_dir_on_save_as_and_dry_run() {
     // 源簿、宿主簿放在同一目录；另存到另一目录。相对路径必须仍按源目录打开。
-    let dir = std::env::temp_dir().join("ooxp-xlsx-formula-eval-rel");
+    // 每次运行都从空目录开始，避免已有的另存结果干扰 dryRun 的断言。
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "ooxp-xlsx-formula-eval-rel-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&dir).unwrap();
     let src_dir = dir.join("src");
     let out_dir = dir.join("out");
-    std::fs::create_dir_all(&src_dir).unwrap();
-    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::create_dir(&src_dir).unwrap();
+    std::fs::create_dir(&out_dir).unwrap();
     let src = src_dir.join("ext.xlsx");
     let host = src_dir.join("host.xlsx");
     let out = out_dir.join("saved.xlsx");
@@ -443,6 +452,7 @@ fn relative_external_ref_uses_source_dir_on_save_as_and_dry_run() {
     .unwrap();
     let tree = inspect_range(&out, "B1");
     assert!((num_at(&tree, "cell:Sheet1!B1") - 9.0).abs() < 1e-9);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

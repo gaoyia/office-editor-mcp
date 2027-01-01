@@ -294,17 +294,28 @@ mod tests {
     }
 
     #[test]
-    fn inspect_without_bytes_names_the_path() {
+    fn inspect_without_bytes_reports_package_required_in_request_language() {
         let host = Host::boot();
-        match host.run_inner(r#"{"action":"inspect","path":"no.xlsx"}"#, None) {
-            Outcome::Fail(value) => {
-                assert_eq!(value["ok"], false);
-                assert!(value["error"]["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains("no.xlsx"));
+        let cases = [
+            (
+                r#"{"action":"inspect","path":"no.xlsx"}"#,
+                "Package bytes are required",
+            ),
+            (
+                r#"{"action":"inspect","path":"no.xlsx","locale":"zh-CN"}"#,
+                "缺少文件字节",
+            ),
+        ];
+        for (request, message) in cases {
+            match host.run_inner(request, None) {
+                Outcome::Fail(value) => {
+                    assert_eq!(value["ok"], false);
+                    assert_eq!(value["error"]["code"], "InvalidField");
+                    assert_eq!(value["error"]["message"], message);
+                    assert!(value["error"].get("path").is_none());
+                }
+                other => panic!("{other:?}"),
             }
-            other => panic!("{other:?}"),
         }
     }
 
