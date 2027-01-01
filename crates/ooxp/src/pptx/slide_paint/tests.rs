@@ -2574,6 +2574,22 @@
             cfg!(windows).then_some(2)
         );
         assert_eq!(
+            page_hatch_scale(emu, [288, 576], dpi_at(288)),
+            cfg!(windows).then_some(3)
+        );
+        assert_eq!(
+            page_hatch_scale(emu, [384, 768], dpi_at(384)),
+            cfg!(windows).then_some(4)
+        );
+        assert_eq!(
+            page_hatch_scale(emu, [480, 960], dpi_at(480)),
+            cfg!(windows).then_some(5)
+        );
+        assert_eq!(
+            page_hatch_scale(emu, [576, 1152], dpi_at(576)),
+            cfg!(windows).then_some(6)
+        );
+        assert_eq!(
             page_hatch_scale([emu[0] + 1, emu[1]], [96, 192], dpi_at(96)),
             None
         );
@@ -2581,8 +2597,27 @@
             page_hatch_scale([emu[0], emu[1] + 1], [192, 384], dpi_at(192)),
             None
         );
+        assert_eq!(
+            page_hatch_scale([emu[0] + 1, emu[1]], [288, 576], dpi_at(288)),
+            None
+        );
+        assert_eq!(
+            page_hatch_scale([emu[0], emu[1] + 1], [384, 768], dpi_at(384)),
+            None
+        );
         assert_eq!(page_hatch_scale(emu, [144, 288], dpi_at(144)), None);
-        assert_eq!(page_hatch_scale(emu, [288, 576], dpi_at(288)), None);
+        assert_eq!(page_hatch_scale(emu, [240, 480], dpi_at(240)), None);
+        // 4096 仍允许；再大一档即使等式成立也回退。
+        let wide = [39_014_400, 9_144_000];
+        assert_eq!(
+            page_hatch_scale(wide, [4096, 960], dpi_at(96)),
+            cfg!(windows).then_some(1)
+        );
+        assert_eq!(
+            page_hatch_scale([39_023_925, 9_144_000], [4097, 960], dpi_at(96)),
+            None
+        );
+        assert_eq!(page_hatch_scale(emu, [0, 192], dpi_at(96)), None);
     }
 
     fn rect_stroke_pr(width: &str, fill: &str, x: i64, extra: &str) -> crate::xml::Document {

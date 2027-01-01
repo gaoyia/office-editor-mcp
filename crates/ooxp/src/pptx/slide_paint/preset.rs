@@ -1057,7 +1057,8 @@ fn rings_pixel_bounds(parts: &[&[(f64, f64)]]) -> Option<(i32, i32, i32, i32)> {
 fn page_hatch_scale(emu: [i64; 2], pixels: [u32; 2], dpi: RenderDpi) -> Option<u32> {
     let d = dpi.get() as u32;
     (cfg!(windows)
-        && matches!(d, 96 | 192)
+        && matches!(d, 96 | 192 | 288 | 384 | 480 | 576)
+        && pixels.into_iter().all(|px| (1..=4096).contains(&px))
         && emu.into_iter().zip(pixels).all(|(size, px)| {
             i128::from(size) * i128::from(d) == i128::from(px) * 914_400
         }))
