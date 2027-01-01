@@ -2631,9 +2631,12 @@ pub(super) fn read_chart_hosted_with_grid(
             let standard_pie = wrapper.local_name() == "pieChart" && chart3d.is_none();
             let excel_overlay =
                 excel_workbook && !slide && standard_pie && spec.official_like_pie_overlay_legend();
+            let excel_manual =
+                excel_workbook && !slide && standard_pie && spec.official_like_pie_manual_legend();
             if !(spec.default_right_ink()
                 || (standard_pie && spec.official_like_pie_auto_legend())
-                || excel_overlay)
+                || excel_overlay
+                || excel_manual)
             {
                 return Err(unsupported());
             }

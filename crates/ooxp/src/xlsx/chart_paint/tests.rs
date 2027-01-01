@@ -13670,7 +13670,36 @@ fn leftover_f40_variants_without_official_gold_stay_not_implemented() {
             r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
             r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.2"/><c:w val="0.3"/><c:h val="0.3"/></c:manualLayout></c:layout></c:legend>"#,
         );
-    let err = render_pie(&pie_manual).expect_err("pie manual inner should stay NotImplemented");
+    render_pie(&pie_manual).expect("已取证的普通饼图手动 inner 图例必须出图");
+    let overlay = official_like_f38_pie_xml("").replace(
+            r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+            r#"<c:legend><c:legendPos val="r"/><c:overlay val="1"/><c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.2"/><c:w val="0.3"/><c:h val="0.3"/></c:manualLayout></c:layout></c:legend>"#,
+        );
+    let err = render_pie(&overlay).expect_err("饼图手动图例叠加仍应未实现");
+    assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+    let factor_xy = official_like_f38_pie_xml("").replace(
+            r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+            r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:layout><c:manualLayout><c:xMode val="factor"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.2"/><c:w val="0.3"/><c:h val="0.3"/></c:manualLayout></c:layout></c:legend>"#,
+        );
+    let err = render_pie(&factor_xy).expect_err("非 edge 的 xMode 仍应未实现");
+    assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+    let bad_pie = official_like_f38_pie_xml("").replace(
+            r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+            r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:layout><c:manualLayout><c:layoutTarget val="other"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.2"/><c:w val="0.3"/><c:h val="0.3"/></c:manualLayout></c:layout></c:legend>"#,
+        );
+    let err = render_pie(&bad_pie).expect_err("未知 layoutTarget 仍应未实现");
+    assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+    let overlay_omitted = official_like_f38_pie_xml("").replace(
+            r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+            r#"<c:legend><c:legendPos val="r"/><c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.2"/><c:w val="0.3"/><c:h val="0.3"/></c:manualLayout></c:layout></c:legend>"#,
+        );
+    let err = render_pie(&overlay_omitted).expect_err("省略 overlay 的饼图手动图例仍应未实现");
+    assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+    let left_pos = official_like_f38_pie_xml("").replace(
+            r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+            r#"<c:legend><c:legendPos val="l"/><c:overlay val="0"/><c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.2"/><c:w val="0.3"/><c:h val="0.3"/></c:manualLayout></c:layout></c:legend>"#,
+        );
+    let err = render_pie(&left_pos).expect_err("非右侧饼图手动图例仍应未实现");
     assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
     let bad = official_like_f40_col_xml(
         r#"<c:legend><c:legendPos val="r"/><c:layout><c:manualLayout><c:layoutTarget val="other"/><c:x val="0.1"/><c:w val="0.3"/></c:manualLayout></c:layout><c:overlay val="0"/></c:legend>"#,
@@ -13678,6 +13707,140 @@ fn leftover_f40_variants_without_official_gold_stay_not_implemented() {
     );
     let err = render_bar(&bad).expect_err("unknown layoutTarget should stay NotImplemented");
     assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+}
+
+fn pie_manual_legend_xml(
+    target: &str,
+    extra_mode: &str,
+    x: &str,
+    y: &str,
+    w: &str,
+    h: &str,
+) -> String {
+    official_like_f38_pie_xml("").replace(
+        r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+        &format!(
+            r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:layout><c:manualLayout>{target}{extra_mode}<c:xMode val="edge"/><c:yMode val="edge"/><c:x val="{x}"/><c:y val="{y}"/><c:w val="{w}"/><c:h val="{h}"/></c:manualLayout></c:layout></c:legend>"#
+        ),
+    )
+}
+
+fn pie_disk_left(rgb: &[u8], w: u32, h: u32) -> i32 {
+    // 取最大高彩度连通域作为饼图，避免把图例色块当成绘图区左缘。
+    let n_pix = (w * h) as usize;
+    let mut seen = vec![false; n_pix];
+    let idx = |x: i32, y: i32| y as usize * w as usize + x as usize;
+    let colorful = |px: [u8; 3]| {
+        let chroma = px
+            .iter()
+            .max()
+            .unwrap()
+            .saturating_sub(*px.iter().min().unwrap());
+        chroma >= 20 && !(px[0] < 50 && px[1] < 50 && px[2] < 50)
+    };
+    let mut best: Option<(usize, i32)> = None;
+    for y0 in 0..h as i32 {
+        for x0 in 0..w as i32 {
+            let start = idx(x0, y0);
+            if seen[start] {
+                continue;
+            }
+            let i0 = start * 3;
+            if !colorful([rgb[i0], rgb[i0 + 1], rgb[i0 + 2]]) {
+                seen[start] = true;
+                continue;
+            }
+            let mut stack = vec![(x0, y0)];
+            seen[start] = true;
+            let mut min_x = x0;
+            let mut n = 0usize;
+            while let Some((x, y)) = stack.pop() {
+                n += 1;
+                min_x = min_x.min(x);
+                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                        continue;
+                    }
+                    let ni = idx(nx, ny);
+                    if seen[ni] {
+                        continue;
+                    }
+                    seen[ni] = true;
+                    let i = ni * 3;
+                    if colorful([rgb[i], rgb[i + 1], rgb[i + 2]]) {
+                        stack.push((nx, ny));
+                    }
+                }
+            }
+            if best.is_none_or(|prev| n > prev.0) {
+                best = Some((n, min_x));
+            }
+        }
+    }
+    best.map(|item| item.1).unwrap_or(w as i32)
+}
+
+#[test]
+fn official_like_pie_manual_legend_exports_and_separates_reserve() {
+    let omitted = pie_manual_legend_xml("", "", "0.125", "0.25", "0.375", "0.3125");
+    let inner = pie_manual_legend_xml(
+        r#"<c:layoutTarget val="inner"/>"#,
+        "",
+        "0.125",
+        "0.25",
+        "0.375",
+        "0.3125",
+    );
+    let outer = pie_manual_legend_xml(
+        r#"<c:layoutTarget val="outer"/>"#,
+        "",
+        "0.125",
+        "0.25",
+        "0.375",
+        "0.3125",
+    );
+    let edge = pie_manual_legend_xml(
+        r#"<c:layoutTarget val="inner"/>"#,
+        r#"<c:wMode val="edge"/><c:hMode val="edge"/>"#,
+        "0.125",
+        "0.25",
+        "0.5",
+        "0.5625",
+    );
+    let omitted_png = render_pie(&omitted).expect("省略 layoutTarget 的饼图手动图例必须出图");
+    let inner_png = render_pie(&inner).expect("显式 inner 的饼图手动图例必须出图");
+    let outer_png = render_pie(&outer).expect("显式 outer 的饼图手动图例必须出图");
+    let edge_png = render_pie(&edge).expect("edge 宽高的饼图手动图例必须出图");
+    assert_eq!(inner_png, outer_png, "显式 inner 与 outer 应画出同一张图");
+    assert_eq!(
+        inner_png, edge_png,
+        "等效的 factor 与 edge 框应画出同一张图"
+    );
+    assert_ne!(omitted_png, inner_png, "省略目标仍应预留饼图空间");
+    let (w, h, rgb_o) = png_rgb(&omitted_png);
+    let (_, _, rgb_i) = png_rgb(&inner_png);
+    assert!(
+        pie_disk_left(&rgb_o, w, h) + 4 < pie_disk_left(&rgb_i, w, h),
+        "省略目标应把饼图留在更靠左的预留位置"
+    );
+    for outside in [
+        pie_manual_legend_xml("", "", "-0.1", "0.22", "0.33", "0.31"),
+        pie_manual_legend_xml("", "", "0.11", "0.22", "1.1", "0.31"),
+    ] {
+        assert!(
+            matches!(render_pie(&outside), Err(err) if err.code() == crate::error::ErrorCode::NotImplemented)
+        );
+    }
+    assert!(
+        matches!(render_pie_host(&inner, ChartHost::Slide), Err(err) if err.code() == crate::error::ErrorCode::NotImplemented)
+    );
+    let embedded = crate::xml::parse(inner.as_bytes()).unwrap();
+    assert!(matches!(
+        read_chart_hosted(&embedded.root, FALLBACK_ACCENTS, None, "", RenderDpi::default(), ChartHost::Excel, false),
+        Err(err) if err.code() == crate::error::ErrorCode::NotImplemented
+    ));
 }
 
 fn count_rgb(rgb: &[u8], target: [u8; 3]) -> usize {
