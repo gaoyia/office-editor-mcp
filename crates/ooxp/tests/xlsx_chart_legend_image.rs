@@ -3,7 +3,7 @@
 use ooxp::run;
 use serde_json::json;
 use std::io::{Cursor, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 static SEQ: AtomicU32 = AtomicU32::new(0);
@@ -18,10 +18,19 @@ fn path(ext: &str) -> PathBuf {
     ))
 }
 fn book(legend: &str) -> PathBuf {
+    book_with_accent(legend, None)
+}
+
+fn book_with_accent(legend: &str, accent5: Option<&str>) -> PathBuf {
     let src = path("xlsx");
     let chart = path("xlsx");
     let out = path("xlsx");
-    run(&json!({"schemaVersion":1,"action":"create","path":src,"workbook":{"sheets":[{"name":"Sheet1"}]}}).to_string()).unwrap();
+    let mut workbook = json!({"sheets":[{"name":"Sheet1"}]});
+    if let Some(rgb) = accent5 {
+        workbook["theme"] = json!({"name":"OOXP Legend Test","colors":{"accent5":rgb}});
+    }
+    run(&json!({"schemaVersion":1,"action":"create","path":src,"workbook":workbook}).to_string())
+        .unwrap();
     run(&json!({"schemaVersion":1,"action":"apply","path":src,"output":chart,"ops":[{"op":"insertChart","id":"sheet:Sheet1","type":"col","anchor":"twoCell","from":"A3","to":"J20","dataFrom":"A25","series":[{"name":"S1","categories":["A","B","C","D"],"values":[1,4,3,2]},{"name":"S2","categories":["A","B","C","D"],"values":[2,1,4,3]}]}]}).to_string()).unwrap();
     let mut z = ZipArchive::new(Cursor::new(std::fs::read(chart).unwrap())).unwrap();
     let mut dst = ZipWriter::new(Cursor::new(Vec::new()));
@@ -51,7 +60,10 @@ fn book(legend: &str) -> PathBuf {
     out
 }
 fn bytes(legend: &str) -> Result<Vec<u8>, ooxp::Error> {
-    let src = book(legend);
+    export_bytes(&book(legend))
+}
+
+fn export_bytes(src: &Path) -> Result<Vec<u8>, ooxp::Error> {
     let dst = path("png");
     run(&json!({"schemaVersion":1,"action":"exportChartImage","path":src,"id":"sheet:Sheet1/chart:1","output":dst}).to_string())?;
     Ok(std::fs::read(dst).unwrap())
@@ -355,7 +367,8 @@ fn unimplemented_legend_effects_gradients_and_complex_lines_remain_explicit_ni()
         "<a:effectLst><a:glow/></a:effectLst>",
         "<a:ln w='25400'><a:prstDash val='dash'/><a:solidFill><a:srgbClr val='FF0000'/></a:solidFill></a:ln>",
         "<a:ln><a:solidFill><a:srgbClr val='FF0000'/></a:solidFill></a:ln>",
-        "<a:solidFill><a:schemeClr val='accent1'/></a:solidFill>",
+        "<a:solidFill><a:schemeClr val='notASlot'/></a:solidFill>",
+        "<a:solidFill><a:schemeClr val='accent1'><a:alpha val='50000'/></a:schemeClr></a:solidFill>",
     ] {
         assert!(
             bytes(&format!(
@@ -365,6 +378,30 @@ fn unimplemented_legend_effects_gradients_and_complex_lines_remain_explicit_ni()
             "{sp}"
         );
     }
+}
+
+#[test]
+fn official_like_excel_column_opaque_theme_fill_matches_resolved_srgb() {
+    let plain = "<c:legend><c:legendPos val='r'/><c:overlay val='0'/></c:legend>";
+    let legend = |fill: &str| {
+        format!(
+        "<c:legend><c:legendPos val='r'/><c:overlay val='0'/><c:spPr><a:solidFill>{fill}</a:solidFill></c:spPr></c:legend>"
+    )
+    };
+    let custom = "7135AC";
+    let themed = legend(
+        "<a:schemeClr val='accent5'><a:lumMod val='60000'/><a:lumOff val='40000'/></a:schemeClr>",
+    );
+    let equivalent = legend("<a:srgbClr val='AA7CD7'/>");
+    let actual = export_bytes(&book_with_accent(&themed, Some(custom))).unwrap();
+    assert_eq!(
+        actual,
+        export_bytes(&book_with_accent(&equivalent, Some(custom))).unwrap()
+    );
+    assert_ne!(
+        actual,
+        export_bytes(&book_with_accent(plain, Some(custom))).unwrap()
+    );
 }
 
 #[test]

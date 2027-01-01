@@ -13680,6 +13680,127 @@ fn leftover_f40_variants_without_official_gold_stay_not_implemented() {
     assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
 }
 
+fn count_rgb(rgb: &[u8], target: [u8; 3]) -> usize {
+    rgb.chunks_exact(3)
+        .filter(|px| px[0] == target[0] && px[1] == target[1] && px[2] == target[2])
+        .count()
+}
+
+#[test]
+fn official_like_f42_excel_column_opaque_theme_fill_exports() {
+    let theme = official_like_f40_col_xml(
+        r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></c:spPr></c:legend>"#,
+        "S1",
+    );
+    let lum = official_like_f40_col_xml(
+        r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:schemeClr val="accent1"><a:lumMod val="60000"/><a:lumOff val="40000"/></a:schemeClr></a:solidFill></c:spPr></c:legend>"#,
+        "S1",
+    );
+    let direct = official_like_f40_col_xml(
+        &format!(
+            r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:srgbClr val="{:02X}{:02X}{:02X}"/></a:solidFill></c:spPr></c:legend>"#,
+            FALLBACK_ACCENTS[0][0], FALLBACK_ACCENTS[0][1], FALLBACK_ACCENTS[0][2]
+        ),
+        "S1",
+    );
+    let lum_rgb = frame_lum(FALLBACK_ACCENTS[0], Some(60_000), Some(40_000));
+    let lum_direct = official_like_f40_col_xml(
+        &format!(
+            r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:srgbClr val="{:02X}{:02X}{:02X}"/></a:solidFill></c:spPr></c:legend>"#,
+            lum_rgb[0], lum_rgb[1], lum_rgb[2]
+        ),
+        "S1",
+    );
+    let theme_png = render_line(&theme).expect("Excel column theme fill must export");
+    let lum_png = render_line(&lum).expect("Excel column transformed theme fill must export");
+    let direct_png = render_line(&direct).expect("direct sRGB equivalent must export");
+    let lum_direct_png = render_line(&lum_direct).expect("direct transformed sRGB must export");
+    assert_eq!(
+        theme_png, direct_png,
+        "theme accent1 fill must match the resolved sRGB equivalent"
+    );
+    assert_eq!(
+        lum_png, lum_direct_png,
+        "theme lumMod/lumOff fill must match the existing frame quantization"
+    );
+    let (_, _, theme_rgb) = png_rgb(&theme_png);
+    let (_, _, lum_px) = png_rgb(&lum_png);
+    assert!(
+        count_rgb(&theme_rgb, FALLBACK_ACCENTS[0]) > 200,
+        "resolved accent1 must be visible on the legend frame"
+    );
+    assert!(
+        count_rgb(&lum_px, lum_rgb) > 200,
+        "resolved transformed theme color must be visible on the legend frame"
+    );
+
+    let invalid = official_like_f40_col_xml(
+        r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:schemeClr val="notASlot"/></a:solidFill></c:spPr></c:legend>"#,
+        "badSlot",
+    );
+    let translucent = official_like_f40_col_xml(
+        r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:schemeClr val="accent1"><a:alpha val="50000"/></a:schemeClr></a:solidFill></c:spPr></c:legend>"#,
+        "themeAlpha",
+    );
+    let bar = official_like_f40_col_xml(
+        r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></c:spPr></c:legend>"#,
+        "barTheme",
+    )
+    .replace(r#"barDir val="col""#, r#"barDir val="bar""#);
+    let pie = official_like_f38_pie_xml("").replace(
+        r#"<c:legend><c:legendPos val="r"/></c:legend>"#,
+        r#"<c:legend><c:legendPos val="r"/><c:overlay val="0"/><c:spPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></c:spPr></c:legend>"#,
+    );
+    let non_accent = theme.replace(r#"val="accent1""#, r#"val="dk1""#);
+    let unsupported_transform = theme.replace(
+        r#"val="accent1"/>"#,
+        r#"val="accent1"><a:tint val="50000"/></a:schemeClr>"#,
+    );
+    let stacked = theme.replace(r#"grouping val="clustered""#, r#"grouping val="stacked""#);
+    for (name, xml) in [
+        ("invalid", invalid.as_str()),
+        ("non-accent", non_accent.as_str()),
+        ("tint", unsupported_transform.as_str()),
+        ("translucent", translucent.as_str()),
+        ("bar", bar.as_str()),
+        ("stacked", stacked.as_str()),
+    ] {
+        assert_ne!(xml, theme);
+        let err =
+            render_line(xml).expect_err(&format!("{name} theme fill must stay NotImplemented"));
+        assert_eq!(
+            err.code(),
+            crate::error::ErrorCode::NotImplemented,
+            "{name}"
+        );
+    }
+    let err = render_pie(&pie).expect_err("pie theme fill must stay NotImplemented");
+    assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+    let slide_doc = crate::xml::parse(theme.as_bytes()).unwrap();
+    let err = render_rgb_chart(
+        &slide_doc.root,
+        576,
+        336,
+        FALLBACK_ACCENTS,
+        None,
+        ChartHost::Slide,
+        None,
+        "",
+    )
+    .expect_err("PowerPoint column theme fill must stay NotImplemented");
+    assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+    let embedded = read_chart_hosted(
+        &slide_doc.root,
+        FALLBACK_ACCENTS,
+        None,
+        "",
+        RenderDpi::default(),
+        ChartHost::Excel,
+        false,
+    );
+    assert!(matches!(embedded, Err(err) if err.code() == crate::error::ErrorCode::NotImplemented));
+}
+
 #[test]
 fn unsupported_pie_inputs_stay_not_implemented() {
     let ser = line_ser(0, "S1", &[Some(1.0), Some(2.0), Some(3.0)], "");

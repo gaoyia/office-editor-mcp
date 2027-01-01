@@ -2985,7 +2985,16 @@ pub(super) fn read_chart_hosted_with_grid(
         grid,
         grid_x,
         legend: legend_pos(chart),
-        legend_spec: legend::Spec::read(root, accents)?,
+        legend_spec: legend::Spec::read_with_fill(
+            root,
+            accents,
+            excel_workbook
+                && matches!(host, ChartHost::Excel)
+                && wrappers.len() == 1
+                && wrapper.local_name() == "barChart"
+                && kind == PlotKind::ClusteredColumn
+                && stacking == Stacking::Clustered,
+        )?,
         axis,
         axis_x,
         axis_secondary,

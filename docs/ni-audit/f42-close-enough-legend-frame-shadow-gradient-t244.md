@@ -20,10 +20,17 @@ Office can Chart.Export both, so the library must produce an image. Close-enough
 
 Frame position, padding, and corner/AA residuals on the already-exportable fills and border stay on the review page. They are not chased as a unique lock, and the recorded zero-pixel standard is not rewritten.
 
-Still NI, with no official gold unlocked here:
+## 2027-01-01：Excel 簇状柱形图主题实底
+
+- 默认主题的前四个强调槽位各有原色和亮度组合对照，共 8 对。Excel 16.0 与库分别比较主题图和同色 sRGB 图，各对均相同。
+- 直接替换主题 XML 中的颜色后，Excel 仍报告内置槽位色。重命名主题也未改变观察结果，该批样本不能当作自定义主题的官方对照。
+- 改用独立 Excel 实例设置自定义 `accent5` 和 `accent6`，原生另存，再以只读方式重开。原色、亮度缩放、亮度偏移及混合变换共 8 对，同色 sRGB 图和主题图在 Excel 与库内分别一致。
+- 这里只认颜色等效和既有布局。库的图例框像素数、画布和官方图仍有差别。
+
+Still NI:
 
 - other `effectLst` children (`innerShdw`, glow, and any mixed list)
-- theme `solidFill` on the legend frame
+- 其他图型、其他主题槽位、超出范围的变换及半透明主题底
 - complex or widthless lines (`prstDash` other than solid, missing `w`)
 - empty `gradFill` without stops
 

@@ -165,6 +165,14 @@ impl Spec {
             .unwrap_or(self.style.color)
     }
     pub(super) fn read(root: &Element, accents: [[u8; 3]; 6]) -> Result<Self, Error> {
+        Self::read_with_fill(root, accents, false)
+    }
+
+    pub(super) fn read_with_fill(
+        root: &Element,
+        accents: [[u8; 3]; 6],
+        allow_theme_solid: bool,
+    ) -> Result<Self, Error> {
         let chart = root.child_by_local("chart").ok_or_else(unsupported)?;
         let pos = legend_pos(chart);
         let mut result = Self {
@@ -264,7 +272,7 @@ impl Spec {
                         result.background = if child.local_name() == "noFill" {
                             FrameFill::NoFill
                         } else {
-                            legend_solid(child, accents)?
+                            legend_solid(child, accents, allow_theme_solid)?
                         };
                     }
                     "gradFill" if !saw_fill => {
@@ -307,7 +315,8 @@ impl Spec {
                         for part in child.element_children() {
                             match part.local_name() {
                                 "solidFill" if color.is_none() => {
-                                    let FrameFill::Solid(rgb) = legend_solid(part, accents)? else {
+                                    let FrameFill::Solid(rgb) = legend_solid(part, accents, false)?
+                                    else {
                                         return Err(unsupported());
                                     };
                                     color = Some(rgb);
@@ -330,19 +339,44 @@ impl Spec {
 // Reuse the already tested sRGB/straight-alpha conversion for legend solid
 // fills. Official-like linear gradFill and outerShdw use the shared frame
 // helpers. Other fills and effects remain NI.
-fn legend_solid(solid: &Element, accents: [[u8; 3]; 6]) -> Result<FrameFill, Error> {
+fn legend_solid(
+    solid: &Element,
+    accents: [[u8; 3]; 6],
+    allow_theme_solid: bool,
+) -> Result<FrameFill, Error> {
     let colors: Vec<_> = solid.element_children().collect();
     if colors.len() != 1 {
         return Err(unsupported());
     }
     let color = colors[0];
-    if color.local_name() != "srgbClr"
-        || unhandled_attrs(color, &["val"])
-        || color.element_children().any(|n| n.local_name() != "alpha")
+    if color.local_name() == "srgbClr"
+        && !unhandled_attrs(color, &["val"])
+        && color.element_children().all(|n| n.local_name() == "alpha")
     {
-        return Err(unsupported());
+        return resolve_frame_solid(color, &theme_scheme(None, accents));
     }
-    resolve_frame_solid(color, &theme_scheme(None, accents))
+    // 窄范围只读主题强调色及已复验的亮度变换，不改变边框和其他填充。
+    if allow_theme_solid
+        && color.local_name() == "schemeClr"
+        && matches!(
+            color.attr_local("val"),
+            Some("accent1" | "accent2" | "accent3" | "accent4" | "accent5" | "accent6")
+        )
+        && !unhandled_attrs(color, &["val"])
+    {
+        let transforms: Vec<_> = color.element_children().map(Element::local_name).collect();
+        if !matches!(
+            transforms.as_slice(),
+            [] | ["lumMod"] | ["lumOff"] | ["lumMod", "lumOff"]
+        ) {
+            return Err(unsupported());
+        }
+        return match resolve_frame_solid(color, &theme_scheme(None, accents))? {
+            fill @ FrameFill::Solid(_) => Ok(fill),
+            _ => Err(unsupported()),
+        };
+    }
+    Err(unsupported())
 }
 
 impl TextStyle {
