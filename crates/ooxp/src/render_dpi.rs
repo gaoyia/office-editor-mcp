@@ -3,8 +3,9 @@
 //! 坐标、字体、描边和间距按该 DPI 原生计算，不是先画 96 再拉伸位图。
 //!
 //! 这是每次出图请求上的参数，不是包级、create/apply 或进程全局开关。
-//! Word 与 PowerPoint 按请求 DPI 一次换算：twip×dpi/1440、EMU×dpi/914400、磅×dpi/72。
-//! 四舍五入规则与现有 96 dpi 出图一致，使省略或 96 时像素不变。
+//! PowerPoint 按请求 DPI 一次换算：twip×dpi/1440、EMU×dpi/914400、磅×dpi/72。
+//! Word 绘制坐标仍按 twip×dpi/1440；Word PNG 画布宽高另走页图画布取整，不走本文件的 twip 四舍五入。
+//! 省略 DPI 等效于请求 96 DPI。
 //! Excel 画布与图表边距同样按请求 DPI 做一次 EMU 四舍五入（`px96_to_px_native` /
 //! `emu_to_px_round`），不再对绘图区内边距做 ceil/floor 的 96-first。
 //! `excel_row_px` 单独保留 Excel 16 实测行高映射（见该函数注释），不得套到 Word / PowerPoint。
@@ -88,8 +89,9 @@ impl RenderDpi {
         pt * self.value / 72.0
     }
 
-    /// Word / 通用：twip 按请求 DPI 四舍五入成像素。
+    /// Word 绘制坐标 / 通用：twip 按请求 DPI 四舍五入成像素。
     /// 96 dpi 时与历史 `(twip + 7) / 15` 一致（15 为奇数，不会落在半数）。
+    /// Word PNG 画布宽高不走本函数。
     /// 不得改成 Excel 那种先按 96 量化再放大。
     pub fn twip_to_px_round(self, twip: i64) -> i64 {
         (twip as f64 * self.value / TWIP_PER_INCH).round() as i64

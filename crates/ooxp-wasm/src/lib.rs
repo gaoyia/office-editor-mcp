@@ -369,7 +369,7 @@ mod tests {
             } => {
                 assert_eq!(path, "page.png");
                 assert_eq!(content_type.as_deref(), Some("image/png"));
-                assert_eq!(png_size(&bytes), (1587, 2245));
+                assert_eq!(png_size(&bytes), (1588, 2245));
             }
             Outcome::Fail(value) => panic!("{value}"),
             Outcome::Json(value) => panic!("{value}"),

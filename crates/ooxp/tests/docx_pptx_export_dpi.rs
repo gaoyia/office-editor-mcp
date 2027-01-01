@@ -190,7 +190,7 @@ fn page_106_is_native_twip_not_96_scaled() {
     // A4 11906×16838 twip：原生 106 是 876×1239，不是先得到 794/1123 再 scale_px（877×1240）。
     assert_eq!((w106, h106), (876, 1239));
     assert_ne!(w106, (794.0f64 * 106.0 / 96.0).round() as u32);
-    assert_eq!((w192, h192), (1587, 2245));
+    assert_eq!((w192, h192), (1588, 2245));
     assert_no_phys(&at96);
     assert_phys_dpi(&at106, 106);
     assert_phys_dpi(&at192, 192);
@@ -322,7 +322,7 @@ fn page_text_at_192_dpi_is_native_not_96_glyphs() {
     let (w96, h96, rgb96) = decode_png(&at96);
     let (w192, h192, rgb192) = decode_png(&at192);
     assert_eq!((w96, h96), (794, 1123));
-    assert_eq!((w192, h192), (1587, 2245));
+    assert_eq!((w192, h192), (1588, 2245));
     let ink = |c: [u8; 3]| c[0] < 180 && c[1] < 180 && c[2] < 180;
     let (_, y0_96, _, y1_96) = ink_bbox(&rgb96, w96, h96, ink);
     let (_, y0_192, _, y1_192) = ink_bbox(&rgb192, w192, h192, ink);
@@ -332,4 +332,48 @@ fn page_text_at_192_dpi_is_native_not_96_glyphs() {
         ink192 > ink96,
         "192 dpi 字形应高于 96：96={ink96}px 192={ink192}px"
     );
+}
+
+#[test]
+fn page_letter_and_mixed_sections_use_canvas_rule() {
+    let letter = blank_docx("page-letter");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": letter.to_string_lossy(),
+        "ops": [{
+            "op": "setPageSize",
+            "id": "section:1",
+            "pageWidth": 12240,
+            "pageHeight": 15840
+        }]
+    }));
+    let letter192 = export_bytes("exportPageImage", &letter, "page:1", Some(192)).unwrap();
+    let (lw, lh, _) = decode_png(&letter192);
+    assert_eq!((lw, lh), (1632, 2112));
+
+    let mixed = blank_docx("page-mixed");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": mixed.to_string_lossy(),
+        "ops": [{ "op": "insertSection", "id": "docx:document", "type": "nextPage" }]
+    }));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": mixed.to_string_lossy(),
+        "ops": [{
+            "op": "setPageSize",
+            "id": "section:2",
+            "pageWidth": 12240,
+            "pageHeight": 15840
+        }]
+    }));
+    let p1 = export_bytes("exportPageImage", &mixed, "page:1", Some(192)).unwrap();
+    let p2 = export_bytes("exportPageImage", &mixed, "page:2", Some(192)).unwrap();
+    assert_eq!(decode_png(&p1).0, 1588);
+    assert_eq!(decode_png(&p1).1, 2245);
+    assert_eq!(decode_png(&p2).0, 1632);
+    assert_eq!(decode_png(&p2).1, 2112);
 }

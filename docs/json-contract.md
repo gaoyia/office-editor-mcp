@@ -14,7 +14,14 @@ xlsx、docx、pptx 的 inspect、create、apply 已经按本文实现。docx 另
 xlsx 另有 `exportChartImage`：按图表 id 把簇状柱形图、簇状条形图、普通折线图、带标记的散点图、普通面积图或普通饼图画成 PNG。像素不进 inspect。
 xlsx 另有 `exportSparklineImage`：按迷你图组 id 把一条折线、非负柱形或盈亏画成 PNG；合法日期轴按日期比例定位。像素不进 inspect。
 xlsx 另有 `exportSheetImage`：按工作表 id 把已用区域画成 PNG。像素不进 inspect。画不了的图片和形状改画报错占位。工作表上的 SmartArt 要画进锚点框，不让整表失败。其余画不了的对象让整表失败。
-`exportChartImage`、`exportSparklineImage`、`exportSheetImage`、`exportSlideImage` 与 `exportPageImage` 可写可选整数字段 `dpi`（24 到 600）。省略或 `96` 时与现有 96 dpi 出图像素一致。`exportPageImage` 可写可选布尔字段 `includeSupported`：省略或 `false` 时，画不了的页只返回短句「这一页还不能画出 PNG。」；为 `true` 时错误文案附上已支持与还不画的清单。不改出图结果。按该 DPI 原生计算坐标、字体、描边和间距，不是先画 96 再拉伸位图。只影响本次 PNG，不改源包，也不改系统 DPI。非默认 DPI 会写入 pHYs（像素/米）；省略或 96 不写该块，以免改既有字节。宽或高超出 1 到 4096 像素仍报 NotImplemented。Word 与 PowerPoint 按请求 DPI 一次换算（twip×dpi/1440 四舍五入、EMU×dpi/914400、磅×dpi/72）；Word 嵌入图 extent 仍按 EMU 截断，与历史 96 dpi 截断一致。不要把 Excel 先按 96 量化再放大的行高等特例套到 Word / PowerPoint。这是每次出图请求上的参数，不是包级或进程全局开关。
+
+`exportChartImage`、`exportSparklineImage`、`exportSheetImage`、`exportSlideImage` 与 `exportPageImage` 接受可选整数 `dpi`（24 到 600）。省略与显式写 `96` 等效。
+
+- 坐标、字体、描边和间距按请求 DPI 计算，不先画 96 DPI 位图再拉伸。`dpi` 不改变源包或系统 DPI。非默认值才写入记录每米像素数的 `pHYs` 块。
+- 画布宽或高超出 1 到 4096 像素时返回 `NotImplemented`。
+- PowerPoint 按请求 DPI 一次换算。Word 绘制坐标仍按 `twip × dpi / 1440` 四舍五入，嵌入图 extent 仍按 EMU 截断。Word PNG 画布另按[页图画布取整](#word-页图画布取整)换算。
+- Excel 某些行高会先在 96 DPI 下量化再放大。Word 和 PowerPoint 不使用这项规则。
+- `exportPageImage` 的可选布尔字段 `includeSupported` 只控制错误文案。省略或为 `false` 时，无法绘制的页只返回「这一页还不能画出 PNG。」；为 `true` 时，错误文案还列出支持范围。
 
 示例（库默认仍是 96；对照官方 106 dpi 窗口时显式传入）：
 
@@ -3680,8 +3687,8 @@ Medium Style 1 在 Windows 原生描边未覆盖或失败时，回退到已有�
 - 有字页在 Windows 上走公开 GDI+ `AntiAliasGridFit`。非 Windows 走同一套排版，字形用 `Face`：先找系统字体，找不到再回退江城黑体子集，不再因为宿主不是 Windows 就报 `NotImplemented`。字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不把非 Windows 的像素当成和 Office 逐点相同
 - 表：按 `tblGrid` 累计列宽与行高（空自动行 = Calibri 11 行进 + 11 twip；显式 `trHeight` exact/atLeast）、`tblInd`、默认单元格边距、单元格 `shd` 纯色填色、表内拉丁或东亚文字；`tblBorders` 的 `single`（sz 2/4/8、color auto/000000）画 1px 黑，`nil`/`none` 或去掉边框节点为无边。水平/垂直合并（`gridSpan`/`vMerge`/`hMerge`）已画（合并区内边不画；hMerge 继续格不单独占列，若某列全是 continue 则去掉该列宽，继续格填色与文字不画）；显式格级 `tcBorders` 的 `single`/`nil` 正交四边（sz 2/4/8）已画（未点名的边继承表边，共享边在任一侧为开时画）；`tblStyle` 的 wholeTable 与 first/last 行或列、行列 banding 对单色填充、`single` 边框与文字加粗/字号/颜色已画；`tblStyle` 与单元格 `shd` 的 `themeFill` 已按文档主题槽位画纯色（不含 `themeFillTint` / `themeFillShade`）；带 `themeFillTint` / `themeFillShade` 的表样式、非 `single` 边框、`hMerge`、条件单元格边框、其它表内浮动图、嵌套表、非默认 `tblCellMar`、非上述边色/粗细报 `NotImplemented`。不等宽且 `tblW=auto` 时 Word 可能 autofit，本实现跟 OOXML 网格，不建模 autofit
 - 单节不透明 `wp:inline` PNG 按 extent 缩放绘制（extent 像素仍按 EMU×dpi/914400 截断）；段内 inline 文图混排（图占位，文字按剩余行宽换行）已画；整像素 srcRect 裁剪与 8 位透明度已画；`a:alphaModFix` 在 0..=100000 时按比例乘到像素 alpha（四舍五入）再走同一套 src-over，空或缺省/100000 仍为无操作；wp:anchor 浮动图（square / topAndBottom；无 wrapPolygon 的 tight/through 按 square；wrapNone 按 behindDoc）已画；带绕排多边形的 tight/through 已按官方 21600 坐标系画出（满框矩形与 square 相同；已测凸包与 L 形上 tight 与 through 相同；坐标超出 0..21600 仍报 `NotImplemented`）
-- 宽高按该节 `w:pgSz` 的 twip，按请求 DPI 将 `twip × dpi / 1440` 四舍五入成像素（96 dpi 时与现有 `twip × 96 / 1440` 一致）。磅按 `磅 × dpi / 72`。嵌入图 extent 按 `EMU × dpi / 914400` 截断，与历史 96 dpi 截断一致。不要套用 Excel 先按 96 量化再放大的行高规则
-- 宽或高小于 1 或大于 4096 报 `NotImplemented`
+- PNG 画布宽高按该页所属节解析后的 `w:pgSz`，用下方「Word 页图画布取整」换成像素。磅按 `磅 × dpi / 72`。嵌入图 extent 按 `EMU × dpi / 914400` 截断，与历史 96 dpi 截断一致。绘制坐标仍按 `twip × dpi / 1440`。不要套用 Excel 先按 96 量化再放大的行高规则
+- 画布宽或高小于 1 或大于 4096 报 `NotImplemented`
 - 页边距缺了按 1440 twip。正文区放不下一行报 `NotImplemented`
 - 表样式与单元格 shd 的 themeFill 已按文档主题槽位画纯色（已按官方 typo 画出已测 themeFillShade/themeFillTint，同时带二者时官方涂 tint；tblStylePr 的 firstCol / lastCol 与 firstColumn / lastColumn 别名均可识别；同时打开 firstRow/lastRow 与 firstCol/lastCol 且没有 nw/ne/sw/se 时，行条件赢交格；有 nwCell/neCell/swCell/seCell 时由交格样式赢；单元格 shd themeFill 赢过表样式填色）；非 single 边框、表样式条件单元格边框、其它表内浮动图、超过 10 层的嵌套表、分节符、或空段行距不是上面这一档，报 `NotImplemented`。plain 表（含表内拉丁或东亚文字、表内 inline 文图混排、水平/垂直合并与可落地的表样式、最多 10 层的嵌套表）与按 extent 缩放的 inline PNG（整像素 srcRect 裁剪与 8 位透明）已画
 - xlsx 与 pptx 报 `InvalidField`
@@ -3690,14 +3697,14 @@ Medium Style 1 在 Windows 原生描边未覆盖或失败时，回退到已有�
 - 像素差在绘制引擎里修。对照只标红区，不靠放宽容差过关
 - 正文混合字号和段距的规则见 [docx 页图正文排版](json-contract-docx.md#页图正文排版)。
 
-### Word 页图画布取整（80.6 拟议，尚未生效）
+### Word 页图画布取整
 
 - `exportPageImage` 以该页所属节解析后的宽、高为输入。每轴独立换算；`orient` 不交换两轴。默认页尺寸和节归属仍沿用现行规则。
 - 对每条正边长 `t`（twip），先取 `g = (5 × t + 6) div 12`，其中 `div` 为整数除法。若 `t mod 60` 等于 `18` 或 `54`，则将 `g` 减 `1`。`g` 是 0.12 磅网格的序号。
 - 将 `g × 0.12` 磅转为单精度，再乘单精度 `4 / 3`，以单精度保存 DIP。以双精度计算 `DIP × dpi / 96`，取最近的整数；恰好居中时取偶数。省略 `dpi` 时仍使用 96 DPI。
-- 空白 A4 页的两边为 11906、16838 twip。使用此规则时，192 DPI 的画布为 1588×2245，300 DPI 的画布为 2481×3508。
+- 空白 A4 页的两边为 11906、16838 twip。使用此规则时，96 DPI 的画布仍为 794×1123，192 DPI 的画布为 1588×2245，300 DPI 的画布为 2481×3508。
 - 此规则只用于 PNG 画布宽、高及其 1 至 4096 像素限制。不改正文、分页、绘制坐标或嵌入图片尺寸，也不改 XLSX、PPTX 的出图。
-- 尺寸规则与 [Word 16.0 对照](ni-audit/desktop-office-followups-20261223.md#word-页面出图序号-80)一致；实现仍须通过正式路径的整页像素验收。确认前，仍采用上方的源 twip 直接换算规则。
+- 尺寸规则与 [Word 16.0 对照](ni-audit/desktop-office-followups-20261223.md#word-页面出图序号-80)一致。画布尺寸相同不等于整页像素一致。
 
 ## layoutCheck
 
