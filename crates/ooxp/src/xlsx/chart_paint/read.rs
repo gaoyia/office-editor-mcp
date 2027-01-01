@@ -2973,36 +2973,14 @@ pub(super) fn read_chart_hosted_with_grid(
         && other.is_none()
         && chart3d.is_none();
     let slide_pie_point_labels = if plain_slide_pie {
-        let flags = series.first();
-        let show_val = flags.map(|s| s.label_show_val).unwrap_or(false);
-        let show_cat = flags.map(|s| s.label_show_cat).unwrap_or(false);
-        let show_percent = flags.map(|s| s.label_show_percent).unwrap_or(false);
-        let show_ser = flags.map(|s| s.label_show_ser).unwrap_or(false);
-        let show_key = flags.map(|s| s.label_show_legend_key).unwrap_or(false);
         let mut points = Vec::new();
         if let Some(labels) = wrappers[0].child_by_local("dLbls") {
-            points.extend(read_slide_pie_point_labels(
-                labels,
-                n,
-                show_val,
-                show_cat,
-                show_percent,
-                show_ser,
-                show_key,
-            )?);
+            points.extend(read_slide_pie_point_labels(labels, n)?);
         }
         if let Some(labels) =
             pie_painted_series(wrappers[0]).and_then(|(ser, _)| ser.child_by_local("dLbls"))
         {
-            points.extend(read_slide_pie_point_labels(
-                labels,
-                n,
-                show_val,
-                show_cat,
-                show_percent,
-                show_ser,
-                show_key,
-            )?);
+            points.extend(read_slide_pie_point_labels(labels, n)?);
         }
         points.sort_by_key(|point| point.index);
         if points.windows(2).any(|pair| pair[0].index == pair[1].index) {
@@ -6682,7 +6660,7 @@ pub(super) fn read_value_label_spec(
             // read_chart additionally checks indices against real values.
             if slide && wrapper.local_name() == "pieChart" {
                 // 只有普通饼图接受单标签布局。圆环仍走原来的删点门限。
-                read_slide_pie_point_labels(labels, usize::MAX, true, false, false, false, false)?;
+                read_slide_pie_point_labels(labels, usize::MAX)?;
             } else {
                 read_deleted_label_points(Some(labels), usize::MAX)?;
             }
@@ -6890,11 +6868,6 @@ pub(super) fn series_error_points(
 fn read_slide_pie_point_labels(
     labels: &Element,
     len: usize,
-    series_val: bool,
-    series_cat: bool,
-    series_percent: bool,
-    series_ser: bool,
-    series_key: bool,
 ) -> Result<Vec<SlidePiePointLabel>, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let scalar = |e: &Element| {
@@ -6917,6 +6890,7 @@ fn read_slide_pie_point_labels(
         let mut x = None;
         let mut y = None;
         let mut saw_layout = false;
+        let mut delete = None;
         let mut show_val = None;
         let mut show_cat = None;
         let mut show_percent = None;
@@ -6931,6 +6905,9 @@ fn read_slide_pie_point_labels(
                         return Err(unsupported());
                     }
                     idx = Some(raw.parse::<usize>().map_err(|_| unsupported())?);
+                }
+                "delete" if delete.is_none() && scalar(child) => {
+                    delete = Some(parse_onoff_attr(child).ok_or_else(unsupported)?);
                 }
                 "layout" if !saw_layout => {
                     saw_layout = true;
@@ -7022,7 +6999,7 @@ fn read_slide_pie_point_labels(
             }
         }
         let idx = idx.ok_or_else(unsupported)?;
-        if !saw_layout || idx >= len {
+        if idx >= len {
             return Err(unsupported());
         }
         let omitted = show_val.is_none()
@@ -7030,35 +7007,20 @@ fn read_slide_pie_point_labels(
             && show_percent.is_none()
             && show_ser.is_none()
             && show_key.is_none();
+        if !saw_layout && delete.is_none() && omitted {
+            return Err(unsupported());
+        }
         points.push(SlidePiePointLabel {
             index: idx,
-            x: x.unwrap_or(0.0),
-            y: y.unwrap_or(0.0),
-            show_val: if omitted {
-                true
-            } else {
-                show_val.unwrap_or(series_val)
-            },
-            show_cat: if omitted {
-                true
-            } else {
-                show_cat.unwrap_or(series_cat)
-            },
-            show_percent: if omitted {
-                true
-            } else {
-                show_percent.unwrap_or(series_percent)
-            },
-            show_ser: if omitted {
-                true
-            } else {
-                show_ser.unwrap_or(series_ser)
-            },
-            show_legend_key: if omitted {
-                true
-            } else {
-                show_key.unwrap_or(series_key)
-            },
+            offset: saw_layout.then(|| (x.unwrap_or(0.0), y.unwrap_or(0.0))),
+            // PowerPoint 16.0 将只含 delete 的点视为空标签，即使 val 为 0。
+            deleted: delete == Some(true) || (delete.is_some() && !saw_layout && omitted),
+            // 点级配置一旦出现，省略的开关默认打开，不继承系列开关。
+            show_val: show_val.unwrap_or(true),
+            show_cat: show_cat.unwrap_or(true),
+            show_percent: show_percent.unwrap_or(true),
+            show_ser: show_ser.unwrap_or(true),
+            show_legend_key: show_key.unwrap_or(true),
         });
     }
     points.sort_by_key(|point| point.index);

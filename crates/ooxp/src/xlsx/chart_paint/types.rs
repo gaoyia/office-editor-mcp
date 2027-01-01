@@ -654,7 +654,7 @@ pub(super) struct ColumnChart {
     /// categories sit on the plot edges and first/last bars clip. Excel
     /// leftover still rejects the encoding.
     pub(super) bar_midcat: bool,
-    /// 幻灯片普通饼图的单标签 factor 布局。Excel 与 Word 保持空。
+    /// 幻灯片普通饼图的单标签覆盖，按点索引排序。Excel 与 Word 保持空。
     pub(super) slide_pie_point_labels: Vec<SlidePiePointLabel>,
     /// 幻灯片普通饼图系列是否打开 `c:showLeaderLines`。
     pub(super) slide_pie_leaders: bool,
@@ -664,8 +664,8 @@ pub(super) struct ColumnChart {
 #[derive(Clone, Debug)]
 pub(super) struct SlidePiePointLabel {
     pub(super) index: usize,
-    pub(super) x: f64,
-    pub(super) y: f64,
+    pub(super) offset: Option<(f64, f64)>,
+    pub(super) deleted: bool,
     pub(super) show_val: bool,
     pub(super) show_cat: bool,
     pub(super) show_percent: bool,

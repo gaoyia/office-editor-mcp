@@ -4304,11 +4304,17 @@ fn draw_pie_value_labels(
         }
         let mid = (start + end) / 2.0;
         let mid_rad = mid.to_radians();
-        let layout = chart
-            .slide_pie_point_labels
-            .iter()
-            .find(|point| point.index == ci);
-        let (show_val, show_cat, show_percent, show_ser, show_key) = if let Some(point) = layout {
+        let points = &chart.slide_pie_point_labels;
+        let point = points
+            .binary_search_by_key(&ci, |point| point.index)
+            .ok()
+            .map(|index| &points[index]);
+        if point.is_some_and(|point| point.deleted) {
+            start = end;
+            continue;
+        }
+        let offset = point.and_then(|point| point.offset);
+        let (show_val, show_cat, show_percent, show_ser, show_key) = if let Some(point) = point {
             (
                 point.show_val,
                 point.show_cat,
@@ -4350,9 +4356,9 @@ fn draw_pie_value_labels(
             let gap = canvas.dpi.pt_to_px_font(8.0);
             let mut ax = cx + dir_x * (radius + gap);
             let mut ay = cy + dir_y * (radius + gap);
-            if let Some(point) = layout {
-                ax += point.x * f64::from(canvas.w);
-                ay += point.y * f64::from(canvas.h);
+            if let Some((x, y)) = offset {
+                ax += x * f64::from(canvas.w);
+                ay += y * f64::from(canvas.h);
             }
             let left = if dir_x > 0.25 {
                 ax
@@ -4380,8 +4386,17 @@ fn draw_pie_value_labels(
                 cy + dir_y * radius * mid_frac,
             )
         };
-        if slide_out && chart.slide_pie_leaders && layout.is_some() {
-            leaders.push((cx + dir_x * radius, cy + dir_y * radius, x, y, w, h));
+        if let Some((dx, dy)) = offset.filter(|_| slide_out && chart.slide_pie_leaders) {
+            let ascent = gdi.map_or_else(
+                || {
+                    font.and_then(|font| font.horizontal_line_metrics(px))
+                        .map_or(f64::from(px), |metrics| f64::from(metrics.ascent))
+                },
+                |face| face.line_height(),
+            );
+            let shift_along_radius =
+                dx * f64::from(canvas.w) * dir_x + dy * f64::from(canvas.h) * dir_y;
+            leaders.push((dir_x, dir_y, x, y, w, h, ascent, shift_along_radius));
         }
         labels.push((
             text,
@@ -4391,10 +4406,40 @@ fn draw_pie_value_labels(
         ));
         start = end;
     }
-    let leader_gap = canvas.dpi.pt_to_px_font(6.0);
-    for (ex, ey, left, top, w, h) in leaders {
-        let path = pie_leader_path(ex, ey, left, top, w, h, leader_gap);
-        stroke_pie_leader(canvas, &path);
+    let leader_gap = canvas.dpi.pt_to_px_font(1.5);
+    let leader_shoulder = canvas.dpi.pt_to_px_font(4.5);
+    let leader_width = canvas.dpi.pt_to_px_font(0.75);
+    for (dir_x, dir_y, left, top, w, h, ascent, shift_along_radius) in leaders {
+        let ex = cx + dir_x * radius;
+        let ey = cy + dir_y * radius;
+        let label_box = Rect {
+            x: left,
+            y: top,
+            w,
+            h,
+        };
+        if !(left..=left + w).contains(&ex) && shift_along_radius < 0.0 {
+            continue;
+        }
+        let path = pie_leader_path(
+            ex,
+            ey,
+            &label_box,
+            top + ascent - 0.5,
+            leader_gap,
+            leader_shoulder,
+        );
+        // 折线先进入饼图内部时不描线。用非零的第一段判断出射方向。
+        let draws_out = path
+            .iter()
+            .skip(1)
+            .find(|&&(x, y)| x != ex || y != ey)
+            .is_some_and(|&(x, y)| (x - ex) * dir_x + (y - ey) * dir_y >= 0.0);
+        if let Some(style) =
+            stroke::Style::new(leader_width, stroke::Cap::Flat).filter(|_| draws_out)
+        {
+            stroke_run_style(canvas, &path, style, INK);
+        }
     }
     for (text, x, y, key) in labels {
         draw_label_block(canvas, font, gdi, &text, x, y, px, key);
@@ -4402,20 +4447,19 @@ fn draw_pie_value_labels(
     Ok(())
 }
 
-/// 引导线接到标签近侧。标签仍盖住起点横坐标时走竖线，否则先斜后平。
+/// 竖线接到标签近边；带横段的折线落在标签的字形基线。
 fn pie_leader_path(
     ex: f64,
     ey: f64,
-    left: f64,
-    top: f64,
-    w: f64,
-    h: f64,
+    label: &Rect,
+    baseline: f64,
     gap: f64,
+    shoulder: f64,
 ) -> Vec<(f64, f64)> {
-    let right = left + w;
-    let mid_y = top + h / 2.0;
+    let left = label.x;
+    let right = left + label.w;
     if left <= ex && ex <= right {
-        let ty = mid_y.clamp(top, top + h);
+        let ty = ey.clamp(label.y, label.y + label.h);
         return vec![(ex, ey), (ex, ty)];
     }
     if left > ex {
@@ -4423,39 +4467,18 @@ fn pie_leader_path(
         if end_x <= ex {
             // 标签离外缘很近时，折点不得越过起点，否则线段会折回扇区。
             let near_x = (left - 1.0).max(ex);
-            return vec![(ex, ey), (ex, mid_y), (near_x, mid_y)];
+            return vec![(ex, ey), (ex, baseline), (near_x, baseline)];
         }
-        let elbow_x = (end_x - gap).max(ex);
-        vec![(ex, ey), (elbow_x, mid_y), (end_x, mid_y)]
+        let elbow_x = (end_x - shoulder).max(ex);
+        vec![(ex, ey), (elbow_x, baseline), (end_x, baseline)]
     } else {
         let end_x = right + gap;
         if end_x >= ex {
             let near_x = (right + 1.0).min(ex);
-            return vec![(ex, ey), (ex, mid_y), (near_x, mid_y)];
+            return vec![(ex, ey), (ex, baseline), (near_x, baseline)];
         }
-        let elbow_x = (end_x + gap).min(ex);
-        vec![(ex, ey), (elbow_x, mid_y), (end_x, mid_y)]
-    }
-}
-
-/// 官方引导线是 1 像素墨线。横平竖直的段落按整像素铺，斜段用平头 1 像素描边。
-fn stroke_pie_leader(canvas: &mut Canvas, path: &[(f64, f64)]) {
-    for pair in path.windows(2) {
-        let (x0, y0) = pair[0];
-        let (x1, y1) = pair[1];
-        if (x0 - x1).abs() < 0.51 {
-            let x = x0.round() as i32;
-            let top = y0.min(y1).round() as i32;
-            let bottom = y0.max(y1).round() as i32;
-            canvas.fill_rect(x, top, x + 1, bottom + 1, INK);
-        } else if (y0 - y1).abs() < 0.51 {
-            let y = y0.round() as i32;
-            let left = x0.min(x1).round() as i32;
-            let right = x0.max(x1).round() as i32;
-            canvas.fill_rect(left, y, right + 1, y + 1, INK);
-        } else if let Some(style) = stroke::Style::new(1.0, stroke::Cap::Flat) {
-            stroke_run_style(canvas, &[(x0, y0), (x1, y1)], style, INK);
-        }
+        let elbow_x = (end_x + shoulder).min(ex);
+        vec![(ex, ey), (elbow_x, baseline), (end_x, baseline)]
     }
 }
 

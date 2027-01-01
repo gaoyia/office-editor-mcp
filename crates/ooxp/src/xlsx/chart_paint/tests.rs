@@ -20977,6 +20977,25 @@ fn slide_pie_omitted_layout_ignores_leader_toggle_but_zero_layout_does_not() {
 }
 
 #[test]
+fn slide_pie_point_visibility_without_layout_preserves_the_chart() {
+    let hide = r#"<c:dLbl><c:idx val="0"/><c:showVal val="0"/></c:dLbl>"#;
+    let delete = r#"<c:dLbl><c:idx val="0"/><c:delete val="1"/></c:dLbl>"#;
+    let hide_all = r#"<c:dLbl><c:idx val="0"/><c:showVal val="0"/><c:showCatName val="0"/><c:showPercent val="0"/><c:showSerName val="0"/><c:showLegendKey val="0"/></c:dLbl>"#;
+    let show_others = r#"<c:dLbl><c:idx val="0"/><c:showVal val="0"/><c:showCatName val="1"/><c:showPercent val="1"/><c:showSerName val="1"/><c:showLegendKey val="1"/></c:dLbl>"#;
+    let normal = render_slide_pie(&slide_pie_label_xml("", false)).unwrap();
+    let hidden = render_slide_pie(&slide_pie_label_xml(hide, false)).unwrap();
+    let deleted = render_slide_pie(&slide_pie_label_xml(delete, false)).unwrap();
+    let hidden_all = render_slide_pie(&slide_pie_label_xml(hide_all, false)).unwrap();
+    let shown_others = render_slide_pie(&slide_pie_label_xml(show_others, false)).unwrap();
+    let leaders = render_slide_pie(&slide_pie_label_xml(hide, true)).unwrap();
+    assert_ne!(png_rgb(&normal), png_rgb(&deleted));
+    assert_ne!(png_rgb(&hidden), png_rgb(&deleted));
+    assert_eq!(png_rgb(&hidden_all), png_rgb(&deleted));
+    assert_eq!(png_rgb(&hidden), png_rgb(&shown_others));
+    assert_eq!(png_rgb(&hidden), png_rgb(&leaders));
+}
+
+#[test]
 fn slide_doughnut_manual_layout_stays_rejected() {
     let xml = official_like_doughnut_xml().replace(
         hidden_dlbls(),
