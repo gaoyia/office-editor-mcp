@@ -3272,13 +3272,112 @@ pub(super) fn margin(sect: &Element, local: &str) -> Result<i64, Error> {
     }
 }
 
+/// Word PNG 画布：把节边长 twip 换成像素。只用于画布分配和 1..=4096 校验。
+/// 不把结果传回分页、绘制坐标或嵌入图片尺寸。
 pub(super) fn twip_px(twip: i64, dpi: RenderDpi) -> Result<u32, Error> {
-    let px = dpi.twip_to_px_round(twip);
+    let px = word_canvas_px(twip, dpi.get())?;
     let px = u64::try_from(px).map_err(|_| unsupported())?;
     if !(1..=MAX_PX).contains(&px) {
         return Err(unsupported());
     }
     Ok(px as u32)
+}
+
+/// 0.12 磅网格序号。`t mod 60` 为 18 或 54 时半格向下。
+fn word_canvas_grid(twip: i64) -> i64 {
+    let mut grid = (5 * twip + 6) / 12;
+    if matches!(twip % 60, 18 | 54) {
+        grid -= 1;
+    }
+    grid
+}
+
+/// 最近整数；恰好居中时取偶数。
+fn round_ties_even(value: f64) -> i64 {
+    let floor = value.floor();
+    let frac = value - floor;
+    let n = floor as i64;
+    if frac > 0.5 {
+        n + 1
+    } else if frac < 0.5 {
+        n
+    } else if n % 2 == 0 {
+        n
+    } else {
+        n + 1
+    }
+}
+
+fn word_canvas_px(twip: i64, dpi: f64) -> Result<i64, Error> {
+    if twip <= 0 {
+        return Err(unsupported());
+    }
+    let grid = word_canvas_grid(twip);
+    // 契约：g×0.12 磅转为单精度，再乘单精度 4/3，DIP 保持单精度。
+    let pt = ((grid as f64) * 0.12) as f32;
+    let dip = pt * (4.0f32 / 3.0f32);
+    Ok(round_ties_even(f64::from(dip) * dpi / 96.0))
+}
+
+#[cfg(test)]
+mod canvas_tests {
+    use super::*;
+    use crate::render_dpi::RenderDpi;
+
+    fn dpi(value: i64) -> RenderDpi {
+        RenderDpi::from_request(&{
+            let mut obj = serde_json::Map::new();
+            obj.insert("dpi".into(), serde_json::json!(value));
+            obj
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a4_letter_and_default_dpi() {
+        assert_eq!(twip_px(11906, RenderDpi::DEFAULT).unwrap(), 794);
+        assert_eq!(twip_px(16838, RenderDpi::DEFAULT).unwrap(), 1123);
+        assert_eq!(twip_px(11906, dpi(192)).unwrap(), 1588);
+        assert_eq!(twip_px(16838, dpi(192)).unwrap(), 2245);
+        assert_eq!(twip_px(11906, dpi(300)).unwrap(), 2481);
+        assert_eq!(twip_px(16838, dpi(300)).unwrap(), 3508);
+        assert_eq!(twip_px(12240, dpi(192)).unwrap(), 1632);
+        assert_eq!(twip_px(15840, dpi(192)).unwrap(), 2112);
+    }
+
+    #[test]
+    fn half_grid_both_directions_and_neighbors() {
+        // 9978、14178、15918 半格向下；10002、11910 半格向上。
+        assert_eq!(word_canvas_grid(9978), 4157);
+        assert_eq!(word_canvas_grid(10002), 4168);
+        assert_eq!(word_canvas_grid(11910), 4963);
+        assert_eq!(word_canvas_grid(14178), 5907);
+        assert_eq!(word_canvas_grid(15918), 6632);
+        // 边长相邻的非半格。
+        assert_eq!(word_canvas_grid(9977), 4157);
+        assert_eq!(word_canvas_grid(9979), 4158);
+        assert_eq!(word_canvas_grid(10001), 4167);
+        assert_eq!(word_canvas_grid(10003), 4168);
+        assert_eq!(twip_px(9978, dpi(300)).unwrap(), 2078);
+        assert_eq!(twip_px(10002, dpi(300)).unwrap(), 2084);
+    }
+
+    #[test]
+    fn swapped_axes_are_independent() {
+        assert_eq!(twip_px(16838, dpi(192)).unwrap(), 2245);
+        assert_eq!(twip_px(11906, dpi(192)).unwrap(), 1588);
+    }
+
+    #[test]
+    fn ties_to_even_and_limits() {
+        assert_eq!(round_ties_even(1.5), 2);
+        assert_eq!(round_ties_even(2.5), 2);
+        assert_eq!(round_ties_even(3.5), 4);
+        assert_eq!(twip_px(59, dpi(36)).unwrap(), 2);
+        assert_eq!(twip_px(119, dpi(30)).unwrap(), 2);
+        assert!(twip_px(24246, dpi(300)).is_err());
+        assert!(twip_px(1, dpi(24)).is_err());
+    }
 }
 
 pub(super) fn place_comment_balloons(

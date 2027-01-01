@@ -1286,6 +1286,7 @@ pub(super) fn parse_sect_geom(
             }
         }
     }
+    // 画布像素只用于 PNG 分配和尺寸校验，分页仍用上面的 twip 几何。
     let width_px = twip_px(page_w, dpi)?;
     let height_px = twip_px(page_h, dpi)?;
     let (page_start_raw, page_num_fmt) = sect_page_start_and_fmt(sect, running_page_no)?;
